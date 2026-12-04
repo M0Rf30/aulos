@@ -87,6 +87,7 @@ fn session_with(config_path: Option<PathBuf>, config: Config) -> Session {
             scrobble: ScrobbleController::with_queue_path(&config, scratch.join("scrobbles.json")),
             lyrics: None,
             lyrics_loading: false,
+            open_files: Default::default(),
             extras: PlaybackExtrasState::default(),
             window_focused: false,
             seeking: false,
