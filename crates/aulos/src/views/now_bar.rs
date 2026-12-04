@@ -2,6 +2,7 @@
 
 use crate::app::{App, Sheet};
 use crate::theme::{self, Theme};
+use crate::widgets::gesture::{self, Swipe};
 use crate::widgets::{
     IconBtn, RatingColors, cover_image, paint_icon, paint_text, quality_badge, rating_stars,
     seek_bar, slider_bar,
@@ -89,12 +90,14 @@ fn mini_bar(app: &mut App, ui: &mut Ui) {
         pos2(bar.right() - buttons_w, bar.bottom()),
     );
 
-    // Whole left block opens the expanded player.
+    // Whole left block opens the expanded player: tap or swipe up; a
+    // sideways swipe skips.
     let tap = ui.interact(
         Rect::from_min_max(cover.left_top(), pos2(text.right(), bar.bottom())),
         ui.scope_id().with("mini-open"),
-        Sense::click(),
+        Sense::click_and_drag(),
     );
+    let swipe = gesture::pan(&tap).release.and_then(|r| r.swipe());
     if let Some(track) = &track {
         let key = track.cover_key();
         cover_image(ui, &app.covers, cover, app.covers.thumb(&key), &key, 6);
@@ -133,8 +136,22 @@ fn mini_bar(app: &mut App, ui: &mut Ui) {
             t.pal.text_2,
         );
     }
-    if tap.clicked() && has_track {
-        app.expanded = true;
+    if has_track {
+        match swipe {
+            Some(Swipe::Up) => app.expanded = true,
+            Some(Swipe::Left) => {
+                let u = app.session.next_track();
+                app.run(u);
+            }
+            Some(Swipe::Right) => {
+                let u = app.session.previous_track();
+                app.run(u);
+            }
+            _ => {}
+        }
+        if tap.clicked() {
+            app.expanded = true;
+        }
     }
 
     let next_rect = Rect::from_center_size(pos2(bar.right() - 8.0 - btn / 2.0, cy), vec2(btn, btn));
