@@ -1736,6 +1736,37 @@ impl LibraryDb {
         })
     }
 
+    /// Creates a playlist holding `track_ids` in order, in one transaction:
+    /// if any track cannot be added, no playlist is left behind. Returns the
+    /// new playlist's id.
+    pub fn create_playlist_with_tracks(
+        &self,
+        name: &str,
+        track_ids: &[i64],
+    ) -> Result<String, String> {
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| format!("Create playlist transaction error: {e}"))?;
+        tx.execute("INSERT INTO playlists (name) VALUES (?1)", params![name])
+            .map_err(|e| format!("Create playlist error: {e}"))?;
+        let id = tx.last_insert_rowid();
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES (?1, ?2, ?3)",
+                )
+                .map_err(|e| format!("Create playlist prepare error: {e}"))?;
+            for (position, track_id) in track_ids.iter().enumerate() {
+                stmt.execute(params![id, track_id, position as i64])
+                    .map_err(|e| format!("Add to playlist error: {e}"))?;
+            }
+        }
+        tx.commit()
+            .map_err(|e| format!("Create playlist commit error: {e}"))?;
+        Ok(id.to_string())
+    }
+
     /// Delete a playlist.
     pub fn delete_playlist(&self, playlist_id: &str) -> Result<(), String> {
         let id: i64 = playlist_id
@@ -2882,6 +2913,23 @@ mod tests {
         assert_eq!(remaining, ["song-1"]);
         // The local provider's own track is untouched.
         assert_eq!(db.all_tracks(Some("local")).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn create_playlist_with_tracks_leaves_nothing_behind_on_failure() {
+        let db = LibraryDb::open_memory().unwrap();
+        let a = insert_local(&db, Path::new("/music/a.flac"));
+        let b = insert_local(&db, Path::new("/music/b.flac"));
+
+        let id = db.create_playlist_with_tracks("ok", &[b, a]).unwrap();
+        assert_eq!(
+            playlist_titles(&db, &id),
+            ["/music/b.flac", "/music/a.flac"]
+        );
+
+        // A track id that does not exist violates the foreign key.
+        assert!(db.create_playlist_with_tracks("bad", &[a, 9999]).is_err());
+        assert_eq!(db.list_playlists().unwrap().len(), 1);
     }
 
     #[test]

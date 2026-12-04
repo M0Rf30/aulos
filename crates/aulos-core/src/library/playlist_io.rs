@@ -104,10 +104,12 @@ pub fn import_blocking(paths: &[PathBuf], db_path: &Path) -> Result<Vec<ImportSu
         };
         let dir = path.parent().unwrap_or_else(|| Path::new("/"));
         let result = m3u::match_entries(&entries, dir, &library);
-        let playlist = db.create_playlist(&name)?;
-        if !result.matched.is_empty() {
-            let ids: Vec<String> = result.matched.iter().map(|id| id.to_string()).collect();
-            db.add_to_playlist(&playlist.id, &ids)?;
+        // One transaction: a failure leaves no empty playlist behind, and the
+        // files already imported keep their summaries.
+        if let Err(e) = db.create_playlist_with_tracks(&name, &result.matched) {
+            tracing::warn!("Playlist import failed for {}: {e}", path.display());
+            last_error = Some(e);
+            continue;
         }
         summaries.push(ImportSummary {
             name,
