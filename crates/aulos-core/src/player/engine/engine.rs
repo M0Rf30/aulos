@@ -959,6 +959,10 @@ fn playback_thread_main(
                     let decode_rate = select_dsd_pcm_rate(device_rate, CpalOutput::supports_rate);
                     if let Err(e) = decoder.enable_pcm_conversion(decode_rate) {
                         tracing::error!("DSD-to-PCM conversion fallback failed: {e}");
+                        // `probing` only clears in the run loops and in
+                        // `report_failure`: without this the player would
+                        // sit in "playing" at position zero forever.
+                        ctx.report_failure(format!("DSD-to-PCM conversion failed: {e}"));
                         break 'song;
                     }
                     let native_ok = cpal_utils::output_device_configured()
