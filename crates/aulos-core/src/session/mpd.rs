@@ -3,7 +3,9 @@
 
 //! The MPD commands the transport sends, behind one seam: natively they go
 //! through `mpd_client`, in the browser there is no MPD client yet, so
-//! [`Client`] and [`Provider`] are uninhabited and no command can be built.
+//! [`Client`] and [`Provider`] are placeholders that are never handed out
+//! (`mpd_client()` and `active_mpd_provider()` return `None`) and every
+//! command is a no-op.
 
 use super::playback::PlaybackEvent;
 use crate::config::ReplayGainMode;
@@ -161,49 +163,48 @@ mod native {
 #[cfg(target_arch = "wasm32")]
 mod web {
     use super::*;
-    use std::convert::Infallible;
 
-    pub(in crate::session) type Client = Infallible;
-    pub(in crate::session) type Provider = Infallible;
+    pub(in crate::session) type Client = ();
+    pub(in crate::session) type Provider = ();
 
-    pub(in crate::session) fn seek(client: Client, _target: Duration) -> Effect<PlaybackEvent> {
-        match client {}
+    pub(in crate::session) fn seek(_client: Client, _target: Duration) -> Effect<PlaybackEvent> {
+        Effect::none()
     }
 
-    pub(in crate::session) fn set_pause(client: Client, _paused: bool) -> Effect<PlaybackEvent> {
-        match client {}
+    pub(in crate::session) fn set_pause(_client: Client, _paused: bool) -> Effect<PlaybackEvent> {
+        Effect::none()
     }
 
-    pub(in crate::session) fn stop(client: Client) -> Effect<PlaybackEvent> {
-        match client {}
+    pub(in crate::session) fn stop(_client: Client) -> Effect<PlaybackEvent> {
+        Effect::none()
     }
 
-    pub(in crate::session) fn set_volume(client: Client, _level: u8) -> Effect<PlaybackEvent> {
-        match client {}
+    pub(in crate::session) fn set_volume(_client: Client, _level: u8) -> Effect<PlaybackEvent> {
+        Effect::none()
     }
 
-    pub(in crate::session) fn play(client: Client, _uri: String) -> Effect<PlaybackEvent> {
-        match client {}
+    pub(in crate::session) fn play(_client: Client, _uri: String) -> Effect<PlaybackEvent> {
+        Effect::none()
     }
 
     pub(in crate::session) fn set_crossfade(
-        provider: Provider,
+        _provider: Provider,
         _seconds: u64,
     ) -> Effect<PlaybackEvent> {
-        match provider {}
+        Effect::none()
     }
 
     pub(in crate::session) fn set_single_oneshot(
-        provider: Provider,
+        _provider: Provider,
         _oneshot: bool,
     ) -> Effect<PlaybackEvent> {
-        match provider {}
+        Effect::none()
     }
 
     pub(in crate::session) fn set_replay_gain_mode(
-        provider: Provider,
+        _provider: Provider,
         _mode: ReplayGainMode,
     ) -> Effect<PlaybackEvent> {
-        match provider {}
+        Effect::none()
     }
 }
