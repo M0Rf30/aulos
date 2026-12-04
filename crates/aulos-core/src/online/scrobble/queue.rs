@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 
 /// Hard cap on queued listens; the oldest are dropped beyond it.
 pub const MAX_QUEUED: usize = 5000;
-/// Last.fm rejects listens older than 14 days; don't keep them forever.
+/// Last.fm rejects listens older than 14 days; don't keep them forever. The
+/// other services take older ones, so only Last.fm's are dropped.
 pub const MAX_AGE_SECS: i64 = 14 * 24 * 3600;
 
 const FILE_VERSION: u32 = 1;
@@ -127,11 +128,14 @@ impl Queue {
         self.items.retain(|q| q.service != service);
     }
 
-    /// Drop listens older than [`MAX_AGE_SECS`]. Returns how many.
+    /// Drop Last.fm listens older than [`MAX_AGE_SECS`]. Returns how many.
     pub fn prune(&mut self, now: i64) -> usize {
         let before = self.items.len();
-        self.items
-            .retain(|q| q.track.timestamp == 0 || now - q.track.timestamp <= MAX_AGE_SECS);
+        self.items.retain(|q| {
+            q.service != Service::LastFm
+                || q.track.timestamp == 0
+                || now - q.track.timestamp <= MAX_AGE_SECS
+        });
         before - self.items.len()
     }
 
@@ -238,6 +242,19 @@ mod tests {
         q.push(Service::LastFm, track("new", now - 10));
         assert_eq!(q.prune(now), 1);
         assert_eq!(q.pending(Service::LastFm, 10), vec![track("new", now - 10)]);
+    }
+
+    #[test]
+    fn prune_keeps_old_entries_of_services_without_an_age_limit() {
+        let mut q = Queue::in_memory();
+        let now = 10_000_000;
+        let old = track("old", now - MAX_AGE_SECS - 1);
+        q.push(Service::ListenBrainz, old.clone());
+        q.push(Service::LibreFm, old.clone());
+        q.push(Service::LastFm, old.clone());
+        assert_eq!(q.prune(now), 1);
+        assert_eq!(q.pending(Service::ListenBrainz, 10), vec![old.clone()]);
+        assert_eq!(q.pending(Service::LibreFm, 10), vec![old]);
     }
 
     #[test]
