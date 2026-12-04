@@ -1219,18 +1219,28 @@ impl MusicProvider for SubsonicProvider {
         // `CoverSource::Url` handling above) over the external
         // `artistImageUrl`, which may be stale or absent on servers
         // that don't scrape one.
-        let image_url = self
+        let server_cover = self
             .cover_source_from_id(&detail.cover_art)
             .and_then(|src| match src {
                 CoverSource::Url(u) => Some(u),
                 CoverSource::LocalFile(_) | CoverSource::MpdAlbumArt(_) => None,
-            })
-            .or_else(|| detail.artist_image_url.clone());
+            });
+        // The server's own URL is fetched with the provider client (which may
+        // accept the server's invalid certificate); `artistImageUrl` points
+        // anywhere on the internet, so it gets a verifying client.
+        let (image_url, client) = match server_cover {
+            Some(url) => (Some(url), self.http_client.clone()),
+            None => (
+                detail.artist_image_url.clone(),
+                crate::http::client(REQUEST_TIMEOUT)
+                    .unwrap_or_else(|_| crate::http::async_client()),
+            ),
+        };
 
         // The URL may come from the server's own metadata (`artistImageUrl`):
         // fetch only http(s), and never more than an image's worth of bytes.
         let image_bytes = match image_url.filter(|u| crate::online::validate_http_url(u).is_ok()) {
-            Some(url) => match self.http_client.get(&url).send().await {
+            Some(url) => match client.get(&url).send().await {
                 Ok(resp) if resp.status().is_success() => {
                     crate::online::read_capped_response(resp, MAX_IMAGE_BYTES)
                         .await
