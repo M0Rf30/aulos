@@ -613,6 +613,21 @@ impl LibraryDb {
                 .map_err(|e| format!("Migration v17 commit error: {e}"))?;
         }
 
+        if version < 18 {
+            // Rebuilding `tracks` must not cascade into the tables that
+            // reference it: dropping the old table would delete their rows
+            // while foreign keys are enforced. The pragma is a no-op inside
+            // a transaction, so it brackets the whole migration.
+            self.conn
+                .execute_batch("PRAGMA foreign_keys=OFF;")
+                .map_err(|e| format!("Migration v18 error (foreign keys off): {e}"))?;
+            let rebuilt = self.migrate_v18_track_path_per_provider();
+            self.conn
+                .execute_batch("PRAGMA foreign_keys=ON;")
+                .map_err(|e| format!("Migration v18 error (foreign keys on): {e}"))?;
+            rebuilt?;
+        }
+
         self.apply_parser_version()?;
 
         let tx = self
@@ -629,6 +644,96 @@ impl LibraryDb {
         tx.commit()
             .map_err(|e| format!("Orphan repair commit error: {e}"))?;
         Ok(())
+    }
+
+    /// Migration v18: a track's `path` is unique per provider, not globally.
+    ///
+    /// Servers number their songs independently (Subsonic ids are small
+    /// integers), so two providers can both hold song `"1234"`; with
+    /// `path TEXT UNIQUE` the second provider's sync overwrote the first's
+    /// row and flipped its `provider`. SQLite cannot drop an inline UNIQUE
+    /// constraint, so the table is rebuilt with `UNIQUE(provider, path)`,
+    /// keeping every row, id, and the id counter. Rows already merged by the
+    /// old key cannot be told apart, so the remote sync markers are cleared
+    /// to make every remote library resync in full and restore its tracks.
+    ///
+    /// The caller disables foreign keys around this.
+    fn migrate_v18_track_path_per_provider(&self) -> Result<(), String> {
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| format!("Migration v18 transaction error: {e}"))?;
+        let counter: Option<i64> = tx
+            .query_row(
+                "SELECT seq FROM sqlite_sequence WHERE name = 'tracks'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("Migration v18 error (counter): {e}"))?;
+        tx.execute_batch(
+            "CREATE TABLE tracks_v18 (
+                 id                INTEGER PRIMARY KEY AUTOINCREMENT,
+                 path              TEXT NOT NULL,
+                 title             TEXT NOT NULL DEFAULT '',
+                 artist            TEXT NOT NULL DEFAULT '',
+                 album_artist      TEXT NOT NULL DEFAULT '',
+                 album             TEXT NOT NULL DEFAULT '',
+                 genre             TEXT NOT NULL DEFAULT '',
+                 track_number      INTEGER NOT NULL DEFAULT 0,
+                 disc_number       INTEGER NOT NULL DEFAULT 0,
+                 year              INTEGER NOT NULL DEFAULT 0,
+                 duration_ms       INTEGER NOT NULL DEFAULT 0,
+                 bitrate           INTEGER NOT NULL DEFAULT 0,
+                 sample_rate       INTEGER NOT NULL DEFAULT 0,
+                 mtime             INTEGER NOT NULL DEFAULT 0,
+                 provider          TEXT NOT NULL DEFAULT 'local',
+                 provider_track_id TEXT NOT NULL DEFAULT '',
+                 is_favorite       INTEGER NOT NULL DEFAULT 0,
+                 rating            INTEGER,
+                 rg_track_gain     REAL,
+                 rg_album_gain     REAL,
+                 bit_depth         INTEGER NOT NULL DEFAULT 0,
+                 release_type      TEXT NOT NULL DEFAULT '',
+                 added_at          INTEGER NOT NULL DEFAULT 0,
+                 favorited_at      INTEGER NOT NULL DEFAULT 0,
+                 suffix            TEXT NOT NULL DEFAULT '',
+                 UNIQUE(provider, path)
+             );
+             INSERT INTO tracks_v18 (id, path, title, artist, album_artist, album, genre,
+                 track_number, disc_number, year, duration_ms, bitrate, sample_rate, mtime,
+                 provider, provider_track_id, is_favorite, rating, rg_track_gain, rg_album_gain,
+                 bit_depth, release_type, added_at, favorited_at, suffix)
+             SELECT id, path, title, artist, album_artist, album, genre,
+                 track_number, disc_number, year, duration_ms, bitrate, sample_rate, mtime,
+                 provider, provider_track_id, is_favorite, rating, rg_track_gain, rg_album_gain,
+                 bit_depth, release_type, added_at, favorited_at, suffix
+             FROM tracks;
+             DROP TABLE tracks;
+             ALTER TABLE tracks_v18 RENAME TO tracks;
+             CREATE INDEX idx_tracks_album ON tracks(album);
+             CREATE INDEX idx_tracks_artist ON tracks(artist);
+             CREATE INDEX idx_tracks_album_artist ON tracks(album_artist);
+             CREATE INDEX idx_tracks_album_grouping
+                 ON tracks(album_artist, album, disc_number, track_number);
+             CREATE INDEX idx_tracks_genre ON tracks(genre);
+             CREATE INDEX idx_tracks_provider ON tracks(provider);
+             CREATE UNIQUE INDEX idx_tracks_provider_id ON tracks(provider, provider_track_id);
+             DELETE FROM remote_sync_state;",
+        )
+        .map_err(|e| format!("Migration v18 error (rebuild): {e}"))?;
+        if let Some(counter) = counter {
+            // Ids of deleted tracks must not be handed out again.
+            tx.execute(
+                "UPDATE sqlite_sequence SET seq = MAX(seq, ?1) WHERE name = 'tracks'",
+                params![counter],
+            )
+            .map_err(|e| format!("Migration v18 error (counter): {e}"))?;
+        }
+        tx.execute_batch("PRAGMA user_version=18;")
+            .map_err(|e| format!("Migration v18 error (version): {e}"))?;
+        tx.commit()
+            .map_err(|e| format!("Migration v18 commit error: {e}"))
     }
 
     /// Re-reads what the tag and format parsers produced under an older
@@ -710,7 +815,7 @@ impl LibraryDb {
                  provider, provider_track_id, bit_depth, release_type, added_at, suffix)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
                          ?17, ?18, ?19)
-                 ON CONFLICT(path) DO UPDATE SET
+                 ON CONFLICT(provider, path) DO UPDATE SET
                     release_type=excluded.release_type, suffix=excluded.suffix,
                     added_at=CASE WHEN tracks.added_at = 0 THEN excluded.mtime
                                   ELSE tracks.added_at END,
@@ -720,7 +825,7 @@ impl LibraryDb {
                     disc_number=excluded.disc_number, year=excluded.year,
                     duration_ms=excluded.duration_ms, bitrate=excluded.bitrate,
                     sample_rate=excluded.sample_rate, mtime=excluded.mtime,
-                    provider=excluded.provider, provider_track_id=excluded.provider_track_id,
+                    provider_track_id=excluded.provider_track_id,
                     bit_depth=excluded.bit_depth",
                 params![
                     track.path.to_string_lossy().as_ref(),
@@ -774,14 +879,14 @@ impl LibraryDb {
                      is_favorite, rating, rg_track_gain, rg_album_gain, favorited_at, suffix)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
                              ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)
-                     ON CONFLICT(path) DO UPDATE SET
+                     ON CONFLICT(provider, path) DO UPDATE SET
                         title=excluded.title, artist=excluded.artist,
                         album_artist=excluded.album_artist, album=excluded.album,
                         genre=excluded.genre, track_number=excluded.track_number,
                         disc_number=excluded.disc_number, year=excluded.year,
                         duration_ms=excluded.duration_ms, bitrate=excluded.bitrate,
                         sample_rate=excluded.sample_rate, mtime=excluded.mtime,
-                        provider=excluded.provider, provider_track_id=excluded.provider_track_id,
+                        provider_track_id=excluded.provider_track_id,
                         bit_depth=excluded.bit_depth, release_type=excluded.release_type,
                         added_at=excluded.added_at, is_favorite=excluded.is_favorite,
                         rating=excluded.rating, rg_track_gain=excluded.rg_track_gain,
@@ -856,11 +961,11 @@ impl LibraryDb {
         let mut removed = 0;
         {
             let mut delete = tx
-                .prepare("DELETE FROM tracks WHERE path = ?1")
+                .prepare("DELETE FROM tracks WHERE provider = ?1 AND path = ?2")
                 .map_err(|e| format!("Prune error: {e}"))?;
             for path in &stale {
                 removed += delete
-                    .execute(params![path])
+                    .execute(params![provider, path])
                     .map_err(|e| format!("Prune error: {e}"))?;
             }
         }
@@ -1374,12 +1479,15 @@ impl LibraryDb {
         Ok(removed)
     }
 
-    /// Remove a single track by its file path.
+    /// Remove a single local track by its file path.
     ///
     /// Used by the incremental filesystem-watcher scan to remove deleted files.
     pub fn remove_track_by_path(&self, path: &str) -> Result<(), String> {
         self.conn
-            .execute("DELETE FROM tracks WHERE path = ?1", params![path])
+            .execute(
+                "DELETE FROM tracks WHERE provider = 'local' AND path = ?1",
+                params![path],
+            )
             .map_err(|e| format!("Delete by path error: {e}"))?;
         Ok(())
     }
@@ -1405,7 +1513,7 @@ impl LibraryDb {
             .map_err(|e| format!("Delete under dir error: {e}"))
     }
 
-    /// The stored track at `path`, if any.
+    /// The stored local track at `path`, if any.
     pub fn track_by_path(&self, path: &str) -> Result<Option<Track>, String> {
         let mut stmt = self
             .conn
@@ -1413,7 +1521,7 @@ impl LibraryDb {
                 "SELECT id, path, title, artist, album_artist, album, genre,
                         track_number, disc_number, year, duration_ms, bitrate, sample_rate,
                         provider, provider_track_id, is_favorite, rating, rg_track_gain, rg_album_gain, bit_depth, release_type, added_at, favorited_at, suffix
-                 FROM tracks WHERE path = ?1",
+                 FROM tracks WHERE provider = 'local' AND path = ?1",
             )
             .map_err(|e| format!("Query error: {e}"))?;
         let mut rows = stmt
@@ -1424,11 +1532,11 @@ impl LibraryDb {
             .map_err(|e| format!("Query row error: {e}"))
     }
 
-    /// Get track mtime to determine if rescan is needed.
+    /// Get a local track's mtime to determine if rescan is needed.
     pub fn get_track_mtime(&self, path: &str) -> Option<i64> {
         self.conn
             .query_row(
-                "SELECT mtime FROM tracks WHERE path = ?1",
+                "SELECT mtime FROM tracks WHERE provider = 'local' AND path = ?1",
                 params![path],
                 |row| row.get(0),
             )
@@ -2348,7 +2456,7 @@ mod tests {
             db.conn
                 .query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
                 .unwrap(),
-            17
+            18
         );
         assert!(
             db.conn
@@ -2381,7 +2489,7 @@ mod tests {
             db.conn
                 .query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
                 .unwrap(),
-            17
+            18
         );
         assert_eq!(db.track_count(None), 1);
         db.record_play(track_id, 1_700_000_000).unwrap();
@@ -2774,6 +2882,103 @@ mod tests {
         assert_eq!(remaining, ["song-1"]);
         // The local provider's own track is untouched.
         assert_eq!(db.all_tracks(Some("local")).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn two_providers_can_hold_the_same_remote_path() {
+        let db = LibraryDb::open_memory().unwrap();
+        // Subsonic-style numeric ids: both servers have a song "1234".
+        db.upsert_remote_tracks(&[remote_track("srv-a", "1234", false, None)])
+            .unwrap();
+        db.upsert_remote_tracks(&[remote_track("srv-b", "1234", true, Some(5))])
+            .unwrap();
+        let a = db.all_tracks(Some("srv-a")).unwrap();
+        let b = db.all_tracks(Some("srv-b")).unwrap();
+        assert_eq!((a.len(), b.len()), (1, 1));
+        assert!(!a[0].is_favorite && b[0].is_favorite);
+        assert_ne!(a[0].id, b[0].id);
+
+        // Pruning one provider leaves the other's identically named track.
+        db.prune_provider_tracks("srv-a", &HashSet::new()).unwrap();
+        assert!(db.all_tracks(Some("srv-a")).unwrap().is_empty());
+        assert_eq!(db.all_tracks(Some("srv-b")).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn migration_v18_rebuild_keeps_rows_ids_and_references() {
+        let db = LibraryDb::open_memory().unwrap();
+        let first = insert_local(&db, Path::new("/music/a.flac"));
+        let second = insert_local(&db, Path::new("/music/b.flac"));
+        db.conn
+            .execute_batch(&format!(
+                "UPDATE tracks SET title = 'A', is_favorite = 1, rating = 4, suffix = 'flac'
+                   WHERE id = {first};
+                 INSERT INTO playlists (name) VALUES ('p');
+                 INSERT INTO playlist_tracks (playlist_id, track_id, position)
+                   VALUES (1, {first}, 0), (1, {second}, 1);
+                 INSERT INTO play_history (track_id, played_at) VALUES ({first}, 5);
+                 DELETE FROM tracks WHERE id = {second};
+                 PRAGMA user_version=17;"
+            ))
+            .unwrap();
+        db.set_sync_marker("srv-a", Some(42)).unwrap();
+
+        db.run_migration().unwrap();
+
+        let (title, favorite, rating, suffix): (String, bool, Option<u8>, String) = db
+            .conn
+            .query_row(
+                "SELECT title, is_favorite, rating, suffix FROM tracks WHERE id = ?1",
+                [first],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (title.as_str(), favorite, rating, suffix.as_str()),
+            ("A", true, Some(4), "flac")
+        );
+        let count = |table: &str| -> i64 {
+            db.conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .unwrap()
+        };
+        // The rebuild did not cascade into the referencing tables: only the
+        // row of the track deleted before it is gone.
+        assert_eq!(count("playlist_tracks"), 1);
+        assert_eq!(count("play_history"), 1);
+        // The id counter survives, so a deleted track's id is not reused.
+        let third = insert_local(&db, Path::new("/music/c.flac"));
+        assert!(third > second, "{third} <= {second}");
+        assert_eq!(db.sync_marker("srv-a"), None, "remotes resync in full");
+        let foreign_keys: i64 = db
+            .conn
+            .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(foreign_keys, 1);
+    }
+
+    #[test]
+    fn migration_v18_lifts_the_global_unique_path_of_an_old_database() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        LibraryDb::configure_connection(&mut conn).unwrap();
+        conn.execute_batch(SCHEMA_BASE).unwrap();
+        conn.execute(
+            "INSERT INTO tracks (path, title) VALUES ('1234', 'old')",
+            [],
+        )
+        .unwrap();
+        let db = LibraryDb { conn };
+
+        db.run_migration().unwrap();
+
+        db.upsert_remote_tracks(&[remote_track("srv-a", "1234", false, None)])
+            .unwrap();
+        db.upsert_remote_tracks(&[remote_track("srv-b", "1234", false, None)])
+            .unwrap();
+        assert_eq!(db.track_count(None), 3);
+        assert_eq!(db.all_tracks(Some("local")).unwrap()[0].title, "old");
     }
 
     #[test]
