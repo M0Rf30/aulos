@@ -48,7 +48,7 @@ eframe = { version = "0.38.0", default-features = false, features = ["accesskit"
 # Native file/folder dialogs (XDG portal on Linux, Win32 / NSOpenPanel
 # elsewhere). The portal backend needs no GTK. Android has no such dialog.
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
-rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 
 # Linux only: the system tray icon (StatusNotifierItem, pure Rust over D-Bus,
 # no GTK). Rides the zbus 5 / tokio stack already linked for MPRIS.
