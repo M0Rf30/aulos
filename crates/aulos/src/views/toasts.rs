@@ -14,12 +14,16 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         return;
     }
     let now = ctx.input(|i| i.time);
+    // Their life starts when they are first on screen, on this window's clock.
+    for toast in &mut app.toasts {
+        toast.born.get_or_insert(now);
+    }
     let pal = app.pal;
     let mut y = size::NOW_BAR + 16.0;
     let mut dismissed = None;
     let mut actions: Vec<usize> = Vec::new();
     for (i, toast) in app.toasts.iter().enumerate().rev() {
-        let age = now - toast.born;
+        let age = toast.age(now);
         let fade = ((toast.life - age) / 0.25)
             .clamp(0.0, 1.0)
             .min((age / 0.12).clamp(0.0, 1.0)) as f32;

@@ -130,8 +130,36 @@ pub struct Toast {
     pub icon: Option<&'static str>,
     pub action: Option<ToastAction>,
     pub kind: ToastKind,
-    pub born: f64,
+    /// When a frame first drew it, on that window's clock; `None` until then.
+    /// A toast raised while no window exists (closed to the tray) or while
+    /// frames stall has no clock to be stamped with yet: egui's time is per
+    /// window, and a stalled window's input time stands still.
+    pub born: Option<f64>,
     pub life: f64,
+}
+
+/// The most toasts kept at once: more would pile up past the window (while
+/// it is hidden, or when many things fail at once).
+const MAX_TOASTS: usize = 5;
+
+impl Toast {
+    /// Seconds since a frame first drew it (0 before that).
+    pub fn age(&self, now: f64) -> f64 {
+        now - self.born.unwrap_or(now)
+    }
+
+    /// Whether its time is up. A toast no frame has drawn is never over.
+    pub fn expired(&self, now: f64) -> bool {
+        self.born.is_some() && self.age(now) >= self.life
+    }
+
+    /// Adds `toast`, dropping the oldest ones beyond [`MAX_TOASTS`].
+    fn push_capped(toasts: &mut Vec<Toast>, toast: Toast) {
+        if toasts.len() >= MAX_TOASTS {
+            toasts.drain(..=toasts.len() - MAX_TOASTS);
+        }
+        toasts.push(toast);
+    }
 }
 
 /// What a close request of the window turns into.
@@ -670,17 +698,19 @@ impl App {
     }
 
     fn push_toast(&mut self, text: String, kind: ToastKind) {
-        let born = self.ctx.input(|i| i.time);
-        self.toasts.push(Toast {
-            text,
-            subject: None,
-            suffix: String::new(),
-            icon: None,
-            action: None,
-            kind,
-            born,
-            life: f64::from(theme::motion::TOAST_LIFE),
-        });
+        Toast::push_capped(
+            &mut self.toasts,
+            Toast {
+                text,
+                subject: None,
+                suffix: String::new(),
+                icon: None,
+                action: None,
+                kind,
+                born: None,
+                life: f64::from(theme::motion::TOAST_LIFE),
+            },
+        );
         self.ctx.request_repaint();
     }
 
@@ -1854,8 +1884,9 @@ impl eframe::App for App {
         self.update_art();
         let now = ctx.input(|i| i.time);
         self.step_accent(now);
-        self.toasts.retain(|t| now - t.born < t.life);
-        if !self.toasts.is_empty() {
+        self.toasts.retain(|t| !t.expired(now));
+        // One no frame has drawn yet waits for the frame, not for a timer.
+        if self.toasts.iter().any(|t| t.born.is_some()) {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
         // Closing or hiding takes two passes (the Close command becomes a
@@ -1967,7 +1998,7 @@ impl eframe::App for App {
 
 #[cfg(test)]
 mod tests {
-    use super::{CloseOutcome, CloseRequest, mouse_history};
+    use super::{CloseOutcome, CloseRequest, MAX_TOASTS, Toast, ToastKind, mouse_history};
     use crate::theme;
     use egui::{Context, Event, PointerButton, RawInput, pos2, vec2};
 
@@ -2033,6 +2064,46 @@ mod tests {
             history_buttons(vec![button_event(PointerButton::Extra2, false)]),
             (false, false)
         );
+    }
+
+    fn toast(born: Option<f64>) -> Toast {
+        Toast {
+            text: String::new(),
+            subject: None,
+            suffix: String::new(),
+            icon: None,
+            action: None,
+            kind: ToastKind::Info,
+            born,
+            life: 4.0,
+        }
+    }
+
+    #[test]
+    fn a_toast_no_frame_drew_does_not_expire() {
+        // Raised with no window, or while frames stall: `now` is some other clock's.
+        let unseen = toast(None);
+        assert!(!unseen.expired(1.0e6));
+        assert_eq!(unseen.age(1.0e6), 0.0);
+    }
+
+    #[test]
+    fn a_drawn_toast_expires_after_its_life() {
+        let shown = toast(Some(10.0));
+        assert!(!shown.expired(13.9));
+        assert!(shown.expired(14.0));
+    }
+
+    #[test]
+    fn toasts_are_capped_to_the_newest() {
+        let mut toasts = Vec::new();
+        for n in 0..MAX_TOASTS + 3 {
+            let mut t = toast(None);
+            t.text = n.to_string();
+            Toast::push_capped(&mut toasts, t);
+        }
+        let texts: Vec<_> = toasts.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(texts, ["3", "4", "5", "6", "7"]);
     }
 
     fn close(quitting: bool, hiding: bool, window_hidden: bool) -> CloseOutcome {
