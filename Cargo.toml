@@ -29,8 +29,10 @@ tokio = { version = "1", default-features = false }
 # returning `None`. Switch back to crates.io once they're released.
 mpd_client = { git = "https://github.com/M0Rf30/mpd_client.git", rev = "49b12544278f6f149bbde8d74bf8d7d907653803" }
 
-# OpenSubsonic/Subsonic API client
-opensubsonic = { git = "https://github.com/M0Rf30/opensubsonic-rs.git", tag = "v0.6.1" }
+# OpenSubsonic/Subsonic API client. Its default `rustls` feature turns on
+# reqwest's `rustls` (aws-lc-rs), the same TLS stack the native build selects
+# below; reqwest ignores it in the browser.
+opensubsonic = { git = "https://github.com/M0Rf30/opensubsonic-rs.git", tag = "v0.7.1" }
 
 # `blocking` and the rustls TLS stack are native only (core's manifest adds
 # them): in the browser reqwest is a thin layer over `fetch`.
