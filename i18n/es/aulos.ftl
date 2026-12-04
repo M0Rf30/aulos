@@ -858,6 +858,7 @@ home-not-in-library = No está en tu biblioteca
 home-empty-scanning-body = Analizando tu biblioteca… Las sugerencias aparecerán en cuanto tu música esté indexada.
 home-empty-body = Añade una carpeta de música o conecta un servidor en Ajustes. La radio por internet y los pódcast funcionan sin biblioteca.
 home-source-offline-title = No se puede acceder a { $name }
+home-source-offline-body = Comprueba la dirección del servidor y tu conexión, o cambia a otra fuente.
 home-source-connecting-title = Conectando con { $name }…
 home-source-connecting-body = La biblioteca aparecerá en cuanto el servidor responda.
 home-source-empty-title = { $name } no tiene música

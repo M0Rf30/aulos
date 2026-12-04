@@ -187,11 +187,12 @@ pub enum LibraryApplied {
     /// The reload finished and the final sort ran; `covers` is the swap of
     /// a staged refresh into the visible covers (empty without one).
     Completed { covers: CoverDelta },
-    /// A provider action failed and its optimistic local change was undone,
-    /// or a reload failed and the visible library was kept.
+    /// A provider action failed and its optimistic local change was undone.
     ActionFailed(String),
+    /// A reload failed and the visible library was kept.
+    LoadFailed(String),
     /// A reload failed because the provider's server rejected the
-    /// credentials; the visible library was kept (as for `ActionFailed`).
+    /// credentials; the visible library was kept (as for `LoadFailed`).
     Unauthorized { provider_id: String, reason: String },
 }
 
@@ -776,7 +777,7 @@ impl Session {
                         reason,
                     }
                 } else {
-                    LibraryApplied::ActionFailed(reason)
+                    LibraryApplied::LoadFailed(reason)
                 }
             }
             LibraryEvent::SyncSkipped {
@@ -2232,7 +2233,7 @@ mod tests {
         );
 
         let applied = load_failed(&mut session, generation);
-        assert!(matches!(applied, LibraryApplied::ActionFailed(r) if r == "boom"));
+        assert!(matches!(applied, LibraryApplied::LoadFailed(r) if r == "boom"));
         assert!(!session.library.scanning);
         assert_eq!(visible_names(&session), ["A", "B"]);
         assert!(session.library.covers.contains("a") && session.library.covers.contains("b"));
@@ -2317,7 +2318,7 @@ mod tests {
         ));
 
         let applied = session.apply_library_event(event);
-        assert!(matches!(applied, LibraryApplied::ActionFailed(r) if r.contains("disk I/O")));
+        assert!(matches!(applied, LibraryApplied::LoadFailed(r) if r.contains("disk I/O")));
         assert_eq!(visible_names(&session), ["A"]);
         assert!(session.library.covers.contains("a"));
     }

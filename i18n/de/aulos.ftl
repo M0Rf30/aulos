@@ -858,6 +858,7 @@ home-not-in-library = Nicht in deiner Mediathek
 home-empty-scanning-body = Mediathek wird gescannt… Vorschläge erscheinen, sobald deine Musik indiziert ist.
 home-empty-body = Füge in den Einstellungen einen Musikordner hinzu oder verbinde einen Server. Internetradio und Podcasts funktionieren ohne Mediathek.
 home-source-offline-title = { $name } ist nicht erreichbar
+home-source-offline-body = Prüfe die Serveradresse und deine Verbindung oder wechsle zu einer anderen Quelle.
 home-source-connecting-title = Verbindung zu { $name } wird hergestellt…
 home-source-connecting-body = Die Bibliothek erscheint, sobald der Server antwortet.
 home-source-empty-title = { $name } enthält keine Musik

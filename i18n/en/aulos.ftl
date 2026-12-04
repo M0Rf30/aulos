@@ -858,6 +858,7 @@ home-not-in-library = Not in your library
 home-empty-scanning-body = Scanning your library… Suggestions will appear as soon as your music is indexed.
 home-empty-body = Add a music folder or connect a server in Settings. Internet radio and podcasts work without any library.
 home-source-offline-title = { $name } is unreachable
+home-source-offline-body = Check the server address and your connection, or switch to another source.
 home-source-connecting-title = Connecting to { $name }…
 home-source-connecting-body = The library appears as soon as the server answers.
 home-source-empty-title = { $name } has no music

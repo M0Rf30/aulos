@@ -91,18 +91,37 @@ pub fn empty_state_tinted(
     clicked
 }
 
+/// Height of an empty state's `detail` line with its gap above.
+const DETAIL_H: f32 = 22.0;
+
+/// What [`empty_state_actions`] says.
+pub struct EmptyState<'a> {
+    pub icon: &'a str,
+    pub title: &'a str,
+    pub body: &'a str,
+    /// A technical line (an error message) under the body, shown on one line
+    /// and elided, with the full text on hover.
+    pub detail: Option<&'a str>,
+    /// Danger-tinted tile instead of the reed one.
+    pub error: bool,
+}
+
 /// Design empty state: a 56px rounded-square tile (reed icon, or danger-tinted
-/// when `error`), title, body and a primary + optional secondary pill.
+/// for an error), title, body and a primary + optional secondary pill.
 /// Returns `(primary_clicked, secondary_clicked)`.
 pub fn empty_state_actions(
     ui: &mut Ui,
-    icon: &str,
-    title: &str,
-    body: &str,
+    state: &EmptyState,
     primary: &str,
     secondary: Option<&str>,
-    error: bool,
 ) -> (bool, bool) {
+    let EmptyState {
+        icon,
+        title,
+        body,
+        detail,
+        error,
+    } = *state;
     let t = Theme::get(ui.ctx());
     let (bg, fg) = if error {
         (
@@ -116,7 +135,8 @@ pub fn empty_state_actions(
     let avail = ui.available_rect_before_wrap();
     let w = 360.0_f32.min(avail.width());
     let body_h = body_height(ui, body, theme::regular(14.0), w);
-    let content_h = 56.0 + 14.0 + 28.0 + 2.0 + body_h + 44.0;
+    let detail_h = detail.map_or(0.0, |_| DETAIL_H);
+    let content_h = 56.0 + 14.0 + 28.0 + 2.0 + body_h + detail_h + 44.0;
     // Too short for the icon disc as well: drop it so the text and the
     // action stay in view.
     let compact = avail.height() < content_h + 16.0;
@@ -154,6 +174,22 @@ pub fn empty_state_actions(
                                 );
                             });
                         });
+                        if let Some(detail) = detail {
+                            ui.add_space(DETAIL_H - 14.0);
+                            ui.allocate_ui(vec2(w, 14.0), |ui| {
+                                ui.with_layout(Layout::top_down(Align::Center), |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(detail)
+                                                .color(t.pal.text_3)
+                                                .font(theme::mono(11.0)),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(detail);
+                                });
+                            });
+                        }
                         ui.add_space(10.0);
                         ui.horizontal(|ui| {
                             let pw = 140.0 + secondary.map_or(0.0, |_| 150.0);

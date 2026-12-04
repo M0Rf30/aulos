@@ -9,8 +9,8 @@ use crate::app::{App, Route};
 use crate::theme::{self, ColorExt, Theme};
 use crate::views::{menus, sources};
 use crate::widgets::{
-    IconBtn, PillKind, avatar_tile, cover_image, empty_state, empty_state_actions, gradient_fill,
-    paint_icon, paint_text, pill_button, seed_colors, skeleton,
+    EmptyState, IconBtn, PillKind, avatar_tile, cover_image, empty_state, empty_state_actions,
+    gradient_fill, paint_icon, paint_text, pill_button, seed_colors, skeleton,
 };
 use aulos_core::library::album_sort::AlbumSort;
 use aulos_core::library::history::{AlbumRef, DecadeCount, HomeData};
@@ -18,7 +18,7 @@ use aulos_core::library::home::artist_tracks;
 use aulos_core::library::home_state::{Greeting, decade_label};
 use aulos_core::library::{CoverArt, Track};
 use aulos_core::provider::ProviderType;
-use aulos_core::session::{SourceHealth, SourceInfo};
+use aulos_core::session::{Session, SourceHealth, SourceInfo};
 use chrono::Timelike;
 use egui::scroll_area::ScrollBarVisibility;
 use egui::{
@@ -202,14 +202,34 @@ pub fn play_shuffled(app: &mut App, tracks: Vec<Track>) {
 // Home
 // ---------------------------------------------------------------------------
 
+/// The active source, when Home has nothing to show for it and says why
+/// ([`source_unavailable`]) instead of the first-run welcome. A local library
+/// is never "unavailable": it shows the welcome.
+fn unavailable_source(session: &Session) -> Option<SourceInfo> {
+    let nothing = session.library.albums.is_empty()
+        && session
+            .home
+            .data
+            .as_ref()
+            .is_none_or(|d| d.total_albums == 0);
+    session
+        .active_source()
+        .filter(|s| nothing && s.kind != ProviderType::Local)
+}
+
+/// Whether Home currently shows the active source's unavailable state, which
+/// already carries a failed library load's error.
+pub fn shows_source_error(session: &Session) -> bool {
+    unavailable_source(session).is_some_and(|s| matches!(s.health, SourceHealth::Offline(_)))
+}
+
 fn home_page(app: &App, ui: &mut Ui, st: &mut State, out: &mut Out) {
     let library_albums = app.session.library.albums.len();
     let data = app.session.home.data.as_ref();
     let nothing = library_albums == 0 && data.is_none_or(|d| d.total_albums == 0);
-    let source = app.session.active_source();
     if nothing {
-        match source.as_ref().filter(|s| s.kind != ProviderType::Local) {
-            Some(source) => source_unavailable(app, ui, source, out),
+        match unavailable_source(&app.session) {
+            Some(source) => source_unavailable(app, ui, &source, out),
             None => welcome(app, ui, out),
         }
         return;
@@ -225,7 +245,12 @@ fn home_page(app: &App, ui: &mut Ui, st: &mut State, out: &mut Out) {
                 bottom: 32,
             })
             .show(ui, |ui| {
-                greeting(app, ui, library_albums, source.as_ref());
+                greeting(
+                    app,
+                    ui,
+                    library_albums,
+                    app.session.active_source().as_ref(),
+                );
                 ui.add_space(SECTION_GAP);
 
                 let Some(data) = data else {
@@ -568,10 +593,10 @@ fn welcome(app: &App, ui: &mut Ui, out: &mut Out) {
 fn source_unavailable(app: &App, ui: &mut Ui, source: &SourceInfo, out: &mut Out) {
     let name = source.name.clone();
     let (icon, title, body, error) = match &source.health {
-        SourceHealth::Offline(reason) => (
+        SourceHealth::Offline(_) => (
             regular::CLOUD_SLASH,
             aulos_core::fl!("home-source-offline-title", name = name),
-            reason.clone(),
+            aulos_core::fl!("home-source-offline-body"),
             true,
         ),
         SourceHealth::Connecting => (
@@ -587,24 +612,32 @@ fn source_unavailable(app: &App, ui: &mut Ui, source: &SourceInfo, out: &mut Out
             false,
         ),
     };
+    let detail = match &source.health {
+        SourceHealth::Offline(reason) => Some(reason.as_str()),
+        _ => None,
+    };
+    let state = EmptyState {
+        icon,
+        title: &title,
+        body: &body,
+        detail,
+        error,
+    };
     let edit = aulos_core::fl!("overlays-edit-server");
     // Without another source there is nothing to switch to.
     if app.session.providers.provider_list.len() > 1 {
         let (switch, edit) = empty_state_actions(
             ui,
-            icon,
-            &title,
-            &body,
+            &state,
             &aulos_core::fl!("home-switch-source"),
             Some(&edit),
-            error,
         );
         if switch {
             out.act = Some(Act::SwitchSource);
         } else if edit {
             out.act = Some(Act::Goto(Route::Settings));
         }
-    } else if empty_state_actions(ui, icon, &title, &body, &edit, None, error).0 {
+    } else if empty_state_actions(ui, &state, &edit, None).0 {
         out.act = Some(Act::Goto(Route::Settings));
     }
 }

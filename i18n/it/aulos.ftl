@@ -858,6 +858,7 @@ home-not-in-library = Non nella tua libreria
 home-empty-scanning-body = Analisi della libreria… I suggerimenti appariranno appena la tua musica sarà indicizzata.
 home-empty-body = Aggiungi una cartella musicale o collega un server nelle Impostazioni. Radio internet e podcast funzionano senza alcuna libreria.
 home-source-offline-title = { $name } non è raggiungibile
+home-source-offline-body = Controlla l’indirizzo del server e la connessione, oppure passa a un’altra sorgente.
 home-source-connecting-title = Connessione a { $name }…
 home-source-connecting-body = La libreria apparirà non appena il server risponde.
 home-source-empty-title = { $name } non contiene musica

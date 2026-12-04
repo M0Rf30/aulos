@@ -150,6 +150,10 @@ pub enum SessionNotice {
     /// A provider action (favourite, rating, playlist mutation) failed; the
     /// session already rolled back what it had applied optimistically.
     ProviderActionFailed(String),
+    /// A library load failed and the library on screen was kept. The source
+    /// also records the error as its health, so a UI that shows that may
+    /// skip announcing it.
+    LibraryLoadFailed(String),
     /// A provider (MPD or Subsonic server) could not be connected.
     /// `unauthorized`: the Subsonic server rejected the credentials, so the
     /// UI should ask for new ones instead of offering a retry.
@@ -790,6 +794,9 @@ impl Session {
             LibraryApplied::ActionFailed(reason) => {
                 SessionUpdate::notice(SessionNotice::ProviderActionFailed(reason))
             }
+            LibraryApplied::LoadFailed(reason) => {
+                SessionUpdate::notice(SessionNotice::LibraryLoadFailed(reason))
+            }
             LibraryApplied::Unauthorized {
                 provider_id,
                 reason,
@@ -925,6 +932,26 @@ mod tests {
         assert!(matches!(
             update.notices.as_slice(),
             [SessionNotice::ProviderActionFailed(reason)] if reason == "denied"
+        ));
+    }
+
+    #[test]
+    fn a_failed_library_load_is_not_a_provider_action_failure() {
+        let mut session = test_session();
+        let provider_id = session.providers.registry.active_id().to_string();
+        let generation = session.library.begin_reload_generation();
+        let update = session.apply_session_event(
+            LibraryEvent::LoadFailed {
+                generation,
+                provider_id,
+                reason: "connection refused".into(),
+                unauthorized: false,
+            }
+            .into(),
+        );
+        assert!(matches!(
+            update.notices.as_slice(),
+            [SessionNotice::LibraryLoadFailed(reason)] if reason == "connection refused"
         ));
     }
 

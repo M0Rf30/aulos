@@ -594,6 +594,15 @@ impl App {
                 "app-toast-action-failed",
                 reason = reason.to_string()
             )),
+            SessionNotice::LibraryLoadFailed(reason) => {
+                // Home's source card already shows the error.
+                if !(self.route == Route::Home && views::home::shows_source_error(&self.session)) {
+                    self.toast_error(aulos_core::fl!(
+                        "app-toast-action-failed",
+                        reason = reason.to_string()
+                    ));
+                }
+            }
             SessionNotice::ProviderConnectFailed {
                 provider,
                 reason,
