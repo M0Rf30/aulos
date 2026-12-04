@@ -47,11 +47,12 @@ use symphonia::core::codecs::audio::{BitOrder, ChannelDataLayout};
 
 use playcore::convert::db_to_linear;
 use playcore::crossfade;
-use playcore::decoder::{AudioFormat as DecoderFormat, DecoderOptions, SymphoniaDecoder};
+use playcore::decoder::{AudioFormat as DecoderFormat, DecoderOptions, Hint, SymphoniaDecoder};
 use playcore::dsd::{DopEncoder, dsd_output_target_rate, select_dsd_pcm_rate};
 use playcore::fade::{FadeControl, MAX_FADE_SECS};
 use playcore::filter::AudioFilter;
 use playcore::resample::ResamplerQuality;
+use playcore::source::ReadSeekSource;
 
 use super::cpal_utils;
 use super::dop_output::DopOutput;
@@ -74,6 +75,14 @@ const BUFFER_SIZE: usize = 4096;
 /// Default output ring-buffer depth in milliseconds (matches rmpd's default;
 /// see `CpalOutput::start`'s channel-depth sizing).
 const DEFAULT_BUFFER_TIME_MS: u32 = 500;
+
+/// Bytes of a streamed track buffered before it is probed and played, so the
+/// first seconds are not at the mercy of the first network hiccup.
+const STREAM_PREBUFFER_BYTES: u64 = 128 * 1024;
+
+/// How long that wait may take: a server that sends less in this time (a
+/// transcoder slower than real time) plays with what it has.
+const STREAM_PREBUFFER_WAIT: Duration = Duration::from_secs(3);
 
 /// Lock-free playback run-state values stored in `Arc<AtomicU8>`.
 const RUN_STOPPED: u8 = 0;
@@ -121,17 +130,40 @@ impl PlaySource {
                 client,
                 hint_extension,
             } => {
-                let reader = HttpRangeReader::new(url, Some(client)).map_err(PlayerError)?;
+                let began = Instant::now();
+                let reader =
+                    HttpRangeReader::open(url, client, Arc::clone(stop)).map_err(PlayerError)?;
+                reader.prebuffer(STREAM_PREBUFFER_BYTES, STREAM_PREBUFFER_WAIT);
+                let buffered = began.elapsed();
+                let timings = reader.timings();
                 let byte_len = {
                     let len = reader.content_length();
                     (len > 0).then_some(len)
                 };
-                Ok(SymphoniaDecoder::open_reader(
-                    reader,
-                    byte_len,
-                    hint_extension.as_deref(),
+                // The caller's extension (the transcoding format, the song's
+                // suffix) and the response's own type: with either the probe
+                // tries the matching format first instead of every one.
+                let mut hint = Hint::new();
+                if let Some(extension) = hint_extension.as_deref() {
+                    hint.with_extension(extension);
+                }
+                if let Some(mime) = reader.content_type() {
+                    hint.mime_type(&mime);
+                }
+                let probing = Instant::now();
+                let decoder = SymphoniaDecoder::open_source(
+                    Box::new(ReadSeekSource::new(reader, byte_len)),
+                    hint,
                     options,
-                )?)
+                )?;
+                tracing::info!(
+                    headers_ms = timings.headers.map(|d| d.as_millis()),
+                    first_byte_ms = timings.first_byte.map(|d| d.as_millis()),
+                    prebuffer_ms = buffered.as_millis(),
+                    probe_ms = probing.elapsed().as_millis(),
+                    "opened a streamed track"
+                );
+                Ok(decoder)
             }
             PlaySource::LiveStream {
                 url,
