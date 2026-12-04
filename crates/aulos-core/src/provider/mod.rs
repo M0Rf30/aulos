@@ -148,6 +148,16 @@ pub(crate) fn server_bit_depth(
     }
 }
 
+/// A count, year or duration reported by a server or tag as a signed or
+/// oversized number, as an unsigned value: anything that does not fit
+/// (negative, too large) is treated as unknown (0) instead of wrapping.
+pub(crate) fn non_negative<T, U>(value: T) -> U
+where
+    U: TryFrom<T> + Default,
+{
+    U::try_from(value).unwrap_or_default()
+}
+
 /// Conventional channel-layout name for a channel count.
 pub(crate) fn channel_layout_name(channels: u32) -> Option<String> {
     Some(
@@ -480,6 +490,14 @@ impl ProviderRegistry {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn non_negative_maps_unrepresentable_values_to_zero() {
+        assert_eq!(super::non_negative::<i32, u32>(-1), 0);
+        assert_eq!(super::non_negative::<i32, u64>(-5), 0);
+        assert_eq!(super::non_negative::<u64, u32>(u64::MAX), 0);
+        assert_eq!(super::non_negative::<i32, u32>(7), 7);
+    }
+
     use super::server_bit_depth;
 
     #[test]

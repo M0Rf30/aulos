@@ -325,6 +325,11 @@ static SIGNERS: LazyLock<Mutex<HashMap<String, Weak<StreamSigner>>>> =
 
 /// The `source_uri` of a Subsonic track: a stable identity for the song that
 /// holds no credential (the player signs the real URL, see [`stream_url`]).
+/// A server's star rating: `None` when unrated (0) or out of range.
+fn rating_from_server(rating: i32) -> Option<u8> {
+    u8::try_from(rating).ok().filter(|&r| r > 0)
+}
+
 fn track_locator(provider_id: &str, song_id: &str) -> String {
     format!("subsonic://{provider_id}/{song_id}")
 }
@@ -395,7 +400,7 @@ impl SubsonicProvider {
         // Transcoding parameters from the config, applied to every stream.
         let mut options = opensubsonic::StreamOptions::new();
         if let Some(b) = config.transcoding_max_bitrate {
-            options = options.max_bit_rate(b as i32);
+            options = options.max_bit_rate(i32::try_from(b).unwrap_or(i32::MAX));
         }
         if let Some(f) = config.transcoding_format.as_deref() {
             options = options.format(f);
@@ -473,12 +478,12 @@ impl SubsonicProvider {
                     .map(|g| g.name.clone())
             })
             .unwrap_or_default();
-        let track_number = child.track.unwrap_or(0) as u32;
-        let disc_number = child.disc_number.unwrap_or(1) as u32;
-        let year = child.year.unwrap_or(0) as u32;
-        let duration = Duration::from_secs(child.duration.unwrap_or(0) as u64);
-        let bitrate = child.bit_rate.unwrap_or(0) as u32;
-        let sample_rate = child.sampling_rate.unwrap_or(0) as u32;
+        let track_number = super::non_negative(child.track.unwrap_or(0));
+        let disc_number = super::non_negative(child.disc_number.unwrap_or(1));
+        let year = super::non_negative(child.year.unwrap_or(0));
+        let duration = Duration::from_secs(super::non_negative(child.duration.unwrap_or(0)));
+        let bitrate = super::non_negative(child.bit_rate.unwrap_or(0));
+        let sample_rate = super::non_negative(child.sampling_rate.unwrap_or(0));
         let suffix = remote_suffix(child);
         let bit_depth =
             super::server_bit_depth(&suffix, child.bit_depth, child.bit_rate).unwrap_or(0);
@@ -486,9 +491,7 @@ impl SubsonicProvider {
         let source_uri = track_locator(&self.provider_id, &child.id);
 
         let is_favorite = child.starred.is_some();
-        let rating = child
-            .user_rating
-            .and_then(|r| if r > 0 { Some(r as u8) } else { None });
+        let rating = child.user_rating.and_then(rating_from_server);
 
         let rg_track_gain = child
             .replay_gain
@@ -565,7 +568,7 @@ impl SubsonicProvider {
             if let Some(artist) = &album_detail.artist {
                 album.artist = artist.clone();
             }
-            album.year = album_detail.year.unwrap_or(0) as u32;
+            album.year = super::non_negative(album_detail.year.unwrap_or(0));
             album.refresh_derived();
             albums.push(album);
         }
@@ -743,7 +746,7 @@ impl MusicProvider for SubsonicProvider {
                     let mut album =
                         Album::from_tracks(album_detail.name.clone(), tracks, cover_source);
                     album.artist = artist_id3.name.clone();
-                    album.year = album_detail.year.unwrap_or(0) as u32;
+                    album.year = super::non_negative(album_detail.year.unwrap_or(0));
                     album.refresh_derived();
                     artist_albums.push(Arc::new(album));
                 }
@@ -958,8 +961,8 @@ impl MusicProvider for SubsonicProvider {
                 id: p.id,
                 name: p.name,
                 tracks: Vec::new(),
-                track_count: p.song_count.unwrap_or(0) as u32,
-                total_duration: Duration::from_secs(p.duration.unwrap_or(0) as u64),
+                track_count: super::non_negative(p.song_count.unwrap_or(0)),
+                total_duration: Duration::from_secs(super::non_negative(p.duration.unwrap_or(0))),
             })
             .collect())
     }
@@ -1117,9 +1120,7 @@ impl MusicProvider for SubsonicProvider {
             .get_song(&id)
             .await
             .map_err(self.err("getSong"))?;
-        Ok(song
-            .user_rating
-            .and_then(|r| if r > 0 { Some(r as u8) } else { None }))
+        Ok(song.user_rating.and_then(rating_from_server))
     }
 
     #[tracing::instrument(skip(self), level = "debug")]
@@ -1273,7 +1274,7 @@ impl MusicProvider for SubsonicProvider {
 fn song_to_tech_info(song: &opensubsonic::data::Child) -> crate::library::tech_info::TechInfo {
     use crate::library::tech_info::{ReplayGain, TechInfo};
 
-    let positive = |v: Option<i32>| v.filter(|v| *v > 0).map(|v| v as u32);
+    let positive = |v: Option<i32>| v.and_then(|v| u32::try_from(v).ok()).filter(|&v| v > 0);
     let suffix = remote_suffix(song);
     let suffix = suffix.as_str();
     let lossless = super::lossless_from_suffix(suffix);
@@ -1303,9 +1304,13 @@ fn song_to_tech_info(song: &opensubsonic::data::Child) -> crate::library::tech_i
         channel_layout: channels.and_then(super::channel_layout_name),
         duration: song
             .duration
-            .filter(|d| *d > 0)
-            .map(|d| Duration::from_secs(d as u64)),
-        file_size: song.size.filter(|s| *s > 0).map(|s| s as u64),
+            .and_then(|d| u64::try_from(d).ok())
+            .filter(|&d| d > 0)
+            .map(Duration::from_secs),
+        file_size: song
+            .size
+            .and_then(|s| u64::try_from(s).ok())
+            .filter(|&s| s > 0),
         bitrate_kbps: bitrate,
         nominal_bitrate_kbps: bitrate,
         replay_gain,
@@ -1631,5 +1636,18 @@ mod stream_url_tests {
             }
         );
         assert!(!text.contains("hunter2"), "{text}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rating_from_server_drops_unrated_and_out_of_range() {
+        assert_eq!(rating_from_server(0), None);
+        assert_eq!(rating_from_server(-3), None);
+        assert_eq!(rating_from_server(4), Some(4));
+        assert_eq!(rating_from_server(300), None);
     }
 }
