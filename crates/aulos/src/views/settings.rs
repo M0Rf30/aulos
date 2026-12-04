@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use aulos_core::autoeq;
+use aulos_core::config::edit_state::SubsonicEditState;
 use aulos_core::config::{AutoPlayMode, ReplayGainMode, ThemeMode};
 use aulos_core::library::artist_tags::{DEFAULT_DELIMITERS, parse_delimiters_input};
 use aulos_core::online::scrobble::controller::{enabled_of, is_connected, user_of};
@@ -312,6 +313,16 @@ pub fn open_section(app: &mut App, n: usize) {
     st.current = n.min(SECTIONS.len() - 1);
     st.scroll_to = Some(st.current);
     st.open = true;
+}
+
+/// Opens the editor of the `index`-th Subsonic server card, as its Edit button
+/// does (for the smoke test's screenshots).
+pub fn open_subsonic_editor(app: &mut App, index: usize) {
+    app.views.settings.edit = Some(CardRef {
+        kind: Kind::Subsonic,
+        index,
+    });
+    app.views.settings.edit_error = None;
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
@@ -956,6 +967,105 @@ fn labelled_input(
     let resp = input(ui, pal, text, hint, w, password);
     ui.add_space(10.0);
     resp
+}
+
+/// A caption above a dropdown, like [`labelled_input`] above a text field.
+fn labelled_select(
+    ui: &mut Ui,
+    pal: &Palette,
+    label: &str,
+    current: &str,
+    options: &[String],
+) -> Option<usize> {
+    ui.label(
+        egui::RichText::new(label)
+            .font(theme::regular(12.0))
+            .color(pal.text_2),
+    );
+    ui.add_space(4.0);
+    let picked = select(ui, pal, current, options);
+    ui.add_space(10.0);
+    picked
+}
+
+/// The formats a Subsonic server converts streams to: what the `format`
+/// parameter is sent as, and the name shown.
+const STREAM_FORMATS: [(&str, &str); 3] = [("opus", "Opus"), ("mp3", "MP3"), ("aac", "AAC")];
+
+/// The bitrate limits offered, in kbps.
+const STREAM_BITRATES: [u32; 5] = [320, 256, 192, 128, 96];
+
+/// The streaming quality of a Subsonic server: the format and the bitrate
+/// limit its songs are converted to while streaming. Both default to the
+/// original file, which the server sends untouched.
+fn stream_quality_fields(ui: &mut Ui, pal: &Palette, s: &mut SubsonicEditState) {
+    ui.label(
+        egui::RichText::new(aulos_core::fl!("settings-stream-quality-title"))
+            .font(theme::semibold(13.0))
+            .color(pal.text),
+    );
+    ui.add_space(6.0);
+
+    // `raw` is the Subsonic API's word for no conversion: it reads as the
+    // original, and stays stored until another format is picked.
+    let format = s
+        .transcoding_format
+        .as_deref()
+        .filter(|f| !f.eq_ignore_ascii_case("raw"));
+    let mut formats: Vec<(Option<String>, String)> =
+        vec![(None, aulos_core::fl!("settings-stream-original"))];
+    formats.extend(
+        STREAM_FORMATS
+            .iter()
+            .map(|(value, name)| (Some((*value).to_owned()), (*name).to_owned())),
+    );
+    // A format this list lacks (a hand-edited settings file) is shown as it
+    // is and stays selectable, rather than being silently replaced.
+    if let Some(unknown) = format.filter(|f| STREAM_FORMATS.iter().all(|(value, _)| value != f)) {
+        formats.push((Some(unknown.to_owned()), unknown.to_owned()));
+    }
+    let at = formats
+        .iter()
+        .position(|(value, _)| value.as_deref() == format)
+        .unwrap_or(0);
+    let names: Vec<String> = formats.iter().map(|(_, name)| name.clone()).collect();
+    if let Some(i) = labelled_select(
+        ui,
+        pal,
+        &aulos_core::fl!("settings-field-stream-format"),
+        &names[at],
+        &names,
+    ) {
+        s.transcoding_format = formats[i].0.clone();
+    }
+
+    // Zero means no limit, the same as none.
+    let bitrate = s.transcoding_max_bitrate.filter(|&b| b > 0);
+    let mut limits: Vec<Option<u32>> = vec![None];
+    limits.extend(STREAM_BITRATES.iter().map(|&b| Some(b)));
+    if bitrate.is_some() && !limits.contains(&bitrate) {
+        limits.push(bitrate);
+    }
+    let at = limits.iter().position(|l| *l == bitrate).unwrap_or(0);
+    let names: Vec<String> = limits
+        .iter()
+        .map(|limit| match limit {
+            None => aulos_core::fl!("settings-stream-bitrate-unlimited"),
+            Some(kbps) => aulos_core::fl!("settings-stream-bitrate-kbps", kbps = kbps.to_string()),
+        })
+        .collect();
+    if let Some(i) = labelled_select(
+        ui,
+        pal,
+        &aulos_core::fl!("settings-field-stream-bitrate"),
+        &names[at],
+        &names,
+    ) {
+        s.transcoding_max_bitrate = limits[i];
+    }
+
+    small_text(ui, &aulos_core::fl!("settings-stream-note"), pal.text_2);
+    ui.add_space(10.0);
 }
 
 fn card_frame(pal: &Palette) -> Frame {
@@ -2045,6 +2155,7 @@ fn server_editor(app: &mut App, ui: &mut Ui, at: CardRef) {
                     });
                 }
                 ui.add_space(10.0);
+                stream_quality_fields(ui, &pal, s);
             }
         }
         if let Some(e) = &error {
@@ -2135,7 +2246,7 @@ fn server_editor(app: &mut App, ui: &mut Ui, at: CardRef) {
 
 /// Drops unsaved edits of a configured card by rebuilding it from the config.
 fn reset_editor_fields(app: &mut App, at: CardRef) {
-    use aulos_core::config::edit_state::{MpdEditState, SubsonicEditState};
+    use aulos_core::config::edit_state::MpdEditState;
     match at.kind {
         Kind::Mpd => {
             if let Some(entry) = app.session.config.config.mpd_servers.get(at.index).cloned()

@@ -180,8 +180,9 @@ impl LocalBackend {
         &mut self,
         url: String,
         accept_invalid_certs: bool,
+        format_hint: Option<String>,
     ) -> Result<(), PlayerError> {
-        let hint_extension = extension_hint(&url);
+        let hint_extension = format_hint.or_else(|| extension_hint(&url));
         let source = PlaySource::Reader {
             url,
             client: self.client_for(accept_invalid_certs),
@@ -223,7 +224,8 @@ impl PlaybackBackend for LocalBackend {
             TrackSource::HttpStream {
                 url,
                 accept_invalid_certs,
-            } => self.play_http_stream(url, accept_invalid_certs),
+                format_hint,
+            } => self.play_http_stream(url, accept_invalid_certs, format_hint),
             TrackSource::LiveStream(url) => self.play_live_stream(url),
             TrackSource::MpdFile(_) => Err(PlayerError(
                 "MPD files should use MpdBackend, not LocalBackend".to_string(),
@@ -311,6 +313,7 @@ impl PlaybackBackend for LocalBackend {
             TrackSource::HttpStream {
                 url,
                 accept_invalid_certs,
+                format_hint,
             } => {
                 // Unlike the old backend (which could only gapless-pre-queue
                 // local files, since the HTTP connect needed a background
@@ -319,7 +322,7 @@ impl PlaybackBackend for LocalBackend {
                 // be pre-queued too, fixing what used to be a silent gap (or
                 // worse, a stuck "pre-queued" flag with nothing actually
                 // queued) whenever a queue mixed local and remote tracks.
-                let hint_extension = extension_hint(&url);
+                let hint_extension = format_hint.or_else(|| extension_hint(&url));
                 let client = self.client_for(accept_invalid_certs);
                 self.engine.queue_next(
                     PlaySource::Reader {

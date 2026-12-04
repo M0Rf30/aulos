@@ -74,6 +74,7 @@ fn resolve_track_source(track: &Track) -> TrackSource {
             TrackSource::HttpStream {
                 url: track.source_uri.clone(),
                 accept_invalid_certs: false,
+                format_hint: None,
             }
         } else {
             // A downloaded episode — play the local file instead of

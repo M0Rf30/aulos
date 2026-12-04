@@ -6,6 +6,7 @@
 //! Knobs (all optional):
 //! - `AULOS_SMOKE_PAGE=<home|albums|album:<n>|artists|artist:<name>|songs|genres|genre:<name>|folders|playlists|podcasts|radio|tagger|converter|settings|settings:<n>|expanded|mini>`
 //! - `AULOS_SMOKE_TAB=songs` (alias of `AULOS_SMOKE_PAGE=songs`)
+//! - `AULOS_SMOKE_EDIT=<n>`: open the editor of the n-th Subsonic server card (with `AULOS_SMOKE_PAGE=settings:1`)
 //! - `AULOS_SMOKE_SEARCH=<text>`: type into the search box
 //! - `AULOS_SMOKE_OVERLAY=<queue|props|presets|sources|switch>`: open a side sheet (`presets`: the visualizer's browser; `sources`: the source switcher's popup; `switch`: the confirmation to switch to the second source)
 //! - `AULOS_SMOKE_ALBUM=<n>`: play the n-th visible album instead of the first
@@ -411,6 +412,12 @@ impl Smoke {
                     }
                 }
                 None => {}
+            }
+            if let Some(n) = std::env::var("AULOS_SMOKE_EDIT")
+                .ok()
+                .and_then(|n| n.parse::<usize>().ok())
+            {
+                crate::views::settings::open_subsonic_editor(app, n);
             }
             match std::env::var("AULOS_SMOKE_OVERLAY").as_deref() {
                 Ok("queue") => app.sheet = Some(Sheet::Queue),

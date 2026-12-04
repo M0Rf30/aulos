@@ -353,7 +353,12 @@ async fn load(source: &TrackSource, rg_db: Option<f32>) -> Result<TrackData, Str
             (crate::web_fs::read_file(path).await?, hint)
         }
         // A browser decides on certificates itself: the option cannot apply.
-        TrackSource::HttpStream { url, .. } => (fetch_bytes(url).await?, extension_hint(url)),
+        TrackSource::HttpStream {
+            url, format_hint, ..
+        } => (
+            fetch_bytes(url).await?,
+            format_hint.clone().or_else(|| extension_hint(url)),
+        ),
         TrackSource::LiveStream(_) | TrackSource::MpdFile(_) => {
             return Err("This source cannot be played in the browser".to_string());
         }
