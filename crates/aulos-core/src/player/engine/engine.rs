@@ -1108,7 +1108,10 @@ fn run_dsd(
                     ctx.status
                         .position_nanos
                         .store(pos.as_nanos() as u64, Ordering::Release);
-                    output.flush();
+                    // No flush here, unlike PCM: dropping queued DoP frames
+                    // breaks the 0x05/0xFA marker alternation the DAC locks
+                    // onto, which some DACs answer with a click or a burst
+                    // of noise. The old position plays out its ~0.5 s buffer.
                 }
                 Err(e) => tracing::error!("seek failed (DSD): {e}"),
             }
@@ -1281,7 +1284,7 @@ impl PcmSink {
     }
 
     /// Discard the buffered output audio so a seek is audible at once.
-    fn flush(&self) {
+    fn flush(&mut self) {
         self.output.flush();
     }
 

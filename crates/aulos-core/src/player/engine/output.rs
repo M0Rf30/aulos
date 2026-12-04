@@ -493,7 +493,7 @@ impl CpalOutput {
 
         let stream = match sample_format {
             SampleFormat::F32 => {
-                let mut buf = SampleBuffer::new(rx, self.flush_gen.clone());
+                let mut buf = SampleBuffer::with_flush(rx, self.flush_gen.clone());
                 let mut ramp = self.new_fade_ramp();
                 #[cfg(feature = "visualizer")]
                 let viz_tap = self.viz_tap.clone();
@@ -522,7 +522,7 @@ impl CpalOutput {
                     .map_err(|e| PlayerError(format!("Failed to build F32 stream: {e}")))?
             }
             SampleFormat::I16 => {
-                let mut buf = SampleBuffer::new(rx, self.flush_gen.clone());
+                let mut buf = SampleBuffer::with_flush(rx, self.flush_gen.clone());
                 let mut ramp = self.new_fade_ramp();
                 #[cfg(feature = "visualizer")]
                 let viz_tap = self.viz_tap.clone();
@@ -564,7 +564,7 @@ impl CpalOutput {
                     .map_err(|e| PlayerError(format!("Failed to build I16 stream: {e}")))?
             }
             SampleFormat::I32 => {
-                let mut buf = SampleBuffer::new(rx, self.flush_gen.clone());
+                let mut buf = SampleBuffer::with_flush(rx, self.flush_gen.clone());
                 let mut ramp = self.new_fade_ramp();
                 #[cfg(feature = "visualizer")]
                 let viz_tap = self.viz_tap.clone();
@@ -717,8 +717,12 @@ impl CpalOutput {
     /// its current chunk and everything still in the channel on its next
     /// period, so the new position is audible at once instead of after the
     /// whole buffer depth. Like the fade ramp, this runs in the callback —
-    /// the decode thread cannot reach the receiving end.
-    pub fn flush(&self) {
+    /// the decode thread cannot reach the receiving end. The resampler's
+    /// pending input (old-position audio) is dropped here as well.
+    pub fn flush(&mut self) {
+        if let Some(resampler) = &mut self.resampler {
+            let _ = resampler.flush();
+        }
         self.flush_gen.fetch_add(1, Ordering::Release);
     }
 
