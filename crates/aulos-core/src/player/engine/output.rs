@@ -30,7 +30,7 @@ use playcore::convert as conversion;
 use playcore::fade::{FadeControl, FadeRamp};
 use playcore::resample::{ResamplerQuality, StreamResampler};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::time::Duration;
 
@@ -208,6 +208,20 @@ pub trait AudioOutput: Send {
     }
 }
 
+/// The linear gain of a `0..=100` software volume.
+fn volume_scale(volume: u8) -> f32 {
+    f32::from(volume.min(100)) / 100.0
+}
+
+/// The gain the device callback applies this period: the live volume, or
+/// unity with none wired. Realtime-safe: one atomic load.
+#[inline]
+fn callback_volume(volume: &Option<Arc<AtomicU8>>) -> f32 {
+    volume
+        .as_ref()
+        .map_or(1.0, |v| volume_scale(v.load(Ordering::Acquire)))
+}
+
 /// How long [`CpalOutput::write`] waits for room in the sample channel
 /// before declaring the device stalled.
 const SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -299,6 +313,9 @@ pub struct CpalOutput {
     fade: Option<Arc<FadeControl>>,
     /// Seek generation shared with the callback (see [`Self::flush`]).
     flush_gen: Arc<AtomicU64>,
+    /// Software volume (`0..=100`) shared with the engine (see
+    /// [`Self::set_volume`]).
+    volume: Option<Arc<AtomicU8>>,
 }
 
 impl CpalOutput {
@@ -378,6 +395,7 @@ impl CpalOutput {
             viz_tap: None,
             fade: None,
             flush_gen: Arc::new(AtomicU64::new(0)),
+            volume: None,
         })
     }
 
@@ -407,6 +425,15 @@ impl CpalOutput {
     /// channel between the decode thread and the device).
     pub fn set_fade(&mut self, fade: Arc<FadeControl>) {
         self.fade = Some(fade);
+    }
+
+    /// Wire the software volume (`0..=100`). Must be called before
+    /// [`Self::start`]. It is applied in the realtime device callback, next
+    /// to the fade ramp, so a volume change is audible at once instead of
+    /// ~500 ms later (the depth of the sample channel); the callback only
+    /// loads the atomic.
+    pub fn set_volume(&mut self, volume: Arc<AtomicU8>) {
+        self.volume = Some(volume);
     }
 
     /// Wire the engine's stop flag. While it is set, [`Self::write`] stops
@@ -499,6 +526,7 @@ impl CpalOutput {
             SampleFormat::F32 => {
                 let mut buf = SampleBuffer::with_flush(rx, self.flush_gen.clone());
                 let mut ramp = self.new_fade_ramp();
+                let volume = self.volume.clone();
                 #[cfg(feature = "visualizer")]
                 let viz_tap = self.viz_tap.clone();
                 #[cfg(feature = "visualizer")]
@@ -509,8 +537,9 @@ impl CpalOutput {
                         move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
                             ramp.begin();
                             buf.poll_flush();
+                            let volume = callback_volume(&volume);
                             for sample in data.iter_mut() {
-                                *sample = buf.next_sample() * ramp.next_gain();
+                                *sample = buf.next_sample() * ramp.next_gain() * volume;
                             }
                             // Tap AFTER filling `data`: this is exactly
                             // what was just handed to the device this
@@ -528,6 +557,7 @@ impl CpalOutput {
             SampleFormat::I16 => {
                 let mut buf = SampleBuffer::with_flush(rx, self.flush_gen.clone());
                 let mut ramp = self.new_fade_ramp();
+                let volume = self.volume.clone();
                 #[cfg(feature = "visualizer")]
                 let viz_tap = self.viz_tap.clone();
                 #[cfg(feature = "visualizer")]
@@ -545,6 +575,7 @@ impl CpalOutput {
                         move |data: &mut [i16], _: &cpal::OutputCallbackInfo| {
                             ramp.begin();
                             buf.poll_flush();
+                            let volume = callback_volume(&volume);
                             #[cfg(feature = "visualizer")]
                             if viz_scratch.len() < data.len() {
                                 viz_scratch.resize(data.len(), 0.0);
@@ -552,7 +583,7 @@ impl CpalOutput {
                             #[cfg(feature = "visualizer")]
                             let mut viz_iter = viz_scratch.iter_mut();
                             for sample in data.iter_mut() {
-                                let s = buf.next_sample() * ramp.next_gain();
+                                let s = buf.next_sample() * ramp.next_gain() * volume;
                                 #[cfg(feature = "visualizer")]
                                 if let Some(slot) = viz_iter.next() {
                                     *slot = s;
@@ -570,6 +601,7 @@ impl CpalOutput {
             SampleFormat::I32 => {
                 let mut buf = SampleBuffer::with_flush(rx, self.flush_gen.clone());
                 let mut ramp = self.new_fade_ramp();
+                let volume = self.volume.clone();
                 #[cfg(feature = "visualizer")]
                 let viz_tap = self.viz_tap.clone();
                 #[cfg(feature = "visualizer")]
@@ -584,6 +616,7 @@ impl CpalOutput {
                         move |data: &mut [i32], _: &cpal::OutputCallbackInfo| {
                             ramp.begin();
                             buf.poll_flush();
+                            let volume = callback_volume(&volume);
                             #[cfg(feature = "visualizer")]
                             if viz_scratch.len() < data.len() {
                                 viz_scratch.resize(data.len(), 0.0);
@@ -591,7 +624,7 @@ impl CpalOutput {
                             #[cfg(feature = "visualizer")]
                             let mut viz_iter = viz_scratch.iter_mut();
                             for sample in data.iter_mut() {
-                                let s = buf.next_sample() * ramp.next_gain();
+                                let s = buf.next_sample() * ramp.next_gain() * volume;
                                 #[cfg(feature = "visualizer")]
                                 if let Some(slot) = viz_iter.next() {
                                     *slot = s;
@@ -871,6 +904,24 @@ mod tests {
             Some(&stop)
         ));
         assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn volume_scale_maps_the_percent_range_and_clamps() {
+        assert_eq!(volume_scale(0), 0.0);
+        assert_eq!(volume_scale(50), 0.5);
+        assert_eq!(volume_scale(100), 1.0);
+        assert_eq!(volume_scale(255), 1.0);
+    }
+
+    #[test]
+    fn callback_volume_follows_the_live_atomic() {
+        assert_eq!(callback_volume(&None), 1.0);
+        let shared = Arc::new(AtomicU8::new(100));
+        let wired = Some(Arc::clone(&shared));
+        assert_eq!(callback_volume(&wired), 1.0);
+        shared.store(25, Ordering::Release);
+        assert_eq!(callback_volume(&wired), 0.25);
     }
 
     #[test]
