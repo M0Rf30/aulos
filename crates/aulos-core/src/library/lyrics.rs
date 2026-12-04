@@ -60,7 +60,10 @@ pub fn parse_lrc(text: &str) -> Lyrics {
                     // Already milliseconds
                     frac_str.parse().ok()?
                 };
-                Some(minutes * 60_000 + seconds * 1_000 + frac_ms)
+                // Minutes come from untrusted text and may be any width.
+                minutes
+                    .checked_mul(60_000)?
+                    .checked_add(seconds * 1_000 + frac_ms)
             })
             .collect();
 
@@ -132,11 +135,7 @@ impl LyricsProvider {
     /// Returns [`Lyrics::Synced`] when the API provides `syncedLyrics`,
     /// otherwise [`Lyrics::Unsynced`] from `plainLyrics`.
     pub async fn fetch_online(artist: &str, title: &str) -> Option<Lyrics> {
-        let url = format!(
-            "https://lrclib.net/api/get?artist_name={}&track_name={}",
-            urlencoded(artist),
-            urlencoded(title),
-        );
+        let url = lrclib_url(artist, title);
 
         let client = crate::http::client(Duration::from_secs(10)).ok()?;
         let response = client.get(&url).send().await.ok()?;
@@ -199,16 +198,13 @@ impl LyricsProvider {
     }
 }
 
-/// Simple URL encoding for query parameters.
-fn urlencoded(input: &str) -> String {
-    input
-        .chars()
-        .map(|c| match c {
-            'A'..='Z' | 'a'..='z' | '0'..='9' | '-' | '_' | '.' | '~' => c.to_string(),
-            ' ' => "+".to_string(),
-            _ => format!("%{:02X}", c as u32),
-        })
-        .collect()
+/// LRCLIB lookup URL; the query values are percent-encoded as UTF-8 bytes.
+fn lrclib_url(artist: &str, title: &str) -> String {
+    format!(
+        "https://lrclib.net/api/get?artist_name={}&track_name={}",
+        urlencoding::encode(artist),
+        urlencoding::encode(title),
+    )
 }
 
 /// Find the index of the current lyric line based on playback position.
@@ -232,6 +228,25 @@ pub fn find_current_line_index(lines: &[LyricLine], position: Duration) -> Optio
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn lrclib_url_percent_encodes_utf8_bytes() {
+        assert_eq!(
+            super::lrclib_url("Beyoncé", "中 a&b"),
+            "https://lrclib.net/api/get?artist_name=Beyonc%C3%A9&track_name=%E4%B8%AD%20a%26b"
+        );
+    }
+
+    #[test]
+    fn parse_lrc_skips_timestamps_whose_minutes_overflow() {
+        let huge =
+            "[99999999999999999999:00.00]gone\n[18446744073709551615:00.00]gone\n[00:01.00]kept";
+        let Lyrics::Synced(lines) = parse_lrc(huge) else {
+            panic!("expected synced lyrics");
+        };
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "kept");
+    }
+
     use super::*;
 
     fn line(timestamp_ms: u64) -> LyricLine {
