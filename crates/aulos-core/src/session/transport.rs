@@ -981,6 +981,8 @@ impl Session {
             Some(provider) => mpd::set_crossfade(provider, secs as u64),
             None => Effect::none(),
         }
+            // `clamp` passes NaN through, and nothing downstream expects it.
+            MprisCommand::SetVolume(volume) if !volume.is_finite() => PlaybackUpdate::none(),
     }
 
     /// Sets the replay gain mode (config, local backend and MPD).
