@@ -83,15 +83,22 @@ impl EqPresetManager {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn write_custom(&self, preset: &EqPresetData) -> Result<(), String> {
-        let filename = sanitize_filename(&preset.name) + ".json";
-        let path = self.presets_dir.join(filename);
+        let path = self
+            .custom_path(&preset.name)
+            .unwrap_or_else(|| self.presets_dir.join(new_filename(&preset.name)));
 
         let json = serde_json::to_string_pretty(preset)
             .map_err(|e| format!("Failed to serialize preset: {}", e))?;
 
-        std::fs::write(path, json).map_err(|e| format!("Failed to write preset file: {}", e))?;
-
-        Ok(())
+        // Write beside the target and rename over it: a crash or a full disk
+        // mid-write must not leave a truncated preset that no longer parses.
+        let temp = path.with_extension("json.tmp");
+        std::fs::write(&temp, json)
+            .and_then(|()| std::fs::rename(&temp, &path))
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&temp);
+                format!("Failed to write preset file: {}", e)
+            })
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -115,16 +122,23 @@ impl EqPresetManager {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn remove_custom(&self, name: &str) -> Result<(), String> {
-        let filename = sanitize_filename(name) + ".json";
-        let path = self.presets_dir.join(filename);
-
-        if !path.exists() {
+        let Some(path) = self.custom_path(name) else {
             return Err(format!("Preset file not found: '{}'", name));
-        }
+        };
 
         std::fs::remove_file(path).map_err(|e| format!("Failed to delete preset file: {}", e))?;
 
         Ok(())
+    }
+
+    /// The file holding the custom preset called `name`, found by the name
+    /// stored inside it, so files written under an older naming scheme are
+    /// still addressed (and overwritten in place, not duplicated).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn custom_path(&self, name: &str) -> Option<PathBuf> {
+        self.read_custom_files()
+            .into_iter()
+            .find_map(|(path, preset)| (preset.name == name).then_some(path))
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -159,6 +173,15 @@ impl EqPresetManager {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn load_custom_presets(&self) -> Vec<EqPresetData> {
+        self.read_custom_files()
+            .into_iter()
+            .map(|(_, preset)| preset)
+            .collect()
+    }
+
+    /// Every parseable `*.json` preset in the presets directory with its path.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn read_custom_files(&self) -> Vec<(PathBuf, EqPresetData)> {
         let mut presets = Vec::new();
 
         let entries = match std::fs::read_dir(&self.presets_dir) {
@@ -182,7 +205,7 @@ impl EqPresetManager {
                         if preset.source == PresetSource::Builtin {
                             preset.source = PresetSource::Custom;
                         }
-                        presets.push(preset);
+                        presets.push((path, preset));
                     }
                     Err(e) => {
                         tracing::warn!("Failed to parse preset {:?}: {}", path, e);
@@ -213,6 +236,28 @@ fn sanitize_filename(name: &str) -> String {
         .collect()
 }
 
+/// The longest readable part of a new preset's filename, in characters.
+#[cfg(not(target_arch = "wasm32"))]
+const FILENAME_STEM_MAX: usize = 48;
+
+/// The filename for a new custom preset: a readable, sanitized stem plus a
+/// hash of the full name, so names that sanitize alike ("Café" and "Caf") or
+/// to nothing ("低音") get distinct files.
+#[cfg(not(target_arch = "wasm32"))]
+fn new_filename(name: &str) -> String {
+    // FNV-1a: stable across Rust releases, unlike `DefaultHasher`.
+    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+    });
+    let sanitized = sanitize_filename(name);
+    let stem: String = sanitized.trim().chars().take(FILENAME_STEM_MAX).collect();
+    if stem.is_empty() {
+        format!("{hash:016x}.json")
+    } else {
+        format!("{stem}-{hash:016x}.json")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,5 +285,98 @@ mod tests {
         assert!(manager.is_builtin_name("BASS BOOST"));
         assert!(!manager.is_builtin_name("My Custom"));
         assert!(!manager.is_builtin_name("HD 650"));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    mod custom_files {
+        use super::*;
+
+        fn manager(name: &str) -> (EqPresetManager, PathBuf) {
+            let dir = std::env::temp_dir()
+                .join(format!("aulos-eq-presets-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            (EqPresetManager::new(dir.clone()).unwrap(), dir)
+        }
+
+        fn preset(name: &str, gain: f32) -> EqPresetData {
+            let mut preset = EqPreset::Flat.to_preset_data();
+            preset.name = name.to_owned();
+            preset.bands[0] = gain;
+            preset.source = PresetSource::Custom;
+            preset
+        }
+
+        fn custom(manager: &EqPresetManager) -> Vec<(String, f32)> {
+            let mut found: Vec<_> = manager
+                .load_all()
+                .into_iter()
+                .filter(|p| p.source == PresetSource::Custom)
+                .map(|p| (p.name, p.bands[0]))
+                .collect();
+            found.sort_by(|a, b| a.0.cmp(&b.0));
+            found
+        }
+
+        #[test]
+        fn names_that_sanitize_alike_keep_separate_files() {
+            let (manager, dir) = manager("collide");
+            manager.save_preset(&preset("Café", 1.0)).unwrap();
+            manager.save_preset(&preset("Caf", 2.0)).unwrap();
+            manager.save_preset(&preset("低音", 3.0)).unwrap();
+            manager.save_preset(&preset("高音", 4.0)).unwrap();
+            assert_eq!(
+                custom(&manager),
+                vec![
+                    ("Caf".into(), 2.0),
+                    ("Café".into(), 1.0),
+                    ("低音".into(), 3.0),
+                    ("高音".into(), 4.0),
+                ]
+            );
+
+            manager.delete_preset("Café").unwrap();
+            assert_eq!(
+                custom(&manager),
+                vec![
+                    ("Caf".into(), 2.0),
+                    ("低音".into(), 3.0),
+                    ("高音".into(), 4.0)
+                ]
+            );
+            assert!(manager.delete_preset("Café").is_err());
+            let _ = std::fs::remove_dir_all(dir);
+        }
+
+        #[test]
+        fn saving_again_overwrites_and_leaves_no_temp_file() {
+            let (manager, dir) = manager("overwrite");
+            manager.save_preset(&preset("低音", 1.0)).unwrap();
+            manager.save_preset(&preset("低音", 5.0)).unwrap();
+            assert_eq!(custom(&manager), vec![("低音".into(), 5.0)]);
+            let files: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
+            assert_eq!(files.len(), 1, "{files:?}");
+            let _ = std::fs::remove_dir_all(dir);
+        }
+
+        #[test]
+        fn a_file_from_the_old_naming_scheme_is_updated_in_place() {
+            let (manager, dir) = manager("legacy");
+            let legacy = dir.join("HD 650 oratory1990.json");
+            std::fs::write(
+                &legacy,
+                serde_json::to_string(&preset("HD 650 (oratory1990)", 1.0)).unwrap(),
+            )
+            .unwrap();
+
+            manager
+                .save_preset(&preset("HD 650 (oratory1990)", 2.0))
+                .unwrap();
+            assert_eq!(custom(&manager), vec![("HD 650 (oratory1990)".into(), 2.0)]);
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+            manager.delete_preset("HD 650 (oratory1990)").unwrap();
+            assert!(!legacy.exists());
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 }
