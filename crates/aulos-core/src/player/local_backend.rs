@@ -69,11 +69,7 @@ impl LocalBackend {
     pub fn new() -> Result<Self, PlayerError> {
         let eq_coeffs = new_shared_coeffs();
         let eq_bypass = Arc::new(AtomicBool::new(true)); // EQ disabled by default
-        let eq_controller = EqController::new(
-            Arc::clone(&eq_coeffs),
-            Arc::clone(&eq_bypass),
-            44100.0, // default sample rate, updated per track
-        );
+        let eq_controller = EqController::new(Arc::clone(&eq_coeffs), Arc::clone(&eq_bypass));
 
         let engine = PlaybackEngine::new(eq_coeffs, eq_bypass);
         let volume = 0.8;

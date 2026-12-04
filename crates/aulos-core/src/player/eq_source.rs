@@ -10,7 +10,7 @@
 //! [`AudioFilter`]: playcore::filter::AudioFilter
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use super::equalizer::BAND_FREQUENCIES;
 
@@ -48,36 +48,6 @@ impl BiquadCoeffs {
         a1: 0.0,
         a2: 0.0,
     };
-
-    /// Pack two f32 coefficients into one u64 (`a` in the high 32 bits, `b`
-    /// in the low 32 bits) for atomic storage. Five coefficients need three
-    /// such slots: `[0] = (b0, b1)`, `[1] = (b2, a1)`, `[2] = (a2, unused)`.
-    fn pack_pair(a: f32, b: f32) -> u64 {
-        let a_bits = a.to_bits() as u64;
-        let b_bits = b.to_bits() as u64;
-        (a_bits << 32) | b_bits
-    }
-
-    fn unpack_pair(packed: u64) -> (f32, f32) {
-        let a = f32::from_bits((packed >> 32) as u32);
-        let b = f32::from_bits(packed as u32);
-        (a, b)
-    }
-
-    /// Store coefficients into three atomic u64 slots.
-    pub fn store(&self, slots: &[AtomicU64; 3]) {
-        slots[0].store(Self::pack_pair(self.b0, self.b1), Ordering::Release);
-        slots[1].store(Self::pack_pair(self.b2, self.a1), Ordering::Release);
-        slots[2].store(Self::pack_pair(self.a2, 0.0), Ordering::Release);
-    }
-
-    /// Load coefficients from three atomic u64 slots.
-    pub fn load(slots: &[AtomicU64; 3]) -> Self {
-        let (b0, b1) = Self::unpack_pair(slots[0].load(Ordering::Acquire));
-        let (b2, a1) = Self::unpack_pair(slots[1].load(Ordering::Acquire));
-        let (a2, _) = Self::unpack_pair(slots[2].load(Ordering::Acquire));
-        Self { b0, b1, b2, a1, a2 }
-    }
 }
 
 /// `alpha = sin(w0) * sinh(ln(2)/2 * BW * w0/sin(w0))` of the cookbook's
@@ -196,9 +166,8 @@ pub fn db_to_linear(db: f32) -> f32 {
 /// Atomic state shared between the UI-side [`EqController`] and the audio
 /// thread's [`EqFilter`]s.
 pub struct SharedEq {
-    /// Per-band coefficients; each band uses 3 `AtomicU64` slots (see
-    /// `BiquadCoeffs::store/load`).
-    bands: [[AtomicU64; 3]; NUM_BANDS],
+    /// Per-band gain in dB as `f32` bits.
+    gains: [AtomicU32; NUM_BANDS],
     /// Linear preamp gain as `f32` bits.
     preamp: AtomicU32,
 }
@@ -206,15 +175,10 @@ pub struct SharedEq {
 /// Shared handle to the EQ's atomic state.
 pub type SharedCoeffs = Arc<SharedEq>;
 
-/// Create a new shared EQ state initialized to identity filters and unity
-/// preamp.
+/// Create a new shared EQ state with every band flat and unity preamp.
 pub fn new_shared_coeffs() -> SharedCoeffs {
     Arc::new(SharedEq {
-        bands: std::array::from_fn(|_| {
-            let slots: [AtomicU64; 3] = std::array::from_fn(|_| AtomicU64::new(0));
-            BiquadCoeffs::IDENTITY.store(&slots);
-            slots
-        }),
+        gains: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
         preamp: AtomicU32::new(1.0_f32.to_bits()),
     })
 }
@@ -228,30 +192,19 @@ pub fn new_shared_coeffs() -> SharedCoeffs {
 /// All operations are lock-free (atomic stores) so they never block audio.
 #[derive(Clone)]
 pub struct EqController {
-    coeffs: SharedCoeffs,
+    shared: SharedCoeffs,
     bypass: Arc<AtomicBool>,
-    /// Current sample rate — needed to recompute coefficients.
-    sample_rate: f32,
-    /// The band gains last set, as `f32` bits, for outputs that configure
-    /// their own filters (the browser's Web Audio graph) instead of running
-    /// the shared coefficients.
-    gains: Arc<[AtomicU32; NUM_BANDS]>,
 }
 
 impl EqController {
-    /// Create a new controller with default sample rate.
-    pub fn new(coeffs: SharedCoeffs, bypass: Arc<AtomicBool>, sample_rate: f32) -> Self {
-        Self {
-            coeffs,
-            bypass,
-            sample_rate,
-            gains: Arc::new(std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits()))),
-        }
+    /// Create a new controller over the shared EQ state.
+    pub fn new(shared: SharedCoeffs, bypass: Arc<AtomicBool>) -> Self {
+        Self { shared, bypass }
     }
 
     /// The band gains (dB) last set.
     pub fn gains(&self) -> [f32; NUM_BANDS] {
-        std::array::from_fn(|i| f32::from_bits(self.gains[i].load(Ordering::Acquire)))
+        std::array::from_fn(|i| f32::from_bits(self.shared.gains[i].load(Ordering::Acquire)))
     }
 
     /// The `Q` of a band's peaking filter at `sample_rate`, matching the
@@ -260,46 +213,31 @@ impl EqController {
         peaking_q(BAND_FREQUENCIES[index], sample_rate, BANDWIDTH_OCTAVES)
     }
 
-    /// Set the gain for a single band and recompute its coefficients.
+    /// Set the gain for a single band.
     pub fn set_band(&self, index: usize, gain_db: f32) {
-        if index >= NUM_BANDS {
-            return;
+        if let Some(slot) = self.shared.gains.get(index) {
+            slot.store(gain_db.to_bits(), Ordering::Release);
         }
-        self.gains[index].store(gain_db.to_bits(), Ordering::Release);
-        let c = compute_peaking_eq(
-            BAND_FREQUENCIES[index],
-            gain_db,
-            self.sample_rate,
-            BANDWIDTH_OCTAVES,
-        );
-        c.store(&self.coeffs.bands[index]);
     }
 
     /// Set the preamp (dB, clamped to -20..+10). Applied by the audio
     /// filter only while the EQ is enabled.
     pub fn set_preamp_db(&self, preamp_db: f32) {
         let linear = db_to_linear(clamp_preamp_db(preamp_db));
-        self.coeffs
+        self.shared
             .preamp
             .store(linear.to_bits(), Ordering::Release);
     }
 
     /// The linear preamp factor last set (1.0 = unity).
     pub fn preamp_linear(&self) -> f32 {
-        f32::from_bits(self.coeffs.preamp.load(Ordering::Acquire))
+        f32::from_bits(self.shared.preamp.load(Ordering::Acquire))
     }
 
     /// Set all 10 bands at once.
     pub fn set_all(&self, gains: &[f32; NUM_BANDS]) {
-        for (i, &gain_db) in gains.iter().enumerate() {
-            self.gains[i].store(gain_db.to_bits(), Ordering::Release);
-            let c = compute_peaking_eq(
-                BAND_FREQUENCIES[i],
-                gain_db,
-                self.sample_rate,
-                BANDWIDTH_OCTAVES,
-            );
-            c.store(&self.coeffs.bands[i]);
+        for (slot, gain_db) in self.shared.gains.iter().zip(gains) {
+            slot.store(gain_db.to_bits(), Ordering::Release);
         }
     }
 
@@ -312,12 +250,6 @@ impl EqController {
     pub fn is_enabled(&self) -> bool {
         !self.bypass.load(Ordering::Acquire)
     }
-
-    /// Update sample rate (e.g. when a new track with different rate starts).
-    /// This does NOT recompute coefficients — call `set_all` after if needed.
-    pub fn set_sample_rate(&mut self, rate: f32) {
-        self.sample_rate = rate;
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -327,12 +259,19 @@ impl EqController {
 /// An [`AudioFilter`](playcore::filter::AudioFilter) that applies
 /// a 10-band parametric EQ to a whole interleaved buffer per call.
 ///
-/// Reads coefficients from shared atomics (lock-free) and applies cascaded
-/// biquad filters to each sample. When bypassed, the buffer passes through
-/// unchanged.
+/// Reads the band gains from shared atomics (lock-free), derives the
+/// coefficients for this stream's sample rate (only for bands whose gain
+/// changed) and applies cascaded biquad filters to each sample. When
+/// bypassed, the buffer passes through unchanged.
 pub struct EqFilter {
-    coeffs: SharedCoeffs,
+    shared: SharedCoeffs,
     bypass: Arc<AtomicBool>,
+    /// Sample rate (Hz) of the stream this filter runs on.
+    sample_rate: f32,
+    /// The gain bits each band's cached coefficients were computed from.
+    applied_gains: [u32; NUM_BANDS],
+    /// Per-band coefficients for `sample_rate`.
+    coeffs: [BiquadCoeffs; NUM_BANDS],
     /// Per-band, per-channel filter state.
     /// Indexed as `states[band][channel]`.
     states: Vec<Vec<BiquadState>>,
@@ -345,10 +284,12 @@ pub struct EqFilter {
 }
 
 impl EqFilter {
-    /// Create a new EQ filter for a stream with the given channel count.
+    /// Create a new EQ filter for a stream with the given channel count and
+    /// sample rate (Hz).
     pub fn new(
         channels: std::num::NonZero<u16>,
-        coeffs: SharedCoeffs,
+        sample_rate: u32,
+        shared: SharedCoeffs,
         bypass: Arc<AtomicBool>,
     ) -> Self {
         let states = (0..NUM_BANDS)
@@ -356,12 +297,33 @@ impl EqFilter {
             .collect();
 
         Self {
-            coeffs,
+            shared,
             bypass,
+            sample_rate: sample_rate as f32,
+            applied_gains: [0.0_f32.to_bits(); NUM_BANDS],
+            coeffs: [BiquadCoeffs::IDENTITY; NUM_BANDS],
             states,
             channels,
             channel_idx: 0,
             preamp_gain: 1.0,
+        }
+    }
+
+    /// Recompute the coefficients of every band whose shared gain changed
+    /// since the last call.
+    fn refresh_coeffs(&mut self) {
+        for (band, slot) in self.shared.gains.iter().enumerate() {
+            let bits = slot.load(Ordering::Relaxed);
+            if bits == self.applied_gains[band] {
+                continue;
+            }
+            self.applied_gains[band] = bits;
+            self.coeffs[band] = compute_peaking_eq(
+                BAND_FREQUENCIES[band],
+                clamp_band_db(f32::from_bits(bits)),
+                self.sample_rate,
+                BANDWIDTH_OCTAVES,
+            );
         }
     }
 
@@ -388,15 +350,13 @@ impl playcore::filter::AudioFilter for EqFilter {
             return;
         }
 
-        // Snapshot coefficients once per buffer instead of once per sample:
-        // the UI updates them at most a few times a second, so re-reading
-        // 30 atomics per sample bought nothing but overhead in this
-        // per-callback hot path.
-        let coeffs: [BiquadCoeffs; NUM_BANDS] =
-            std::array::from_fn(|band_idx| BiquadCoeffs::load(&self.coeffs.bands[band_idx]));
+        // Re-read the gains once per buffer instead of once per sample: the
+        // UI updates them at most a few times a second.
+        self.refresh_coeffs();
+        let coeffs = self.coeffs;
 
         // Ramp the preamp linearly across the buffer to avoid zipper noise.
-        let target = f32::from_bits(self.coeffs.preamp.load(Ordering::Relaxed));
+        let target = f32::from_bits(self.shared.preamp.load(Ordering::Relaxed));
         let mut gain = self.preamp_gain;
         let step = if buf.is_empty() {
             0.0
@@ -441,19 +401,6 @@ mod tests {
     }
 
     #[test]
-    fn coefficients_pack_unpack_roundtrip() {
-        let c = compute_peaking_eq(1000.0, 6.0, 44100.0, 1.0);
-        let slots: [AtomicU64; 3] = std::array::from_fn(|_| AtomicU64::new(0));
-        c.store(&slots);
-        let loaded = BiquadCoeffs::load(&slots);
-        assert!((c.b0 - loaded.b0).abs() < 1e-6);
-        assert!((c.b1 - loaded.b1).abs() < 1e-6);
-        assert!((c.b2 - loaded.b2).abs() < 1e-6);
-        assert!((c.a1 - loaded.a1).abs() < 1e-6);
-        assert!((c.a2 - loaded.a2).abs() < 1e-6);
-    }
-
-    #[test]
     fn peaking_q_reproduces_the_coefficients_of_a_q_form_peaking_filter() {
         // Web Audio's peaking filter uses `alpha = sin(w0) / (2Q)`: with the
         // Q of `peaking_q` it must give the cookbook coefficients above.
@@ -472,11 +419,7 @@ mod tests {
 
     #[test]
     fn controller_remembers_the_gains_it_was_given() {
-        let controller = EqController::new(
-            new_shared_coeffs(),
-            Arc::new(AtomicBool::new(true)),
-            44100.0,
-        );
+        let controller = EqController::new(new_shared_coeffs(), Arc::new(AtomicBool::new(true)));
         controller.set_band(2, 4.5);
         assert_eq!(controller.gains()[2], 4.5);
         let all = [1.0, -2.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -6.0];
@@ -499,7 +442,7 @@ mod tests {
         let coeffs = new_shared_coeffs();
         let bypass = Arc::new(AtomicBool::new(true));
         let channels = std::num::NonZero::new(2u16).unwrap();
-        let mut filter = EqFilter::new(channels, coeffs, bypass);
+        let mut filter = EqFilter::new(channels, 44_100, coeffs, bypass);
 
         let mut buf: Vec<f32> = (0..100).map(|i| i as f32 * 0.01).collect();
         let expected = buf.clone();
@@ -513,7 +456,7 @@ mod tests {
         let coeffs = new_shared_coeffs();
         let bypass = Arc::new(AtomicBool::new(false));
         let channels = std::num::NonZero::new(2u16).unwrap();
-        let mut filter = EqFilter::new(channels, coeffs, bypass);
+        let mut filter = EqFilter::new(channels, 44_100, coeffs, bypass);
 
         let mut buf: Vec<f32> = (0..100).map(|i| i as f32 * 0.01).collect();
         let expected = buf.clone();
@@ -542,11 +485,7 @@ mod tests {
 
     #[test]
     fn controller_preamp_is_clamped_and_converted() {
-        let controller = EqController::new(
-            new_shared_coeffs(),
-            Arc::new(AtomicBool::new(false)),
-            44100.0,
-        );
+        let controller = EqController::new(new_shared_coeffs(), Arc::new(AtomicBool::new(false)));
         assert_eq!(controller.preamp_linear(), 1.0);
         controller.set_preamp_db(-100.0);
         assert!((controller.preamp_linear() - db_to_linear(-20.0)).abs() < 1e-7);
@@ -556,9 +495,9 @@ mod tests {
     fn preamp_scales_signal_when_enabled_and_is_bypassed_when_disabled() {
         let coeffs = new_shared_coeffs();
         let bypass = Arc::new(AtomicBool::new(false));
-        let controller = EqController::new(Arc::clone(&coeffs), Arc::clone(&bypass), 44100.0);
+        let controller = EqController::new(Arc::clone(&coeffs), Arc::clone(&bypass));
         let channels = std::num::NonZero::new(1u16).unwrap();
-        let mut filter = EqFilter::new(channels, coeffs, Arc::clone(&bypass));
+        let mut filter = EqFilter::new(channels, 44_100, coeffs, Arc::clone(&bypass));
         controller.set_preamp_db(-6.0206);
 
         // First buffer ramps; the second one is at the target gain.
@@ -579,7 +518,49 @@ mod tests {
         let coeffs = new_shared_coeffs();
         let bypass = Arc::new(AtomicBool::new(false));
         let channels = std::num::NonZero::new(2u16).unwrap();
-        let filter = EqFilter::new(channels, coeffs, bypass);
+        let filter = EqFilter::new(channels, 44_100, coeffs, bypass);
         assert_eq!(filter.name(), "eq");
+    }
+
+    /// Gain (linear) a mono EQ filter at `sample_rate` applies, once settled,
+    /// to a sine at the centre of `band` after that band was set to `gain_db`
+    /// *while the filter was already running*.
+    fn settled_gain(sample_rate: u32, band: usize, gain_db: f32) -> f32 {
+        let shared = new_shared_coeffs();
+        let bypass = Arc::new(AtomicBool::new(false));
+        let controller = EqController::new(Arc::clone(&shared), Arc::clone(&bypass));
+        let mut filter = EqFilter::new(
+            std::num::NonZero::new(1u16).unwrap(),
+            sample_rate,
+            shared,
+            bypass,
+        );
+        filter.apply(&mut [0.0; 16]);
+        controller.set_band(band, gain_db);
+        let freq = BAND_FREQUENCIES[band];
+        let sine: Vec<f32> = (0..sample_rate as usize)
+            .map(|n| (2.0 * std::f32::consts::PI * freq * n as f32 / sample_rate as f32).sin())
+            .collect();
+        let mut buf = sine.clone();
+        filter.apply(&mut buf);
+        let tail = buf.len() / 2;
+        let peak = |b: &[f32]| b[tail..].iter().fold(0.0_f32, |m, s| m.max(s.abs()));
+        peak(&buf) / peak(&sine)
+    }
+
+    #[test]
+    fn band_gain_is_reached_at_its_centre_whatever_the_stream_rate() {
+        // Coefficients baked for 44.1 kHz would put the 16 kHz band far off
+        // its centre at 96 or 192 kHz.
+        for rate in [44_100, 48_000, 96_000, 192_000] {
+            for (band, db) in [(9, 12.0), (5, -12.0)] {
+                let gain = settled_gain(rate, band, db);
+                let want = db_to_linear(db);
+                assert!(
+                    (gain - want).abs() < 0.05 * want,
+                    "{rate} Hz band {band}: {gain} vs {want}"
+                );
+            }
+        }
     }
 }

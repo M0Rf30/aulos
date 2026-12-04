@@ -1244,7 +1244,12 @@ impl PcmSink {
         let channels =
             NonZero::new(format.channels.max(1) as u16).expect("channels.max(1) is never zero");
         Ok(Self {
-            eq: EqFilter::new(channels, ctx.eq_coeffs.clone(), ctx.eq_bypass.clone()),
+            eq: EqFilter::new(
+                channels,
+                format.sample_rate,
+                ctx.eq_coeffs.clone(),
+                ctx.eq_bypass.clone(),
+            ),
             volume: VolumeFilter::new(ctx.volume.clone()),
             output,
             paused: false,
