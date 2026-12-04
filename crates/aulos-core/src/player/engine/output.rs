@@ -40,6 +40,10 @@ pub type Result<T, E = PlayerError> = std::result::Result<T, E>;
 /// invalidated under a running stream (unplugged, reconfigured, server gone).
 pub(crate) const DEVICE_LOST_MESSAGE: &str = "The audio output device was lost or changed";
 
+/// What the user is told when the device stops taking samples while the
+/// stream reports no error.
+pub(crate) const DEVICE_STALLED_MESSAGE: &str = "Audio device stopped consuming samples";
+
 /// Whether a cpal stream error means the stream can no longer deliver audio.
 /// A reroute to another default device keeps the stream alive, and a
 /// buffer xrun or a refused real-time priority only glitch it; anything
@@ -676,9 +680,7 @@ impl CpalOutput {
                                     return Err(PlayerError(DEVICE_LOST_MESSAGE.to_owned()));
                                 }
                                 if web_time::Instant::now() >= deadline {
-                                    return Err(PlayerError(
-                                        "Audio device stopped consuming samples".to_owned(),
-                                    ));
+                                    return Err(PlayerError(DEVICE_STALLED_MESSAGE.to_owned()));
                                 }
                                 payload = back;
                                 std::thread::sleep(std::time::Duration::from_millis(2));
