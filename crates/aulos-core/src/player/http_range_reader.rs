@@ -27,6 +27,17 @@
 //!   so does any forward seek on a server without `Range` support (a
 //!   transcoded Navidrome stream). Every other seek restarts the download
 //!   with `Range: bytes=N-`, validating the `206` and its `Content-Range`;
+//! - the format probe reads the *end* of the body before the first frame
+//!   (Symphonia looks for appended ID3v1/APE/ID3v2 tags: the last 160 bytes,
+//!   then the last 256 KiB). Served by seeks and restarts that would be
+//!   three sequential connections, the head thrown away and fetched again
+//!   (or, without ranges, the whole body awaited before the first sound); so
+//!   the last [`Limits::tail`] bytes are fetched on one side connection at
+//!   open, kept apart from the window, and reads of that region come from
+//!   there while the main download carries on. A server that says nothing
+//!   about ranges and ignores them costs one abandoned request; one that rules
+//!   them out gets none, and [`HttpRangeReader::probe_length`] withholds the
+//!   length from the probe, so that it does not read the end at all;
 //! - a body that breaks off mid-way (a reverse proxy closing a connection it
 //!   found idle while the window was full, a network drop) is resumed with a
 //!   `Range` request from the buffered end, a few times, when the server
@@ -75,6 +86,9 @@ struct Limits {
     forward_wait: u64,
     /// Pause before resuming a broken body, times the attempt number.
     resume_backoff: Duration,
+    /// How much of the end of the body is fetched on a side connection at
+    /// open (when the body is at least twice that); 0 turns it off.
+    tail: u64,
 }
 
 impl Default for Limits {
@@ -84,6 +98,8 @@ impl Default for Limits {
             max_behind: 8 * 1024 * 1024,
             forward_wait: 1024 * 1024,
             resume_backoff: Duration::from_millis(250),
+            // Symphonia's trailing ID3v2 search covers the last 256 KiB.
+            tail: 256 * 1024,
         }
     }
 }
@@ -131,6 +147,31 @@ enum Ranges {
     Unknown,
     Yes,
     No,
+}
+
+/// The end of the body, fetched apart from the window; see the module docs.
+enum Tail {
+    /// Not fetched: a small body, or the request failed (the server ignores
+    /// `Range`).
+    Off,
+    /// Being fetched: bytes from `start` on.
+    Pending {
+        start: u64,
+    },
+    Ready {
+        start: u64,
+        data: Vec<u8>,
+    },
+}
+
+impl Tail {
+    /// Whether `pos` lies in the region this serves or is about to serve.
+    fn covers(&self, pos: u64) -> bool {
+        match self {
+            Self::Off => false,
+            Self::Pending { start } | Self::Ready { start, .. } => pos >= *start,
+        }
+    }
 }
 
 /// The buffered part of the body: bytes `[base, base + len)` in chunks.
@@ -245,6 +286,7 @@ struct State {
     /// one turned out to be once it ended.
     length: Option<u64>,
     ranges: Ranges,
+    tail: Tail,
     content_type: Option<String>,
     /// The reader was dropped.
     closed: bool,
@@ -330,6 +372,7 @@ impl HttpRangeReader {
                 phase: Phase::Connecting,
                 length: None,
                 ranges: Ranges::Unknown,
+                tail: Tail::Off,
                 content_type: None,
                 closed: false,
                 fresh_restart: false,
@@ -355,10 +398,18 @@ impl HttpRangeReader {
         Ok(reader)
     }
 
-    /// Total content length in bytes (0 if unknown). For a transcoded
-    /// stream this is the server's estimate.
-    pub fn content_length(&self) -> u64 {
-        self.shared.state.lock().length.unwrap_or(0)
+    /// The body length to give the format probe, if any. For a transcoded
+    /// stream this is the server's estimate. `None` when the length is
+    /// unknown, or when the server ruled out ranges and the body is not all
+    /// here yet: with a length the probe reads the end of the body (tags,
+    /// the duration of an MP3), which then means waiting for all of it; and
+    /// a body that long is the very case of a slow link.
+    pub fn probe_length(&self) -> Option<u64> {
+        let state = self.shared.state.lock();
+        let all_here = matches!(state.phase, Phase::Complete);
+        state
+            .length
+            .filter(|&len| len > 0 && (state.ranges != Ranges::No || all_here))
     }
 
     /// The `Content-Type` of the response, when it sent one.
@@ -443,6 +494,22 @@ impl Read for HttpRangeReader {
                 shared.changed.notify_all();
                 return Ok(n);
             }
+            let from_tail = match &state.tail {
+                Tail::Ready { start, data }
+                    if pos >= *start && pos - *start < data.len() as u64 =>
+                {
+                    let at = (pos - *start) as usize;
+                    let n = buf.len().min(data.len() - at);
+                    buf[..n].copy_from_slice(&data[at..at + n]);
+                    Some(n)
+                }
+                _ => None,
+            };
+            if let Some(n) = from_tail {
+                state.pos += n as u64;
+                state.fresh_restart = false;
+                return Ok(n);
+            }
             if state.length.is_some_and(|len| pos >= len) {
                 return Ok(0);
             }
@@ -456,7 +523,12 @@ impl Read for HttpRangeReader {
             }
             if waiting_since.is_none() {
                 waiting_since = Some(Instant::now());
-                if !state.fresh_restart && matches!(state.phase, Phase::Streaming) {
+                // Waiting for the end of the stream's side fetch is no
+                // starvation of the audio buffer.
+                if !state.fresh_restart
+                    && matches!(state.phase, Phase::Streaming)
+                    && !state.tail.covers(pos)
+                {
                     state.stats.underruns += 1;
                     tracing::debug!(
                         stream = shared.label(),
@@ -495,7 +567,11 @@ impl Seek for HttpRangeReader {
 
         let (base, end) = (state.window.base, state.window.end());
         let running = matches!(state.phase, Phase::Connecting | Phase::Streaming);
-        let reachable = if target < base {
+        let reachable = if state.tail.covers(target) {
+            // Served by the side fetch of the end (or, if that fails, by
+            // the main download getting there).
+            true
+        } else if target < base {
             false
         } else if target <= end {
             true
@@ -566,7 +642,7 @@ enum Streamed {
 
 /// The downloader thread of one generation: requests the body at `offset`,
 /// buffers it, and resumes it when it breaks off.
-fn download(shared: &Shared, generation: u64, mut offset: u64) {
+fn download(shared: &Arc<Shared>, generation: u64, mut offset: u64) {
     let mut announced = false;
     let mut failures = 0u32;
     loop {
@@ -644,7 +720,7 @@ fn fail(shared: &Shared, generation: u64, failure: Failure) {
 /// what the headers say and moves the generation to `Streaming`. `Ok(None)`:
 /// superseded meanwhile.
 fn request(
-    shared: &Shared,
+    shared: &Arc<Shared>,
     generation: u64,
     offset: u64,
     announced: bool,
@@ -685,22 +761,13 @@ fn request(
             )));
         }
         ranges = Ranges::Yes;
-        // `bytes START-END/TOTAL`
-        let range = headers
-            .get(CONTENT_RANGE)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("bytes "));
-        let start = range
-            .and_then(|v| v.split_once('-'))
-            .and_then(|(start, _)| start.parse::<u64>().ok());
+        let (start, total) = content_range(headers);
         if start != Some(offset) {
             return Err(Failure::other(format!(
                 "HTTP Range response Content-Range does not start at byte {offset}"
             )));
         }
-        length = range
-            .and_then(|v| v.split_once('/'))
-            .and_then(|(_, total)| total.parse::<u64>().ok());
+        length = total;
     } else if !status.is_success() {
         let reason = status.canonical_reason().unwrap_or("error");
         return Err(Failure::other(format!(
@@ -731,6 +798,25 @@ fn request(
             state.stats.headers = Some(shared.started.elapsed());
         }
         state.phase = Phase::Streaming;
+        // Registered before the reader can see the response, so that a seek
+        // to the end right after the open finds the fetch under way.
+        if generation == 0
+            && state.ranges != Ranges::No
+            && let Some(len) = state.length
+            && shared.limits.tail > 0
+            && len >= 2 * shared.limits.tail
+        {
+            let start = len - shared.limits.tail;
+            state.tail = Tail::Pending { start };
+            let side = Arc::clone(shared);
+            if std::thread::Builder::new()
+                .name("aulos-http-tail".into())
+                .spawn(move || fetch_tail(&side, start, len))
+                .is_err()
+            {
+                state.tail = Tail::Off;
+            }
+        }
         shared.changed.notify_all();
         tracing::debug!(
             stream = shared.label(),
@@ -741,6 +827,105 @@ fn request(
         );
     }
     Ok(Some(response))
+}
+
+/// `bytes START-END/TOTAL` of a `206` response: the start and the total.
+fn content_range(headers: &reqwest::header::HeaderMap) -> (Option<u64>, Option<u64>) {
+    let range = headers
+        .get(CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("bytes "));
+    let start = range
+        .and_then(|v| v.split_once('-'))
+        .and_then(|(start, _)| start.parse().ok());
+    let total = range
+        .and_then(|v| v.split_once('/'))
+        .and_then(|(_, total)| total.parse().ok());
+    (start, total)
+}
+
+/// The side request of [`Tail`]: bytes `start..length`, validated like any
+/// ranged response. Failing leaves the end to the main download.
+fn fetch_tail(shared: &Shared, start: u64, length: u64) {
+    let began = Instant::now();
+    let fetched = read_tail(shared, start, length);
+    let mut state = shared.state.lock();
+    if let Err(Refused::Ignored) = fetched
+        && state.ranges == Ranges::Unknown
+    {
+        state.ranges = Ranges::No;
+    }
+    state.tail = match fetched {
+        Ok(data) => {
+            tracing::debug!(
+                stream = shared.label(),
+                start,
+                bytes = data.len(),
+                elapsed_ms = began.elapsed().as_millis(),
+                "fetched the end of the stream for the format probe"
+            );
+            Tail::Ready { start, data }
+        }
+        Err(refused) => {
+            let reason = match &refused {
+                Refused::Ignored => "the server ignores Range",
+                Refused::Failed(reason) => reason.as_str(),
+            };
+            tracing::debug!(
+                stream = shared.label(),
+                "no side fetch of the end of the stream: {reason}"
+            );
+            Tail::Off
+        }
+    };
+    shared.changed.notify_all();
+}
+
+/// Why the side request produced no tail.
+enum Refused {
+    /// The server answered the `Range` request with the whole body.
+    Ignored,
+    Failed(String),
+}
+
+fn read_tail(shared: &Shared, start: u64, length: u64) -> Result<Vec<u8>, Refused> {
+    let failed = Refused::Failed;
+    let mut response = shared
+        .client
+        .get(&shared.url)
+        .header(RANGE, format!("bytes={start}-"))
+        .send()
+        .map_err(|e| failed(e.without_url().to_string()))?;
+    let status = response.status();
+    if status == StatusCode::OK {
+        return Err(Refused::Ignored);
+    }
+    if status != StatusCode::PARTIAL_CONTENT {
+        return Err(failed(format!("the server answered {status}")));
+    }
+    let (range_start, total) = content_range(response.headers());
+    if range_start != Some(start) || total != Some(length) {
+        return Err(failed("Content-Range does not match the stream".to_owned()));
+    }
+    let wanted = usize::try_from(length - start).map_err(|e| failed(e.to_string()))?;
+    let mut data = Vec::with_capacity(wanted);
+    let mut chunk = [0u8; 16 * 1024];
+    while data.len() < wanted {
+        if shared.cancelled(&shared.state.lock()) {
+            return Err(failed("playback stopped".to_owned()));
+        }
+        match response.read(&mut chunk) {
+            Ok(0) => {
+                return Err(failed(format!(
+                    "the body ended at {} of {wanted} bytes",
+                    data.len()
+                )));
+            }
+            Ok(n) => data.extend_from_slice(&chunk[..n.min(wanted - data.len())]),
+            Err(e) => return Err(failed(e.to_string())),
+        }
+    }
+    Ok(data)
 }
 
 /// Buffers the body of `response` until it ends, pausing while the reader
@@ -761,7 +946,11 @@ fn stream(
                     return Streamed::Done;
                 }
                 let ahead = state.window.end().saturating_sub(state.pos);
-                if ahead < shared.limits.max_ahead {
+                // A reader served the end of the body apart from the window
+                // is no reason to buffer more of it (nor to trim its head,
+                // which the format probe is about to come back to).
+                let served_apart = state.pos >= state.window.end() && state.tail.covers(state.pos);
+                if ahead < shared.limits.max_ahead && !served_apart {
                     break;
                 }
                 shared.changed.wait_for(&mut state, POLL);
@@ -840,6 +1029,9 @@ mod tests {
         /// Answer `Range` requests with `206`; otherwise always the whole
         /// body with `Accept-Ranges: none`.
         ranges: bool,
+        /// Send `Accept-Ranges` at all; without it the server leaves the
+        /// matter open.
+        says_ranges: bool,
         /// Bytes per write, with `delay` after each (a slow link).
         chunk: usize,
         delay: Duration,
@@ -857,6 +1049,7 @@ mod tests {
             Self {
                 body: Arc::new(pattern(len)),
                 ranges: true,
+                says_ranges: true,
                 chunk: 16 * 1024,
                 delay: Duration::ZERO,
                 cut_whole: None,
@@ -901,10 +1094,13 @@ mod tests {
         };
         let mut response = format!(
             "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: audio/test; charset=x\r\n\
-             Content-Length: {}\r\nAccept-Ranges: {}\r\n",
+             Content-Length: {}\r\n",
             total - offset,
-            if script.ranges { "bytes" } else { "none" },
         );
+        if script.says_ranges {
+            let value = if script.ranges { "bytes" } else { "none" };
+            response.push_str(&format!("Accept-Ranges: {value}\r\n"));
+        }
         if status.starts_with("206") {
             response.push_str(&format!(
                 "Content-Range: bytes {offset}-{}/{total}\r\n",
@@ -988,10 +1184,25 @@ mod tests {
         .expect("opens")
     }
 
+    /// Fast retries and no side fetch of the end of the body, which the
+    /// tests of requests and seeks would otherwise have to account for.
     fn fast() -> Limits {
         Limits {
             resume_backoff: Duration::from_millis(5),
+            tail: 0,
             ..Limits::default()
+        }
+    }
+
+    /// A 64 KiB side fetch, and a main download that parks far from the end
+    /// of a 1 MiB body, keeping little behind the reader.
+    fn tail_limits() -> Limits {
+        Limits {
+            max_ahead: 128 * 1024,
+            max_behind: 64 * 1024,
+            forward_wait: 64 * 1024,
+            tail: 64 * 1024,
+            ..fast()
         }
     }
 
@@ -1064,7 +1275,7 @@ mod tests {
             ..Script::new(200 * 1024)
         });
         let mut reader = open(&server, fast());
-        assert_eq!(reader.content_length(), 200 * 1024);
+        assert_eq!(reader.probe_length(), Some(200 * 1024));
         assert_eq!(reader.content_type().as_deref(), Some("audio/test"));
 
         let mut all = Vec::new();
@@ -1096,12 +1307,12 @@ mod tests {
         let mut reader =
             HttpRangeReader::open_with(url, client(), Arc::new(AtomicBool::new(false)), fast())
                 .unwrap();
-        assert_eq!(reader.content_length(), 0, "unknown up front");
+        assert_eq!(reader.probe_length(), None, "unknown up front");
 
         let mut all = Vec::new();
         reader.read_to_end(&mut all).unwrap();
         assert_eq!(all, b"abcdef");
-        assert_eq!(reader.content_length(), 6, "known once the body ended");
+        assert_eq!(reader.probe_length(), Some(6), "known once the body ended");
         assert_eq!(reader.seek(SeekFrom::End(-2)).unwrap(), 4);
         assert_eq!(read_exactly(&mut reader, 2), b"ef");
     }
@@ -1258,6 +1469,128 @@ mod tests {
         assert_eq!(read_exactly(&mut reader, 5000), pattern(len)[10..5010]);
         assert_eq!(*server.requests.lock(), vec![None, Some(target), Some(10)]);
         assert_eq!(reader.shared.state.lock().stats.restarts, 2);
+    }
+
+    #[test]
+    fn the_end_of_the_stream_comes_from_a_side_request_that_leaves_the_head_alone() {
+        let limits = tail_limits();
+        let len = 1024 * 1024;
+        let server = serve(Script::new(len));
+        let mut reader = open(&server, limits);
+        wait_until("the download to fill its window", || {
+            reader.shared.state.lock().window.len >= limits.max_ahead
+        });
+        let downloaded = reader.shared.state.lock().stats.downloaded;
+
+        // What the format probe does: the last bytes, then the last 64 KiB,
+        // then back to the first.
+        assert_eq!(
+            reader.seek(SeekFrom::End(-160)).unwrap(),
+            (len - 160) as u64
+        );
+        assert_eq!(read_exactly(&mut reader, 160), pattern(len)[len - 160..]);
+        let start = len - 64 * 1024;
+        assert_eq!(
+            reader.seek(SeekFrom::Start(start as u64)).unwrap(),
+            start as u64
+        );
+        assert_eq!(read_exactly(&mut reader, 64 * 1024), pattern(len)[start..]);
+        assert_eq!(
+            reader.read(&mut [0u8; 8]).unwrap(),
+            0,
+            "the end of the body"
+        );
+        // The probe takes its time over the rest; the download must not run
+        // on and trim the head meanwhile.
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(reader.seek(SeekFrom::Start(0)).unwrap(), 0);
+        assert_eq!(read_exactly(&mut reader, 5000), pattern(len)[..5000]);
+
+        assert_eq!(*server.requests.lock(), vec![None, Some(start as u64)]);
+        let state = reader.shared.state.lock();
+        assert_eq!(state.stats.restarts, 0, "the buffered head was kept");
+        assert_eq!(state.stats.underruns, 0);
+        assert_eq!(state.stats.downloaded, downloaded, "no buffering meanwhile");
+    }
+
+    #[test]
+    fn a_failed_side_request_leaves_the_end_to_a_restart() {
+        let limits = tail_limits();
+        let len = 1024 * 1024;
+        let server = serve(Script {
+            cut_ranged: Some(1000),
+            ..Script::new(len)
+        });
+        let mut reader = open(&server, limits);
+        wait_until("the side request to fail", || {
+            let state = reader.shared.state.lock();
+            matches!(state.tail, Tail::Off) && state.window.len >= limits.max_ahead
+        });
+
+        let target = (len - 160) as u64;
+        assert_eq!(reader.seek(SeekFrom::Start(target)).unwrap(), target);
+        assert_eq!(read_exactly(&mut reader, 160), pattern(len)[len - 160..]);
+        assert_eq!(
+            *server.requests.lock(),
+            vec![None, Some((len - 64 * 1024) as u64), Some(target)]
+        );
+    }
+
+    #[test]
+    fn a_server_that_rules_out_ranges_gets_no_side_request_and_no_probe_length() {
+        let len = 1024 * 1024;
+        let server = serve(Script {
+            ranges: false,
+            ..Script::new(len)
+        });
+        let mut reader = open(&server, tail_limits());
+        assert!(matches!(reader.shared.state.lock().tail, Tail::Off));
+        assert_eq!(
+            reader.probe_length(),
+            None,
+            "the probe would await the body"
+        );
+        read_exactly(&mut reader, 1000);
+        assert_eq!(*server.requests.lock(), vec![None]);
+    }
+
+    #[test]
+    fn a_server_that_ignores_ranges_without_saying_so_leaves_the_end_to_the_download() {
+        let limits = Limits {
+            max_behind: 2 * 1024 * 1024,
+            ..tail_limits()
+        };
+        let len = 1024 * 1024;
+        let server = serve(Script {
+            ranges: false,
+            says_ranges: false,
+            ..Script::new(len)
+        });
+        let mut reader = open(&server, limits);
+        assert_eq!(reader.shared.state.lock().ranges, Ranges::Unknown);
+        wait_until("the side request to be refused", || {
+            matches!(reader.shared.state.lock().tail, Tail::Off)
+        });
+        assert_eq!(reader.shared.state.lock().ranges, Ranges::No);
+
+        assert_eq!(
+            reader.seek(SeekFrom::End(-160)).unwrap(),
+            (len - 160) as u64
+        );
+        assert_eq!(read_exactly(&mut reader, 160), pattern(len)[len - 160..]);
+        assert_eq!(reader.seek(SeekFrom::Start(0)).unwrap(), 0);
+        assert_eq!(read_exactly(&mut reader, 5000), pattern(len)[..5000]);
+        let start = (len - 64 * 1024) as u64;
+        assert_eq!(*server.requests.lock(), vec![None, Some(start)]);
+    }
+
+    #[test]
+    fn a_small_body_needs_no_side_request() {
+        let server = serve(Script::new(100 * 1024));
+        let mut reader = open(&server, tail_limits());
+        assert!(matches!(reader.shared.state.lock().tail, Tail::Off));
+        read_exactly(&mut reader, 1000);
+        assert_eq!(*server.requests.lock(), vec![None]);
     }
 
     #[test]

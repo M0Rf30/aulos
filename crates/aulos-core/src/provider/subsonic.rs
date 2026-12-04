@@ -336,8 +336,11 @@ enum StreamFormat {
 /// transcoding settings.
 ///
 /// A converted stream has no exact length, so `estimateContentLength` is
-/// asked for whenever the server converts: the player then sees the length
-/// that a seek bar and the format probe need, instead of a chunked body.
+/// asked for whenever the server converts: the player then sees a length
+/// (for the duration and the seek bar) instead of a chunked body. A server
+/// that cannot serve ranges for the conversion in progress (Navidrome until
+/// it is cached) gets that length withheld from the format probe, see
+/// `HttpRangeReader::probe_length`.
 /// `raw` as the format means no conversion (the Subsonic API's own word for
 /// it); a zero bitrate means no limit.
 fn stream_options(config: &SubsonicConfig) -> (opensubsonic::StreamOptions, StreamFormat) {

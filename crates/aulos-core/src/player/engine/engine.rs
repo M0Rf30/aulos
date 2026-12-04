@@ -136,10 +136,7 @@ impl PlaySource {
                 reader.prebuffer(STREAM_PREBUFFER_BYTES, STREAM_PREBUFFER_WAIT);
                 let buffered = began.elapsed();
                 let timings = reader.timings();
-                let byte_len = {
-                    let len = reader.content_length();
-                    (len > 0).then_some(len)
-                };
+                let byte_len = reader.probe_length();
                 // The caller's extension (the transcoding format, the song's
                 // suffix) and the response's own type: with either the probe
                 // tries the matching format first instead of every one.
