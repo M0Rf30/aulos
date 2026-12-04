@@ -87,6 +87,23 @@ impl eframe::App for Window {
     }
 }
 
+/// Calls `tick` every `poll` until `stop` is set. A panic in `tick` is logged
+/// and the loop goes on: the thread dying silently would leave every stall
+/// afterwards without a pump, while the UI carries on regardless.
+fn watch(stop: &AtomicBool, poll: Duration, mut tick: impl FnMut()) {
+    while !stop.load(Ordering::Relaxed) {
+        std::thread::sleep(poll);
+        if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut tick)) {
+            let message = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("non-string payload");
+            tracing::error!("event watchdog: a pump panicked, carrying on: {message}");
+        }
+    }
+}
+
 /// Runs [`App::pump_events`] on a timer while an open window produces no
 /// frames, so media keys, tray and track advancement never depend on redraws.
 struct Watchdog {
@@ -105,11 +122,10 @@ impl Watchdog {
                 // entered on the calling thread; the UI thread does the same.
                 let runtime = lock(&app).handle.runtime().clone();
                 let _entered = runtime.enter();
-                while !stopping.load(Ordering::Relaxed) {
-                    std::thread::sleep(WATCHDOG_POLL);
+                watch(&stopping, WATCHDOG_POLL, || {
                     // A frame or headless pump holding the lock already drains the queues.
                     let Some(mut app) = try_lock(&app) else {
-                        continue;
+                        return;
                     };
                     // Without a window bound to the app the headless loop pumps. That is not
                     // the same as `is_hidden`: a window asked to hide to the tray stays open,
@@ -117,7 +133,8 @@ impl Watchdog {
                     if app.is_attached() && app.frames_stalled(FRAME_STALL) {
                         app.pump_events();
                     }
-                    if app.quit_stuck(QUIT_GRACE) {
+                    // Headless (not attached), the hidden loop finishes a quit itself.
+                    if app.is_attached() && app.quit_stuck(QUIT_GRACE) {
                         // eframe never got a frame to act on the close
                         // request. Exiting from here skips the runtime's
                         // shutdown; the lock stays held so no frame can
@@ -126,7 +143,7 @@ impl Watchdog {
                         app.finish_stuck_quit();
                         std::process::exit(0);
                     }
-                }
+                });
             });
         match spawned {
             Ok(thread) => Self {
@@ -278,5 +295,26 @@ fn run_hidden(app: &Shared) -> bool {
             Hidden::Quit => return false,
             Hidden::Wait => wake.wait(HIDDEN_POLL),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::watch;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    #[test]
+    fn watch_keeps_ticking_after_a_panic() {
+        let stop = AtomicBool::new(false);
+        let ticks = AtomicUsize::new(0);
+        watch(&stop, Duration::from_millis(1), || {
+            let n = ticks.fetch_add(1, Ordering::Relaxed) + 1;
+            assert!(n != 1, "the first pump panics");
+            if n == 4 {
+                stop.store(true, Ordering::Relaxed);
+            }
+        });
+        assert_eq!(ticks.load(Ordering::Relaxed), 4);
     }
 }
