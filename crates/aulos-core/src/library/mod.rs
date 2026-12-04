@@ -456,6 +456,8 @@ pub struct LyricLine {
     pub timestamp_ms: u64,
     /// The lyric text for this line.
     pub text: String,
+    /// Untimed translation lines shown under `text`, with the same timing.
+    pub translations: Vec<String>,
 }
 
 /// Lyrics data, either time-synchronized or plain text.

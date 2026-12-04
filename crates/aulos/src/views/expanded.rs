@@ -1260,7 +1260,20 @@ fn lyrics_view(
                         } else {
                             line.text.as_str()
                         };
-                        let resp = lyric_line(ui, area, text, theme::semibold(size), color);
+                        let mut resp = lyric_line(ui, area, text, theme::semibold(size), color);
+                        for tr in &line.translations {
+                            let tr_size = size * 0.75;
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            let tr_resp = lyric_line(
+                                ui,
+                                area,
+                                tr,
+                                theme::semibold(tr_size),
+                                color.gamma_multiply(0.8),
+                            );
+                            ui.spacing_mut().item_spacing.y = 14.0;
+                            resp = resp.union(tr_resp);
+                        }
                         if is_cur && *last_cur != Some(i) {
                             resp.scroll_to_me(Some(Align::Center));
                         }

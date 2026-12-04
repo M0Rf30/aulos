@@ -875,6 +875,7 @@ impl MusicProvider for SubsonicProvider {
                                 l.start.map(|start| LyricLine {
                                     timestamp_ms: (start + offset_ms).max(0.0) as u64,
                                     text: l.value.clone(),
+                                    translations: Vec::new(),
                                 })
                             })
                             .collect();

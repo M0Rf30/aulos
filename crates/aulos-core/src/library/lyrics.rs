@@ -15,6 +15,10 @@ use super::{LyricLine, Lyrics};
 static LRC_TIMESTAMP_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[(\d{2,}):(\d{2})\.(\d{2,3})\]").unwrap());
 
+/// Regex matching an LRC metadata tag line such as `[ar:Artist]` or `[offset:+100]`.
+static LRC_METADATA_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\[[A-Za-z#]+:[^\]]*\]$").unwrap());
+
 /// Parse LRC-formatted text into a [`Lyrics`] value.
 ///
 /// Recognised timestamp formats:
@@ -24,15 +28,21 @@ static LRC_TIMESTAMP_RE: LazyLock<Regex> =
 /// Multiple timestamps may precede the same text on one line, e.g.
 /// `[01:23.45][02:34.56]shared text`.
 ///
-/// Lines without timestamps are ignored when at least one timestamped line
-/// exists.  If no timestamps are found at all the full input is returned as
-/// [`Lyrics::Unsynced`].
+/// Untimed, non-empty, non-metadata lines directly below a timestamped line
+/// are translations: they are attached to every entry produced by that
+/// timestamped line.  A blank line or a metadata tag ends the attachment, and
+/// untimed lines before the first timestamp are ignored.  If no timestamps are
+/// found at all the full input is returned as [`Lyrics::Unsynced`].
 pub fn parse_lrc(text: &str) -> Lyrics {
     let mut lines: Vec<LyricLine> = Vec::new();
+    // Index in `lines` of the first entry produced by the last timed line,
+    // while untimed lines may still attach to it.
+    let mut attach_from: Option<usize> = None;
 
     for raw_line in text.lines() {
         let raw_line = raw_line.trim();
         if raw_line.is_empty() {
+            attach_from = None;
             continue;
         }
 
@@ -55,6 +65,13 @@ pub fn parse_lrc(text: &str) -> Lyrics {
             .collect();
 
         if timestamps.is_empty() {
+            if LRC_METADATA_RE.is_match(raw_line) {
+                attach_from = None;
+            } else if let Some(from) = attach_from {
+                for line in &mut lines[from..] {
+                    line.translations.push(raw_line.to_string());
+                }
+            }
             continue;
         }
 
@@ -64,10 +81,12 @@ pub fn parse_lrc(text: &str) -> Lyrics {
             .trim()
             .to_string();
 
+        attach_from = Some(lines.len());
         for ts in timestamps {
             lines.push(LyricLine {
                 timestamp_ms: ts,
                 text: lyric_text.clone(),
+                translations: Vec::new(),
             });
         }
     }
@@ -219,6 +238,7 @@ mod tests {
         LyricLine {
             timestamp_ms,
             text: String::new(),
+            translations: Vec::new(),
         }
     }
 
@@ -317,5 +337,41 @@ mod tests {
             }
             Lyrics::Unsynced(_) => panic!("Expected Synced lyrics"),
         }
+    }
+
+    fn synced(text: &str) -> Vec<LyricLine> {
+        match parse_lrc(text) {
+            Lyrics::Synced(lines) => lines,
+            Lyrics::Unsynced(_) => panic!("expected synced lyrics"),
+        }
+    }
+
+    #[test]
+    fn untimed_lines_become_translations() {
+        let lines = synced(
+            "[ar:Artist]\nstray header line\n[00:12.50] Original\nTranslated\n\
+             [00:16.80] Second\nSecond translated\n",
+        );
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].text, "Original");
+        assert_eq!(lines[0].translations, ["Translated"]);
+        assert_eq!(lines[1].text, "Second");
+        assert_eq!(lines[1].translations, ["Second translated"]);
+    }
+
+    #[test]
+    fn translation_attaches_to_every_timestamp() {
+        let lines = synced("[00:01.00][00:05.00]Chorus\nRefrain\n[00:09.00]Next\n");
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0].translations, ["Refrain"]);
+        assert_eq!(lines[1].translations, ["Refrain"]);
+        assert!(lines[2].translations.is_empty());
+    }
+
+    #[test]
+    fn metadata_and_blank_lines_end_translation() {
+        let lines = synced("[00:01.00]One\n[ti:Title]\nstray\n[00:02.00]Two\n\nstray\n");
+        assert!(lines[0].translations.is_empty());
+        assert!(lines[1].translations.is_empty());
     }
 }
