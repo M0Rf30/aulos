@@ -19,6 +19,8 @@ use egui_phosphor::regular;
 const MENU_W: f32 = 224.0;
 const SUB_W: f32 = 200.0;
 const ITEM_H: f32 = 30.0;
+/// Space between the main panel and the submenu.
+const SUB_GAP: f32 = 6.0;
 
 #[derive(Default)]
 pub struct State {
@@ -485,7 +487,8 @@ fn show_menu(response: &Response, spec: Spec) -> Option<MenuAction> {
     let ctx = response.ctx.clone();
     let pal = Theme::get(&ctx).pal;
     let sub_key = Id::new(("aulos_menu_sub", response.id));
-    // Submenu rect from the previous frame, so the pointer can cross into it.
+    // Submenu hover region from the previous frame (the submenu plus the gap
+    // that separates it from the main panel), so the pointer can cross into it.
     let last_sub: Option<Rect> = ctx.data(|d| d.get_temp::<Option<Rect>>(sub_key)).flatten();
 
     let popup = if spec.click {
@@ -499,6 +502,7 @@ fn show_menu(response: &Response, spec: Spec) -> Option<MenuAction> {
             let mut out = None;
             let mut sub_rect = None;
             ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
                 let (main_rect, (main_out, row)) =
                     panel(ui, pal, MENU_W, |ui| main_column(ui, pal, &spec));
                 out = main_out;
@@ -506,12 +510,18 @@ fn show_menu(response: &Response, spec: Spec) -> Option<MenuAction> {
                 if let Some((row_rect, row_hovered)) = row {
                     let open = row_hovered || last_sub.is_some_and(|r| pointer_in(&ctx, r));
                     if open {
-                        ui.add_space(6.0);
+                        ui.add_space(SUB_GAP);
                         ui.vertical(|ui| {
                             ui.add_space(row_rect.top() - main_rect.top());
                             let (rect, sub_out) =
                                 panel(ui, pal, SUB_W, |ui| submenu(ui, pal, &spec));
-                            sub_rect = Some(rect);
+                            // Bridge the gap: the row stops short of the panel edge (padding)
+                            // and the submenu starts further right. The pointer travelling
+                            // from the row to the submenu stays inside this region.
+                            sub_rect = Some(Rect::from_min_max(
+                                pos2(row_rect.right(), rect.top()),
+                                rect.max,
+                            ));
                             if out.is_none() {
                                 *out = sub_out;
                             }
@@ -953,5 +963,87 @@ mod tests {
                 &aulos_core::fl!("menus-go-to-genre"),
             ],
         );
+    }
+
+    /// The submenu must stay open while the pointer crosses from the
+    /// "Add to playlist" row, over the gap, into the submenu.
+    #[test]
+    fn submenu_survives_crossing_the_gap() {
+        for scale in [1.0_f32, 1.5] {
+            let ctx = Context::default();
+            theme::install_fonts(&ctx);
+            ctx.set_pixels_per_point(scale);
+            let playlists = vec![Playlist {
+                id: "p".into(),
+                name: "Road trip".into(),
+                tracks: Vec::new(),
+                track_count: 0,
+                total_duration: std::time::Duration::ZERO,
+            }];
+            let target = pos2(300.0, 200.0);
+            let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 800.0));
+            let frame = |events: Vec<Event>| {
+                let input = RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    let response = ui.interact(
+                        Rect::from_center_size(target, vec2(80.0, 40.0)),
+                        Id::new("target"),
+                        Sense::click(),
+                    );
+                    let _ = show_menu(
+                        &response,
+                        Spec {
+                            playlists: Some(&playlists),
+                            uris: &Vec::new,
+                            play: &|_| MenuAction::PlayTracks(Vec::new()),
+                            tail: &|_, _| None,
+                            click: false,
+                        },
+                    );
+                });
+                out.textures_delta.clear();
+                texts(&out.shapes)
+            };
+            let find = |all: &[(String, egui::Pos2)], label: &str| {
+                all.iter().find(|(t, _)| t == label).map(|(_, p)| *p)
+            };
+            let button = |pressed| Event::PointerButton {
+                pos: target,
+                button: PointerButton::Secondary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            frame(vec![Event::PointerMoved(target)]);
+            frame(vec![button(true), button(false)]);
+            frame(vec![]);
+            let all = frame(vec![]);
+            let row = find(&all, &aulos_core::fl!("menu-add-to-playlist")).expect("row drawn");
+            // Hover the row, then let the submenu appear.
+            let on_row = pos2(row.x + 20.0, row.y + 6.0);
+            frame(vec![Event::PointerMoved(on_row)]);
+            frame(vec![]);
+            let all = frame(vec![]);
+            assert!(find(&all, "Road trip").is_some(), "submenu opens on hover");
+            let sub_x = find(&all, "Road trip").unwrap().x;
+            // Travel from the row, across the gap, to a submenu item.
+            let steps = 40;
+            let end = pos2(sub_x + 20.0, row.y + 14.0);
+            for i in 1..=steps {
+                let t = i as f32 / steps as f32;
+                let pos = pos2(
+                    on_row.x + (end.x - on_row.x) * t,
+                    on_row.y + (end.y - on_row.y) * t,
+                );
+                let all = frame(vec![Event::PointerMoved(pos)]);
+                assert!(
+                    find(&all, "Road trip").is_some(),
+                    "submenu closed at {pos:?} (scale {scale})"
+                );
+            }
+        }
     }
 }
