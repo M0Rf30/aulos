@@ -110,7 +110,6 @@ impl LocalBackend {
         let eq_controller = EqController::new(
             new_shared_coeffs(),
             Arc::new(AtomicBool::new(true)), // EQ disabled by default
-            44100.0,
         );
         let shared = Rc::new(RefCell::new(Shared::new(eq_controller.clone())));
         spawn_pump(Rc::downgrade(&shared));
