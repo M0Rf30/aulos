@@ -1110,7 +1110,8 @@ impl App {
 
     /// Plays audio files opened from outside the library (file manager,
     /// command line, another instance's `OpenUri`): tags are read off-thread,
-    /// then the readable ones replace the queue.
+    /// then the readable ones replace the queue; later calls of a burst (one
+    /// `OpenUri` per file) join it instead.
     pub fn open_files(&mut self, paths: Vec<std::path::PathBuf>) {
         if paths.is_empty() {
             return;
