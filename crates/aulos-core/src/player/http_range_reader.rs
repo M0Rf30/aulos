@@ -560,8 +560,12 @@ impl Seek for HttpRangeReader {
                 }
             },
         };
-        let target = state.length.map_or(target, |len| target.min(len));
-        if target == state.pos {
+        // At or past a known end there is nothing to fetch: reads there
+        // find the end of the body. Like `File`, the position is the one
+        // asked for, whether or not the length is known yet.
+        if target == state.pos || state.length.is_some_and(|len| target >= len) {
+            state.pos = target;
+            shared.changed.notify_all();
             return Ok(target);
         }
 
@@ -1291,8 +1295,11 @@ mod tests {
     #[test]
     fn a_body_without_content_length_reads_to_its_end() {
         // The test server always sends a length, so use the canned kind.
+        // The rest of the body waits for `go`, so the length is checked
+        // while it is still unknown.
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/t", listener.local_addr().unwrap());
+        let (go, wait) = std::sync::mpsc::channel::<()>();
         thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut request = [0; 1024];
@@ -1300,14 +1307,17 @@ mod tests {
             stream
                 .write_all(
                     b"HTTP/1.1 200 OK\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n\
-                      3\r\nabc\r\n3\r\ndef\r\n0\r\n\r\n",
+                      3\r\nabc\r\n",
                 )
                 .unwrap();
+            wait.recv().unwrap();
+            stream.write_all(b"3\r\ndef\r\n0\r\n\r\n").unwrap();
         });
         let mut reader =
             HttpRangeReader::open_with(url, client(), Arc::new(AtomicBool::new(false)), fast())
                 .unwrap();
         assert_eq!(reader.probe_length(), None, "unknown up front");
+        go.send(()).unwrap();
 
         let mut all = Vec::new();
         reader.read_to_end(&mut all).unwrap();
@@ -1647,22 +1657,28 @@ mod tests {
         assert!(error.contains("404"), "{error}");
     }
 
-    /// A server that answers the first request in full and every later one
-    /// with `reply`, to check how a ranged answer is judged.
+    /// A server whose first answer sends the headers of a `len`-byte body
+    /// and then stalls with the connection held open, so nothing is buffered
+    /// and a seek must open a ranged request; every later request gets
+    /// `reply`, to check how a ranged answer is judged. Closing the first
+    /// connection instead would break its body, and the download could
+    /// report that before the headers were even looked at.
     fn range_reply_server(reply: &'static str, len: usize) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/t", listener.local_addr().unwrap());
         thread::spawn(move || {
+            let mut held = Vec::new();
             for (i, stream) in listener.incoming().enumerate() {
                 let Ok(mut stream) = stream else { break };
                 let mut request = [0; 1024];
                 let _ = stream.read(&mut request);
-                let response = if i == 0 {
-                    format!("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {len}\r\n\r\n")
+                if i == 0 {
+                    let headers = format!("HTTP/1.1 200 OK\r\nContent-Length: {len}\r\n\r\n");
+                    let _ = stream.write_all(headers.as_bytes());
+                    held.push(stream);
                 } else {
-                    reply.to_owned()
-                };
-                let _ = stream.write_all(response.as_bytes());
+                    let _ = stream.write_all(reply.as_bytes());
+                }
             }
         });
         url
