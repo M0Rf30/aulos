@@ -184,8 +184,10 @@ web-sys = { version = "0.3", features = [
 ] }
 # The browser's in-memory SQLite file system (the library database), to save
 # and restore snapshots of it (`web_fs::persist`). Same version rusqlite
-# resolves, so there is one copy of SQLite in the module.
-sqlite-wasm-rs = { version = "0.6.3", default-features = false }
+# resolves, so there is one copy of SQLite in the module. `wasm-bindgen`
+# provides the host functions (clock, randomness, sleep, localtime) SQLite
+# imports; without it the web build fails to link.
+sqlite-wasm-rs = { version = "0.6.3", default-features = false, features = ["wasm-bindgen"] }
 # Commit hook: tells `web_fs::persist` that the database changed.
 rusqlite = { version = "0.43", features = ["hooks"] }
 gloo-timers = { version = "0.3", features = ["futures"] }
