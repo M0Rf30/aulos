@@ -54,7 +54,8 @@ use playcore::resample::ResamplerQuality;
 use super::cpal_utils;
 use super::dop_output::DopOutput;
 use super::output::{
-    AudioFormat as OutputFormat, CpalOutput, DEVICE_LOST_MESSAGE, sleep_unless_stopped,
+    AudioFormat as OutputFormat, CpalOutput, DEVICE_LOST_MESSAGE, DEVICE_STALLED_MESSAGE,
+    sleep_unless_stopped,
 };
 use crate::player::backend::PlayerError;
 use crate::player::eq_source::{EqFilter, SharedCoeffs};
@@ -1116,6 +1117,7 @@ fn run_dsd(
     let mut dop_buf = Vec::new();
     let mut total_bytes: u64 = 0;
     let mut paused = false;
+    let mut stalls = WriteStalls::default();
 
     loop {
         if ctx.stop_flag.load(Ordering::Acquire) {
@@ -1191,11 +1193,28 @@ fn run_dsd(
         }
 
         encoder.encode(&dsd_buf, &mut dop_buf);
-        if let Err(e) = output.write(&dop_buf) {
-            tracing::warn!("DoP output write failed: {e}");
-            ctx.report_failure(e.to_string());
-            let _ = output.stop();
-            return DsdOutcome::Done;
+        match output.write(&dop_buf) {
+            Ok(0) => {
+                // The write gave up waiting for the device to take the
+                // chunk (or the engine is stopping, which the top of the
+                // loop sees). The chunk was dropped: the position does not
+                // move, and a device that keeps not consuming ends playback
+                // like the PCM output does.
+                if !ctx.stop_flag.load(Ordering::Acquire) && stalls.record_timeout() {
+                    tracing::warn!("DoP output stopped consuming samples");
+                    ctx.report_failure(DEVICE_STALLED_MESSAGE);
+                    let _ = output.stop();
+                    return DsdOutcome::Done;
+                }
+                continue;
+            }
+            Ok(_) => stalls.reset(),
+            Err(e) => {
+                tracing::warn!("DoP output write failed: {e}");
+                ctx.report_failure(e.to_string());
+                let _ = output.stop();
+                return DsdOutcome::Done;
+            }
         }
 
         total_bytes += bytes_read as u64;
@@ -1203,6 +1222,27 @@ fn run_dsd(
             units_to_nanos(total_bytes, bytes_per_second),
             Ordering::Release,
         );
+    }
+}
+
+/// Consecutive timed-out DoP writes (each waits up to 500 ms for room in the
+/// sample channel) after which the device counts as stalled: about the 5 s
+/// the PCM output allows.
+const MAX_DOP_WRITE_TIMEOUTS: u32 = 10;
+
+/// Counts consecutive timed-out DoP writes.
+#[derive(Default)]
+struct WriteStalls(u32);
+
+impl WriteStalls {
+    /// Count one more timeout; `true` once the device counts as stalled.
+    fn record_timeout(&mut self) -> bool {
+        self.0 += 1;
+        self.0 >= MAX_DOP_WRITE_TIMEOUTS
+    }
+
+    fn reset(&mut self) {
+        self.0 = 0;
     }
 }
 
@@ -2221,6 +2261,19 @@ mod tests {
         let mut cur = [1.0, 1.0];
         blend_chunk(&mut cur, &[2.0, 4.0], 0.5, 0.25, 0.75);
         assert_eq!(cur, [1.0, 1.5]);
+    }
+
+    #[test]
+    fn dop_write_stalls_must_be_consecutive() {
+        let mut stalls = WriteStalls::default();
+        for _ in 0..MAX_DOP_WRITE_TIMEOUTS - 1 {
+            assert!(!stalls.record_timeout());
+        }
+        stalls.reset();
+        for _ in 0..MAX_DOP_WRITE_TIMEOUTS - 1 {
+            assert!(!stalls.record_timeout());
+        }
+        assert!(stalls.record_timeout());
     }
 
     #[test]
