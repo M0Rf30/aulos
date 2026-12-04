@@ -936,7 +936,7 @@ fn playback_thread_main(
             return;
         }
     };
-    let mut gain = replay_gain_db.map(db_to_linear).unwrap_or(1.0);
+    let mut gain = replay_gain_linear(replay_gain_db);
 
     'song: loop {
         if ctx.stop_flag.load(Ordering::Acquire) {
@@ -1038,7 +1038,7 @@ fn open_pending(
     stop: &Arc<AtomicBool>,
     gapless: bool,
 ) -> Result<(SymphoniaDecoder, f32)> {
-    let gain = pending.replay_gain_db.map(db_to_linear).unwrap_or(1.0);
+    let gain = replay_gain_linear(pending.replay_gain_db);
     match pending.source.open(stop, gapless) {
         Ok(decoder) => Ok((decoder, gain)),
         Err(e) => {
@@ -2004,6 +2004,23 @@ fn units_to_nanos(units: u64, units_per_second: u64) -> u64 {
     (u128::from(units) * 1_000_000_000u128 / u128::from(units_per_second)) as u64
 }
 
+/// The largest ReplayGain adjustment (either way, dB) the engine applies.
+/// Tags are untrusted input: without a bound a malformed value would be a
+/// full-scale blast.
+const MAX_REPLAY_GAIN_DB: f32 = 30.0;
+
+/// The linear multiplier for a ReplayGain adjustment in dB: none or a
+/// non-finite value (a `nan`/`inf` tag) means 0 dB, anything else is clamped
+/// to ±[`MAX_REPLAY_GAIN_DB`].
+fn replay_gain_linear(db: Option<f32>) -> f32 {
+    match db {
+        Some(db) if db.is_finite() => {
+            db_to_linear(db.clamp(-MAX_REPLAY_GAIN_DB, MAX_REPLAY_GAIN_DB))
+        }
+        _ => 1.0,
+    }
+}
+
 fn secs_to_nanos(secs: Option<f64>) -> u64 {
     secs.map(|s| (s.max(0.0) * 1_000_000_000.0) as u64)
         .unwrap_or(0)
@@ -2108,30 +2125,6 @@ mod tests {
     }
 
     #[test]
-    fn output_failure_is_reported_and_is_not_a_finished_track() {
-        let engine = idle_engine();
-        engine.status.probing.store(true, Ordering::Release);
-        engine.context().report_failure("device lost");
-
-        assert!(!engine.is_finished(), "a failure must not auto-advance");
-        assert!(!engine.status.queue_exhausted.load(Ordering::Acquire));
-        assert!(
-            !engine.status.probing.load(Ordering::Acquire),
-            "a failed open must not read as still opening"
-        );
-        assert_eq!(engine.take_failure().as_deref(), Some("device lost"));
-        assert_eq!(
-            engine.take_failure(),
-            None,
-            "the message is handed out once"
-        );
-        assert!(
-            engine.status.failed.load(Ordering::Acquire),
-            "the thread end still sees the failure after it was taken"
-        );
-    }
-
-    #[test]
     fn replay_gain_is_validated_and_clamped() {
         assert_eq!(replay_gain_linear(None), 1.0);
         assert_eq!(replay_gain_linear(Some(f32::NAN)), 1.0);
@@ -2161,6 +2154,30 @@ mod tests {
 
         record_icy_title(&slot, Some(&title("StreamTitle='Next';")));
         assert_eq!(slot.lock().as_deref(), Some("Next"));
+    }
+
+    #[test]
+    fn output_failure_is_reported_and_is_not_a_finished_track() {
+        let engine = idle_engine();
+        engine.status.probing.store(true, Ordering::Release);
+        engine.context().report_failure("device lost");
+
+        assert!(!engine.is_finished(), "a failure must not auto-advance");
+        assert!(!engine.status.queue_exhausted.load(Ordering::Acquire));
+        assert!(
+            !engine.status.probing.load(Ordering::Acquire),
+            "a failed open must not read as still opening"
+        );
+        assert_eq!(engine.take_failure().as_deref(), Some("device lost"));
+        assert_eq!(
+            engine.take_failure(),
+            None,
+            "the message is handed out once"
+        );
+        assert!(
+            engine.status.failed.load(Ordering::Acquire),
+            "the thread end still sees the failure after it was taken"
+        );
     }
 
     #[test]
