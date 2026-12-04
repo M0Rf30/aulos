@@ -296,7 +296,7 @@ pub struct RowOutput {
     pub toggle_favorite: bool,
     /// A star was clicked (0 clears the rating).
     pub set_rating: Option<u8>,
-    /// The hover-only "…" trigger (feed it to `menus::track_menu_click`).
+    /// The "…" trigger (hover-only on desktop) (feed it to `menus::track_menu_click`).
     pub more: Response,
 }
 
@@ -468,16 +468,30 @@ pub fn track_row(
         pal.text_2,
     );
 
-    // "…" menu trigger, visible while the row is hovered.
-    let more_rect = Rect::from_center_size(
-        pos2(l.time.right() - 56.0, rect.center().y),
-        vec2(24.0, 24.0),
-    );
+    // "…" menu trigger, visible while the row is hovered (always on touch,
+    // where a long press on the row opens the same menu).
+    let touch = theme::touch(ui.ctx());
+    // On touch the finger-sized box sits right of the heart's hit area, not
+    // over it.
+    let more_rect = if touch {
+        Rect::from_center_size(
+            pos2(l.time.left() + 18.0, rect.center().y),
+            vec2(theme::size::TOUCH, row_h),
+        )
+    } else {
+        Rect::from_center_size(
+            pos2(l.time.right() - 56.0, rect.center().y),
+            vec2(24.0, 24.0),
+        )
+    };
     let more = ui.interact(more_rect, response.id.with("more"), Sense::click());
-    if hovered || more.hovered() || more.has_focus() {
+    if touch || hovered || more.hovered() || more.has_focus() {
         if more.hovered() {
-            ui.painter()
-                .rect_filled(more_rect, CornerRadius::same(255), pal.text.alpha(0.1));
+            ui.painter().rect_filled(
+                Rect::from_center_size(more_rect.center(), vec2(24.0, 24.0)),
+                CornerRadius::same(255),
+                pal.text.alpha(0.1),
+            );
         }
         paint_icon(
             ui.painter(),

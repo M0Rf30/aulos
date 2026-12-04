@@ -373,9 +373,11 @@ pub(crate) fn cover_track_row(
         pal.text_2,
     );
 
-    let more_rect = Rect::from_center_size(pos2(dur.left() - 18.0, cy), vec2(24.0, 24.0));
+    let touch = theme::touch(ui.ctx());
+    let hit = if touch { theme::size::TOUCH } else { 24.0 };
+    let more_rect = Rect::from_center_size(pos2(dur.left() - 18.0, cy), vec2(hit, hit));
     let more = ui.interact(more_rect, resp.id.with("more"), Sense::click());
-    if resp.hovered() || more.hovered() || more.has_focus() {
+    if touch || resp.hovered() || more.hovered() || more.has_focus() {
         if more.hovered() {
             painter.rect_filled(more_rect, CornerRadius::same(255), pal.text.alpha(0.1));
         }

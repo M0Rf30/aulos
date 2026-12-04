@@ -574,6 +574,8 @@ fn grid(app: &App, ui: &mut Ui, pad: f32, visible: &[usize], actions: &mut Vec<A
                     let id = ui.scope_id().with(("album-card", &album.cover_key, vi));
                     let resp = ui.interact(card, id, Sense::click());
                     let hovered = resp.contains_pointer();
+                    // No hover on touch: the play button is always there.
+                    let touch = theme::touch(ui.ctx());
 
                     cover_image(
                         ui,
@@ -596,8 +598,10 @@ fn grid(app: &App, ui: &mut Ui, pad: f32, visible: &[usize], actions: &mut Vec<A
                         vec2(40.0, 40.0),
                     );
                     let mut play_clicked = false;
-                    if hovered {
-                        hover_gradient(ui.painter(), cover, 8.0);
+                    if hovered || touch {
+                        if hovered {
+                            hover_gradient(ui.painter(), cover, 8.0);
+                        }
                         let pr = ui.interact(play_rect, id.with("play"), Sense::click());
                         let bg = if pr.hovered() {
                             pal.text

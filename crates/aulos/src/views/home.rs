@@ -846,9 +846,12 @@ fn album_card_at(ui: &mut Ui, cx: &mut Cx, rect: Rect, a: &AlbumRef) {
         vec2(40.0, 40.0),
     );
     let play = ui.interact(play_rect, resp.id.with("play"), Sense::click());
-    if resp.hovered() || play.hovered() {
-        ui.painter()
-            .rect_filled(art, CornerRadius::same(8), Color32::BLACK.alpha(0.28));
+    let touch = theme::touch(ui.ctx());
+    if touch || resp.hovered() || play.hovered() {
+        if !touch {
+            ui.painter()
+                .rect_filled(art, CornerRadius::same(8), Color32::BLACK.alpha(0.28));
+        }
         let bg = if play.hovered() {
             pal.text
         } else {
@@ -963,7 +966,7 @@ fn artist_card(ui: &mut Ui, cx: &mut Cx, name: &str, sub: &str, kind: ArtistKind
     let more = library.then(|| {
         crate::widgets::more_trigger(ui, resp.id, art, resp.hovered() || play_hovered, 18.0)
     });
-    if library && (resp.hovered() || play_hovered) {
+    if library && (theme::touch(ui.ctx()) || resp.hovered() || play_hovered) {
         let bg = if play_hovered {
             pal.text
         } else {

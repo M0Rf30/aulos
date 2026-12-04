@@ -1245,7 +1245,7 @@ fn track_rows(
             .remove
             .then(|| ui.interact(remove_rect, resp.id.with("remove"), Sense::click()));
         if let (Some(remove), Cur::Plain(p)) = (&remove, cur) {
-            if hovered || dragging_row || remove.hovered() {
+            if theme::touch(ui.ctx()) || hovered || dragging_row || remove.hovered() {
                 paint_icon(
                     ui.painter(),
                     remove_rect.center(),
