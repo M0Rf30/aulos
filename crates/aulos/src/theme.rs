@@ -78,11 +78,11 @@ pub mod motion {
 
     /// Published once a frame from the config.
     pub fn set_reduced(ctx: &egui::Context, reduce: bool) {
-        ctx.data_mut(|d| d.insert_temp(egui::Id::new(REDUCE_KEY), reduce));
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(REDUCE_KEY), reduce));
     }
 
     pub fn reduced(ctx: &egui::Context) -> bool {
-        ctx.data(|d| d.get_temp(egui::Id::new(REDUCE_KEY)))
+        ctx.data(|d| d.get_temp(egui::Id::unique(REDUCE_KEY)))
             .unwrap_or(false)
     }
 
@@ -112,11 +112,11 @@ const TOUCH_KEY: &str = "touch_layout";
 
 /// Published once a frame: rows and buttons use their finger-sized metrics.
 pub fn set_touch(ctx: &egui::Context, touch: bool) {
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new(TOUCH_KEY), touch));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(TOUCH_KEY), touch));
 }
 
 pub fn touch(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp(egui::Id::new(TOUCH_KEY)))
+    ctx.data(|d| d.get_temp(egui::Id::unique(TOUCH_KEY)))
         .unwrap_or(false)
 }
 
@@ -565,7 +565,6 @@ pub fn apply(ctx: &egui::Context, pal: &Palette) {
         v.window_fill = pal.surface_1;
         v.extreme_bg_color = pal.surface_2;
         v.faint_bg_color = pal.hover;
-        v.code_bg_color = pal.surface_2;
         v.hyperlink_color = pal.text;
         v.warn_fg_color = pal.warn;
         v.error_fg_color = pal.danger;

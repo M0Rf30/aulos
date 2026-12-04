@@ -29,6 +29,7 @@
 
 use crate::app::{App, Route, Sheet};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use web_time::Instant;
 
@@ -66,6 +67,8 @@ pub struct Smoke {
     started: Option<Instant>,
     launched: Instant,
     requested: bool,
+    /// Where egui's screenshot callback leaves the captured frame.
+    shot: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
     /// Set once the first screenshot is saved and a second one is wanted.
     second_at: Option<Instant>,
 }
@@ -138,8 +141,22 @@ impl Smoke {
             started: None,
             launched: Instant::now(),
             requested: false,
+            shot: Arc::default(),
             second_at: None,
         })
+    }
+
+    /// Asks egui for a capture of the window; [`Self::step`] picks it up from
+    /// `shot` once the frame has been read back.
+    fn request_screenshot(&self, ctx: &egui::Context) {
+        let slot = Arc::clone(&self.shot);
+        let repaint = ctx.clone();
+        ctx.request_screenshot(move |image| {
+            if let Ok(mut slot) = slot.lock() {
+                *slot = Some(image);
+            }
+            repaint.request_repaint();
+        });
     }
 
     /// Feeds `AULOS_SMOKE_SCROLL` wheel events (and keeps frames coming)
@@ -161,6 +178,7 @@ impl Smoke {
             unit: egui::MouseWheelUnit::Point,
             delta: egui::vec2(0.0, -px),
             phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
             modifiers: egui::Modifiers::NONE,
         });
         ctx.request_repaint();
@@ -433,25 +451,20 @@ impl Smoke {
             && started.elapsed() > Duration::from_millis(delay)
         {
             self.requested = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+            self.request_screenshot(ctx);
         }
         if let Some(at) = self.second_at
             && !self.requested
             && Instant::now() >= at
         {
             self.requested = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+            self.request_screenshot(ctx);
         }
-        let shot = ctx.input(|i| {
-            i.events.iter().find_map(|e| match e {
-                egui::Event::Screenshot { image, .. } => Some(image.clone()),
-                _ => None,
-            })
-        });
+        let shot = self.shot.lock().ok().and_then(|mut slot| slot.take());
         let Some(image) = shot else { return false };
-        let [w, h] = image.size;
+        let [w, h] = image.resolution();
         let mut ppm = format!("P6\n{w} {h}\n255\n").into_bytes();
-        ppm.extend(image.pixels.iter().flat_map(|p| [p.r(), p.g(), p.b()]));
+        ppm.extend(image.pixels().iter().flat_map(|p| [p.r(), p.g(), p.b()]));
         let second = self.second_at.is_some();
         let out = if second {
             std::env::var_os("AULOS_SMOKE_SECOND").map_or_else(|| self.out.clone(), PathBuf::from)

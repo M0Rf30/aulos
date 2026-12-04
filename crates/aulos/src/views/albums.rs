@@ -574,7 +574,7 @@ fn grid(app: &App, ui: &mut Ui, pad: f32, visible: &[usize], actions: &mut Vec<A
                     let card = Rect::from_min_size(pos2(x, y), vec2(card_w, card_h));
                     let cover = Rect::from_min_size(card.min, vec2(card_w, card_w));
                     let playing = app.now_key.as_deref() == Some(album.cover_key.as_str());
-                    let id = ui.id().with(("album-card", &album.cover_key, vi));
+                    let id = ui.scope_id().with(("album-card", &album.cover_key, vi));
                     let resp = ui.interact(card, id, Sense::click());
                     let hovered = resp.contains_pointer();
 
@@ -831,7 +831,7 @@ fn list(app: &App, ui: &mut Ui, pad: f32, visible: &[usize], actions: &mut Vec<A
                     pos2(area.left() + pad, area.top() + i as f32 * LIST_ROW_H),
                     vec2(full_w - 2.0 * pad, LIST_ROW_H),
                 );
-                let id = ui.id().with(("album-row", &album.cover_key, vi));
+                let id = ui.scope_id().with(("album-row", &album.cover_key, vi));
                 let resp = ui.interact(row, id, Sense::click());
                 let playing = app.now_key.as_deref() == Some(album.cover_key.as_str());
                 let hovered = resp.contains_pointer();
@@ -1171,7 +1171,11 @@ fn hero(app: &App, ui: &mut Ui, album: &Album, idx: usize, actions: &mut Vec<Act
         &album.cover_key,
         8,
     );
-    let cover_resp = ui.interact(cover, ui.id().with("album-hero-cover"), Sense::click());
+    let cover_resp = ui.interact(
+        cover,
+        ui.scope_id().with("album-hero-cover"),
+        Sense::click(),
+    );
     if let Some(m) = menus::album_menu(&cover_resp, album, &app.session.playlists.playlists) {
         actions.push(Action::Menu(m));
     }
@@ -1213,7 +1217,7 @@ fn hero(app: &App, ui: &mut Ui, album: &Album, idx: usize, actions: &mut Vec<Act
     let artist_hit = Rect::from_min_size(artist.min, vec2(aw, artist.height()));
     let ar = ui.interact(
         artist_hit,
-        ui.id().with("album-hero-artist"),
+        ui.scope_id().with("album-hero-artist"),
         Sense::click(),
     );
     paint_text(
@@ -1356,7 +1360,11 @@ fn hero_compact(app: &App, ui: &mut Ui, album: &Album, idx: usize, actions: &mut
         &album.cover_key,
         8,
     );
-    let cover_resp = ui.interact(cover, ui.id().with("album-hero-cover"), Sense::click());
+    let cover_resp = ui.interact(
+        cover,
+        ui.scope_id().with("album-hero-cover"),
+        Sense::click(),
+    );
     if let Some(m) = menus::album_menu(&cover_resp, album, &app.session.playlists.playlists) {
         actions.push(Action::Menu(m));
     }
@@ -1390,7 +1398,7 @@ fn hero_compact(app: &App, ui: &mut Ui, album: &Album, idx: usize, actions: &mut
     let aw = text_width(ui, &album.artist, theme::medium(14.0)).min(w);
     let ar = ui.interact(
         Rect::from_min_size(artist.min, vec2(aw, artist.height())),
-        ui.id().with("album-hero-artist"),
+        ui.scope_id().with("album-hero-artist"),
         Sense::click(),
     );
     paint_text(

@@ -249,7 +249,7 @@ fn dialog(
     body: impl FnOnce(&mut Ui) -> Act,
 ) -> Act {
     let mut act = Act::None;
-    let response = Modal::new(Id::new(id))
+    let response = Modal::new(Id::unique(id))
         .backdrop_color(SCRIM)
         .frame(Frame::NONE)
         .show(ctx, |ui| {

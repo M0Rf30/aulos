@@ -182,7 +182,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         }
         ui.add_space(16.0);
         padded(ui, cx.pad, |ui| {
-            let id = ui.id().with("radio-search");
+            let id = ui.scope_id().with("radio-search");
             if search_box(ui, &cx, st, id) && st.tab == TAB_DISCOVER {
                 intents.push(Intent::Search);
             }
@@ -397,7 +397,7 @@ fn search_box(ui: &mut Ui, cx: &Ctx, st: &mut State, id: egui::Id) -> bool {
         .frame(egui::Frame::NONE)
         .desired_width((child.available_width() - 4.0).max(20.0))
         .font(theme::regular(13.0))
-        .vertical_align(Align::Center);
+        .align(egui::Align2::LEFT_CENTER);
     let resp = child.add(edit);
     resp.lost_focus() && child.input(|i| i.key_pressed(egui::Key::Enter))
 }
@@ -674,7 +674,7 @@ fn station_row(
         Target::Result(u) => u.as_str(),
         Target::Saved(_) => "",
     };
-    let row_id = ui.id().with(("station", d.saved_id, d.name, uuid));
+    let row_id = ui.scope_id().with(("station", d.saved_id, d.name, uuid));
     let resp = ui.interact(rect, row_id, Sense::click());
     let heart_rect = Rect::from_center_size(
         pos2(rect.right() - 10.0 - 16.0, rect.center().y),

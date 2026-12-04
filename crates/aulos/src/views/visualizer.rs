@@ -149,7 +149,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 
     // -- HUD ------------------------------------------------------------------
     let visible = st.browser || now - st.last_input < HUD_IDLE;
-    let alpha = ctx.animate_bool_with_time(Id::new("viz_hud"), visible, HUD_FADE);
+    let alpha = ctx.animate_bool_with_time(Id::unique("viz_hud"), visible, HUD_FADE);
     if !visible && alpha == 0.0 && st.fullscreen {
         ctx.set_cursor_icon(CursorIcon::None);
     }
@@ -204,7 +204,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 
 /// A centred message over the video.
 fn notice(ctx: &Context, rect: Rect, text: &str) {
-    Area::new(Id::new("viz_notice"))
+    Area::new(Id::unique("viz_notice"))
         .order(Order::Foreground)
         .fixed_pos(rect.center())
         .pivot(Align2::CENTER_CENTER)
@@ -261,7 +261,7 @@ fn top_bar(
     out: &mut Vec<Intent>,
 ) -> f32 {
     let top = rect.top() + 14.0;
-    let close = Area::new(Id::new("viz_close"))
+    let close = Area::new(Id::unique("viz_close"))
         .order(Order::Foreground)
         .fixed_pos(pos2(rect.left() + 16.0, top))
         .show(ctx, |ui| {
@@ -279,7 +279,7 @@ fn top_bar(
         .rect;
 
     let row = |id: &str, pos: egui::Pos2, pivot: Align2, add: &mut dyn FnMut(&mut Ui)| {
-        Area::new(Id::new(id))
+        Area::new(Id::unique(id))
             .order(Order::Foreground)
             .pivot(pivot)
             .fixed_pos(pos)
@@ -463,7 +463,7 @@ fn now_playing(
         .as_deref()
         .and_then(Path::file_stem)
         .map(|s| s.to_string_lossy().into_owned());
-    Area::new(Id::new("viz_now"))
+    Area::new(Id::unique("viz_now"))
         .order(Order::Foreground)
         .pivot(Align2::LEFT_BOTTOM)
         .fixed_pos(pos2(rect.left() + 16.0, rect.bottom() - 16.0))
@@ -545,9 +545,9 @@ fn browser(
     }
     let current = current_row(&st.rows, &entries, frame.preset.as_deref());
     let height = (rect.bottom() - 16.0 - top).max(120.0);
-    let search_id = Id::new("viz_browser_search");
+    let search_id = Id::unique("viz_browser_search");
 
-    Area::new(Id::new("viz_browser"))
+    Area::new(Id::unique("viz_browser"))
         .order(Order::Foreground)
         .fixed_pos(pos2(rect.right() - 16.0 - BROWSER_W, top))
         .show(ctx, |ui| {
@@ -710,7 +710,7 @@ fn apply(app: &mut App, ctx: &Context, frame: &VizFrame, intent: Intent) {
             let st = &mut app.views.visualizer;
             if st.browser {
                 st.browser = false;
-                ctx.memory_mut(|m| m.surrender_focus(Id::new("viz_browser_search")));
+                ctx.memory_mut(|m| m.surrender_focus(Id::unique("viz_browser_search")));
             } else {
                 st.open_browser();
             }

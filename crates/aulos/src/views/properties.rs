@@ -30,7 +30,7 @@ enum Intent {
 
 pub fn show(app: &mut App, ctx: &Context) {
     if app.sheet != Some(Sheet::Properties) {
-        theme::motion::slide_in(ctx, Id::new("aulos_properties_sheet_slide"), false);
+        theme::motion::slide_in(ctx, Id::unique("aulos_properties_sheet_slide"), false);
         return;
     }
     for intent in draw(app, ctx) {
@@ -49,14 +49,14 @@ fn draw(app: &App, ctx: &Context) -> Vec<Intent> {
     let (width, top, bottom) = super::sheet_extent(app, content, 8.0);
     let height = (bottom - top).max(0.0);
     // Slides in from the right edge.
-    let slide = theme::motion::slide_in(ctx, Id::new("aulos_properties_sheet_slide"), true);
+    let slide = theme::motion::slide_in(ctx, Id::unique("aulos_properties_sheet_slide"), true);
     let origin = pos2(
         content.right() - 8.0 - width + (1.0 - slide) * (width + 16.0),
         top,
     );
     let subject = app.session.properties.subject();
 
-    Area::new(Id::new("aulos_properties_sheet"))
+    Area::new(Id::unique("aulos_properties_sheet"))
         .order(Order::Foreground)
         .fixed_pos(origin)
         .show(ctx, |ui| {

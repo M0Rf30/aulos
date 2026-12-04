@@ -486,7 +486,7 @@ pub fn menu_item(ui: &mut Ui, icon: &str, label: &str, trailing: Trailing) -> Re
 fn show_menu(response: &Response, spec: Spec) -> Option<MenuAction> {
     let ctx = response.ctx.clone();
     let pal = Theme::get(&ctx).pal;
-    let sub_key = Id::new(("aulos_menu_sub", response.id));
+    let sub_key = Id::unique(("aulos_menu_sub", response.id));
     // Submenu hover region from the previous frame (the submenu plus the gap
     // that separates it from the main panel), so the pointer can cross into it.
     let last_sub: Option<Rect> = ctx.data(|d| d.get_temp::<Option<Rect>>(sub_key)).flatten();
@@ -890,7 +890,7 @@ mod tests {
             let mut out = ctx.run_ui(input, |ui| {
                 let response = ui.interact(
                     Rect::from_center_size(target, vec2(80.0, 40.0)),
-                    Id::new("target"),
+                    Id::unique("target"),
                     Sense::click(),
                 );
                 let _ = menu(&response);
@@ -991,7 +991,7 @@ mod tests {
                 let mut out = ctx.run_ui(input, |ui| {
                     let response = ui.interact(
                         Rect::from_center_size(target, vec2(80.0, 40.0)),
-                        Id::new("target"),
+                        Id::unique("target"),
                         Sense::click(),
                     );
                     let _ = show_menu(

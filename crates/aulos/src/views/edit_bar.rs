@@ -51,7 +51,7 @@ pub fn begin(ctx: &Context) {
             }
         });
     }
-    let pending = Id::new(PENDING);
+    let pending = Id::unique(PENDING);
     let Some((id, command)) = ctx.data_mut(|d| {
         let value = d.get_temp::<(Id, Command)>(pending);
         d.remove::<(Id, Command)>(pending);
@@ -112,7 +112,7 @@ pub fn show(ctx: &Context) {
     let Some(field) = ctx.read_response(id).map(|r| r.rect) else {
         return;
     };
-    let bar_rect: Option<egui::Rect> = ctx.data(|d| d.get_temp(Id::new(BAR_RECT)));
+    let bar_rect: Option<egui::Rect> = ctx.data(|d| d.get_temp(Id::unique(BAR_RECT)));
     let pressed_at = ctx.input(|i| {
         i.pointer
             .any_pressed()
@@ -128,7 +128,7 @@ pub fn show(ctx: &Context) {
         return;
     }
     if !menu_open(ctx, id, field, bar_rect, pressed_at) {
-        ctx.data_mut(|d| d.remove::<egui::Rect>(Id::new(BAR_RECT)));
+        ctx.data_mut(|d| d.remove::<egui::Rect>(Id::unique(BAR_RECT)));
         return;
     }
     let selected = state.cursor.char_range().is_some_and(|r| !r.is_empty());
@@ -159,7 +159,7 @@ pub fn show(ctx: &Context) {
     );
     let t = Theme::get(ctx);
     let mut chosen = None;
-    let bar = Area::new(Id::new("edit_bar"))
+    let bar = Area::new(Id::unique("edit_bar"))
         .order(Order::Foreground)
         .fixed_pos(pos)
         .constrain_to(screen)
@@ -195,9 +195,9 @@ pub fn show(ctx: &Context) {
         })
         .response
         .rect;
-    ctx.data_mut(|d| d.insert_temp(Id::new(BAR_RECT), bar));
+    ctx.data_mut(|d| d.insert_temp(Id::unique(BAR_RECT), bar));
     if let Some(command) = chosen {
-        ctx.data_mut(|d| d.insert_temp(Id::new(PENDING), (id, command)));
+        ctx.data_mut(|d| d.insert_temp(Id::unique(PENDING), (id, command)));
         close_menu(ctx);
         ctx.request_repaint();
     }
@@ -230,14 +230,14 @@ fn record_long_press(ctx: &Context) {
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
     if held && let Some(pos) = pos {
-        ctx.data_mut(|d| d.insert_temp(Id::new(LONG_PRESS), (pos, now)));
+        ctx.data_mut(|d| d.insert_temp(Id::unique(LONG_PRESS), (pos, now)));
     }
 }
 
 fn close_menu(ctx: &Context) {
     ctx.data_mut(|d| {
-        d.remove::<Id>(Id::new(MENU));
-        d.remove::<(egui::Pos2, f64)>(Id::new(LONG_PRESS));
+        d.remove::<Id>(Id::unique(MENU));
+        d.remove::<(egui::Pos2, f64)>(Id::unique(LONG_PRESS));
     });
 }
 
@@ -266,15 +266,15 @@ fn menu_open(
     if typed || tapped_field {
         close_menu(ctx);
     }
-    let long: Option<(egui::Pos2, f64)> = ctx.data(|d| d.get_temp(Id::new(LONG_PRESS)));
+    let long: Option<(egui::Pos2, f64)> = ctx.data(|d| d.get_temp(Id::unique(LONG_PRESS)));
     if let Some((at, when)) = long
         && now - when < 1.5
         && field.expand(4.0).contains(at)
     {
         ctx.data_mut(|d| {
-            d.insert_temp(Id::new(MENU), id);
-            d.remove::<(egui::Pos2, f64)>(Id::new(LONG_PRESS));
+            d.insert_temp(Id::unique(MENU), id);
+            d.remove::<(egui::Pos2, f64)>(Id::unique(LONG_PRESS));
         });
     }
-    ctx.data(|d| d.get_temp::<Id>(Id::new(MENU))) == Some(id)
+    ctx.data(|d| d.get_temp::<Id>(Id::unique(MENU))) == Some(id)
 }

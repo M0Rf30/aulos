@@ -162,7 +162,7 @@ fn header(
         let active = sorted.map_or(field == SortField::Title, |s| s == field);
         let hovered = if sortable {
             let resp = ui
-                .interact(r, ui.id().with(("sort", field as u8)), Sense::click())
+                .interact(r, ui.scope_id().with(("sort", field as u8)), Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             if resp.clicked() {
                 clicked = Some(field);
@@ -251,7 +251,7 @@ fn header(
     );
     let clock_hover = sortable && {
         let resp = ui
-            .interact(clock_hit, ui.id().with("sort-time"), Sense::click())
+            .interact(clock_hit, ui.scope_id().with("sort-time"), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         if resp.clicked() {
             clicked = Some(SortField::Duration);

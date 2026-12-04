@@ -115,7 +115,7 @@ pub(crate) fn visible_rows(ui: &Ui, top: f32, stride: f32, rows: usize) -> Range
 pub(crate) fn announce_hero_tint(ui: &Ui, origin: egui::Pos2, tint: Color32) {
     if origin.y >= ui.clip_rect().top() - 0.5 {
         ui.ctx()
-            .data_mut(|d| d.insert_temp(egui::Id::new("hero_tint_next"), tint));
+            .data_mut(|d| d.insert_temp(egui::Id::unique("hero_tint_next"), tint));
     }
 }
 
@@ -261,7 +261,7 @@ pub(crate) fn cover_track_row(
     let track = row.track;
     let resp = ui.interact(
         rect,
-        ui.id().with(("cover_row", track.id, row.number)),
+        ui.scope_id().with(("cover_row", track.id, row.number)),
         Sense::click(),
     );
     let painter = ui.painter().clone();
@@ -672,7 +672,7 @@ fn grid_body(
         vec2(w, (grid_rows as f32 * stride - gap_y).max(0.0)),
         Sense::hover(),
     );
-    let base_id = ui.id();
+    let base_id = ui.scope_id();
     let painter = ui.painter().clone();
     let playing = a
         .session
@@ -813,7 +813,7 @@ fn list_body(
     );
 
     let (rect, _) = ui.allocate_exact_size(vec2(w, count as f32 * ROW_H), Sense::hover());
-    let base_id = ui.id();
+    let base_id = ui.scope_id();
     for i in visible_rows(ui, rect.top(), ROW_H, count) {
         let artist = nth(artists, rows, i);
         let row = Rect::from_min_size(
@@ -1364,7 +1364,7 @@ fn discography(ui: &mut Ui, a: &App, artist: &Artist, out: &mut DetailOut) {
         vec2(w, (grid_rows as f32 * stride - gap_y).max(0.0)),
         Sense::hover(),
     );
-    let base_id = ui.id();
+    let base_id = ui.scope_id();
     let painter = ui.painter().clone();
     for r in visible_rows(ui, rect.top(), stride, grid_rows) {
         for c in 0..cols {

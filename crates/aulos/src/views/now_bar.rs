@@ -92,7 +92,7 @@ fn mini_bar(app: &mut App, ui: &mut Ui) {
     // Whole left block opens the expanded player.
     let tap = ui.interact(
         Rect::from_min_max(cover.left_top(), pos2(text.right(), bar.bottom())),
-        ui.id().with("mini-open"),
+        ui.scope_id().with("mini-open"),
         Sense::click(),
     );
     if let Some(track) = &track {
@@ -139,7 +139,7 @@ fn mini_bar(app: &mut App, ui: &mut Ui) {
 
     let next_rect = Rect::from_center_size(pos2(bar.right() - 8.0 - btn / 2.0, cy), vec2(btn, btn));
     let play_rect = next_rect.translate(vec2(-btn, 0.0));
-    let play = ui.interact(play_rect, ui.id().with("mini-play"), Sense::click());
+    let play = ui.interact(play_rect, ui.scope_id().with("mini-play"), Sense::click());
     ui.painter().circle_filled(
         play_rect.center(),
         18.0,
@@ -164,7 +164,7 @@ fn mini_bar(app: &mut App, ui: &mut Ui) {
     if play.clicked() {
         app.toggle_play();
     }
-    let next = ui.interact(next_rect, ui.id().with("mini-next"), Sense::click());
+    let next = ui.interact(next_rect, ui.scope_id().with("mini-next"), Sense::click());
     paint_icon(
         ui.painter(),
         next_rect.center(),
@@ -293,7 +293,7 @@ fn track_info(app: &mut App, ui: &mut Ui) {
     let current = track.rating.unwrap_or(0);
     if let Some(stars) = rating_stars(
         ui,
-        ui.id().with("nowbar-rating"),
+        ui.scope_id().with("nowbar-rating"),
         srect,
         current,
         15.0,

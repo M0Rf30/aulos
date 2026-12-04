@@ -1057,7 +1057,7 @@ fn text_box(
         .hint_text(RichText::new(tb.hint).italics().color(pal.text_3))
         .desired_width(edit_rect.width())
         .min_size(edit_rect.size())
-        .vertical_align(Align::Center)
+        .align(Align2::LEFT_CENTER)
         .interactive(tb.enabled);
     let resp = ui.put(edit_rect, edit);
     crate::widgets::reveal_focused(ui, &resp);
@@ -1192,7 +1192,7 @@ fn page(app: &App, ui: &mut Ui, acts: &mut Vec<Act>) {
     }
     if app.compact() {
         // Phones: the file list or the tag cards, one at a time.
-        let id = Id::new("tagger-pane");
+        let id = Id::unique("tagger-pane");
         let mut pane: usize = ui.data(|d| d.get_temp(id)).unwrap_or(0);
         if crate::widgets::segmented(
             ui,
@@ -1425,7 +1425,7 @@ fn header_scan(app: &App, ui: &mut Ui, acts: &mut Vec<Act>) {
         ui,
         &pal,
         hit,
-        Id::new("tagger-cancel-scan"),
+        Id::unique("tagger-cancel-scan"),
         regular::X,
         &aulos_core::fl!("tagger-scan-cancel"),
         true,
@@ -1761,7 +1761,7 @@ fn files_panel(app: &App, ui: &mut Ui, rect: Rect, facts: &Facts, acts: &mut Vec
     let filter_hint = aulos_core::fl!("tagger-ui-filter-placeholder");
     let tb = TextBox {
         left_pad: 26.0,
-        ..TextBox::new(Id::new("tagger-filter"), &filter_hint)
+        ..TextBox::new(Id::unique("tagger-filter"), &filter_hint)
     };
     let resp = text_box(ui, &pal, input, &tb, &mut filter);
     paint_icon(
@@ -1782,7 +1782,7 @@ fn files_panel(app: &App, ui: &mut Ui, rect: Rect, facts: &Facts, acts: &mut Vec
         ui,
         &pal,
         remove,
-        Id::new("tagger-remove"),
+        Id::unique("tagger-remove"),
         regular::TRASH_SIMPLE,
         &aulos_core::fl!("tagger-ui-remove-selected-tooltip"),
         !busy && st.selected_count() > 0,
@@ -1793,7 +1793,7 @@ fn files_panel(app: &App, ui: &mut Ui, rect: Rect, facts: &Facts, acts: &mut Vec
         ui,
         &pal,
         clear,
-        Id::new("tagger-clear"),
+        Id::unique("tagger-clear"),
         regular::BROOM,
         &aulos_core::fl!("tagger-ui-clear-all-tooltip"),
         !busy && !st.is_empty(),
@@ -2011,7 +2011,7 @@ fn cluster_header(
     let key = &cluster.key;
     let unclustered = key.is_unclustered();
 
-    let resp = ui.interact(rect, Id::new(("tagger-cluster", index)), Sense::click());
+    let resp = ui.interact(rect, Id::unique(("tagger-cluster", index)), Sense::click());
     if resp.clicked() {
         acts.push(Act::Msg(TaggerMessage::SelectCluster(key.clone())));
     }
@@ -2072,7 +2072,7 @@ fn cluster_header(
     );
     let hit = ui.interact(
         box_rect.expand(5.0),
-        Id::new(("tagger-cluster-check", index)),
+        Id::unique(("tagger-cluster-check", index)),
         Sense::click(),
     );
     if hit.clicked() {
@@ -2166,7 +2166,7 @@ fn file_row(
     let st = &app.session.tagger;
     let id = file.id;
     let selected = st.is_selected(id);
-    let resp = ui.interact(rect, Id::new(("tagger-file", id)), Sense::click());
+    let resp = ui.interact(rect, Id::unique(("tagger-file", id)), Sense::click());
     let radius = CornerRadius::same(5);
     if selected {
         ui.painter().rect_filled(rect, radius, pal.row_sel);
@@ -2337,7 +2337,7 @@ fn files_footer(app: &App, ui: &mut Ui, rect: Rect, facts: &Facts, acts: &mut Ve
     let (next, clicked) = link_right(
         ui,
         &pal,
-        Id::new("tagger-revert-all"),
+        Id::unique("tagger-revert-all"),
         &aulos_core::fl!("tagger-revert-all"),
         x,
         y,
@@ -2358,7 +2358,15 @@ fn files_footer(app: &App, ui: &mut Ui, rect: Rect, facts: &Facts, acts: &mut Ve
             TaggerMessage::ClearSelection,
         )
     };
-    let (next, clicked) = link_right(ui, &pal, Id::new("tagger-select-all"), &label, x, y, true);
+    let (next, clicked) = link_right(
+        ui,
+        &pal,
+        Id::unique("tagger-select-all"),
+        &label,
+        x,
+        y,
+        true,
+    );
     if clicked {
         acts.push(Act::Msg(msg));
     }
@@ -2677,8 +2685,12 @@ fn field_row(app: &App, ui: &mut Ui, row: &FieldRow, editable: bool, acts: &mut 
             pal.warn,
         );
     }
-    ui.interact(field, Id::new(("tag-field-name", &row.key)), Sense::hover())
-        .on_hover_text(row.key.as_str());
+    ui.interact(
+        field,
+        Id::unique(("tag-field-name", &row.key)),
+        Sense::hover(),
+    )
+    .on_hover_text(row.key.as_str());
 
     // On disk.
     match &row.original {
@@ -2725,7 +2737,7 @@ fn field_row(app: &App, ui: &mut Ui, row: &FieldRow, editable: bool, acts: &mut 
         );
         ui.interact(
             boxed,
-            Id::new(("tag-field-multi", &row.key)),
+            Id::unique(("tag-field-multi", &row.key)),
             Sense::hover(),
         )
         .on_hover_text(aulos_core::fl!("tagger-multiline-tooltip"));
@@ -2741,7 +2753,7 @@ fn field_row(app: &App, ui: &mut Ui, row: &FieldRow, editable: bool, acts: &mut 
         changed: row.changed,
         right_pad: if editable { ACTIONS_W } else { 0.0 },
         enabled: editable,
-        ..TextBox::new(Id::new(("tag-field", &row.key)), &hint)
+        ..TextBox::new(Id::unique(("tag-field", &row.key)), &hint)
     };
     let resp = text_box(ui, &pal, boxed, &tb, &mut buf);
     if resp.changed() {
@@ -2758,7 +2770,7 @@ fn field_row(app: &App, ui: &mut Ui, row: &FieldRow, editable: bool, acts: &mut 
                 ui,
                 &pal,
                 revert,
-                Id::new(("tag-revert", &row.key)),
+                Id::unique(("tag-revert", &row.key)),
                 regular::ARROW_COUNTER_CLOCKWISE,
                 &aulos_core::fl!("tagger-revert-field"),
                 true,
@@ -2771,7 +2783,7 @@ fn field_row(app: &App, ui: &mut Ui, row: &FieldRow, editable: bool, acts: &mut 
                 ui,
                 &pal,
                 delete,
-                Id::new(("tag-delete", &row.key)),
+                Id::unique(("tag-delete", &row.key)),
                 regular::TRASH,
                 &aulos_core::fl!("tagger-delete-field"),
                 true,
@@ -2793,7 +2805,7 @@ fn add_field_footer(app: &App, ui: &mut Ui, width: f32, editable: bool, acts: &m
             pos2(rect.left() + 6.0, rect.top()),
             pos2(rect.right() - 6.0, rect.bottom()),
         ),
-        Id::new("tag-add-toggle"),
+        Id::unique("tag-add-toggle"),
         Sense::click(),
     );
     if hit.hovered() {
@@ -2847,7 +2859,7 @@ fn add_field_footer(app: &App, ui: &mut Ui, width: f32, editable: bool, acts: &m
         |k| labels::field_label(k),
     );
     let dd = Dropdown {
-        id: Id::new("tag-add-known"),
+        id: Id::unique("tag-add-known"),
         value: &known_value,
         selected: draft.known,
         count: KNOWN_KEYS.len(),
@@ -2867,7 +2879,7 @@ fn add_field_footer(app: &App, ui: &mut Ui, width: f32, editable: bool, acts: &m
     let custom_hint = aulos_core::fl!("tagger-add-field-custom");
     let tb = TextBox {
         enabled: editable,
-        ..TextBox::new(Id::new("tag-add-custom"), &custom_hint)
+        ..TextBox::new(Id::unique("tag-add-custom"), &custom_hint)
     };
     let custom_resp = text_box(ui, &pal, custom_rect, &tb, &mut custom);
     if custom_resp.changed() {
@@ -2885,7 +2897,7 @@ fn add_field_footer(app: &App, ui: &mut Ui, width: f32, editable: bool, acts: &m
     let value_hint = aulos_core::fl!("tagger-add-field-value");
     let tb = TextBox {
         enabled: editable,
-        ..TextBox::new(Id::new("tag-add-value"), &value_hint)
+        ..TextBox::new(Id::unique("tag-add-value"), &value_hint)
     };
     let value_resp = text_box(ui, &pal, value_rect, &tb, &mut value);
     if value_resp.changed() {
@@ -3006,7 +3018,7 @@ fn cover_card(app: &App, ui: &mut Ui, facts: &Facts, acts: &mut Vec<Act>) {
                 ui.allocate_exact_size(vec2(ui.available_width().max(60.0), 28.0), Sense::hover());
             let value = labels::picture_kind_label(new_kind);
             let dd = Dropdown {
-                id: Id::new("tag-new-picture-kind"),
+                id: Id::unique("tag-new-picture-kind"),
                 value: &value,
                 selected,
                 count: PICTURE_KINDS.len(),
@@ -3094,7 +3106,7 @@ fn picture_cell(
     if texture.is_none() {
         ui.interact(
             thumb,
-            Id::new(("tag-pic", picture.hash, picture.kind)),
+            Id::unique(("tag-pic", picture.hash, picture.kind)),
             Sense::hover(),
         )
         .on_hover_text(aulos_core::fl!("tagger-cover-placeholder"));
@@ -3111,7 +3123,7 @@ fn picture_cell(
             .cloned()
             .unwrap_or_default();
         let dd = Dropdown {
-            id: Id::new(("tag-pic-kind", hash, kind)),
+            id: Id::unique(("tag-pic-kind", hash, kind)),
             value: &value,
             selected,
             count: names.len(),
@@ -3132,7 +3144,7 @@ fn picture_cell(
             ui,
             &pal,
             trash,
-            Id::new(("tag-pic-remove", hash, kind)),
+            Id::unique(("tag-pic-remove", hash, kind)),
             regular::TRASH,
             &aulos_core::fl!("tagger-cover-remove"),
             true,
@@ -3198,7 +3210,7 @@ fn lookup_card(app: &App, ui: &mut Ui, acts: &mut Vec<Act>) {
             ui,
             &pal,
             close,
-            Id::new("tag-lookup-close"),
+            Id::unique("tag-lookup-close"),
             regular::X,
             &aulos_core::fl!("tagger-lookup-close"),
             true,
@@ -3229,14 +3241,14 @@ fn lookup_card(app: &App, ui: &mut Ui, acts: &mut Vec<Act>) {
         let width = ui.available_width();
         let (r1, _) = ui.allocate_exact_size(vec2(width, 28.0), Sense::hover());
         let artist_hint = aulos_core::fl!("tagger-lookup-artist");
-        let tb = TextBox::new(Id::new("tag-query-artist"), &artist_hint);
+        let tb = TextBox::new(Id::unique("tag-query-artist"), &artist_hint);
         let artist_resp = text_box(ui, &pal, r1, &tb, &mut artist);
         if artist_resp.changed() {
             acts.push(Act::Msg(TaggerMessage::QueryArtist(artist)));
         }
         let (r2, _) = ui.allocate_exact_size(vec2(width, 28.0), Sense::hover());
         let album_hint = aulos_core::fl!("tagger-lookup-album");
-        let tb = TextBox::new(Id::new("tag-query-album"), &album_hint);
+        let tb = TextBox::new(Id::unique("tag-query-album"), &album_hint);
         let album_resp = text_box(ui, &pal, r2, &tb, &mut album);
         if album_resp.changed() {
             acts.push(Act::Msg(TaggerMessage::QueryAlbum(album)));

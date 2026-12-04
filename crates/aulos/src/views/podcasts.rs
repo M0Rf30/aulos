@@ -479,7 +479,7 @@ fn show_row(
 ) {
     let (full, _) = ui.allocate_exact_size(vec2(ui.available_width(), SHOW_ROW), Sense::hover());
     let rect = full.shrink2(vec2(cx.pad, 0.0));
-    let resp = ui.interact(rect, ui.id().with(("show", show.id)), Sense::click());
+    let resp = ui.interact(rect, ui.scope_id().with(("show", show.id)), Sense::click());
     let p = ui.painter();
     if resp.hovered() {
         p.rect_filled(
@@ -886,7 +886,7 @@ fn episode_row(
 ) {
     let (full, _) = ui.allocate_exact_size(vec2(ui.available_width(), EP_ROW), Sense::hover());
     let rect = full.shrink2(vec2(cx.pad, 0.0));
-    let resp = ui.interact(rect, ui.id().with(("ep", e.id)), Sense::click());
+    let resp = ui.interact(rect, ui.scope_id().with(("ep", e.id)), Sense::click());
     let pal = &cx.pal;
     let current = playing.filter(|(id, _)| *id == e.id);
     let download = pod.downloading.get(&e.id);
@@ -903,8 +903,12 @@ fn episode_row(
         pos2(rect.right() - 8.0 - 18.0, rect.center().y),
         vec2(36.0, 36.0),
     );
-    let play_resp = ui.interact(play_rect, ui.id().with(("ep-play", e.id)), Sense::click());
-    let dl_resp = ui.interact(dl_rect, ui.id().with(("ep-dl", e.id)), Sense::click());
+    let play_resp = ui.interact(
+        play_rect,
+        ui.scope_id().with(("ep-play", e.id)),
+        Sense::click(),
+    );
+    let dl_resp = ui.interact(dl_rect, ui.scope_id().with(("ep-dl", e.id)), Sense::click());
 
     let p = ui.painter();
     if resp.hovered() || play_resp.hovered() || dl_resp.hovered() {
@@ -1192,7 +1196,7 @@ fn discover(
 ) {
     padded(ui, cx.pad, |ui| {
         let width = 420.0_f32.min(ui.available_width());
-        let id = ui.id().with("pod-search");
+        let id = ui.scope_id().with("pod-search");
         let resp = search_field(
             ui,
             &mut st.search,

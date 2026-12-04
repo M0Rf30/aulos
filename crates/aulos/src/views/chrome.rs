@@ -50,12 +50,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // 180ms collapse; the rail layout takes over at the midpoint.
     let collapse = theme::motion::animate(
         ui.ctx(),
-        egui::Id::new("sidebar_collapse"),
+        egui::Id::unique("sidebar_collapse"),
         app.narrow() || app.sidebar_collapsed,
         theme::motion::PANEL,
     );
     ui.ctx()
-        .data_mut(|d| d.insert_temp(egui::Id::new("sidebar_rail"), collapse > 0.5));
+        .data_mut(|d| d.insert_temp(egui::Id::unique("sidebar_rail"), collapse > 0.5));
     if !compact {
         Panel::left("sidebar")
             .exact_size(size::SIDEBAR + (size::RAIL - size::SIDEBAR) * collapse)
@@ -70,7 +70,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 
     let hero_tint: Option<egui::Color32> =
-        ui.ctx().data(|d| d.get_temp(egui::Id::new("hero_tint")));
+        ui.ctx().data(|d| d.get_temp(egui::Id::unique("hero_tint")));
     Panel::top("toolbar")
         .exact_size(size::TOOLBAR)
         .resizable(false)

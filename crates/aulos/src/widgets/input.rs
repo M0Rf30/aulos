@@ -52,7 +52,7 @@ pub fn search_field(
         .frame(egui::Frame::NONE)
         .desired_width((child.available_width() - hint_w - 8.0).max(20.0))
         .font(theme::regular(13.0))
-        .vertical_align(egui::Align::Center);
+        .align(egui::Align2::LEFT_CENTER);
     let resp = child.add(edit);
     if hint_w > 0.0 {
         child.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -112,5 +112,5 @@ pub fn is_password(ctx: &egui::Context, id: egui::Id) -> bool {
 }
 
 fn password_key(id: egui::Id) -> egui::Id {
-    egui::Id::new("password_field").with(id)
+    egui::Id::unique("password_field").with(id)
 }

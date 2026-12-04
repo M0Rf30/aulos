@@ -1033,7 +1033,7 @@ fn tile(
 ) {
     match tex {
         Some(tex) => {
-            let [w, h] = tex.size();
+            let [w, h] = tex.resolution();
             let (w, h) = (w as f32, h as f32);
             let uv = if w > h {
                 let m = (1.0 - h / w) / 2.0;
@@ -1042,14 +1042,14 @@ fn tile(
                 let m = (1.0 - w / h) / 2.0;
                 Rect::from_min_max(pos2(0.0, m), pos2(1.0, 1.0 - m))
             };
-            Image::new((tex.id(), tex.size_vec2()))
+            Image::new((tex.id(), tex.resolution_vec2()))
                 .corner_radius(radius)
                 .uv(uv)
                 .paint_at(ui, rect);
         }
         None => {
             let tex = app.covers.placeholder(seed);
-            Image::new((tex.id(), tex.size_vec2()))
+            Image::new((tex.id(), tex.resolution_vec2()))
                 .corner_radius(radius)
                 .paint_at(ui, rect);
         }
@@ -1436,7 +1436,7 @@ fn pick(
     label: impl Fn(usize) -> String,
 ) -> Option<usize> {
     let mut sel = current;
-    egui::ComboBox::from_id_salt(Id::new(salt))
+    egui::ComboBox::from_id_salt(Id::unique(salt))
         .width(width)
         .selected_text(label(current))
         .show_ui(ui, |ui| {
@@ -1796,7 +1796,7 @@ fn dialogs(ctx: &egui::Context, pal: Palette, st: &mut State, out: &mut Out) {
             spread: 0,
             color: Color32::BLACK.alpha(0.5),
         });
-    let modal = Modal::new(Id::new("playlists-dialog"))
+    let modal = Modal::new(Id::unique("playlists-dialog"))
         .frame(frame)
         .show(ctx, |ui| {
             ui.set_width(380.0);

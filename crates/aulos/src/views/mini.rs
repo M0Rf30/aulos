@@ -27,7 +27,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     // Drag the undecorated window from anywhere that is not a control.
     let drag = ui.interact(
         rect,
-        egui::Id::new("mini_drag"),
+        egui::Id::unique("mini_drag"),
         egui::Sense::click_and_drag(),
     );
     if drag.drag_started() {

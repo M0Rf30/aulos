@@ -246,7 +246,7 @@ fn skeleton_grid(ui: &mut Ui) {
 
 /// Paints `tex` centre-cropped to a square, tilted by 14 degrees, into `rect`.
 fn paint_tilted(painter: &egui::Painter, tex: &TextureHandle, rect: Rect) {
-    let [w, h] = tex.size();
+    let [w, h] = tex.resolution();
     let (w, h) = (w as f32, h as f32);
     let uv = if w > h {
         let m = (1.0 - h / w) / 2.0;
@@ -276,7 +276,7 @@ fn grid_body(ui: &mut Ui, a: &App, genres: &[String], out: &mut BrowseOut) {
         vec2(w, (grid_rows as f32 * stride - gap).max(0.0)),
         Sense::hover(),
     );
-    let base_id = ui.id();
+    let base_id = ui.scope_id();
     let painter = ui.painter().clone();
     let meta = a.views.genres.meta.as_ref();
 
@@ -359,7 +359,7 @@ fn list_body(ui: &mut Ui, a: &App, genres: &[String], out: &mut BrowseOut) {
     let w = ui.available_width();
     let n = genres.len();
     let (rect, _) = ui.allocate_exact_size(vec2(w, n as f32 * ROW_H), Sense::hover());
-    let base_id = ui.id();
+    let base_id = ui.scope_id();
     let painter = ui.painter().clone();
     let meta = a.views.genres.meta.as_ref();
     for i in visible_rows(ui, rect.top(), ROW_H, n) {

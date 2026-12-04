@@ -238,5 +238,5 @@ pub fn fade_edges(painter: &Painter, rect: Rect, bg: Color32, w: f32) {
 
 /// The text-run id helper for marquees keyed by track.
 pub fn marquee_id(scope: &str, text: &str) -> egui::Id {
-    egui::Id::new(("marquee", scope, text))
+    egui::Id::unique(("marquee", scope, text))
 }

@@ -311,11 +311,7 @@ impl Covers {
                 pixels.push(theme::lerp_color(from, to, t));
             }
         }
-        let img = ColorImage {
-            size: [N, N],
-            source_size: egui::vec2(N as f32, N as f32),
-            pixels,
-        };
+        let img = ColorImage::new([N, N], pixels);
         let tex = self
             .ctx
             .load_texture("gradient", img, TextureOptions::LINEAR);
@@ -352,9 +348,10 @@ pub fn gradient_fill(covers: &Covers, ui: &Ui, rect: Rect, radius: u8, from: Col
 }
 
 fn paint_tex(ui: &Ui, rect: Rect, tex: &TextureHandle, radius: u8, crop_square: Option<()>) {
-    let mut img = Image::new((tex.id(), tex.size_vec2())).corner_radius(CornerRadius::same(radius));
+    let mut img =
+        Image::new((tex.id(), tex.resolution_vec2())).corner_radius(CornerRadius::same(radius));
     if crop_square.is_some() {
-        let [w, h] = tex.size();
+        let [w, h] = tex.resolution();
         let (w, h) = (w as f32, h as f32);
         let uv = if w > h {
             let m = (1.0 - h / w) / 2.0;

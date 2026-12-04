@@ -21,7 +21,11 @@ pub fn focus_ring(ui: &Ui, resp: &Response, rect: Rect, radius: CornerRadius) {
 /// filling `rect`. True when tapped.
 pub fn back_row(ui: &mut Ui, rect: Rect, label: &str) -> bool {
     let t = Theme::get(ui.ctx());
-    let resp = ui.interact(rect, ui.id().with(("back-row", label)), Sense::click());
+    let resp = ui.interact(
+        rect,
+        ui.scope_id().with(("back-row", label)),
+        Sense::click(),
+    );
     if resp.hovered() {
         ui.painter()
             .rect_filled(rect, CornerRadius::same(8), t.pal.text.alpha(0.05));
@@ -416,7 +420,7 @@ pub fn segmented(ui: &mut Ui, selected: &mut usize, items: &[&str], height: f32)
     let mut x = rect.left() + 2.0;
     for (i, (item, w)) in items.iter().zip(&widths).enumerate() {
         let cell = Rect::from_min_size(pos2(x, rect.top() + 2.0), vec2(*w, height));
-        let resp = ui.interact(cell, ui.id().with(("seg", i, item)), Sense::click());
+        let resp = ui.interact(cell, ui.scope_id().with(("seg", i, item)), Sense::click());
         let sel = *selected == i;
         if sel {
             ui.painter()

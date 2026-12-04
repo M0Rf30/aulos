@@ -271,7 +271,7 @@ fn home_page(app: &App, ui: &mut Ui, st: &mut State, out: &mut Out) {
                     let clicked = shelf(
                         ui,
                         offsets,
-                        Id::new(("home-shelf", "top-artists")),
+                        Id::unique(("home-shelf", "top-artists")),
                         head,
                         |ui| {
                             for a in &data.top_artists_month {
@@ -303,7 +303,7 @@ fn home_page(app: &App, ui: &mut Ui, st: &mut State, out: &mut Out) {
                     let clicked = shelf(
                         ui,
                         offsets,
-                        Id::new(("home-shelf", "similar", &s.seed)),
+                        Id::unique(("home-shelf", "similar", &s.seed)),
                         head,
                         |ui| {
                             for name in &s.in_library {
@@ -363,12 +363,17 @@ fn home_page(app: &App, ui: &mut Ui, st: &mut State, out: &mut Out) {
                         action: Some((regular::SHUFFLE, &shuffle_tip)),
                         see_all: true,
                     };
-                    let clicked =
-                        shelf(ui, offsets, Id::new(("home-shelf", "random")), head, |ui| {
+                    let clicked = shelf(
+                        ui,
+                        offsets,
+                        Id::unique(("home-shelf", "random")),
+                        head,
+                        |ui| {
                             for a in &data.random {
                                 album_card(ui, &mut cx, a);
                             }
-                        });
+                        },
+                    );
                     if clicked.action {
                         cx.out.act = Some(Act::Reroll);
                     } else if clicked.see_all {
@@ -734,7 +739,7 @@ fn shelf(
                 body(ui);
             });
         });
-    *off = out.state.offset.x;
+    *off = out.state.clamped_offset().x;
     clicks
 }
 
@@ -769,7 +774,7 @@ fn album_shelf(
         action: None,
         see_all: see_all.is_some(),
     };
-    let clicks = shelf(ui, offsets, Id::new(("home-shelf", id)), head, |ui| {
+    let clicks = shelf(ui, offsets, Id::unique(("home-shelf", id)), head, |ui| {
         for a in albums {
             album_card(ui, cx, a);
         }
@@ -894,7 +899,7 @@ fn artist_card(ui: &mut Ui, cx: &mut Cx, name: &str, sub: &str, kind: ArtistKind
         return;
     }
     let pal = cx.app.pal;
-    let resp = ui.interact(rect, ui.id().with(("artist", name)), Sense::click());
+    let resp = ui.interact(rect, ui.scope_id().with(("artist", name)), Sense::click());
     let art = Rect::from_min_size(rect.min, vec2(CARD, CARD));
     let library = matches!(kind, ArtistKind::Library);
     if cx.app.covers.photo(name).is_none() && !cx.asked.contains(name) {
@@ -1070,7 +1075,11 @@ fn favourites_list(ui: &mut Ui, cx: &mut Cx, data: &HomeData) {
         if !ui.is_rect_visible(rect) {
             continue;
         }
-        let resp = ui.interact(rect, ui.id().with(("favourite", track.id)), Sense::click());
+        let resp = ui.interact(
+            rect,
+            ui.scope_id().with(("favourite", track.id)),
+            Sense::click(),
+        );
         if resp.hovered() {
             ui.painter()
                 .rect_filled(rect, CornerRadius::same(6), pal.text.alpha(0.06));

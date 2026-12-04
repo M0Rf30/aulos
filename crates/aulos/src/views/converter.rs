@@ -213,7 +213,7 @@ fn page(app: &App, ui: &mut Ui, out: &mut Vec<Intent>) {
     let body = ui.available_rect_before_wrap();
     if app.compact() {
         // Phones: one pane at a time behind a Queue | Output switch.
-        let id = Id::new("converter-pane");
+        let id = Id::unique("converter-pane");
         let mut pane: usize = ui.data(|d| d.get_temp(id)).unwrap_or(0);
         ui.add_space(4.0);
         if crate::widgets::segmented(
@@ -761,7 +761,7 @@ fn job_row(ui: &mut Ui, pal: &Palette, config: &Config, job: &ConvertJob, out: &
 
     let action_resp = ui.interact(
         action_rect,
-        Id::new(("convert-job-action", job.id)),
+        Id::unique(("convert-job-action", job.id)),
         Sense::click(),
     );
     if action_resp.hovered() {
@@ -1024,7 +1024,7 @@ fn format_section(ui: &mut Ui, pal: &Palette, current: OutputFormat, out: &mut V
             pos2(cells.left() + i as f32 * (cell_w + 2.0), cells.top()),
             vec2(cell_w, 26.0),
         );
-        let resp = ui.interact(cell, Id::new(("convert-format", i)), Sense::click());
+        let resp = ui.interact(cell, Id::unique(("convert-format", i)), Sense::click());
         let selected = *format == current;
         let r = CornerRadius::same(5);
         if selected {
@@ -1266,7 +1266,7 @@ fn channels_label(mode: ChannelMode) -> String {
 fn pattern_section(ui: &mut Ui, pal: &Palette, pattern: &str, out: &mut Vec<Intent>) {
     ui.spacing_mut().item_spacing.y = 6.0;
     field_label(ui, pal, &aulos_core::fl!("converter-pattern-label"), 1.0);
-    let id = Id::new("convert-pattern");
+    let id = Id::unique("convert-pattern");
     let focused = ui.memory(|m| m.has_focus(id));
     // While editing, the draft lives in egui's temp storage; otherwise the
     // field mirrors the saved setting.
@@ -1471,7 +1471,7 @@ fn dropdown(
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
     let resp = ui.interact(
         rect,
-        Id::new(salt),
+        Id::unique(salt),
         if enabled {
             Sense::click()
         } else {

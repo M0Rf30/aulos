@@ -29,7 +29,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         };
         let mut close = false;
         let mut act = false;
-        let resp = Area::new(Id::new(("toast", i)))
+        let resp = Area::new(Id::unique(("toast", i)))
             .order(Order::Tooltip)
             .anchor(Align2::CENTER_BOTTOM, egui::vec2(0.0, -y))
             .show(ctx, |ui| {

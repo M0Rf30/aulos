@@ -22,10 +22,9 @@ playcore.workspace = true
 i18n-embed-fl.workspace = true
 # eframe's default features pull in the X11/Wayland backends, which Android
 # does not have: they are listed per target below instead.
-eframe = { version = "0.36.2", default-features = false, features = ["default_fonts", "links", "wgpu"] }
-egui = "0.36.2"
-egui_extras = "0.36.2"
-egui-phosphor = { version = "0.14.0", features = ["fill"] }
+eframe = { version = "0.38.0", default-features = false, features = ["default_fonts", "links", "wgpu"] }
+egui = "0.38.0"
+egui-phosphor = { version = "0.15.0", features = ["fill"] }
 futures = "0.3"
 urlencoding.workspace = true
 # `Instant`/`SystemTime` that also work in the browser (std types natively).
@@ -44,7 +43,7 @@ tokio = { workspace = true, features = ["full"] }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
-eframe = { version = "0.36.2", default-features = false, features = ["accesskit", "wayland", "web_screen_reader", "x11"] }
+eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "wayland", "web_screen_reader", "x11"] }
 
 # Native file/folder dialogs (XDG portal on Linux, Win32 / NSOpenPanel
 # elsewhere). The portal backend needs no GTK. Android has no such dialog.
@@ -58,7 +57,7 @@ ksni = { version = "0.3.7", default-features = false, features = ["tokio"] }
 
 # Android: the NativeActivity glue `android_main` receives, and logcat output.
 [target.'cfg(target_os = "android")'.dependencies]
-eframe = { version = "0.36.2", default-features = false, features = ["android-native-activity"] }
+eframe = { version = "0.38.0", default-features = false, features = ["android-native-activity"] }
 android-activity = { version = "0.6", features = ["native-activity"] }
 tracing-android = "0.2"
 # Runtime permission request (the activity is reached over JNI).

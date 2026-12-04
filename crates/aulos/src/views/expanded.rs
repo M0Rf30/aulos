@@ -60,7 +60,7 @@ pub(super) fn paint_backdrop(ui: &Ui, app: &App, rect: Rect, top: Color32, botto
     painter.rect_filled(rect, 0.0, hex(0x061218));
     match app.backdrop.as_ref() {
         Some(tex) => {
-            let [w, h] = tex.size();
+            let [w, h] = tex.resolution();
             let (tw, th) = (w.max(1) as f32, h.max(1) as f32);
             let target = rect.width() / rect.height().max(1.0);
             let uv = if tw / th > target {
@@ -74,7 +74,12 @@ pub(super) fn paint_backdrop(ui: &Ui, app: &App, rect: Rect, top: Color32, botto
                 .art_fade
                 .progress(ui.ctx(), theme::motion::CROSSFADE_SLOW);
             if let (Some(prev), true) = (app.art_fade.backdrop.as_ref(), t < 1.0) {
-                painter.image(prev.id(), rect, uv_cover(prev.size(), rect), Color32::WHITE);
+                painter.image(
+                    prev.id(),
+                    rect,
+                    uv_cover(prev.resolution(), rect),
+                    Color32::WHITE,
+                );
             }
             painter.image(tex.id(), rect, uv, Color32::WHITE.gamma_multiply(t));
         }
@@ -158,7 +163,7 @@ pub(super) fn seek_row(
     let t = Theme::get(ui.ctx());
     let resp = ui.interact(
         rect,
-        ui.id().with(("seek-row", height as u32)),
+        ui.scope_id().with(("seek-row", height as u32)),
         if enabled {
             Sense::click_and_drag()
         } else {
@@ -263,7 +268,11 @@ pub(super) fn transport_row(app: &mut App, ui: &mut Ui, row: Rect, st: &Transpor
         app.run(u);
     }
 
-    let resp = ui.interact(slots[2], ui.id().with("transport-disc"), Sense::click());
+    let resp = ui.interact(
+        slots[2],
+        ui.scope_id().with("transport-disc"),
+        Sense::click(),
+    );
     let centre = slots[2].center();
     if st.halo {
         ui.painter()
@@ -786,7 +795,7 @@ fn left_column(app: &mut App, ui: &mut Ui, col: Rect, track: &Track) {
     let current = track.rating.unwrap_or(0);
     if let Some(stars) = crate::widgets::rating_stars(
         ui,
-        ui.id().with("expanded-rating"),
+        ui.scope_id().with("expanded-rating"),
         star,
         current,
         20.0,
@@ -812,7 +821,7 @@ fn left_column(app: &mut App, ui: &mut Ui, col: Rect, track: &Track) {
     ) {
         super::menus::apply(app, action);
     }
-    let hresp = ui.interact(heart, ui.id().with("expanded-heart"), Sense::click());
+    let hresp = ui.interact(heart, ui.scope_id().with("expanded-heart"), Sense::click());
     let (glyph, color) = if fav {
         (fill::HEART, t.accent.fill)
     } else {
@@ -936,7 +945,11 @@ fn right_column(app: &mut App, ui: &mut Ui, col: Rect, track: &Track) {
     for (i, label) in labels.iter().enumerate() {
         let item = Rect::from_min_size(pos2(x, tabs.top() + 3.0), vec2(widths[i], 30.0));
         let selected = app.views.expanded.show_lyrics == (i == 0);
-        let resp = ui.interact(item, ui.id().with(("expanded-tab", i)), Sense::click());
+        let resp = ui.interact(
+            item,
+            ui.scope_id().with(("expanded-tab", i)),
+            Sense::click(),
+        );
         if selected {
             ui.painter()
                 .rect_filled(item, CornerRadius::same(6), Color32::WHITE.alpha(0.14));

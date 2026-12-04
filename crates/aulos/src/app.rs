@@ -375,7 +375,7 @@ impl App {
             history: vec![Route::Home],
             history_pos: 0,
             search: String::new(),
-            search_id: egui::Id::new("aulos-search"),
+            search_id: egui::Id::unique("aulos-search"),
             class: theme::WidthClass::Expanded,
             sidebar_collapsed: false,
             sheet: None,
@@ -1499,7 +1499,7 @@ impl App {
     fn shortcuts(&mut self, ctx: &Context) {
         let typing = ctx.egui_wants_keyboard_input();
         let system_back =
-            ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new(SYSTEM_BACK))) == Some(true);
+            ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::unique(SYSTEM_BACK))) == Some(true);
         let (space, slash, esc, back, fwd, digit) = ctx.input(|i| {
             let digit = [
                 egui::Key::Num1,
@@ -1659,7 +1659,7 @@ impl eframe::App for App {
             {
                 *key = egui::Key::Escape;
                 if *pressed {
-                    ctx.data_mut(|d| d.insert_temp(egui::Id::new(SYSTEM_BACK), true));
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(SYSTEM_BACK), true));
                 }
             }
         }
@@ -1769,7 +1769,10 @@ impl eframe::App for App {
         // Hero pages announce their tint while drawing; the toolbar, drawn
         // before the page, uses last frame's value.
         {
-            let (key, next_key) = (egui::Id::new("hero_tint"), egui::Id::new("hero_tint_next"));
+            let (key, next_key) = (
+                egui::Id::unique("hero_tint"),
+                egui::Id::unique("hero_tint_next"),
+            );
             let next: Option<Color32> = ctx.data_mut(|d| d.remove_temp(next_key));
             let current: Option<Color32> = ctx.data(|d| d.get_temp(key));
             if next != current {
@@ -1794,7 +1797,7 @@ impl eframe::App for App {
             // down; the visualizer draws a live texture and switches
             // instantly.
             let slide = ctx.animate_bool_with_time_and_easing(
-                egui::Id::new("expanded_slide"),
+                egui::Id::unique("expanded_slide"),
                 self.expanded && !self.mini,
                 0.28,
                 egui::emath::easing::cubic_out,

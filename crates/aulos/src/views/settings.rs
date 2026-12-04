@@ -481,7 +481,7 @@ fn nav(app: &mut App, ui: &mut Ui) {
 
 fn search_box(ui: &mut Ui, pal: &Palette, text: &mut String) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
-    let id = egui::Id::new("settings-search");
+    let id = egui::Id::unique("settings-search");
     let focused = ui.memory(|m| m.has_focus(id));
     let r = CornerRadius::same(8);
     ui.painter().rect_filled(rect, r, pal.surface_2);
@@ -513,7 +513,7 @@ fn search_box(ui: &mut Ui, pal: &Palette, text: &mut String) {
             .frame(egui::Frame::NONE)
             .desired_width(w)
             .font(theme::regular(13.0))
-            .vertical_align(Align::Center),
+            .align(Align2::LEFT_CENTER),
     );
 }
 
@@ -1848,7 +1848,7 @@ fn server_card(
         // The status line is truncated; the full reason is on hover.
         ui.interact(
             status,
-            ui.id().with(("server-status", card.at.index)),
+            ui.scope_id().with(("server-status", card.at.index)),
             Sense::hover(),
         )
         .on_hover_text(&text);
@@ -2594,7 +2594,7 @@ fn sec_equalizer(app: &mut App, ui: &mut Ui) {
         let col = Rect::from_min_size(rect.min + vec2(i as f32 * col_w, 0.0), vec2(col_w, height));
         let resp = ui.interact(
             col,
-            egui::Id::new(("settings-eq-band", i)),
+            egui::Id::unique(("settings-eq-band", i)),
             Sense::click_and_drag(),
         );
         let track = Rect::from_min_max(

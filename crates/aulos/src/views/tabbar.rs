@@ -31,7 +31,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     for (i, &idx) in TABS.iter().enumerate() {
         let it = &LIBRARY[idx];
         let rect = cell(i);
-        let resp = ui.interact(rect, ui.id().with(("tab", i)), Sense::click());
+        let resp = ui.interact(rect, ui.scope_id().with(("tab", i)), Sense::click());
         paint_tab(ui, rect, it, current == it.route, &t);
         if resp.clicked() {
             go = Some(it.route.clone());
@@ -40,7 +40,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 
     // "More": everything not pinned, highlighted when the page is one of them.
     let more_rect = cell(TABS.len());
-    let more = ui.interact(more_rect, ui.id().with("tab-more"), Sense::click());
+    let more = ui.interact(more_rect, ui.scope_id().with("tab-more"), Sense::click());
     let in_more = !TABS.iter().any(|&i| LIBRARY[i].route == current);
     let fg = if in_more { t.accent.text } else { pal.text_3 };
     paint_icon(

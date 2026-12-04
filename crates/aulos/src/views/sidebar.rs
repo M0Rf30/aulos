@@ -201,7 +201,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 
     let rail_mode: bool = ui
         .ctx()
-        .data(|d| d.get_temp(egui::Id::new("sidebar_rail")))
+        .data(|d| d.get_temp(egui::Id::unique("sidebar_rail")))
         .unwrap_or(app.narrow() || app.sidebar_collapsed);
     if rail_mode {
         rail(app, ui, &pal);
@@ -231,7 +231,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         let collapse = ui
             .interact(
                 Rect::from_center_size(pos2(row.right() - 18.0, row.center().y), vec2(28.0, 28.0)),
-                ui.id().with("collapse"),
+                ui.scope_id().with("collapse"),
                 Sense::click(),
             )
             .on_hover_text(aulos_core::fl!("sidebar-collapse"));
@@ -410,7 +410,7 @@ fn section_label(ui: &mut Ui, text: &str, top: f32, plus: bool) -> bool {
     if plus {
         let c = pos2(rect.right() - 17.0, rect.center().y);
         let hit = Rect::from_center_size(c, vec2(20.0, 18.0));
-        let r = ui.interact(hit, ui.id().with(text), Sense::click());
+        let r = ui.interact(hit, ui.scope_id().with(text), Sense::click());
         paint_icon(
             ui.painter(),
             c,
@@ -530,7 +530,7 @@ fn status_dots(app: &App, ui: &Ui, pal: &Palette, rect: Rect, corner: bool) {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        ui.interact(strip, ui.id().with("provider-dots"), Sense::hover())
+        ui.interact(strip, ui.scope_id().with("provider-dots"), Sense::hover())
             .on_hover_text(tip);
     }
 }
@@ -555,7 +555,7 @@ fn rail(app: &mut App, ui: &mut Ui, pal: &Palette) {
             );
             if !app.narrow() {
                 let resp = ui
-                    .interact(row, ui.id().with("expand"), Sense::click())
+                    .interact(row, ui.scope_id().with("expand"), Sense::click())
                     .on_hover_text(aulos_core::fl!("sidebar-expand"));
                 if resp.clicked() {
                     app.sidebar_collapsed = false;
@@ -603,9 +603,9 @@ fn rail(app: &mut App, ui: &mut Ui, pal: &Palette) {
                             }
                         });
                     // Rows cut by the viewport fade out so scrolling is evident.
-                    let top_hidden = area.state.offset.y > 1.0;
-                    let bottom_hidden =
-                        area.state.offset.y + area.inner_rect.height() < area.content_size.y - 1.0;
+                    let top_hidden = area.state.clamped_offset().y > 1.0;
+                    let bottom_hidden = area.state.clamped_offset().y + area.inner_rect.height()
+                        < area.content_size.y - 1.0;
                     scroll_fades(
                         ui,
                         area.inner_rect,

@@ -53,7 +53,7 @@ enum Intent {
 
 pub fn show(app: &mut App, ctx: &Context) {
     if app.sheet != Some(Sheet::Queue) {
-        theme::motion::slide_in(ctx, Id::new("aulos_queue_sheet_slide"), false);
+        theme::motion::slide_in(ctx, Id::unique("aulos_queue_sheet_slide"), false);
         // A drag never outlives the sheet: its drop is settled while drawing.
         app.views.queue.dragging = None;
         app.views.queue.drop_slot = None;
@@ -94,7 +94,7 @@ fn draw(app: &App, ctx: &Context, st: &mut State) -> Vec<Intent> {
     let (width, top, bottom) = super::sheet_extent(app, content, 0.0);
     let height = (bottom - top).max(0.0);
     // Slides in from the right edge.
-    let slide = theme::motion::slide_in(ctx, Id::new("aulos_queue_sheet_slide"), true);
+    let slide = theme::motion::slide_in(ctx, Id::unique("aulos_queue_sheet_slide"), true);
     let origin = pos2(
         content.right() - 8.0 - width + (1.0 - slide) * (width + 16.0),
         top,
@@ -102,7 +102,7 @@ fn draw(app: &App, ctx: &Context, st: &mut State) -> Vec<Intent> {
     let footer_h = if queue.is_empty() { 0.0 } else { FOOTER_H };
     let body_h = (height - 2.0 - HEADER_H - footer_h).max(0.0);
 
-    Area::new(Id::new("aulos_queue_sheet"))
+    Area::new(Id::unique("aulos_queue_sheet"))
         .order(Order::Foreground)
         .fixed_pos(origin)
         .show(ctx, |ui| {
@@ -431,7 +431,7 @@ fn up_row(
     let pal = app.pal;
     let resp = ui.interact(
         rect,
-        Id::new(("aulos_queue_row", abs)),
+        Id::unique(("aulos_queue_row", abs)),
         Sense::click_and_drag(),
     );
 
@@ -444,7 +444,11 @@ fn up_row(
 
     let cy = rect.center().y;
     let x_rect = Rect::from_center_size(pos2(rect.right() - 18.0, cy), vec2(24.0, 24.0));
-    let remove = ui.interact(x_rect, Id::new(("aulos_queue_remove", abs)), Sense::click());
+    let remove = ui.interact(
+        x_rect,
+        Id::unique(("aulos_queue_remove", abs)),
+        Sense::click(),
+    );
     if remove.clicked() {
         out.push(Intent::Remove(abs));
     }
