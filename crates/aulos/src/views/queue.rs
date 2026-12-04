@@ -54,6 +54,7 @@ enum Intent {
 pub fn show(app: &mut App, ctx: &Context) {
     if app.sheet != Some(Sheet::Queue) {
         theme::motion::slide_in(ctx, Id::unique("aulos_queue_sheet_slide"), false);
+        super::sheet_reset(ctx, Id::unique("aulos_queue_sheet_pull"));
         // A drag never outlives the sheet: its drop is settled while drawing.
         app.views.queue.dragging = None;
         app.views.queue.drop_slot = None;
@@ -95,12 +96,21 @@ fn draw(app: &App, ctx: &Context, st: &mut State) -> Vec<Intent> {
     let height = (bottom - top).max(0.0);
     // Slides in from the right edge.
     let slide = theme::motion::slide_in(ctx, Id::unique("aulos_queue_sheet_slide"), true);
+    // Phones: pulled down by the grab handle.
+    let pull_id = Id::unique("aulos_queue_sheet_pull");
+    let pull = if app.compact() {
+        super::sheet_pull(ctx, pull_id)
+    } else {
+        0.0
+    };
     let origin = pos2(
         content.right() - 8.0 - width + (1.0 - slide) * (width + 16.0),
-        top,
+        top + pull,
     );
     let footer_h = if queue.is_empty() { 0.0 } else { FOOTER_H };
-    let body_h = (height - 2.0 - HEADER_H - footer_h).max(0.0);
+    // The phone sheet's grab handle sits above the header.
+    let grab_h = if app.compact() { super::GRAB_H } else { 0.0 };
+    let body_h = (height - 2.0 - grab_h - HEADER_H - footer_h).max(0.0);
 
     Area::new(Id::unique("aulos_queue_sheet"))
         .order(Order::Foreground)
@@ -119,6 +129,18 @@ fn draw(app: &App, ctx: &Context, st: &mut State) -> Vec<Intent> {
                     // Header, body and footer stack flush: spacing would push
                     // the footer under the now bar.
                     ui.spacing_mut().item_spacing.y = 0.0;
+                    if app.compact()
+                        && super::sheet_grab(
+                            ui,
+                            pal,
+                            pull_id,
+                            HEADER_H,
+                            height,
+                            content.bottom() - top + 8.0,
+                        )
+                    {
+                        out.push(Intent::Close);
+                    }
                     header(ui, pal, &meta, !upcoming.is_empty(), &mut out);
                     ScrollArea::vertical()
                         .max_height(body_h)

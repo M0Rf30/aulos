@@ -112,7 +112,20 @@ const TOUCH_KEY: &str = "touch_layout";
 
 /// Published once a frame: rows and buttons use their finger-sized metrics.
 pub fn set_touch(ctx: &egui::Context, touch: bool) {
+    let changed = self::touch(ctx) != touch;
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique(TOUCH_KEY), touch));
+    if changed {
+        ctx.all_styles_mut(|s| s.spacing.interact_size = interact_size(touch));
+    }
+}
+
+/// The smallest widget size: finger-sized on touch layouts.
+fn interact_size(touch: bool) -> egui::Vec2 {
+    if touch {
+        egui::vec2(size::TOUCH, size::TOUCH)
+    } else {
+        egui::vec2(40.0, 28.0)
+    }
 }
 
 pub fn touch(ctx: &egui::Context) -> bool {
@@ -537,6 +550,8 @@ pub fn apply(ctx: &egui::Context, pal: &Palette) {
     } else {
         egui::Theme::Light
     });
+    // Read outside the closure: it holds the context lock.
+    let interact = interact_size(touch(ctx));
     ctx.all_styles_mut(|s| {
         s.text_styles = [
             (TextStyle::Heading, semibold(26.0)),
@@ -548,7 +563,7 @@ pub fn apply(ctx: &egui::Context, pal: &Palette) {
         .into();
         s.spacing.item_spacing = egui::vec2(sp::S4, sp::S3);
         s.spacing.button_padding = egui::vec2(sp::S6, sp::S3);
-        s.spacing.interact_size = egui::vec2(40.0, 28.0);
+        s.spacing.interact_size = interact;
         s.spacing.menu_margin = Margin::same(5);
         s.spacing.window_margin = Margin::same(16);
         s.spacing.scroll.bar_width = 6.0;

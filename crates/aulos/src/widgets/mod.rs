@@ -7,6 +7,7 @@ mod badge;
 mod bar;
 mod button;
 mod cover;
+pub mod gesture;
 mod input;
 mod rating;
 mod states;

@@ -381,8 +381,9 @@ pub fn cover_image(
     }
 }
 
-/// The hover-only "…" circle in the top-right corner of a card's `art`
-/// rect. Interact it after the card's own response so it wins hit-testing;
+/// The "…" circle in the top-right corner of a card's `art` rect: shown on
+/// hover, and always on touch layouts (which have no hover), with a
+/// finger-sized hit box. Interact it after the card's own response so it wins hit-testing;
 /// `card_hovered` is the card's hover state (the circle also shows while it is
 /// itself hovered).
 pub fn more_trigger(
@@ -392,12 +393,14 @@ pub fn more_trigger(
     card_hovered: bool,
     inset: f32,
 ) -> egui::Response {
+    let touch = theme::touch(ui.ctx());
+    let hit = if touch { theme::size::TOUCH } else { 28.0 };
     let rect = Rect::from_center_size(
         pos2(art.right() - inset, art.top() + inset),
-        egui::vec2(28.0, 28.0),
+        egui::vec2(hit, hit),
     );
     let more = ui.interact(rect, id.with("more"), egui::Sense::click());
-    if card_hovered || more.hovered() {
+    if touch || card_hovered || more.hovered() {
         ui.painter().circle_filled(
             rect.center(),
             14.0,

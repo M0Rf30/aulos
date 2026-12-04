@@ -1983,15 +1983,18 @@ impl eframe::App for App {
                 0.28,
                 egui::emath::easing::cubic_out,
             );
+            // On touch the sheet is also pulled down by the finger.
+            let pull = views::expanded::pull(&ctx, !self.expanded && slide <= 0.0);
             if self.mini {
                 views::mini::show(self, ui);
-            } else if slide >= 1.0 {
+            } else if slide >= 1.0 && pull <= 0.5 {
                 views::expanded::show(self, ui);
             } else {
                 views::chrome::show(self, ui);
                 if slide > 0.0 {
                     let rect = ui.max_rect();
-                    let moved = rect.translate(egui::vec2(0.0, (1.0 - slide) * rect.height()));
+                    let moved =
+                        rect.translate(egui::vec2(0.0, (1.0 - slide) * rect.height() + pull));
                     let mut sheet = ui.new_child(egui::UiBuilder::new().max_rect(moved));
                     sheet.set_clip_rect(rect.intersect(moved));
                     views::expanded::show(self, &mut sheet);

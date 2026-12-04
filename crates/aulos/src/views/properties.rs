@@ -31,6 +31,7 @@ enum Intent {
 pub fn show(app: &mut App, ctx: &Context) {
     if app.sheet != Some(Sheet::Properties) {
         theme::motion::slide_in(ctx, Id::unique("aulos_properties_sheet_slide"), false);
+        super::sheet_reset(ctx, Id::unique("aulos_properties_sheet_pull"));
         return;
     }
     for intent in draw(app, ctx) {
@@ -50,9 +51,16 @@ fn draw(app: &App, ctx: &Context) -> Vec<Intent> {
     let height = (bottom - top).max(0.0);
     // Slides in from the right edge.
     let slide = theme::motion::slide_in(ctx, Id::unique("aulos_properties_sheet_slide"), true);
+    // Phones: pulled down by the grab handle.
+    let pull_id = Id::unique("aulos_properties_sheet_pull");
+    let pull = if app.compact() {
+        super::sheet_pull(ctx, pull_id)
+    } else {
+        0.0
+    };
     let origin = pos2(
         content.right() - 8.0 - width + (1.0 - slide) * (width + 16.0),
-        top,
+        top + pull,
     );
     let subject = app.session.properties.subject();
 
@@ -70,8 +78,21 @@ fn draw(app: &App, ctx: &Context) -> Vec<Intent> {
                 .show(ui, |ui| {
                     ui.set_width(width - 2.0);
                     ui.set_height(height - 2.0);
+                    let grab_h = if app.compact() { super::GRAB_H } else { 0.0 };
+                    if app.compact()
+                        && super::sheet_grab(
+                            ui,
+                            pal,
+                            pull_id,
+                            HEADER_H,
+                            height,
+                            content.bottom() - top + 8.0,
+                        )
+                    {
+                        out.push(Intent::Close);
+                    }
                     header(ui, pal, subject, &mut out);
-                    let body_h = (height - 2.0 - HEADER_H).max(0.0);
+                    let body_h = (height - 2.0 - grab_h - HEADER_H).max(0.0);
                     ScrollArea::vertical()
                         .max_height(body_h)
                         .auto_shrink([false, false])
