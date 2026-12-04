@@ -21,7 +21,7 @@
 
 use crate::player::backend::PlayerError;
 use crate::player::engine::cpal_utils::CpalDeviceConfig;
-use crate::player::engine::sample_buffer::SampleBuffer;
+use crate::player::engine::sample_buffer::{ChunkPool, SampleBuffer, recycle_channel};
 #[cfg(feature = "visualizer")]
 use crate::player::pcm::PcmBuffer;
 use cpal::traits::{DeviceTrait, StreamTrait};
@@ -67,7 +67,7 @@ pub(crate) fn is_fatal_stream_error(kind: cpal::ErrorKind) -> bool {
 /// with it this callback) is dropped.
 struct ErrorThrottle {
     label: &'static str,
-    last: Option<String>,
+    last: Option<cpal::Error>,
     repeats: u64,
 }
 
@@ -80,15 +80,17 @@ impl ErrorThrottle {
         }
     }
 
-    /// Account for `message`; `true` when it is new (not a repeat of the
-    /// previous error) and should be logged.
-    fn record(&mut self, message: &str) -> bool {
-        if self.last.as_deref() == Some(message) {
+    /// Account for `error`; `true` when it is new (not a repeat of the
+    /// previous error) and should be logged. Repeats are compared in place:
+    /// this runs on the audio worker, dozens of times per millisecond while
+    /// a stream is failing, so it formats and allocates nothing for them.
+    fn record(&mut self, error: &cpal::Error) -> bool {
+        if self.last.as_ref() == Some(error) {
             self.repeats += 1;
             return false;
         }
         self.flush();
-        self.last = Some(message.to_owned());
+        self.last = Some(error.clone());
         true
     }
 
@@ -120,9 +122,8 @@ pub(crate) fn stream_error_callback(
 ) -> impl FnMut(cpal::Error) + Send + 'static {
     let mut throttle = ErrorThrottle::new(label);
     move |err| {
-        let message = err.to_string();
-        if throttle.record(&message) {
-            tracing::error!("{label} error: {message}");
+        if throttle.record(&err) {
+            tracing::error!("{label} error: {err}");
         }
         if is_fatal_stream_error(err.kind()) {
             failed.store(true, Ordering::Release);
@@ -222,6 +223,19 @@ fn callback_volume(volume: &Option<Arc<AtomicU8>>) -> f32 {
         .map_or(1.0, |v| volume_scale(v.load(Ordering::Acquire)))
 }
 
+/// Samples of the on-stack scratch the I16/I32 callbacks convert through
+/// before tapping the visualizer.
+#[cfg(feature = "visualizer")]
+const VIZ_SCRATCH: usize = 1024;
+
+/// How many samples one scratch round covers: as many whole frames of
+/// `channels` as fit in [`VIZ_SCRATCH`] (at least one frame).
+#[cfg(feature = "visualizer")]
+fn viz_chunk_len(channels: usize) -> usize {
+    let channels = channels.clamp(1, VIZ_SCRATCH);
+    VIZ_SCRATCH / channels * channels
+}
+
 /// How long [`CpalOutput::write`] waits for room in the sample channel
 /// before declaring the device stalled.
 const SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -316,6 +330,9 @@ pub struct CpalOutput {
     /// Software volume (`0..=100`) shared with the engine (see
     /// [`Self::set_volume`]).
     volume: Option<Arc<AtomicU8>>,
+    /// Chunks the device callback has played, for [`Self::write`] to refill
+    /// (set by [`Self::start`]).
+    chunk_pool: Option<ChunkPool<f32>>,
 }
 
 impl CpalOutput {
@@ -396,6 +413,7 @@ impl CpalOutput {
             fade: None,
             flush_gen: Arc::new(AtomicU64::new(0)),
             volume: None,
+            chunk_pool: None,
         })
     }
 
@@ -521,10 +539,15 @@ impl CpalOutput {
             samples_needed.div_ceil(SAMPLES_PER_CHUNK).max(4) as usize
         };
         let (tx, rx) = sync_channel::<Vec<f32>>(channel_depth);
+        // Chunks in flight: the channel's, the callback's, and the one
+        // `write` is about to send.
+        let (recycle_tx, chunk_pool) = recycle_channel::<f32>(channel_depth + 2);
 
         let stream = match sample_format {
             SampleFormat::F32 => {
-                let mut buf = SampleBuffer::with_flush(rx, self.flush_gen.clone());
+                let mut buf = SampleBuffer::new(rx)
+                    .with_recycle(recycle_tx.clone())
+                    .with_flush(self.flush_gen.clone());
                 let mut ramp = self.new_fade_ramp();
                 let volume = self.volume.clone();
                 #[cfg(feature = "visualizer")]
@@ -555,20 +578,17 @@ impl CpalOutput {
                     .map_err(|e| PlayerError(format!("Failed to build F32 stream: {e}")))?
             }
             SampleFormat::I16 => {
-                let mut buf = SampleBuffer::with_flush(rx, self.flush_gen.clone());
+                let mut buf = SampleBuffer::new(rx)
+                    .with_recycle(recycle_tx.clone())
+                    .with_flush(self.flush_gen.clone());
                 let mut ramp = self.new_fade_ramp();
                 let volume = self.volume.clone();
                 #[cfg(feature = "visualizer")]
                 let viz_tap = self.viz_tap.clone();
                 #[cfg(feature = "visualizer")]
                 let viz_channels = self.config.channels as usize;
-                // Scratch buffer holding this period's f32 values before
-                // I16 conversion, so the tap sees the same samples handed
-                // to the device. Lives in the closure and only grows (via
-                // `resize`, never shrinks) when the callback period
-                // itself grows — no steady-state allocation.
                 #[cfg(feature = "visualizer")]
-                let mut viz_scratch: Vec<f32> = Vec::new();
+                let viz_chunk = viz_chunk_len(viz_channels);
                 self.device
                     .build_output_stream(
                         self.config,
@@ -576,22 +596,24 @@ impl CpalOutput {
                             ramp.begin();
                             buf.poll_flush();
                             let volume = callback_volume(&volume);
+                            // The tap sees the f32 values handed to the
+                            // device, taken in whole frames from a fixed
+                            // stack scratch: nothing allocates in here.
                             #[cfg(feature = "visualizer")]
-                            if viz_scratch.len() < data.len() {
-                                viz_scratch.resize(data.len(), 0.0);
+                            for out in data.chunks_mut(viz_chunk) {
+                                let mut scratch = [0.0_f32; VIZ_SCRATCH];
+                                for (sample, slot) in out.iter_mut().zip(scratch.iter_mut()) {
+                                    let s = buf.next_sample() * ramp.next_gain() * volume;
+                                    *slot = s;
+                                    *sample = conversion::f32_to_i16(s);
+                                }
+                                Self::tap_viz(&viz_tap, &scratch[..out.len()], viz_channels);
                             }
-                            #[cfg(feature = "visualizer")]
-                            let mut viz_iter = viz_scratch.iter_mut();
+                            #[cfg(not(feature = "visualizer"))]
                             for sample in data.iter_mut() {
                                 let s = buf.next_sample() * ramp.next_gain() * volume;
-                                #[cfg(feature = "visualizer")]
-                                if let Some(slot) = viz_iter.next() {
-                                    *slot = s;
-                                }
                                 *sample = conversion::f32_to_i16(s);
                             }
-                            #[cfg(feature = "visualizer")]
-                            Self::tap_viz(&viz_tap, &viz_scratch[..data.len()], viz_channels);
                         },
                         stream_error_callback("pcm output", self.device_failed.clone()),
                         None,
@@ -599,17 +621,17 @@ impl CpalOutput {
                     .map_err(|e| PlayerError(format!("Failed to build I16 stream: {e}")))?
             }
             SampleFormat::I32 => {
-                let mut buf = SampleBuffer::with_flush(rx, self.flush_gen.clone());
+                let mut buf = SampleBuffer::new(rx)
+                    .with_recycle(recycle_tx.clone())
+                    .with_flush(self.flush_gen.clone());
                 let mut ramp = self.new_fade_ramp();
                 let volume = self.volume.clone();
                 #[cfg(feature = "visualizer")]
                 let viz_tap = self.viz_tap.clone();
                 #[cfg(feature = "visualizer")]
                 let viz_channels = self.config.channels as usize;
-                // See the I16 branch above for why this scratch buffer
-                // exists and how its allocation is bounded.
                 #[cfg(feature = "visualizer")]
-                let mut viz_scratch: Vec<f32> = Vec::new();
+                let viz_chunk = viz_chunk_len(viz_channels);
                 self.device
                     .build_output_stream(
                         self.config,
@@ -617,22 +639,24 @@ impl CpalOutput {
                             ramp.begin();
                             buf.poll_flush();
                             let volume = callback_volume(&volume);
+                            // The tap sees the f32 values handed to the
+                            // device, taken in whole frames from a fixed
+                            // stack scratch: nothing allocates in here.
                             #[cfg(feature = "visualizer")]
-                            if viz_scratch.len() < data.len() {
-                                viz_scratch.resize(data.len(), 0.0);
+                            for out in data.chunks_mut(viz_chunk) {
+                                let mut scratch = [0.0_f32; VIZ_SCRATCH];
+                                for (sample, slot) in out.iter_mut().zip(scratch.iter_mut()) {
+                                    let s = buf.next_sample() * ramp.next_gain() * volume;
+                                    *slot = s;
+                                    *sample = conversion::f32_to_i32(s);
+                                }
+                                Self::tap_viz(&viz_tap, &scratch[..out.len()], viz_channels);
                             }
-                            #[cfg(feature = "visualizer")]
-                            let mut viz_iter = viz_scratch.iter_mut();
+                            #[cfg(not(feature = "visualizer"))]
                             for sample in data.iter_mut() {
                                 let s = buf.next_sample() * ramp.next_gain() * volume;
-                                #[cfg(feature = "visualizer")]
-                                if let Some(slot) = viz_iter.next() {
-                                    *slot = s;
-                                }
                                 *sample = conversion::f32_to_i32(s);
                             }
-                            #[cfg(feature = "visualizer")]
-                            Self::tap_viz(&viz_tap, &viz_scratch[..data.len()], viz_channels);
                         },
                         stream_error_callback("pcm output", self.device_failed.clone()),
                         None,
@@ -652,6 +676,7 @@ impl CpalOutput {
 
         self.stream = Some(stream);
         self.sample_sender = Some(tx);
+        self.chunk_pool = Some(chunk_pool);
         self.channel_depth = channel_depth;
         self.last_chunk_len = 0;
         self.pause_state.set_paused(false);
@@ -675,9 +700,17 @@ impl CpalOutput {
         }
 
         // Resample to the device rate when required (bridges unsupported rates).
-        let out = match &mut self.resampler {
-            Some(rs) => rs.process(samples),
-            None => samples.to_vec(),
+        let out = match (&mut self.resampler, &self.chunk_pool) {
+            (Some(rs), pool) => {
+                // The resampler allocates its own output: free the recycled
+                // chunks here rather than in the callback.
+                if let Some(pool) = pool {
+                    pool.discard();
+                }
+                rs.process(samples)
+            }
+            (None, Some(pool)) => pool.copy_of(samples),
+            (None, None) => samples.to_vec(),
         };
         let n = out.len();
 
@@ -906,6 +939,16 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(1));
     }
 
+    #[cfg(feature = "visualizer")]
+    #[test]
+    fn viz_chunks_hold_whole_frames() {
+        assert_eq!(viz_chunk_len(1), 1024);
+        assert_eq!(viz_chunk_len(2), 1024);
+        assert_eq!(viz_chunk_len(6), 1020);
+        assert_eq!(viz_chunk_len(0), 1024);
+        assert_eq!(viz_chunk_len(5000), 1024);
+    }
+
     #[test]
     fn volume_scale_maps_the_percent_range_and_clamps() {
         assert_eq!(volume_scale(0), 0.0);
@@ -937,15 +980,17 @@ mod tests {
     #[test]
     fn throttle_logs_only_the_first_of_identical_errors() {
         let mut throttle = ErrorThrottle::new("test");
-        assert!(throttle.record("EIO"));
-        assert!(!throttle.record("EIO"));
-        assert!(!throttle.record("EIO"));
+        let eio = cpal::Error::with_message(cpal::ErrorKind::BackendError, "EIO");
+        let enodev = cpal::Error::with_message(cpal::ErrorKind::BackendError, "ENODEV");
+        assert!(throttle.record(&eio));
+        assert!(!throttle.record(&eio));
+        assert!(!throttle.record(&eio));
         assert_eq!(throttle.repeats, 2);
         // A different error is logged and resets the repeat count.
-        assert!(throttle.record("ENODEV"));
+        assert!(throttle.record(&enodev));
         assert_eq!(throttle.repeats, 0);
         // The first error may be reported again after another one.
-        assert!(throttle.record("EIO"));
+        assert!(throttle.record(&eio));
     }
 
     #[test]

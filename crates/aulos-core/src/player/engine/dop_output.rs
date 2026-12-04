@@ -14,7 +14,7 @@
 use crate::player::backend::PlayerError;
 use crate::player::engine::cpal_utils::CpalDeviceConfig;
 use crate::player::engine::output::{DEVICE_LOST_MESSAGE, drain_channel, stream_error_callback};
-use crate::player::engine::sample_buffer::SampleBuffer;
+use crate::player::engine::sample_buffer::{ChunkPool, SampleBuffer, recycle_channel};
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{Device, SampleFormat, Stream, StreamConfig};
 use std::sync::Arc;
@@ -88,6 +88,9 @@ pub struct DopOutput {
     /// Raised by the cpal error callback on a fatal stream error (device
     /// unplugged or invalidated); see [`Self::device_failed`].
     device_failed: Arc<AtomicBool>,
+    /// Chunks the device callback has played, for [`Self::write`] to refill
+    /// (set by [`Self::start`]).
+    chunk_pool: Option<ChunkPool<i32>>,
 }
 
 impl DopOutput {
@@ -119,6 +122,7 @@ impl DopOutput {
             is_paused: false,
             stop_flag: None,
             device_failed: Arc::new(AtomicBool::new(false)),
+            chunk_pool: None,
         })
     }
 
@@ -137,10 +141,11 @@ impl DopOutput {
         tracing::info!("requested channels: {}", self.config.channels);
 
         let (tx, rx) = sync_channel::<Vec<i32>>(CHANNEL_DEPTH);
+        let (recycle_tx, chunk_pool) = recycle_channel::<i32>(CHANNEL_DEPTH + 2);
 
         let stream = match sample_format {
             SampleFormat::I32 | SampleFormat::I24 => {
-                let mut buf = SampleBuffer::new(rx);
+                let mut buf = SampleBuffer::new(rx).with_recycle(recycle_tx.clone());
                 self.device
                     .build_output_stream(
                         self.config,
@@ -156,7 +161,7 @@ impl DopOutput {
             }
             _ => {
                 tracing::warn!("no I32 format available, using fallback conversion");
-                let mut buf = SampleBuffer::new(rx);
+                let mut buf = SampleBuffer::new(rx).with_recycle(recycle_tx.clone());
                 self.device
                     .build_output_stream(
                         self.config,
@@ -179,6 +184,7 @@ impl DopOutput {
 
         self.stream = Some(stream);
         self.sample_sender = Some(tx.clone());
+        self.chunk_pool = Some(chunk_pool);
         self.is_paused = false;
 
         tracing::info!("DoP output started");
@@ -243,9 +249,13 @@ impl DopOutput {
         // to playback rate). If the output callback stalls (device xrun or
         // disconnect), don't block forever — drop this buffer so the playback
         // loop stays responsive to stop/seek and the device can be released.
+        let chunk = match &self.chunk_pool {
+            Some(pool) => pool.copy_of(samples),
+            None => samples.to_vec(),
+        };
         match send_bounded(
             sender,
-            samples.to_vec(),
+            chunk,
             Duration::from_millis(500),
             self.stop_flag.as_deref(),
         ) {
