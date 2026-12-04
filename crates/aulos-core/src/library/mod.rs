@@ -65,9 +65,13 @@ pub enum TrackSource {
     /// An HTTP streaming URL (e.g., Subsonic `stream` endpoint).
     /// `accept_invalid_certs` is the provider's "accept invalid certificates"
     /// option (a self-signed server); the browser ignores it.
+    /// `format_hint` is the audio container as a file extension (`"opus"`,
+    /// `"flac"`) when the source knows it, for a URL like `rest/stream?id=`
+    /// that names none: the decoder probes that format first.
     HttpStream {
         url: String,
         accept_invalid_certs: bool,
+        format_hint: Option<String>,
     },
     /// An internet radio / Shoutcast/Icecast live stream URL. Unlike
     /// `HttpStream`, the byte length is never known up front and seeking is
