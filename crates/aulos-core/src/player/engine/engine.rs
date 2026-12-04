@@ -388,8 +388,12 @@ struct PendingTrack {
 
 /// How a queued track becomes a decoder at the track boundary.
 enum PendingSource {
-    /// Opened on the playback thread when claimed (local files: a fast
-    /// header probe).
+    /// Not opened yet. A local file is opened on the playback thread when
+    /// claimed: a header probe takes milliseconds, which the output buffer
+    /// covers, and opening it early would only hold a file handle. A network
+    /// source is moved on to [`Self::Opening`] by [`start_pending_open`] once
+    /// the current track nears its end, and is opened on the spot only if it
+    /// is claimed before that (a skip, a short track).
     Lazy(PlaySource),
     /// Being opened on a helper thread, so the boundary only claims the
     /// result instead of waiting on an HTTP connect + probe. Dropping the
@@ -408,10 +412,22 @@ enum PendingSource {
 }
 
 impl PendingSource {
-    fn new(source: PlaySource, stop: &Arc<AtomicBool>, gapless: bool) -> Self {
-        if matches!(source, PlaySource::LocalFile(_)) {
-            return Self::Lazy(source);
+    /// Whether this is a network source whose open [`Self::start_opening`]
+    /// can begin ahead of the boundary.
+    fn is_remote(&self) -> bool {
+        matches!(self, Self::Lazy(source) if !matches!(source, PlaySource::LocalFile(_)))
+    }
+
+    /// Begin opening a network source on a helper thread; anything else is
+    /// returned unchanged. A failed open stays in the channel and reaches
+    /// the claim as an `Err`, like a failed open at the boundary.
+    fn start_opening(self, stop: &Arc<AtomicBool>, gapless: bool) -> Self {
+        if !self.is_remote() {
+            return self;
         }
+        let Self::Lazy(source) = self else {
+            unreachable!("is_remote holds only for Lazy")
+        };
         let (tx, rx) = std::sync::mpsc::channel();
         let spawned = std::thread::Builder::new()
             .name("aulos-next-open".into())
@@ -419,41 +435,119 @@ impl PendingSource {
                 let tx = tx.clone();
                 let stop = Arc::clone(stop);
                 move || {
-                    let _ = tx.send(source.open_decoder(&stop, gapless));
+                    let began = Instant::now();
+                    let result = source.open_decoder(&stop, gapless);
+                    tracing::debug!(
+                        elapsed_ms = began.elapsed().as_millis(),
+                        ok = result.is_ok(),
+                        "pre-opened the next streamed track"
+                    );
+                    let _ = tx.send(result);
                 }
             });
-        match spawned {
-            Ok(_) => Self::Opening(rx),
-            Err(e) => {
-                tracing::warn!("cannot spawn next-track opener: {e}");
-                drop(tx);
-                // Receiver reports a disconnect, i.e. a failed open.
-                Self::Opening(rx)
-            }
+        if let Err(e) = spawned {
+            tracing::warn!("cannot spawn next-track opener: {e}");
+            drop(tx);
+            // The receiver reports a disconnect, i.e. a failed open.
         }
+        Self::Opening(rx)
     }
 
     fn open(self, stop: &Arc<AtomicBool>, gapless: bool) -> Result<SymphoniaDecoder> {
         match self {
-            Self::Lazy(source) => source.open_decoder(stop, gapless),
+            Self::Lazy(source) => {
+                if !matches!(source, PlaySource::LocalFile(_)) {
+                    tracing::info!("the next streamed track was not pre-opened; opening it now");
+                }
+                source.open_decoder(stop, gapless)
+            }
             Self::Opened(decoder) => Ok(*decoder),
             Self::Failed(message) => Err(PlayerError(message)),
-            Self::Opening(rx) => loop {
-                match rx.recv_timeout(Duration::from_millis(50)) {
-                    Ok(result) => break result,
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                        if stop.load(Ordering::Acquire) {
-                            break Err(PlayerError("next-track open cancelled".into()));
+            Self::Opening(rx) => {
+                let began = Instant::now();
+                let result = loop {
+                    match rx.recv_timeout(Duration::from_millis(50)) {
+                        Ok(result) => break result,
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                            if stop.load(Ordering::Acquire) {
+                                break Err(PlayerError("next-track open cancelled".into()));
+                            }
+                        }
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                            break Err(PlayerError(
+                                "next-track opener ended without a result".into(),
+                            ));
                         }
                     }
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                        break Err(PlayerError(
-                            "next-track opener ended without a result".into(),
-                        ));
-                    }
+                };
+                let waited = began.elapsed();
+                if waited >= SLOW_CLAIM {
+                    tracing::info!(
+                        waited_ms = waited.as_millis(),
+                        "the pre-opened next track was not ready at the boundary"
+                    );
                 }
-            },
+                result
+            }
         }
+    }
+}
+
+/// How long before the end of the current track a streamed look-ahead track
+/// starts opening (connect, first bytes, format probe), so it is decoded and
+/// buffered by the boundary. Covers the 10 s connect timeout, the prebuffer
+/// wait and the probe, with room to spare; opening much earlier would only
+/// hold a connection and buffered bytes for a track the user may yet skip.
+const PRE_OPEN_LEAD_SECS: f64 = 25.0;
+
+/// The crossfade claims the look-ahead this early, so the opening starts
+/// that much before the crossfade does.
+const PRE_OPEN_CROSSFADE_MARGIN_SECS: f64 = 10.0;
+
+/// A claim that had to wait this long for the opening look-ahead is logged
+/// as a gap.
+const SLOW_CLAIM: Duration = Duration::from_millis(50);
+
+/// How long before the end of the current track a look-ahead network source
+/// starts opening: [`PRE_OPEN_LEAD_SECS`], or earlier when the crossfade
+/// claims the look-ahead earlier than that.
+fn pre_open_lead_secs(crossfade_secs: f32) -> f64 {
+    PRE_OPEN_LEAD_SECS.max(f64::from(crossfade_secs) + PRE_OPEN_CROSSFADE_MARGIN_SECS)
+}
+
+/// Whether the look-ahead should start opening: `remaining` seconds are left
+/// of the current track, `None` when its length is unknown (then there is no
+/// telling when the end comes, so open at once).
+fn pre_open_due(remaining_secs: Option<f64>, crossfade_secs: f32) -> bool {
+    remaining_secs.is_none_or(|remaining| remaining <= pre_open_lead_secs(crossfade_secs))
+}
+
+/// Start opening a queued network look-ahead if the current track is near
+/// enough to its end. Called from the playback loops once per iteration: a
+/// single atomic load unless a network look-ahead is waiting.
+fn start_pending_open(ctx: &ThreadContext, remaining_secs: Option<f64>) {
+    if !ctx.status.preopen_waiting.load(Ordering::Acquire) {
+        return;
+    }
+    if !pre_open_due(
+        remaining_secs,
+        f32::from_bits(ctx.crossfade_bits.load(Ordering::Acquire)),
+    ) {
+        return;
+    }
+    let mut slot = ctx.next_track.lock();
+    // Under the slot's lock, like the flag's other writer (`queue_next`).
+    ctx.status.preopen_waiting.store(false, Ordering::Release);
+    if let Some(pending) = slot.take() {
+        let PendingTrack {
+            source,
+            replay_gain_db,
+        } = pending;
+        let source = source.start_opening(&ctx.stop_flag, ctx.gapless.load(Ordering::Acquire));
+        *slot = Some(PendingTrack {
+            source,
+            replay_gain_db,
+        });
     }
 }
 
@@ -497,11 +591,17 @@ struct SharedStatus {
     /// [`PlaybackEngine::take_failure`].
     failed: AtomicBool,
     failure: Mutex<Option<String>>,
+    /// A network look-ahead is queued and not yet opening: the playback
+    /// loops watch for the moment to start it (see [`start_pending_open`]).
+    /// Written under the look-ahead slot's lock, by `queue_next` and by the
+    /// playback thread, so neither overwrites the other's news.
+    preopen_waiting: AtomicBool,
 }
 
 impl SharedStatus {
     fn reset_for_play(&self) {
         self.probing.store(true, Ordering::Release);
+        self.preopen_waiting.store(false, Ordering::Release);
         self.track_finished.store(false, Ordering::Release);
         self.queue_exhausted.store(false, Ordering::Release);
         self.clear_failure();
@@ -511,6 +611,7 @@ impl SharedStatus {
 
     fn reset_for_stop(&self) {
         self.probing.store(false, Ordering::Release);
+        self.preopen_waiting.store(false, Ordering::Release);
         self.track_finished.store(false, Ordering::Release);
         self.queue_exhausted.store(false, Ordering::Release);
         self.clear_failure();
@@ -824,12 +925,17 @@ impl PlaybackEngine {
     /// mechanism actually fires is decided by the playback thread based on
     /// the current crossfade setting, not by the caller.
     pub fn queue_next(&self, source: PlaySource, replay_gain_db: Option<f32>) {
-        *self.next_track.lock() = Some(PendingTrack {
-            source: PendingSource::new(
-                source,
-                &self.stop_flag,
-                self.gapless.load(Ordering::Acquire),
-            ),
+        let source = PendingSource::Lazy(source);
+        let mut slot = self.next_track.lock();
+        // A network source is opened ahead of the boundary by the playback
+        // thread (see [`start_pending_open`]), not at once: the connection
+        // would idle for the rest of the current track, and a server or
+        // proxy may drop it by then.
+        self.status
+            .preopen_waiting
+            .store(source.is_remote(), Ordering::Release);
+        *slot = Some(PendingTrack {
+            source,
             replay_gain_db,
         });
         // `track_finished` is deliberately left alone: queuing a look-ahead
@@ -844,7 +950,9 @@ impl PlaybackEngine {
     /// (queue edit, shuffle/repeat toggle, jump) so the playback thread
     /// doesn't gapless/crossfade into a track that's no longer next.
     pub fn clear_next(&self) {
-        *self.next_track.lock() = None;
+        let mut slot = self.next_track.lock();
+        self.status.preopen_waiting.store(false, Ordering::Release);
+        *slot = None;
     }
 
     /// Current playback position within the current track. Zero while the
@@ -1181,6 +1289,13 @@ fn run_dsd(
                 Err(e) => tracing::error!("seek failed (DSD): {e}"),
             }
         }
+
+        start_pending_open(
+            ctx,
+            decoder
+                .duration()
+                .map(|d| d - total_bytes as f64 / bytes_per_second as f64),
+        );
 
         let is_paused = ctx.run_state.load(Ordering::Acquire) == RUN_PAUSED;
         if is_paused {
@@ -1629,6 +1744,13 @@ fn run_pcm(
             }
             sink.eq.reset_states();
         }
+
+        start_pending_open(
+            ctx,
+            decoder
+                .duration()
+                .map(|d| d - total_samples as f64 / samples_per_second as f64),
+        );
 
         if sink.poll_pause(ctx) {
             continue 'buf;
@@ -2206,6 +2328,142 @@ mod tests {
             replay_gain_db: None,
         };
         assert!(open_pending(pending, &ctx.stop_flag, true).is_err());
+    }
+
+    /// Serves `body` once per connection as `200 OK`, on a loopback port.
+    fn serve_bytes(body: Vec<u8>) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/rest/stream?id=1", listener.local_addr().unwrap());
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut request = [0; 2048];
+                let _ = stream.read(&mut request);
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: audio/wav\r\n\
+                     Content-Length: {}\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&body);
+            }
+        });
+        url
+    }
+
+    fn reader_source(url: String) -> PlaySource {
+        PlaySource::Reader {
+            url,
+            client: crate::http::blocking_client(),
+            hint_extension: None,
+        }
+    }
+
+    fn slot_source(engine: &PlaybackEngine) -> Option<&'static str> {
+        engine.next_track.lock().as_ref().map(|p| match p.source {
+            PendingSource::Lazy(_) => "lazy",
+            PendingSource::Opening(_) => "opening",
+            PendingSource::Opened(_) => "opened",
+            PendingSource::Failed(_) => "failed",
+        })
+    }
+
+    #[test]
+    fn the_pre_open_starts_a_fixed_lead_before_the_end() {
+        assert!(!pre_open_due(Some(PRE_OPEN_LEAD_SECS + 1.0), 0.0));
+        assert!(pre_open_due(Some(PRE_OPEN_LEAD_SECS), 0.0));
+        assert!(pre_open_due(Some(3.0), 0.0));
+        assert!(pre_open_due(Some(-1.0), 0.0), "past the reported length");
+        // A track of unknown length has no telling end: open now.
+        assert!(pre_open_due(None, 0.0));
+    }
+
+    #[test]
+    fn a_long_crossfade_moves_the_pre_open_earlier() {
+        // The crossfade claims the look-ahead 30 s out; the open needs room.
+        let lead = pre_open_lead_secs(30.0);
+        assert_eq!(lead, 30.0 + PRE_OPEN_CROSSFADE_MARGIN_SECS);
+        assert!(!pre_open_due(Some(lead + 1.0), 30.0));
+        assert!(pre_open_due(Some(lead), 30.0));
+        // A short one changes nothing.
+        assert_eq!(pre_open_lead_secs(2.0), PRE_OPEN_LEAD_SECS);
+    }
+
+    #[test]
+    fn a_streamed_look_ahead_opens_when_the_current_track_nears_its_end() {
+        let path = test_wav("preopen", 8_000);
+        let body = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let engine = idle_engine();
+        let ctx = engine.context();
+
+        engine.queue_next(reader_source(serve_bytes(body)), Some(-3.0));
+        assert_eq!(slot_source(&engine), Some("lazy"), "no idle connection yet");
+        assert!(ctx.status.preopen_waiting.load(Ordering::Acquire));
+
+        start_pending_open(&ctx, Some(PRE_OPEN_LEAD_SECS + 60.0));
+        assert_eq!(slot_source(&engine), Some("lazy"));
+        assert!(ctx.status.preopen_waiting.load(Ordering::Acquire));
+
+        start_pending_open(&ctx, Some(PRE_OPEN_LEAD_SECS - 1.0));
+        assert_eq!(slot_source(&engine), Some("opening"));
+        assert!(!ctx.status.preopen_waiting.load(Ordering::Acquire));
+
+        // The claim hands over the decoder the helper opened, whole.
+        let pending = claim_next(&ctx).expect("still queued");
+        let (decoder, gain) = open_pending(pending, &ctx.stop_flag, true).expect("opens");
+        assert_eq!(decoder.duration(), Some(1.0));
+        assert!((gain - replay_gain_linear(Some(-3.0))).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_failed_early_open_is_reported_at_the_claim() {
+        let engine = idle_engine();
+        let ctx = engine.context();
+        // Nothing listens on port 1: the connect is refused at once.
+        engine.queue_next(reader_source("http://127.0.0.1:1/rest/stream".into()), None);
+        start_pending_open(&ctx, None);
+        assert_eq!(slot_source(&engine), Some("opening"));
+
+        let pending = claim_next(&ctx).expect("still queued");
+        let error = open_pending(pending, &ctx.stop_flag, true)
+            .err()
+            .expect("the open failed");
+        assert!(!next_track_failure(&error).is_empty());
+        assert!(next_track_failure(&error).starts_with("Cannot play the next track: "));
+    }
+
+    #[test]
+    fn a_local_look_ahead_is_never_opened_early() {
+        let path = test_wav("local-lazy", 800);
+        let engine = idle_engine();
+        let ctx = engine.context();
+        engine.queue_next(PlaySource::LocalFile(path.clone()), None);
+        assert!(!ctx.status.preopen_waiting.load(Ordering::Acquire));
+        start_pending_open(&ctx, None);
+        assert_eq!(slot_source(&engine), Some("lazy"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn requeueing_or_clearing_discards_a_pending_early_open() {
+        let engine = idle_engine();
+        let ctx = engine.context();
+        engine.queue_next(reader_source("http://127.0.0.1:1/a".into()), None);
+        start_pending_open(&ctx, None);
+        assert_eq!(slot_source(&engine), Some("opening"));
+
+        // A new prediction replaces it, and the waiting flag follows it.
+        engine.queue_next(reader_source("http://127.0.0.1:1/b".into()), None);
+        assert_eq!(slot_source(&engine), Some("lazy"));
+        assert!(ctx.status.preopen_waiting.load(Ordering::Acquire));
+
+        engine.clear_next();
+        assert_eq!(slot_source(&engine), None);
+        assert!(!ctx.status.preopen_waiting.load(Ordering::Acquire));
+        start_pending_open(&ctx, None);
+        assert_eq!(slot_source(&engine), None);
     }
 
     #[test]
