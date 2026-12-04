@@ -34,10 +34,10 @@ pub enum PlaybackEvent {
     },
     /// An online lyrics lookup finished.
     Lyrics(Option<Lyrics>),
-    /// The tags of the audio files given to
-    /// [`Session::open_files`](super::Session::open_files) were
-    /// read (unreadable files are skipped).
-    FilesRead(Vec<Track>),
+    /// The tags of the audio files of one
+    /// [`Session::open_files`](super::Session::open_files) call were read
+    /// (unreadable files are skipped); `seq` is the call's number.
+    FilesRead { seq: u64, tracks: Vec<Track> },
     /// A podcast position write finished (nothing to do).
     PodcastPositionSaved,
     /// A Subsonic server's now-playing / scrobble request finished (nothing
@@ -104,6 +104,76 @@ impl PlaybackUpdate {
     }
 }
 
+/// What to do with the tracks of finished [`Session::open_files`] reads.
+///
+/// [`Session::open_files`]: super::Session::open_files
+#[derive(Debug)]
+pub(super) enum OpenOutcome {
+    /// Nothing is ready to play yet, or nothing is left to do.
+    Pending,
+    /// First tracks of a burst of opens: they replace the queue.
+    Replace(Vec<Track>),
+    /// Later tracks of the burst: they join the queue.
+    Append(Vec<Track>),
+    /// The whole burst had no readable file.
+    NoneReadable,
+}
+
+/// Orders the asynchronous reads of a burst of
+/// [`Session::open_files`](super::Session::open_files) calls (a file manager
+/// hands several files to a running instance one by one). The reads finish
+/// in any order, but their tracks are applied in call order: the first
+/// replaces the queue and the rest of the burst joins it, instead of each
+/// replacing the previous one. The burst ends once every call was applied.
+#[derive(Debug, Default)]
+pub(super) struct OpenFilesBatch {
+    /// The number the next call gets.
+    next_call: u64,
+    /// The number of the next call to apply.
+    next_apply: u64,
+    /// Finished reads waiting for an earlier call.
+    ready: std::collections::BTreeMap<u64, Vec<Track>>,
+    /// Whether this burst already replaced the queue.
+    replaced: bool,
+}
+
+impl OpenFilesBatch {
+    /// Registers a call; the number to tag its result with.
+    pub(super) fn begin(&mut self) -> u64 {
+        let seq = self.next_call;
+        self.next_call += 1;
+        seq
+    }
+
+    /// Takes the finished read of call `seq`.
+    pub(super) fn finish(&mut self, seq: u64, tracks: Vec<Track>) -> OpenOutcome {
+        self.ready.insert(seq, tracks);
+        let mut applicable = Vec::new();
+        while let Some(tracks) = self.ready.remove(&self.next_apply) {
+            self.next_apply += 1;
+            applicable.extend(tracks);
+        }
+        let burst_over = self.next_apply == self.next_call;
+        let replaced = self.replaced;
+        if burst_over {
+            self.replaced = false;
+        }
+        if !applicable.is_empty() {
+            self.replaced = !burst_over;
+            return if replaced {
+                OpenOutcome::Append(applicable)
+            } else {
+                OpenOutcome::Replace(applicable)
+            };
+        }
+        if burst_over && !replaced {
+            OpenOutcome::NoneReadable
+        } else {
+            OpenOutcome::Pending
+        }
+    }
+}
+
 /// `position` as displayed: capped at the duration of `track`.
 pub(super) fn capped_position(position: Duration, track: Option<&Track>) -> Duration {
     match track {
@@ -133,6 +203,8 @@ pub struct PlaybackState {
     pub scrobble: ScrobbleController,
     pub lyrics: Option<Lyrics>,
     pub lyrics_loading: bool,
+    /// Ordering of the reads of files opened from outside the library.
+    pub(super) open_files: OpenFilesBatch,
     /// Runtime state of the playback/desktop extras (auto-play RNG,
     /// inhibit lock, notification bookkeeping).
     pub extras: PlaybackExtrasState,
@@ -281,6 +353,7 @@ impl PlaybackState {
             scrobble: ScrobbleController::new(config),
             lyrics: None,
             lyrics_loading: false,
+            open_files: OpenFilesBatch::default(),
             extras: PlaybackExtrasState::default(),
             window_focused: false,
             seeking: false,

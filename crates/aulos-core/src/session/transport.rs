@@ -11,7 +11,7 @@
 //! whether the current track changed, and an optional notice for the user.
 
 use super::playback::{
-    PlaybackEvent, PlaybackNotice, PlaybackUpdate, QueuePlacement, capped_position,
+    OpenOutcome, PlaybackEvent, PlaybackNotice, PlaybackUpdate, QueuePlacement, capped_position,
 };
 use super::{Session, mpd};
 use crate::config::{RepeatMode, ReplayGainMode};
@@ -232,9 +232,13 @@ impl Session {
     }
 
     /// Reads the tags of ad-hoc audio files (outside any library) off-thread;
-    /// the readable ones arrive as [`PlaybackEvent::FilesRead`] and replace
-    /// the queue.
-    pub fn open_files(&self, paths: Vec<PathBuf>) -> PlaybackUpdate {
+    /// the readable ones arrive as [`PlaybackEvent::FilesRead`]. Calls made
+    /// in a burst (a file manager opening several files in a running
+    /// instance sends them one by one) do not replace each other: the first
+    /// readable files replace the queue and the later ones are appended in
+    /// call order.
+    pub fn open_files(&mut self, paths: Vec<PathBuf>) -> PlaybackUpdate {
+        let seq = self.playback.open_files.begin();
         PlaybackUpdate::effect(Effect::blocking(
             move || {
                 Ok(paths
@@ -248,7 +252,10 @@ impl Session {
                     })
                     .collect::<Vec<_>>())
             },
-            |tracks| PlaybackEvent::FilesRead(tracks.unwrap_or_default()),
+            move |tracks| PlaybackEvent::FilesRead {
+                seq,
+                tracks: tracks.unwrap_or_default(),
+            },
         ))
     }
 
@@ -820,14 +827,18 @@ impl Session {
                 self.playback.lyrics = lyrics;
                 PlaybackUpdate::none()
             }
-            PlaybackEvent::FilesRead(tracks) => {
-                if tracks.is_empty() {
-                    tracing::warn!("No playable tracks found among opened files");
-                    let mut update = PlaybackUpdate::none();
-                    update.notice = Some(PlaybackNotice::OpenFilesFailed);
-                    return update;
+            PlaybackEvent::FilesRead { seq, tracks } => {
+                match self.playback.open_files.finish(seq, tracks) {
+                    OpenOutcome::Pending => PlaybackUpdate::none(),
+                    OpenOutcome::Replace(tracks) => self.play_tracks(tracks, 0),
+                    OpenOutcome::Append(tracks) => self.queue_tracks(tracks, QueuePlacement::End),
+                    OpenOutcome::NoneReadable => {
+                        tracing::warn!("No playable tracks found among opened files");
+                        let mut update = PlaybackUpdate::none();
+                        update.notice = Some(PlaybackNotice::OpenFilesFailed);
+                        update
+                    }
                 }
-                self.play_tracks(tracks, 0)
             }
             PlaybackEvent::PodcastPositionSaved
             | PlaybackEvent::InhibitReleased
@@ -970,6 +981,8 @@ impl Session {
                     None => PlaybackUpdate::none(),
                 }
             }
+            // `clamp` passes NaN through, and nothing downstream expects it.
+            MprisCommand::SetVolume(volume) if !volume.is_finite() => PlaybackUpdate::none(),
             MprisCommand::SetVolume(volume) => {
                 self.set_volume_committed(volume.clamp(0.0, 1.0) as f32)
             }
@@ -1003,8 +1016,6 @@ impl Session {
             Some(provider) => mpd::set_crossfade(provider, secs as u64),
             None => Effect::none(),
         }
-            // `clamp` passes NaN through, and nothing downstream expects it.
-            MprisCommand::SetVolume(volume) if !volume.is_finite() => PlaybackUpdate::none(),
     }
 
     /// Sets the replay gain mode (config, local backend and MPD).
@@ -1307,6 +1318,7 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
+    use super::super::playback::OpenFilesBatch;
     use super::super::test_support::{test_session, test_session_persisting, track};
     use super::*;
     use crate::config::Config;
@@ -1337,6 +1349,53 @@ mod tests {
     #[test]
     fn mpris_seek_needs_a_duration() {
         assert_eq!(mpris_seek_fraction(secs(1), Duration::ZERO, 5, true), None);
+    }
+
+    #[test]
+    fn a_burst_of_opens_replaces_the_queue_once_then_appends_in_call_order() {
+        let mut batch = OpenFilesBatch::default();
+        let ids = |outcome: &OpenOutcome| match outcome {
+            OpenOutcome::Replace(t) | OpenOutcome::Append(t) => t.iter().map(|t| t.id).collect(),
+            _ => Vec::new(),
+        };
+        let (a, b, c) = (batch.begin(), batch.begin(), batch.begin());
+        // The reads finish out of order.
+        assert!(matches!(
+            batch.finish(b, vec![track(2)]),
+            OpenOutcome::Pending
+        ));
+        let first = batch.finish(a, vec![track(1)]);
+        assert!(matches!(first, OpenOutcome::Replace(_)));
+        assert_eq!(ids(&first), [1, 2]);
+        let last = batch.finish(c, vec![track(3)]);
+        assert!(matches!(last, OpenOutcome::Append(_)));
+        assert_eq!(ids(&last), [3]);
+
+        // The next open starts a new burst.
+        let again = batch.begin();
+        assert!(matches!(
+            batch.finish(again, vec![track(4)]),
+            OpenOutcome::Replace(_)
+        ));
+    }
+
+    #[test]
+    fn a_burst_with_no_readable_file_reports_it_once() {
+        let mut batch = OpenFilesBatch::default();
+        let (a, b) = (batch.begin(), batch.begin());
+        assert!(matches!(batch.finish(a, Vec::new()), OpenOutcome::Pending));
+        assert!(matches!(
+            batch.finish(b, Vec::new()),
+            OpenOutcome::NoneReadable
+        ));
+
+        // One readable file among unreadable ones is not a failure.
+        let (a, b) = (batch.begin(), batch.begin());
+        assert!(matches!(
+            batch.finish(a, vec![track(1)]),
+            OpenOutcome::Replace(_)
+        ));
+        assert!(matches!(batch.finish(b, Vec::new()), OpenOutcome::Pending));
     }
 
     #[test]
