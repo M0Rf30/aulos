@@ -358,6 +358,10 @@ enum PendingSource {
     /// crossfade claimed and then abandoned, handed back so the gapless
     /// advance at end-of-stream still finds it.
     Opened(Box<SymphoniaDecoder>),
+    /// A look-ahead a crossfade claimed but could not open, left in the
+    /// slot so the end-of-stream claim reports it (and so a re-queue from
+    /// the controlling side replaces it like any other look-ahead).
+    Failed(String),
 }
 
 impl PendingSource {
@@ -390,6 +394,7 @@ impl PendingSource {
         match self {
             Self::Lazy(source) => source.open_decoder(stop, gapless),
             Self::Opened(decoder) => Ok(*decoder),
+            Self::Failed(message) => Err(PlayerError(message)),
             Self::Opening(rx) => loop {
                 match rx.recv_timeout(Duration::from_millis(50)) {
                     Ok(result) => break result,
@@ -1013,22 +1018,27 @@ fn claim_next(ctx: &ThreadContext) -> Option<PendingTrack> {
     ctx.next_track.lock().take()
 }
 
-/// Open a pre-queued track's decoder, computing its linear gain. Logs and
-/// returns `None` on failure (mirrors rmpd's `next_song` handling: a failed
-/// open is treated as "nothing pending", never propagated as a hard error).
+/// Open a claimed look-ahead track's decoder, computing its linear gain.
+/// The caller decides what a failed open means: the track was claimed, so
+/// the controlling side already counts it as the one playing next.
 fn open_pending(
     pending: PendingTrack,
     stop: &Arc<AtomicBool>,
     gapless: bool,
-) -> Option<(SymphoniaDecoder, f32)> {
+) -> Result<(SymphoniaDecoder, f32)> {
     let gain = pending.replay_gain_db.map(db_to_linear).unwrap_or(1.0);
     match pending.source.open(stop, gapless) {
-        Ok(decoder) => Some((decoder, gain)),
+        Ok(decoder) => Ok((decoder, gain)),
         Err(e) => {
             tracing::warn!("failed to open pre-queued next track: {e}");
-            None
+            Err(e)
         }
     }
+}
+
+/// The message for a pre-queued track that could not be opened.
+fn next_track_failure(e: &PlayerError) -> String {
+    format!("Cannot play the next track: {e}")
 }
 
 /// Build the DoP encoder + output from the decoder's own reported DSD
@@ -1151,13 +1161,24 @@ fn run_dsd(
         };
 
         if bytes_read == 0 {
-            ctx.status.track_finished.store(true, Ordering::Release);
             let next = claim_next(ctx)
-                .and_then(|p| open_pending(p, &ctx.stop_flag, ctx.gapless.load(Ordering::Acquire)));
+                .map(|p| open_pending(p, &ctx.stop_flag, ctx.gapless.load(Ordering::Acquire)));
             let _ = output.stop();
             return match next {
-                Some((next_decoder, next_gain)) => DsdOutcome::Advance(next_decoder, next_gain),
-                None => DsdOutcome::Done,
+                Some(Ok((next_decoder, next_gain))) => {
+                    ctx.status.track_finished.store(true, Ordering::Release);
+                    DsdOutcome::Advance(next_decoder, next_gain)
+                }
+                Some(Err(e)) => {
+                    // Not a finished track: the controlling side would step
+                    // to the next queue entry without any audio starting.
+                    ctx.report_failure(next_track_failure(&e));
+                    DsdOutcome::Done
+                }
+                None => {
+                    ctx.status.track_finished.store(true, Ordering::Release);
+                    DsdOutcome::Done
+                }
             };
         }
 
@@ -1546,7 +1567,7 @@ fn run_pcm(
                 && let Some(pending) = claim_next(ctx)
             {
                 match open_pending(pending, &ctx.stop_flag, ctx.gapless.load(Ordering::Acquire)) {
-                    Some((next_decoder, next_gain))
+                    Ok((next_decoder, next_gain))
                         if !next_decoder.is_dsd() && next_decoder.format() == format =>
                     {
                         let window = crossfade::window_samples_secs(
@@ -1604,7 +1625,7 @@ fn run_pcm(
                             }
                         }
                     }
-                    Some((next_decoder, next_gain)) => {
+                    Ok((next_decoder, next_gain)) => {
                         // Either side is DSD, or the format differs: never
                         // blend — hard-cut now instead of discarding an
                         // already-opened decoder and waiting for a literal
@@ -1614,7 +1635,14 @@ fn run_pcm(
                         sink.stop();
                         return PcmOutcome::Advance(next_decoder, next_gain);
                     }
-                    None => {}
+                    Err(e) => {
+                        // The current track plays on. Leave the failure in
+                        // the slot for the end of the track, where it is
+                        // reported (a claim already counts as "playing next"
+                        // on the controlling side), and do not claim again.
+                        requeue_failure(&e, ctx);
+                        crossfade_suppressed = true;
+                    }
                 }
             }
         }
@@ -1655,10 +1683,10 @@ fn run_pcm(
             // -ness — unlike rmpd, aulos rebuilds the output on a format
             // change instead of refusing the gapless advance outright.
             let gapless_next = claim_next(ctx)
-                .and_then(|p| open_pending(p, &ctx.stop_flag, ctx.gapless.load(Ordering::Acquire)));
+                .map(|p| open_pending(p, &ctx.stop_flag, ctx.gapless.load(Ordering::Acquire)));
 
             match gapless_next {
-                Some((next_decoder, next_gain))
+                Some(Ok((next_decoder, next_gain)))
                     if !next_decoder.is_dsd() && next_decoder.format() == format =>
                 {
                     ctx.status.track_finished.store(true, Ordering::Release);
@@ -1674,10 +1702,17 @@ fn run_pcm(
                         .store(secs_to_nanos(decoder.duration()), Ordering::Release);
                     continue 'buf;
                 }
-                Some((next_decoder, next_gain)) => {
+                Some(Ok((next_decoder, next_gain))) => {
                     ctx.status.track_finished.store(true, Ordering::Release);
                     sink.stop();
                     return PcmOutcome::Advance(next_decoder, next_gain);
+                }
+                Some(Err(e)) => {
+                    // Not a finished track: the controlling side would step
+                    // to the next queue entry without any audio starting.
+                    ctx.report_failure(next_track_failure(&e));
+                    sink.stop();
+                    return PcmOutcome::Done;
                 }
                 None => {
                     // No explicit next track queued. For an ordinary
@@ -1890,6 +1925,18 @@ fn advance_position(
     );
 }
 
+/// Leave a failed look-ahead open in the slot (see [`PendingSource::Failed`]),
+/// unless the controlling side already queued something else.
+fn requeue_failure(error: &PlayerError, ctx: &ThreadContext) {
+    let mut slot = ctx.next_track.lock();
+    if slot.is_none() {
+        *slot = Some(PendingTrack {
+            source: PendingSource::Failed(error.0.clone()),
+            replay_gain_db: None,
+        });
+    }
+}
+
 /// Hand an incoming crossfade decoder back to the look-ahead slot after the
 /// blend was abandoned, rewound to its start, so the gapless advance at
 /// end-of-stream still finds it. Skipped when the decoder cannot be rewound
@@ -2001,6 +2048,51 @@ mod tests {
         assert!((db + 6.0).abs() < 0.01, "{db}");
         drop(slot);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_failed_look_ahead_open_is_left_for_the_track_end_to_report() {
+        let engine = idle_engine();
+        let ctx = engine.context();
+        let error = PlayerError("file vanished".into());
+
+        requeue_failure(&error, &ctx);
+        let pending = claim_next(&ctx).expect("failure left in the slot");
+        let reported = open_pending(pending, &ctx.stop_flag, true)
+            .err()
+            .expect("fails again");
+        assert_eq!(
+            next_track_failure(&reported),
+            "Cannot play the next track: file vanished"
+        );
+
+        // A look-ahead the controlling side queued meanwhile wins.
+        let queued = test_wav("kept", 80);
+        *ctx.next_track.lock() = Some(PendingTrack {
+            source: PendingSource::Lazy(PlaySource::LocalFile(queued.clone())),
+            replay_gain_db: None,
+        });
+        requeue_failure(&error, &ctx);
+        let slot = ctx.next_track.lock();
+        assert!(matches!(
+            slot.as_ref().map(|p| &p.source),
+            Some(PendingSource::Lazy(_))
+        ));
+        drop(slot);
+        let _ = std::fs::remove_file(queued);
+    }
+
+    #[test]
+    fn opening_a_missing_look_ahead_file_fails() {
+        let engine = idle_engine();
+        let ctx = engine.context();
+        let pending = PendingTrack {
+            source: PendingSource::Lazy(PlaySource::LocalFile(
+                std::env::temp_dir().join("aulos-engine-does-not-exist.wav"),
+            )),
+            replay_gain_db: None,
+        };
+        assert!(open_pending(pending, &ctx.stop_flag, true).is_err());
     }
 
     #[test]
