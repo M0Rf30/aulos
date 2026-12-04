@@ -806,6 +806,8 @@ impl LibraryDb {
             .map_err(|e| format!("commit batch: {e}"))
     }
 
+    /// Upserts a local track; `mtime` is the file's modification time in Unix
+    /// milliseconds, compared on the next scan to skip an unchanged file.
     #[tracing::instrument(skip(self, track), level = "debug")]
     pub fn upsert_track(&self, track: &Track, mtime: i64) -> Result<(), String> {
         self.conn
@@ -817,7 +819,7 @@ impl LibraryDb {
                          ?17, ?18, ?19)
                  ON CONFLICT(provider, path) DO UPDATE SET
                     release_type=excluded.release_type, suffix=excluded.suffix,
-                    added_at=CASE WHEN tracks.added_at = 0 THEN excluded.mtime
+                    added_at=CASE WHEN tracks.added_at = 0 THEN excluded.mtime / 1000
                                   ELSE tracks.added_at END,
                     title=excluded.title, artist=excluded.artist,
                     album_artist=excluded.album_artist, album=excluded.album,
@@ -2806,13 +2808,14 @@ mod tests {
     #[test]
     fn upsert_stores_release_type_and_stamps_added_at_once() {
         let db = LibraryDb::open_memory().unwrap();
-        // A row from before added_at existed (0): the file's mtime stands in.
+        // A row from before added_at existed (0): the file's mtime (Unix
+        // milliseconds) stands in, in seconds.
         insert_local(&db, Path::new("/music/old.flac"));
         let mut track = db.all_tracks(None).unwrap().remove(0);
         assert_eq!((track.added_at, track.release_type.as_str()), (0, ""));
         track.release_type = "live".into();
         track.suffix = "flac".into();
-        db.upsert_track(&track, 777).unwrap();
+        db.upsert_track(&track, 777_000).unwrap();
         let track = db.all_tracks(None).unwrap().remove(0);
         assert_eq!((track.added_at, track.release_type.as_str()), (777, "live"));
         assert_eq!(track.suffix, "flac");
@@ -2820,7 +2823,7 @@ mod tests {
         // Later rescans keep the date and refresh the tag.
         let mut again = track.clone();
         again.release_type = "ep".into();
-        db.upsert_track(&again, 999).unwrap();
+        db.upsert_track(&again, 999_000).unwrap();
         let track = db.all_tracks(None).unwrap().remove(0);
         assert_eq!((track.added_at, track.release_type.as_str()), (777, "ep"));
 

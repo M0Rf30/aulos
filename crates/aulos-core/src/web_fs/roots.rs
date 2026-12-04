@@ -525,11 +525,11 @@ pub async fn open_file(path: &Path) -> Result<File, String> {
     }
 }
 
-/// Size in bytes and last-modified Unix seconds of a `File`.
+/// Size in bytes and last-modified Unix milliseconds of a `File`.
 #[must_use]
 pub fn info_of(file: &File) -> (u64, i64) {
     let size = web_sys::Blob::size(file) as u64;
-    (size, (file.last_modified() / 1000.0) as i64)
+    (size, file.last_modified() as i64)
 }
 
 /// Bytes `[start, start + len)` of `file` (fewer at the end).
@@ -555,7 +555,7 @@ pub struct ListedFile {
 }
 
 impl ListedFile {
-    /// Size in bytes and last-modified Unix seconds.
+    /// Size in bytes and last-modified Unix milliseconds.
     #[must_use]
     pub fn info(&self) -> (u64, i64) {
         info_of(&self.file)
