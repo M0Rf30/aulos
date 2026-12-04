@@ -16,7 +16,11 @@
 //! and winit defers every requested repaint to the next callback, so the frame-driven pump
 //! can stall while the window is open: queued events (media keys, tray commands, playback ticks)
 //! then wait until the window is visible again. The [`Watchdog`] runs the same pump ([`App::pump_events`])
-//! on a timer whenever no frame comes.
+//! on a timer whenever no frame comes. A quit needs frames too (the window's close request
+//! rides them): `App::logic` keeps a repaint pending while quitting, which eframe serves with
+//! logic-only passes even for an invisible window. Should not even those come for
+//! [`QUIT_GRACE`] after the quit was requested, the watchdog stops playback, runs the exit
+//! cleanup and ends the process itself.
 
 use crate::app::{App, Hidden};
 use crate::smoke;
@@ -33,6 +37,10 @@ const HIDDEN_POLL: Duration = Duration::from_millis(100);
 
 /// How often the watchdog looks at the event queues while no frame comes.
 const WATCHDOG_POLL: Duration = Duration::from_millis(100);
+
+/// How long a requested quit may wait for a frame to carry the window's
+/// close request before the watchdog finishes it without one.
+const QUIT_GRACE: Duration = Duration::from_secs(2);
 
 /// A window that ran no frame for this long counts as stalled and the
 /// watchdog pumps in the UI's place (an idle visible window: a cheap no-op).
@@ -106,6 +114,15 @@ impl Watchdog {
                     // A window closed to the tray is the headless loop's.
                     if !app.is_hidden() && app.frames_stalled(FRAME_STALL) {
                         app.pump_events();
+                    }
+                    if app.quit_stuck(QUIT_GRACE) {
+                        // eframe never got a frame to act on the close
+                        // request. Exiting from here skips the runtime's
+                        // shutdown; the lock stays held so no frame can
+                        // start on a half-cleaned app meanwhile.
+                        tracing::info!("no frame carried the quit; exiting without the window");
+                        app.finish_stuck_quit();
+                        std::process::exit(0);
                     }
                 }
             });
