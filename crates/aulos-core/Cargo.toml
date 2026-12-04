@@ -114,7 +114,7 @@ hound = "3.5"
 tokio = { workspace = true, features = ["full"] }
 cpal = "0.18"
 mpd_client.workspace = true
-notify = "8"
+notify = "9"
 # Opens URLs in the default browser (the web build uses `window.open`).
 open.workspace = true
 reqwest = { workspace = true, features = ["blocking", "rustls"] }
