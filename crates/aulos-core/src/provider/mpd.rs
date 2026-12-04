@@ -645,8 +645,8 @@ pub fn song_to_track(provider_id: &Arc<str>, song: &responses::Song) -> Track {
         album_artist,
         album,
         genre,
-        track_number: track_num as u32,
-        disc_number: disc_num as u32,
+        track_number: super::non_negative(track_num),
+        disc_number: super::non_negative(disc_num),
         year,
         duration,
         bitrate: 0,
@@ -748,7 +748,9 @@ fn song_to_tech_info(
             .filter(|s| !s.is_empty())
             .cloned()
     };
-    let bitrate = live_bitrate_kbps.filter(|b| *b > 0).map(|b| b as u32);
+    let bitrate = live_bitrate_kbps
+        .and_then(|b| u32::try_from(b).ok())
+        .filter(|&b| b > 0);
 
     TechInfo {
         container: super::container_from_suffix(suffix),
