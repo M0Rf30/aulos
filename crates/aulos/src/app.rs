@@ -821,6 +821,13 @@ impl App {
         }
     }
 
+    /// Makes source `index` (a row of the session's provider list) the
+    /// browsed one.
+    pub fn switch_source(&mut self, index: usize) {
+        let update = self.session.switch_provider(index);
+        self.run(update);
+    }
+
     pub fn toggle_favorite(&mut self, track: &Track) {
         let effect = self.session.toggle_favorite(track.key());
         self.run(effect);

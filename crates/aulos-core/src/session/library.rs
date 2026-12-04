@@ -700,6 +700,7 @@ impl Session {
                 if self.is_stale_reload(generation, &provider_id) {
                     return LibraryApplied::Stale;
                 }
+                self.providers.note_health(provider_id, None::<&str>);
                 self.library.scanning = false;
                 // Swaps a staged refresh in atomically (the previously
                 // displayed library was never cleared, so there is no
@@ -729,6 +730,8 @@ impl Session {
                 if self.is_stale_reload(generation, &provider_id) {
                     return LibraryApplied::Stale;
                 }
+                self.providers
+                    .note_health(provider_id.clone(), Some(&reason));
                 self.library.scanning = false;
                 // Never swap in an empty or truncated staging buffer: the
                 // library on screen (a cache seed or the previous load)

@@ -226,8 +226,7 @@ fn apply(app: &mut App, act: Act) {
                 .iter()
                 .position(|(id, _)| id == "local");
             if let Some(i) = local {
-                let update = app.session.switch_provider(i);
-                app.run(update);
+                app.switch_source(i);
             }
         }
         Act::EditServer => {

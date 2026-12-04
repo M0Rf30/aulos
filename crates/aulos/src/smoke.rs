@@ -7,7 +7,7 @@
 //! - `AULOS_SMOKE_PAGE=<home|albums|album:<n>|artists|artist:<name>|songs|genres|genre:<name>|folders|playlists|podcasts|radio|tagger|converter|settings|settings:<n>|expanded|mini>`
 //! - `AULOS_SMOKE_TAB=songs` (alias of `AULOS_SMOKE_PAGE=songs`)
 //! - `AULOS_SMOKE_SEARCH=<text>`: type into the search box
-//! - `AULOS_SMOKE_OVERLAY=<queue|props|presets>`: open a side sheet (`presets`: the visualizer's browser)
+//! - `AULOS_SMOKE_OVERLAY=<queue|props|presets|sources>`: open a side sheet (`presets`: the visualizer's browser; `sources`: the source switcher's popup)
 //! - `AULOS_SMOKE_ALBUM=<n>`: play the n-th visible album instead of the first
 //! - `AULOS_SMOKE_PLAY=0`: do not play anything (idle bar)
 //! - `AULOS_SMOKE_EMPTY=1`: do not wait for a library (empty-state shots)
@@ -417,6 +417,7 @@ impl Smoke {
                 Ok("props") => app.sheet = Some(Sheet::Properties),
                 #[cfg(feature = "visualizer")]
                 Ok("presets") => app.views.visualizer.open_browser(),
+                Ok("sources") => crate::views::sources::open_popup(ctx),
                 _ => {}
             }
             if let Some(drag) = &self.drag {

@@ -1535,7 +1535,14 @@ toolbar-back = Voltar
 toolbar-forward = Avançar
 toolbar-search-short = Pesquisar
 toolbar-search-long = Pesquisar álbuns, artistas, músicas
-toolbar-all-sources = Todas as fontes
+toolbar-search-source = Pesquisar em { $source }
+
+# source switcher
+source-kind-local = Biblioteca local
+source-kind-subsonic = Servidor Subsonic
+source-kind-mpd = Servidor MPD
+source-status-connecting = Conectando…
+source-status-offline = Offline
 
 # mini player
 mini-nothing-playing = Nada tocando

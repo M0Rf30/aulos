@@ -26,6 +26,7 @@ pub mod radio;
 pub mod settings;
 pub mod sidebar;
 pub mod songs;
+pub mod sources;
 pub mod tabbar;
 pub mod tagger;
 pub mod toasts;

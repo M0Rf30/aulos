@@ -56,7 +56,7 @@ pub use podcasts::{EpisodePlayback, PodcastEvent, PodcastNotice, PodcastUpdate, 
 pub use properties::PropertiesEvent;
 pub use providers::{
     MpdConnected, MpdIdleOutcome, ProviderEvent, ProviderInitError, ProviderReinit, ProviderStatus,
-    ProvidersState,
+    ProvidersState, SourceHealth, SourceInfo,
 };
 pub use radio::{RadioEvent, RadioNotice, RadioState, RadioUpdate};
 pub use transport::{SEEK_STEP, VOLUME_STEP};
