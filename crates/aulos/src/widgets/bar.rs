@@ -1,4 +1,5 @@
-use crate::theme::Theme;
+use super::gesture::{self, Axis};
+use crate::theme::{self, Theme};
 use egui::{CornerRadius, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
 
 /// What a [`seek_bar`] interaction produced.
@@ -22,8 +23,32 @@ fn rail(ui: &Ui, rect: Rect, frac: f32, fill: egui::Color32, track: egui::Color3
     }
 }
 
-/// The seek bar: a `height`px rail in a taller hit area, with a thumb on
-/// hover/drag. Fills the available width (capped by `max_width`).
+/// What a touch drag on a slider means: a vertical drag is the page
+/// scrolling (or a sheet being pulled), not a value change.
+struct Intent {
+    /// The drag has gone vertical: ignore its position.
+    vertical: bool,
+    /// The drag that just ended had gone vertical: do not commit it.
+    released_vertical: bool,
+}
+
+fn intent(response: &Response, enabled: bool) -> Intent {
+    if !enabled || !theme::touch(&response.ctx) {
+        return Intent {
+            vertical: false,
+            released_vertical: false,
+        };
+    }
+    let pan = gesture::pan(response);
+    Intent {
+        vertical: pan.along(Axis::Vertical),
+        released_vertical: pan.released_along(Axis::Vertical).is_some(),
+    }
+}
+
+/// The seek bar: a `height`px rail in a taller hit area (finger-high on
+/// touch), with a thumb on hover/drag. Fills the available width (capped by
+/// `max_width`). On touch only a horizontal drag moves it.
 ///
 /// On hover the rail grows by 2px and, when `total_secs` is non-zero, a time
 /// bubble follows the pointer.
@@ -37,7 +62,11 @@ pub fn seek_bar(
 ) -> SeekBar {
     let t = Theme::get(ui.ctx());
     let w = ui.available_width().min(max_width);
-    let hit = (height + 12.0).max(16.0);
+    let hit = if theme::touch(ui.ctx()) {
+        theme::size::TOUCH
+    } else {
+        (height + 12.0).max(16.0)
+    };
     let (rect, response) = ui.allocate_exact_size(
         vec2(w, hit),
         if enabled {
@@ -46,6 +75,7 @@ pub fn seek_bar(
             Sense::hover()
         },
     );
+    let intent = intent(&response, enabled);
     let active = enabled && (response.hovered() || response.dragged());
     let height = if active { height + 2.0 } else { height };
     let rail_rect = Rect::from_center_size(rect.center(), vec2(rect.width(), height));
@@ -53,7 +83,9 @@ pub fn seek_bar(
         .interact_pointer_pos()
         .map(|p| ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0));
     let shown = pointer
-        .filter(|_| response.dragged() || response.is_pointer_button_down_on())
+        .filter(|_| {
+            !intent.vertical && (response.dragged() || response.is_pointer_button_down_on())
+        })
         .unwrap_or(frac);
     rail(ui, rail_rect, shown, t.accent.fill, t.pal.track);
     if enabled && (response.hovered() || response.dragged()) {
@@ -92,15 +124,16 @@ pub fn seek_bar(
     }
     let dragging = (response.dragged() || response.is_pointer_button_down_on())
         .then_some(shown)
-        .filter(|_| enabled);
+        .filter(|_| enabled && !intent.vertical);
     let released = (response.drag_stopped() || response.clicked())
         .then_some(shown)
-        .filter(|_| enabled);
+        .filter(|_| enabled && !intent.released_vertical);
     SeekBar { dragging, released }
 }
 
 /// A compact value slider (volume): returns the new value while the user
-/// drags/clicks.
+/// drags/clicks. On touch the hit area is finger-high around the rail and
+/// only a horizontal drag moves it.
 pub fn slider_bar(
     ui: &mut Ui,
     value: f32,
@@ -108,7 +141,18 @@ pub fn slider_bar(
     fill: egui::Color32,
 ) -> (Response, Option<f32>) {
     let t = Theme::get(ui.ctx());
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let (slot, slot_response) = ui.allocate_exact_size(size, Sense::hover());
+    let rect = if theme::touch(ui.ctx()) && size.y < theme::size::TOUCH {
+        Rect::from_center_size(slot.center(), vec2(size.x, theme::size::TOUCH))
+    } else {
+        slot
+    };
+    let response = ui.interact(
+        rect,
+        slot_response.id.with("slider"),
+        Sense::click_and_drag(),
+    );
+    let intent = intent(&response, true);
     let rail_rect = Rect::from_center_size(rect.center(), vec2(rect.width(), 4.0));
     rail(ui, rail_rect, value, fill, t.pal.track);
     if response.hovered() || response.dragged() {
@@ -116,7 +160,7 @@ pub fn slider_bar(
         ui.painter()
             .circle_filled(pos2(x, rail_rect.center().y), 5.0, t.pal.text);
     }
-    let new = (response.dragged() || response.clicked())
+    let new = ((response.dragged() && !intent.vertical) || response.clicked())
         .then(|| response.interact_pointer_pos())
         .flatten()
         .map(|p| ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0));

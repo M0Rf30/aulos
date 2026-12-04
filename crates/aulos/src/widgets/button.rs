@@ -122,7 +122,7 @@ impl<'a> IconBtn<'a> {
         let t = Theme::get(ui.ctx());
         // Finger-sized hit box on touch layouts.
         let size = if theme::touch(ui.ctx()) {
-            self.size.max(theme::size::TOUCH - 4.0)
+            self.size.max(theme::size::TOUCH)
         } else {
             self.size
         };
