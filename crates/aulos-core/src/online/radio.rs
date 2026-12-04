@@ -627,8 +627,8 @@ pub async fn resolve_stream_url(client: &reqwest::Client, url: &str) -> Result<S
         let format =
             sniff_playlist_format(&current, content_type.as_deref()).unwrap_or(extension_hint);
         let bytes = super::read_capped_response(response, MAX_PLAYLIST_RESPONSE_BYTES).await?;
-        let body =
-            String::from_utf8(bytes).map_err(|e| format!("Playlist was not valid UTF-8: {e}"))?;
+        // Legacy playlists are often Latin-1; only the URL lines matter.
+        let body = crate::library::m3u::decode_text(&bytes);
         // An HLS playlist is the stream itself: the player follows it.
         if body.contains("#EXT-X-") {
             return Ok(current);
@@ -681,6 +681,18 @@ mod tests {
         assert_eq!(
             sniff_playlist_format("https://x.example/live", Some("audio/mpeg")),
             None
+        );
+    }
+
+    #[test]
+    fn latin1_playlist_still_yields_its_stream_url() {
+        let mut bytes = b"[playlist]\nTitle1=Caf".to_vec();
+        bytes.push(0xE9);
+        bytes.extend_from_slice(b"\nFile1=https://x.example/a.mp3\n");
+        let body = crate::library::m3u::decode_text(&bytes);
+        assert_eq!(
+            parse_playlist(&body, PlaylistFormat::Pls),
+            Some("https://x.example/a.mp3".to_string())
         );
     }
 
