@@ -178,9 +178,7 @@ impl PlaySource {
                         // for "radio streams play for a few seconds and stop".
                         let reader =
                             IcyStrippingReader::new(response, interval.get(), move |metadata| {
-                                let title =
-                                    metadata.and_then(|m| m.stream_title().map(str::to_string));
-                                *icy_title.lock() = title;
+                                record_icy_title(&icy_title, metadata.as_ref());
                             });
                         Ok(SymphoniaDecoder::open_stream(
                             reader,
@@ -198,6 +196,16 @@ impl PlaySource {
                 }
             }
         }
+    }
+}
+
+/// Remember the `StreamTitle` of an ICY metadata block. A block without one
+/// leaves the title alone: servers send an empty block (`None`) at every
+/// metadata interval and the title only when it changes, so overwriting on
+/// each block would wipe the title about a second after it arrived.
+fn record_icy_title(slot: &Mutex<Option<String>>, metadata: Option<&icy_metadata::IcyMetadata>) {
+    if let Some(title) = metadata.and_then(|m| m.stream_title()) {
+        *slot.lock() = Some(title.to_owned());
     }
 }
 
@@ -2121,6 +2129,38 @@ mod tests {
             engine.status.failed.load(Ordering::Acquire),
             "the thread end still sees the failure after it was taken"
         );
+    }
+
+    #[test]
+    fn replay_gain_is_validated_and_clamped() {
+        assert_eq!(replay_gain_linear(None), 1.0);
+        assert_eq!(replay_gain_linear(Some(f32::NAN)), 1.0);
+        assert_eq!(replay_gain_linear(Some(f32::INFINITY)), 1.0);
+        assert_eq!(replay_gain_linear(Some(f32::NEG_INFINITY)), 1.0);
+        assert!((replay_gain_linear(Some(-6.0206)) - 0.5).abs() < 1e-3);
+        let max = db_to_linear(MAX_REPLAY_GAIN_DB);
+        assert_eq!(replay_gain_linear(Some(1.0e30)), max);
+        assert_eq!(
+            replay_gain_linear(Some(-1.0e30)),
+            db_to_linear(-MAX_REPLAY_GAIN_DB)
+        );
+        assert!(replay_gain_linear(Some(MAX_REPLAY_GAIN_DB)) <= max);
+    }
+
+    #[test]
+    fn icy_title_survives_empty_metadata_blocks() {
+        let slot = Mutex::new(None);
+        let title = |raw: &str| raw.parse::<icy_metadata::IcyMetadata>().unwrap();
+
+        record_icy_title(&slot, Some(&title("StreamTitle='Artist - Song';")));
+        assert_eq!(slot.lock().as_deref(), Some("Artist - Song"));
+
+        record_icy_title(&slot, None);
+        record_icy_title(&slot, Some(&title("StreamUrl='http://x';")));
+        assert_eq!(slot.lock().as_deref(), Some("Artist - Song"));
+
+        record_icy_title(&slot, Some(&title("StreamTitle='Next';")));
+        assert_eq!(slot.lock().as_deref(), Some("Next"));
     }
 
     #[test]

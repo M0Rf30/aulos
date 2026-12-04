@@ -197,6 +197,9 @@ impl LocalBackend {
     /// Like [`Self::play_http_stream`], the connect + probe happens on the
     /// engine's dedicated playback thread, not here.
     fn play_live_stream(&mut self, url: String) -> Result<(), PlayerError> {
+        // The engine keeps the title across metadata blocks that carry none,
+        // so a new station must not inherit the previous one's.
+        *self.icy_title.lock() = None;
         let hint_extension = extension_hint(&url);
         let source = PlaySource::LiveStream {
             url,
