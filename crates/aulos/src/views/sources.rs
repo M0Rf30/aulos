@@ -1,12 +1,13 @@
 //! The source switcher: the chip in the top bar and its popup, plus the kind
-//! and health marks the Home page shares. It exists on every page, and only
-//! when more than one source is configured.
+//! and health marks and the unavailable-source card the pages share. The
+//! chip exists on every page, and only when more than one source is
+//! configured.
 
-use crate::app::App;
+use crate::app::{App, Route};
 use crate::theme::{self, ColorExt, Palette, Theme};
-use crate::widgets::{paint_icon, paint_text};
+use crate::widgets::{EmptyState, empty_state_actions, paint_icon, paint_text};
 use aulos_core::provider::ProviderType;
-use aulos_core::session::{SourceHealth, SourceInfo};
+use aulos_core::session::{Session, SourceHealth, SourceInfo};
 use egui::{Align, Color32, Context, CornerRadius, Id, Rect, Sense, Ui, pos2, vec2};
 use egui_phosphor::regular;
 
@@ -239,6 +240,89 @@ fn source_row(ui: &mut Ui, pal: &Palette, source: &SourceInfo, touch: bool) -> b
         );
     }
     resp.on_hover_text(tooltip(source)).clicked()
+}
+
+/// What the user picked on an [`unavailable_card`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    /// Open the switcher popup.
+    SwitchSource,
+    /// Open the server's settings.
+    EditServer,
+}
+
+/// Carries out a [`Pick`].
+pub fn apply(app: &mut App, pick: Pick) {
+    match pick {
+        Pick::SwitchSource => open_popup(&app.ctx),
+        Pick::EditServer => app.navigate(Route::Settings),
+    }
+}
+
+/// The active source when it is a server that failed to load a library that
+/// is still empty. Every library page then shows its [`unavailable_card`], and
+/// the error needs no toast.
+pub fn offline_source(session: &Session) -> Option<SourceInfo> {
+    let library = &session.library;
+    session.active_source().filter(|s| {
+        s.kind != ProviderType::Local
+            && matches!(s.health, SourceHealth::Offline(_))
+            && library.albums.is_empty()
+            && library.tracks.is_empty()
+    })
+}
+
+/// A server source with nothing to show: unreachable, still connecting or
+/// simply empty. Offers the way out: another source, or the server's
+/// settings.
+pub fn unavailable_card(app: &App, ui: &mut Ui, source: &SourceInfo) -> Option<Pick> {
+    let name = source.name.clone();
+    let (icon, title, body, error) = match &source.health {
+        SourceHealth::Offline(_) => (
+            regular::CLOUD_SLASH,
+            aulos_core::fl!("source-unavailable-offline-title", name = name),
+            aulos_core::fl!("source-unavailable-offline-body"),
+            true,
+        ),
+        SourceHealth::Connecting => (
+            kind_icon(source.kind),
+            aulos_core::fl!("source-unavailable-connecting-title", name = name),
+            aulos_core::fl!("source-unavailable-connecting-body"),
+            false,
+        ),
+        SourceHealth::Online => (
+            kind_icon(source.kind),
+            aulos_core::fl!("source-unavailable-empty-title", name = name),
+            aulos_core::fl!("source-unavailable-empty-body"),
+            false,
+        ),
+    };
+    let detail = match &source.health {
+        SourceHealth::Offline(reason) => Some(reason.as_str()),
+        _ => None,
+    };
+    let state = EmptyState {
+        icon,
+        title: &title,
+        body: &body,
+        detail,
+        error,
+    };
+    let edit = aulos_core::fl!("overlays-edit-server");
+    // Without another source there is nothing to switch to.
+    if app.session.providers.provider_list.len() > 1 {
+        let (switch, edit) =
+            empty_state_actions(ui, &state, &aulos_core::fl!("source-switch"), Some(&edit));
+        if switch {
+            Some(Pick::SwitchSource)
+        } else {
+            edit.then_some(Pick::EditServer)
+        }
+    } else {
+        empty_state_actions(ui, &state, &edit, None)
+            .0
+            .then_some(Pick::EditServer)
+    }
 }
 
 /// A one-line mark of the active source for page headers: kind icon, name,

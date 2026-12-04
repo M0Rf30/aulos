@@ -9,8 +9,8 @@ use crate::app::{App, Route};
 use crate::theme::{self, ColorExt, Theme};
 use crate::views::{menus, sources};
 use crate::widgets::{
-    EmptyState, IconBtn, PillKind, avatar_tile, cover_image, empty_state, empty_state_actions,
-    gradient_fill, paint_icon, paint_text, pill_button, seed_colors, skeleton,
+    IconBtn, PillKind, avatar_tile, cover_image, empty_state, gradient_fill, paint_icon,
+    paint_text, pill_button, seed_colors, skeleton,
 };
 use aulos_core::library::album_sort::AlbumSort;
 use aulos_core::library::history::{AlbumRef, DecadeCount, HomeData};
@@ -18,7 +18,7 @@ use aulos_core::library::home::artist_tracks;
 use aulos_core::library::home_state::{Greeting, decade_label};
 use aulos_core::library::{CoverArt, Track};
 use aulos_core::provider::ProviderType;
-use aulos_core::session::{Session, SourceHealth, SourceInfo};
+use aulos_core::session::{Session, SourceInfo};
 use chrono::Timelike;
 use egui::scroll_area::ScrollBarVisibility;
 use egui::{
@@ -67,8 +67,8 @@ enum Act {
     PlayDecade,
     ShuffleAll,
     Goto(Route),
-    /// Open the source switcher in the toolbar.
-    SwitchSource,
+    /// An action of the unavailable-source card.
+    Source(sources::Pick),
     OpenUrl(String),
 }
 
@@ -169,7 +169,7 @@ fn apply(app: &mut App, out: Out) {
             play_shuffled(app, tracks);
         }
         Act::Goto(route) => app.navigate(route),
-        Act::SwitchSource => sources::open_popup(&app.ctx),
+        Act::Source(pick) => sources::apply(app, pick),
         Act::OpenUrl(url) => {
             if url.starts_with("https://")
                 && let Err(error) = aulos_core::desktop::browser::open_in_browser(&url)
@@ -203,7 +203,7 @@ pub fn play_shuffled(app: &mut App, tracks: Vec<Track>) {
 // ---------------------------------------------------------------------------
 
 /// The active source, when Home has nothing to show for it and says why
-/// ([`source_unavailable`]) instead of the first-run welcome. A local library
+/// ([`sources::unavailable_card`]) instead of the first-run welcome. A local library
 /// is never "unavailable": it shows the welcome.
 fn unavailable_source(session: &Session) -> Option<SourceInfo> {
     let nothing = session.library.albums.is_empty()
@@ -217,19 +217,15 @@ fn unavailable_source(session: &Session) -> Option<SourceInfo> {
         .filter(|s| nothing && s.kind != ProviderType::Local)
 }
 
-/// Whether Home currently shows the active source's unavailable state, which
-/// already carries a failed library load's error.
-pub fn shows_source_error(session: &Session) -> bool {
-    unavailable_source(session).is_some_and(|s| matches!(s.health, SourceHealth::Offline(_)))
-}
-
 fn home_page(app: &App, ui: &mut Ui, st: &mut State, out: &mut Out) {
     let library_albums = app.session.library.albums.len();
     let data = app.session.home.data.as_ref();
     let nothing = library_albums == 0 && data.is_none_or(|d| d.total_albums == 0);
     if nothing {
         match unavailable_source(&app.session) {
-            Some(source) => source_unavailable(app, ui, &source, out),
+            Some(source) => {
+                out.act = sources::unavailable_card(app, ui, &source).map(Act::Source);
+            }
             None => welcome(app, ui, out),
         }
         return;
@@ -585,61 +581,6 @@ fn welcome(app: &App, ui: &mut Ui, out: &mut Out) {
             },
         );
     });
-}
-
-/// A server source with nothing to show: unreachable, still connecting or
-/// simply empty. Offers the way out: another source, or the server's
-/// settings.
-fn source_unavailable(app: &App, ui: &mut Ui, source: &SourceInfo, out: &mut Out) {
-    let name = source.name.clone();
-    let (icon, title, body, error) = match &source.health {
-        SourceHealth::Offline(_) => (
-            regular::CLOUD_SLASH,
-            aulos_core::fl!("home-source-offline-title", name = name),
-            aulos_core::fl!("home-source-offline-body"),
-            true,
-        ),
-        SourceHealth::Connecting => (
-            sources::kind_icon(source.kind),
-            aulos_core::fl!("home-source-connecting-title", name = name),
-            aulos_core::fl!("home-source-connecting-body"),
-            false,
-        ),
-        SourceHealth::Online => (
-            sources::kind_icon(source.kind),
-            aulos_core::fl!("home-source-empty-title", name = name),
-            aulos_core::fl!("home-source-empty-body"),
-            false,
-        ),
-    };
-    let detail = match &source.health {
-        SourceHealth::Offline(reason) => Some(reason.as_str()),
-        _ => None,
-    };
-    let state = EmptyState {
-        icon,
-        title: &title,
-        body: &body,
-        detail,
-        error,
-    };
-    let edit = aulos_core::fl!("overlays-edit-server");
-    // Without another source there is nothing to switch to.
-    if app.session.providers.provider_list.len() > 1 {
-        let (switch, edit) = empty_state_actions(
-            ui,
-            &state,
-            &aulos_core::fl!("home-switch-source"),
-            Some(&edit),
-        );
-        if switch {
-            out.act = Some(Act::SwitchSource);
-        } else if edit {
-            out.act = Some(Act::Goto(Route::Settings));
-        }
-    } else if empty_state_actions(ui, &state, &edit, None).0 {
-        out.act = Some(Act::Goto(Route::Settings));
-    }
 }
 
 /// History empty but music present: the design's centred "this page fills
