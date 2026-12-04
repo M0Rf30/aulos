@@ -7,16 +7,18 @@
 
 use crate::app::{App, Route};
 use crate::theme::{self, ColorExt, Theme};
-use crate::views::menus;
+use crate::views::{menus, sources};
 use crate::widgets::{
-    IconBtn, PillKind, avatar_tile, cover_image, empty_state, gradient_fill, paint_icon,
-    paint_text, pill_button, seed_colors, skeleton,
+    IconBtn, PillKind, avatar_tile, cover_image, empty_state, empty_state_actions, gradient_fill,
+    paint_icon, paint_text, pill_button, seed_colors, skeleton,
 };
 use aulos_core::library::album_sort::AlbumSort;
 use aulos_core::library::history::{AlbumRef, DecadeCount, HomeData};
 use aulos_core::library::home::artist_tracks;
 use aulos_core::library::home_state::{Greeting, decade_label};
 use aulos_core::library::{CoverArt, Track};
+use aulos_core::provider::ProviderType;
+use aulos_core::session::{SourceHealth, SourceInfo};
 use chrono::Timelike;
 use egui::scroll_area::ScrollBarVisibility;
 use egui::{
@@ -65,6 +67,8 @@ enum Act {
     PlayDecade,
     ShuffleAll,
     Goto(Route),
+    /// Open the source switcher in the toolbar.
+    SwitchSource,
     OpenUrl(String),
 }
 
@@ -165,6 +169,7 @@ fn apply(app: &mut App, out: Out) {
             play_shuffled(app, tracks);
         }
         Act::Goto(route) => app.navigate(route),
+        Act::SwitchSource => sources::open_popup(&app.ctx),
         Act::OpenUrl(url) => {
             if url.starts_with("https://")
                 && let Err(error) = aulos_core::desktop::browser::open_in_browser(&url)
@@ -201,8 +206,12 @@ fn home_page(app: &App, ui: &mut Ui, st: &mut State, out: &mut Out) {
     let library_albums = app.session.library.albums.len();
     let data = app.session.home.data.as_ref();
     let nothing = library_albums == 0 && data.is_none_or(|d| d.total_albums == 0);
+    let source = app.session.active_source();
     if nothing {
-        welcome(app, ui, out);
+        match source.as_ref().filter(|s| s.kind != ProviderType::Local) {
+            Some(source) => source_unavailable(app, ui, source, out),
+            None => welcome(app, ui, out),
+        }
         return;
     }
     let State { offsets, asked } = st;
@@ -216,7 +225,7 @@ fn home_page(app: &App, ui: &mut Ui, st: &mut State, out: &mut Out) {
                 bottom: 32,
             })
             .show(ui, |ui| {
-                greeting(app, ui, library_albums);
+                greeting(app, ui, library_albums, source.as_ref());
                 ui.add_space(SECTION_GAP);
 
                 let Some(data) = data else {
@@ -387,7 +396,7 @@ fn home_page(app: &App, ui: &mut Ui, st: &mut State, out: &mut Out) {
     });
 }
 
-fn greeting(app: &App, ui: &mut Ui, library_albums: usize) {
+fn greeting(app: &App, ui: &mut Ui, library_albums: usize, source: Option<&SourceInfo>) {
     let pal = app.pal;
     let text = Greeting::for_hour(chrono::Local::now().hour())
         .text_for(&app.session.config.config.user_name);
@@ -456,6 +465,11 @@ fn greeting(app: &App, ui: &mut Ui, library_albums: usize) {
                 );
             }
         },
+    }
+    // With several sources, the header says which one the shelves are from.
+    if let Some(source) = source.filter(|_| app.session.providers.provider_list.len() > 1) {
+        ui.add_space(6.0);
+        sources::badge(ui, &pal, source);
     }
 }
 
@@ -546,6 +560,53 @@ fn welcome(app: &App, ui: &mut Ui, out: &mut Out) {
             },
         );
     });
+}
+
+/// A server source with nothing to show: unreachable, still connecting or
+/// simply empty. Offers the way out: another source, or the server's
+/// settings.
+fn source_unavailable(app: &App, ui: &mut Ui, source: &SourceInfo, out: &mut Out) {
+    let name = source.name.clone();
+    let (icon, title, body, error) = match &source.health {
+        SourceHealth::Offline(reason) => (
+            regular::CLOUD_SLASH,
+            aulos_core::fl!("home-source-offline-title", name = name),
+            reason.clone(),
+            true,
+        ),
+        SourceHealth::Connecting => (
+            sources::kind_icon(source.kind),
+            aulos_core::fl!("home-source-connecting-title", name = name),
+            aulos_core::fl!("home-source-connecting-body"),
+            false,
+        ),
+        SourceHealth::Online => (
+            sources::kind_icon(source.kind),
+            aulos_core::fl!("home-source-empty-title", name = name),
+            aulos_core::fl!("home-source-empty-body"),
+            false,
+        ),
+    };
+    let edit = aulos_core::fl!("overlays-edit-server");
+    // Without another source there is nothing to switch to.
+    if app.session.providers.provider_list.len() > 1 {
+        let (switch, edit) = empty_state_actions(
+            ui,
+            icon,
+            &title,
+            &body,
+            &aulos_core::fl!("home-switch-source"),
+            Some(&edit),
+            error,
+        );
+        if switch {
+            out.act = Some(Act::SwitchSource);
+        } else if edit {
+            out.act = Some(Act::Goto(Route::Settings));
+        }
+    } else if empty_state_actions(ui, icon, &title, &body, &edit, None, error).0 {
+        out.act = Some(Act::Goto(Route::Settings));
+    }
 }
 
 /// History empty but music present: the design's centred "this page fills
