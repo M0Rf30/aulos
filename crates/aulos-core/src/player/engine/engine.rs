@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Gianluca Boiano
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The playback-thread engine: decode → gain → EQ → volume → output.
+//! The playback-thread engine: decode → gain → EQ → output (volume in the device callback).
 //!
 //! One dedicated [`std::thread`] per [`PlaybackEngine::play`] call owns the
-//! decoder(s) and drives decode → gain → EQ → volume → output for the
+//! decoder(s) and drives decode → gain → EQ → output for the
 //! entire remaining lifetime of the queue — surviving gapless/crossfade
 //! transitions via look-ahead, only respawning on an explicit new `play()`,
 //! manual skip, or `stop()`. Playback state (playing/paused) is shared via
@@ -17,9 +17,11 @@
 //! one deliberate simplification per that report's §9: rmpd's decode
 //! thread → `MultiOutput` worker → `CpalOutput`-internal-channel double hop
 //! collapses to a single hop here, since aulos only ever has one output.
-//! The decode thread applies ReplayGain, [`EqFilter`], and [`VolumeFilter`]
-//! directly, then hands samples straight to [`CpalOutput::write`] /
+//! The decode thread applies ReplayGain and [`EqFilter`] directly, then
+//! hands samples straight to [`CpalOutput::write`] /
 //! [`DopOutput::write`] — no `MultiOutput`-equivalent fan-out type exists.
+//! The software volume is applied in [`CpalOutput`]'s device callback, next to
+//! the fade ramp, so it is audible at once rather than a buffer depth later.
 //! With the `visualizer` feature, [`CpalOutput`]'s cpal device callback
 //! (in `output.rs`, downstream of the ~500ms-deep buffered `sync_channel`
 //! `CpalOutput::write` sends into) additionally taps the exact samples it
@@ -48,7 +50,7 @@ use playcore::crossfade;
 use playcore::decoder::{AudioFormat as DecoderFormat, DecoderOptions, SymphoniaDecoder};
 use playcore::dsd::{DopEncoder, dsd_output_target_rate, select_dsd_pcm_rate};
 use playcore::fade::{FadeControl, MAX_FADE_SECS};
-use playcore::filter::{AudioFilter, VolumeFilter};
+use playcore::filter::AudioFilter;
 use playcore::resample::ResamplerQuality;
 
 use super::cpal_utils;
@@ -760,8 +762,8 @@ impl PlaybackEngine {
         }
     }
 
-    /// Set the software volume, `0.0..=1.0`, converted to `VolumeFilter`'s
-    /// live `0..=100` scale.
+    /// Set the software volume, `0.0..=1.0`, converted to the live
+    /// `0..=100` scale the device callback reads.
     pub fn set_volume(&self, volume: f32) {
         let scaled = (volume.clamp(0.0, 1.0) * 100.0).round() as u8;
         self.volume.store(scaled.min(100), Ordering::Release);
@@ -1090,7 +1092,7 @@ enum DsdOutcome {
 /// *open* DoP stream — at EOS it just hands an already-opened next decoder
 /// back to the outer loop, which pays the (small, unavoidable) cost of a
 /// fresh DAC primer/reset sequence for the new stream. Never touches
-/// [`EqFilter`], [`VolumeFilter`], gain, or [`super::resampler::StreamResampler`] —
+/// [`EqFilter`], volume, gain, or [`super::resampler::StreamResampler`] —
 /// that structural separation is what makes "DoP reaches the DAC
 /// unprocessed" a guarantee rather than a runtime flag.
 fn run_dsd(
@@ -1247,7 +1249,7 @@ impl WriteStalls {
 }
 
 // ---------------------------------------------------------------------------
-// PCM path — ReplayGain → EQ → volume → output, with gapless/crossfade
+// PCM path — ReplayGain → EQ → output (volume in the callback), with gapless/crossfade
 // ---------------------------------------------------------------------------
 
 enum PcmOutcome {
@@ -1257,9 +1259,10 @@ enum PcmOutcome {
     Done,
 }
 
-/// The live PCM output pipeline: hardware output, EQ, and volume, bundled
-/// together since every decoded chunk (normal decode or a crossfade blend)
-/// runs through the exact same gain → EQ → volume → write sequence.
+/// The live PCM output pipeline: hardware output and EQ, bundled together
+/// since every decoded chunk (normal decode or a crossfade blend) runs
+/// through the exact same gain → EQ → write sequence. The volume is applied
+/// by the output's device callback.
 ///
 /// The visualizer tap no longer lives in this pipeline: it moved to
 /// [`CpalOutput`]'s cpal device callback (see `output.rs`'s module docs),
@@ -1269,7 +1272,6 @@ enum PcmOutcome {
 /// [`DEFAULT_BUFFER_TIME_MS`] sooner.
 struct PcmSink {
     eq: EqFilter,
-    volume: VolumeFilter,
     output: CpalOutput,
     paused: bool,
     fade: Arc<FadeControl>,
@@ -1316,6 +1318,7 @@ impl PcmSink {
         let fade_in = ctx.fade.take_fade_in_pending();
         ctx.fade.arm_stream_start(fade_in);
         output.set_fade(ctx.fade.clone());
+        output.set_volume(ctx.volume.clone());
         output.set_stop_flag(ctx.stop_flag.clone());
         output.start()?;
 
@@ -1328,7 +1331,6 @@ impl PcmSink {
                 ctx.eq_coeffs.clone(),
                 ctx.eq_bypass.clone(),
             ),
-            volume: VolumeFilter::new(ctx.volume.clone()),
             output,
             paused: false,
             fade: ctx.fade.clone(),
@@ -1338,14 +1340,13 @@ impl PcmSink {
         })
     }
 
-    /// Apply EQ, volume, and write — for a buffer that already carries its
+    /// Apply EQ and write — for a buffer that already carries its
     /// final gain (e.g. an already-blended crossfade chunk, or a plain
     /// decode chunk after `process` scales it). A failed write is recorded
     /// on `ctx` as an output failure, so every caller that gives up on the
     /// `Err` ends the thread as failed rather than as an exhausted queue.
     fn finish(&mut self, buf: &mut [f32], ctx: &ThreadContext) -> Result<()> {
         self.eq.apply(buf);
-        self.volume.apply(buf);
         self.output.write(buf).map(|_| ()).inspect_err(|e| {
             // A lost device is reported by [`Self::device_lost`], once the
             // caller has had the chance to reopen the output.
@@ -1371,7 +1372,7 @@ impl PcmSink {
         self.output.flush();
     }
 
-    /// Apply ReplayGain, then EQ/volume/tap/write via [`Self::finish`].
+    /// Apply ReplayGain, then EQ/write via [`Self::finish`].
     fn process(&mut self, buf: &mut [f32], gain: f32, ctx: &ThreadContext) -> Result<()> {
         for s in buf.iter_mut() {
             *s *= gain;
