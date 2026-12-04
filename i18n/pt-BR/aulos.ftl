@@ -1517,6 +1517,9 @@ overlays-username = Nome de usuário
 overlays-password = Senha
 overlays-sign-in = Entrar
 overlays-cancel = Cancelar
+overlays-switch-title = Trocar para { $name } interrompe a reprodução
+overlays-switch-body = A fila atual é esvaziada e a música em andamento para.
+overlays-switch = Trocar
 
 # queue
 queue-empty-meta = Vazia

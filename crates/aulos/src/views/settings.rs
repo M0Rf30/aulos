@@ -1098,11 +1098,13 @@ fn apply_loved(app: &mut App, loved: &[(String, String)]) {
     for (artist, title) in to_love {
         app.session.playback.scrobble.love_bulk(artist, title);
     }
-    for id in to_favorite {
+    for track in to_favorite {
         // These toggles come from Last.fm itself; don't echo them back.
-        app.session.playback.scrobble.suppress_next_love(id.clone());
-        let effect = app.session.toggle_favorite(id);
-        app.run(effect);
+        app.session
+            .playback
+            .scrobble
+            .suppress_next_love(track.key());
+        app.toggle_favorite(&track);
     }
     app.session.playback.scrobble.finish_sync(aulos_core::fl!(
         "settings-loved-synced",

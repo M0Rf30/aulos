@@ -244,9 +244,8 @@ fn apply(app: &mut App, intents: Vec<Intent>) {
                 }
             }
             Intent::Rate(index, n) => {
-                if let Some(id) = app.session.library.tracks.get(index).map(|t| t.key()) {
-                    let effect = app.session.set_rating(id, n);
-                    app.run(effect);
+                if let Some(track) = app.session.library.tracks.get(index).cloned() {
+                    app.rate(&track, n);
                 }
             }
             Intent::Menu(action) => menus::apply(app, *action),

@@ -14,7 +14,7 @@ use aulos_core::library::{
 use aulos_core::mpris::{self, MprisCommand, MprisEvent, NativeWindow};
 use aulos_core::session::{
     BackgroundKey, ConvertNotice, PodcastNotice, RadioNotice, Session, SessionEvent, SessionNotice,
-    SessionUpdate,
+    SessionUpdate, SourceSwitch,
 };
 use aulos_core::task::{Effect, Spawner, TaskHandle};
 use egui::{Color32, Context, TextureHandle, TextureOptions};
@@ -822,20 +822,28 @@ impl App {
     }
 
     /// Makes source `index` (a row of the session's provider list) the
-    /// browsed one.
+    /// browsed one. Switching to or from MPD while something plays ends the
+    /// playback, so that asks first (see [`SourceSwitch`]); between local
+    /// and Subsonic sources the music carries on.
     pub fn switch_source(&mut self, index: usize) {
-        let update = self.session.switch_provider(index);
-        self.run(update);
+        match self.session.plan_switch(index) {
+            Some(SourceSwitch::ConfirmStop) => views::overlays::confirm_switch(self, index),
+            Some(SourceSwitch::KeepPlayer | SourceSwitch::ReplacePlayer) => {
+                let update = self.session.switch_provider(index);
+                self.run(update);
+            }
+            None => {}
+        }
     }
 
     pub fn toggle_favorite(&mut self, track: &Track) {
-        let effect = self.session.toggle_favorite(track.key());
+        let effect = self.session.toggle_favorite(track);
         self.run(effect);
     }
 
     /// Rates `track` with `stars` (0 clears it).
     pub fn rate(&mut self, track: &Track, stars: u8) {
-        let effect = self.session.set_rating(track.key(), stars);
+        let effect = self.session.set_rating(track, stars);
         self.run(effect);
     }
 
@@ -1000,12 +1008,9 @@ impl App {
             // arrival of `CoverBytes` marks art dirty again, so only a
             // known-absent cover is final (`art_done`).
             if self.session.cover_bytes.should_load(&key)
-                && let Some(hint) = self
-                    .session
-                    .library
-                    .cover_hint_for(track.grouping_artist(), &track.album)
+                && let Some((provider, hint)) = self.session.cover_target(track)
             {
-                let effect = self.session.load_cover_bytes(key.clone(), hint);
+                let effect = self.session.load_cover_bytes(key.clone(), provider, hint);
                 effect.spawn(&self.handle, self.sink());
             } else if self.session.cover_bytes.is_missing(&key) {
                 self.art_done = Some(key);
