@@ -7,24 +7,35 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Replaces `path` with `data` atomically: written to `<path>.tmp` in the same
-/// directory, flushed to disk, renamed over `path`, and the directory entry
-/// flushed too, so a crash leaves either the old or the new file and never a
-/// truncated one. Creates the directory. With `private`, the file is readable
-/// by its owner only (Unix), even if a looser leftover temp file exists.
+/// Replaces `path` with `data` atomically: written to a uniquely named temp
+/// file (`<path>.<pid>.<n>.tmp`) in the same directory, flushed to disk,
+/// renamed over `path`, and the directory entry flushed too, so a crash
+/// leaves either the old or the new file and never a truncated one. The
+/// unique name keeps concurrent writers of the same path from sharing (and
+/// renaming away) each other's temp file. Creates the directory. With
+/// `private`, the file is readable by its owner only (Unix).
 ///
 /// # Errors
 /// If the directory or the file cannot be written.
 pub(crate) fn write(path: &Path, data: &[u8], private: bool) -> std::io::Result<()> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(dir)?;
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
     let mut tmp_name = path.file_name().unwrap_or_default().to_owned();
-    tmp_name.push(".tmp");
+    tmp_name.push(format!(
+        ".{}.{}.tmp",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
     let tmp = dir.join(tmp_name);
     let result = (|| {
         let mut options = std::fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
+        // `create_new`: the name is unique, so a clash means a stale file
+        // from a crashed process with a recycled pid, which must not be
+        // reused (its mode may be looser than `private` allows).
+        options.write(true).create_new(true);
         #[cfg(unix)]
         if private {
             use std::os::unix::fs::OpenOptionsExt;
@@ -33,12 +44,6 @@ pub(crate) fn write(path: &Path, data: &[u8], private: bool) -> std::io::Result<
         {
             // Closed at the end of this block, before the rename.
             let mut file = options.open(&tmp)?;
-            #[cfg(unix)]
-            if private {
-                use std::os::unix::fs::PermissionsExt;
-                // `mode` only applies on creation; a leftover tmp may be looser.
-                file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-            }
             #[cfg(not(unix))]
             let _ = private;
             file.write_all(data)?;
@@ -138,7 +143,11 @@ mod tests {
         write(&path, b"one", false).unwrap();
         write(&path, b"two", true).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"two");
-        assert!(!dir.join("sub").join("a.json.tmp").exists());
+        let leftovers: Vec<_> = std::fs::read_dir(dir.join("sub"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(leftovers, ["a.json"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -184,7 +193,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn private_resets_loose_leftover_temp() {
+    fn private_file_is_owner_only_despite_a_loose_leftover_temp() {
         use std::os::unix::fs::PermissionsExt;
         let dir = scratch("private");
         std::fs::create_dir_all(&dir).unwrap();
@@ -195,6 +204,23 @@ mod tests {
         write(&path, b"secret", true).unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_writers_of_one_path_all_succeed() {
+        let dir = scratch("concurrent");
+        let path = dir.join("cover.jpg");
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    for _ in 0..50 {
+                        write(&path, b"same content", false).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(std::fs::read(&path).unwrap(), b"same content");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
