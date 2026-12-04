@@ -13,6 +13,21 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+/// An episode played to within this long of its end counts as finished.
+const EPISODE_END_MARGIN: Duration = Duration::from_secs(5);
+
+/// The `(position_ms, played)` to persist for an episode at `position` of
+/// `duration`: finished episodes (`ended`, or within the margin of a known
+/// duration) are marked played with no resume point, others keep their
+/// played marker (`None`).
+fn episode_progress(position: Duration, duration: Duration, ended: bool) -> (i64, Option<bool>) {
+    if ended || (!duration.is_zero() && position >= duration.saturating_sub(EPISODE_END_MARGIN)) {
+        (0, Some(true))
+    } else {
+        (position.as_millis() as i64, None)
+    }
+}
+
 /// Async results of the podcast workflows; feed them to
 /// [`PodcastsState::apply_event`].
 #[derive(Debug, Clone)]
@@ -226,14 +241,14 @@ impl PodcastsState {
         })
     }
 
-    /// Persists podcast episode playback progress. Fire-and-forget: a
-    /// transient DB error is logged, not surfaced, since it shouldn't
-    /// interrupt playback.
+    /// Persists podcast episode playback progress. `played` sets the played
+    /// marker; `None` leaves it as it is. Fire-and-forget: a transient DB
+    /// error is logged, not surfaced, since it shouldn't interrupt playback.
     pub fn save_position(
         &self,
         episode_id: i64,
         position_ms: i64,
-        played: bool,
+        played: Option<bool>,
     ) -> Effect<PodcastEvent> {
         Effect::future(async move {
             let result = crate::task::spawn_blocking(move || {
@@ -427,6 +442,33 @@ impl PodcastsState {
         })
     }
 
+    /// Persists the playback progress of `episode_id`, which is at `position`
+    /// of an episode lasting `duration` (`ended`: its track ran to the end).
+    /// An episode played to the end, or to within [`EPISODE_END_MARGIN`] of
+    /// it, is marked played and its resume point cleared; otherwise the
+    /// played marker is left as it is. The
+    /// in-memory copy of the episode follows, so replaying it resumes from
+    /// the saved state without reloading the show.
+    pub fn save_progress(
+        &mut self,
+        episode_id: i64,
+        position: Duration,
+        duration: Duration,
+        ended: bool,
+    ) -> Effect<PodcastEvent> {
+        let (position_ms, played) = episode_progress(position, duration, ended);
+        if let Some(episode) = self.episodes.iter_mut().find(|e| e.id == episode_id) {
+            episode.position_ms = position_ms;
+            if let Some(played) = played
+                && episode.played != played
+            {
+                episode.played = played;
+                self.episodes_generation += 1;
+            }
+        }
+        self.save_position(episode_id, position_ms, played)
+    }
+
     /// Records that `episode_id` just started playing (resuming at `resume`,
     /// if any) so its position is persisted from here on.
     pub fn start_episode(&mut self, episode_id: i64, resume: Option<Duration>) {
@@ -443,7 +485,7 @@ impl PodcastsState {
         episode.played = !episode.played;
         let (played, position_ms) = (episode.played, episode.position_ms);
         self.episodes_generation += 1;
-        self.save_position(episode_id, position_ms, played)
+        self.save_position(episode_id, position_ms, Some(played))
     }
 
     /// Downloads an episode's enclosure for offline playback. A no-op for an
@@ -830,6 +872,52 @@ mod tests {
         assert_eq!(resume, Some(Duration::from_millis(5_000)));
         state.start_episode(11, resume);
         assert_eq!(state.last_saved_position_secs, 5);
+    }
+
+    #[test]
+    fn episode_progress_marks_only_the_finished_as_played() {
+        let hour = Duration::from_secs(3600);
+        assert_eq!(
+            episode_progress(Duration::from_secs(60), hour, false),
+            (60_000, None)
+        );
+        assert_eq!(
+            episode_progress(hour - Duration::from_secs(4), hour, false),
+            (0, Some(true))
+        );
+        assert_eq!(episode_progress(hour, hour, false), (0, Some(true)));
+        // No known duration: finished only when the track ended.
+        let minute = Duration::from_secs(60);
+        assert_eq!(
+            episode_progress(minute, Duration::ZERO, false),
+            (60_000, None)
+        );
+        assert_eq!(
+            episode_progress(minute, Duration::ZERO, true),
+            (0, Some(true))
+        );
+    }
+
+    #[test]
+    fn save_progress_updates_the_open_episode() {
+        let mut state = PodcastsState {
+            selected: Some(1),
+            episodes: vec![episode(10, 0, false)],
+            ..PodcastsState::default()
+        };
+        let hour = Duration::from_secs(3600);
+        let _ = state.save_progress(10, Duration::from_secs(90), hour, false);
+        assert_eq!(state.episodes[0].position_ms, 90_000);
+        assert!(!state.episodes[0].played);
+        assert_eq!(state.episodes_generation, 0);
+        let _ = state.save_progress(10, hour, hour, false);
+        assert_eq!(state.episodes[0].position_ms, 0);
+        assert!(state.episodes[0].played);
+        assert_eq!(state.episodes_generation, 1);
+        // Replaying part of a played episode must not clear the marker.
+        let _ = state.save_progress(10, Duration::from_secs(30), hour, false);
+        assert!(state.episodes[0].played);
+        assert_eq!(state.episodes[0].position_ms, 30_000);
     }
 
     #[test]

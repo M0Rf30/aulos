@@ -270,11 +270,12 @@ pub fn load_episodes(podcast_id: i64) -> Vec<Episode> {
         })
 }
 
-/// Persists an episode's playback position and played marker.
+/// Persists an episode's playback position and, when `played` is given, its
+/// played marker.
 pub fn save_episode_position(
     episode_id: i64,
     position_ms: i64,
-    played: bool,
+    played: Option<bool>,
 ) -> Result<(), String> {
     OnlineStore::open_default()
         .and_then(|store| store.save_episode_position(episode_id, position_ms, played))
