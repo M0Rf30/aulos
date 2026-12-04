@@ -406,7 +406,7 @@ fn parse_ogg_comment_vendor(data: &[u8], layout: &mut Layout) {
 
 /// A box header: `(type, payload start, box end)`.
 fn box_header(file: &dyn PositionalRead, pos: u64, limit: u64) -> Option<([u8; 4], u64, u64)> {
-    if pos + 8 > limit {
+    if pos.checked_add(8)? > limit {
         return None;
     }
     let h = read_at(file, pos, 8).ok()?;
@@ -420,10 +420,12 @@ fn box_header(file: &dyn PositionalRead, pos: u64, limit: u64) -> Option<([u8; 4
         }
         n => (8, n),
     };
-    if size < header || pos + size > limit {
+    // The size is untrusted: a value near `u64::MAX` must not wrap.
+    let end = pos.checked_add(size)?;
+    if size < header || end > limit {
         return None;
     }
-    Some((kind, pos + header, pos + size))
+    Some((kind, pos + header, end))
 }
 
 fn find_child(
@@ -568,12 +570,14 @@ fn walk_dsf(file: &dyn PositionalRead, size: u64, layout: &mut Layout) -> Option
         let c = read_at(file, pos, 12).ok()?;
         let len = u64_le(&c[4..12]);
         if &c[..4] == b"data" {
-            return len.checked_sub(12).filter(|&n| pos + len <= size && n > 0);
+            return len
+                .checked_sub(12)
+                .filter(|&n| pos.checked_add(len).is_some_and(|end| end <= size) && n > 0);
         }
         if len < 12 {
             return None;
         }
-        pos += len;
+        pos = pos.checked_add(len)?;
     }
     None
 }
@@ -589,7 +593,13 @@ fn walk_dff(file: &dyn PositionalRead, size: u64, layout: &mut Layout) -> Option
             b"ID3 " => layout.tag_formats.push("ID3v2 chunk".into()),
             _ => {}
         }
-        let next = pos + 12 + len + (len & 1);
+        // Chunk lengths are untrusted: a huge one ends the walk, never wraps.
+        let Some(next) = (pos + 12)
+            .checked_add(len)
+            .and_then(|n| n.checked_add(len & 1))
+        else {
+            break;
+        };
         if next >= size {
             break;
         }
@@ -931,6 +941,50 @@ mod tests {
         let _ = std::fs::remove_file(path);
         assert_eq!(l.payload_bytes, 500);
         assert_eq!(l.container.as_deref(), Some("MPEG-4 Audio (M4A)"));
+    }
+
+    #[test]
+    fn mp4_box_size_near_u64_max_does_not_wrap() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&[0, 0, 0, 20]);
+        bytes.extend_from_slice(b"ftypM4A ");
+        bytes.extend_from_slice(&[0u8; 8]);
+        // 64-bit `mdat` size that wraps `pos + size` to a value inside the file.
+        bytes.extend_from_slice(&1u32.to_be_bytes());
+        bytes.extend_from_slice(b"mdat");
+        bytes.extend_from_slice(&(u64::MAX - 10).to_be_bytes());
+        bytes.extend(std::iter::repeat_n(1u8, 100));
+        let (path, file) = tmp("mp4-wrap", &bytes);
+        let l = measure(&file, bytes.len() as u64, false).unwrap();
+        let _ = std::fs::remove_file(path);
+        assert!(l.payload_bytes <= bytes.len() as u64);
+    }
+
+    #[test]
+    fn dsf_chunk_length_near_u64_max_does_not_wrap() {
+        let mut bytes = b"DSD ".to_vec();
+        bytes.extend_from_slice(&28u64.to_le_bytes());
+        bytes.extend_from_slice(&[0u8; 16]);
+        bytes.extend_from_slice(b"fmt ");
+        bytes.extend_from_slice(&(u64::MAX - 5).to_le_bytes());
+        bytes.extend(std::iter::repeat_n(0u8, 100));
+        let (path, file) = tmp("dsf-wrap", &bytes);
+        let l = measure(&file, bytes.len() as u64, false).unwrap();
+        let _ = std::fs::remove_file(path);
+        assert!(l.payload_bytes <= bytes.len() as u64);
+    }
+
+    #[test]
+    fn dff_chunk_length_near_u64_max_does_not_wrap() {
+        let mut bytes = b"FRM8".to_vec();
+        bytes.extend_from_slice(&[0u8; 12]);
+        bytes.extend_from_slice(b"PROP");
+        bytes.extend_from_slice(&u64::MAX.to_be_bytes());
+        bytes.extend(std::iter::repeat_n(0u8, 100));
+        let (path, file) = tmp("dff-wrap", &bytes);
+        let l = measure(&file, bytes.len() as u64, false).unwrap();
+        let _ = std::fs::remove_file(path);
+        assert!(l.payload_bytes <= bytes.len() as u64);
     }
 
     #[test]
