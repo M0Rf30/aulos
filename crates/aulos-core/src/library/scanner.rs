@@ -17,6 +17,19 @@ pub struct LibraryScanner;
 /// Upserts per transaction during a full scan.
 const UPSERT_BATCH: usize = 200;
 
+/// A file's modification time as Unix milliseconds, `0` when the platform
+/// cannot say. This is the stamp stored with each track to tell whether the
+/// file changed since it was read; whole seconds would skip a retag that
+/// lands in the same second as the previous one.
+fn modified_millis(metadata: &std::fs::Metadata) -> i64 {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|duration| i64::try_from(duration.as_millis()).ok())
+        .unwrap_or(0)
+}
+
 impl LibraryScanner {
     /// Scan the given directories and upsert tracks into the database.
     /// Returns the number of new or updated tracks.
@@ -87,12 +100,7 @@ impl LibraryScanner {
                         continue;
                     }
                 };
-                let mtime = metadata
-                    .modified()
-                    .ok()
-                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|duration| duration.as_secs() as i64)
-                    .unwrap_or(0);
+                let mtime = modified_millis(&metadata);
 
                 let path_str = path.to_string_lossy();
                 seen.insert(path_str.clone().into_owned());
@@ -265,12 +273,7 @@ impl LibraryScanner {
         if !Self::is_audio_file(path) {
             return 0;
         }
-        let mtime = std::fs::metadata(path)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0);
+        let mtime = std::fs::metadata(path).map_or(0, |m| modified_millis(&m));
 
         let path_str = path.to_string_lossy();
         if db.get_track_mtime(&path_str) == Some(mtime) {
@@ -400,6 +403,23 @@ mod tests {
             added_at: 0,
             favorited_at: 0,
         }
+    }
+
+    #[test]
+    fn modification_stamp_tells_two_writes_within_one_second_apart() {
+        let root = temp_root("stamp");
+        let path = root.join("a.mp3");
+        let file = fs::File::create(&path).unwrap();
+        let second = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let stamp = |offset_ms: u64| {
+            file.set_modified(second + Duration::from_millis(offset_ms))
+                .unwrap();
+            modified_millis(&fs::metadata(&path).unwrap())
+        };
+        let (first, later) = (stamp(250), stamp(750));
+        assert_eq!(first, 1_700_000_000_250);
+        assert_eq!(later, 1_700_000_000_750);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
