@@ -330,17 +330,19 @@ impl OnlineStore {
         })
     }
 
-    /// Save playback progress for an episode.
+    /// Save playback progress for an episode. `played` sets the played
+    /// marker; `None` leaves it as it is.
     pub fn save_episode_position(
         &self,
         episode_id: i64,
         position_ms: i64,
-        played: bool,
+        played: Option<bool>,
     ) -> Result<(), String> {
         self.conn
             .execute(
-                "UPDATE podcast_episodes SET position_ms = ?1, played = ?2 WHERE id = ?3",
-                params![position_ms, played as i64, episode_id],
+                "UPDATE podcast_episodes SET position_ms = ?1, played = COALESCE(?2, played) \
+                 WHERE id = ?3",
+                params![position_ms, played.map(i64::from), episode_id],
             )
             .map_err(|e| format!("Save episode position error: {e}"))?;
         Ok(())
@@ -590,7 +592,7 @@ mod tests {
 
         let episodes = store.list_episodes(id).unwrap();
         store
-            .save_episode_position(episodes[0].id, 1_000, true)
+            .save_episode_position(episodes[0].id, 1_000, Some(true))
             .unwrap();
 
         let podcasts = store.list_podcasts().unwrap();
@@ -610,7 +612,7 @@ mod tests {
         let episodes = store.list_episodes(id).unwrap();
         assert_eq!(episodes.len(), 1);
         store
-            .save_episode_position(episodes[0].id, 5_000, false)
+            .save_episode_position(episodes[0].id, 5_000, None)
             .unwrap();
 
         // Re-fetching the same feed (title updated) must not reset progress.
@@ -622,6 +624,33 @@ mod tests {
         assert_eq!(episodes[0].title, "Ep 1 - Updated Title");
         assert_eq!(episodes[0].position_ms, 5_000);
         assert!(!episodes[0].played);
+    }
+
+    #[test]
+    fn saving_a_position_without_a_marker_keeps_played() {
+        let store = open_migrated_memory();
+        let id = store
+            .add_podcast("https://feed.example/rss", &meta("Show"))
+            .unwrap();
+        store
+            .upsert_episodes(id, &[episode("guid-1", "Ep 1")])
+            .unwrap();
+        let episode_id = store.list_episodes(id).unwrap()[0].id;
+
+        store
+            .save_episode_position(episode_id, 0, Some(true))
+            .unwrap();
+        store
+            .save_episode_position(episode_id, 7_000, None)
+            .unwrap();
+        let saved = &store.list_episodes(id).unwrap()[0];
+        assert!(saved.played);
+        assert_eq!(saved.position_ms, 7_000);
+
+        store
+            .save_episode_position(episode_id, 7_000, Some(false))
+            .unwrap();
+        assert!(!store.list_episodes(id).unwrap()[0].played);
     }
 
     #[test]

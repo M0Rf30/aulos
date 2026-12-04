@@ -135,21 +135,34 @@ impl Session {
     /// `start_index`. Leaving a podcast episode persists its last position
     /// first.
     pub fn play_tracks(&mut self, tracks: Vec<Track>, start_index: usize) -> PlaybackUpdate {
-        let podcast_save = match self.podcasts.current_episode_id.take() {
-            Some(episode_id) => {
-                let position_ms = self.playback.position.as_millis() as i64;
-                self.podcasts
-                    .save_position(episode_id, position_ms, false)
-                    .map(|_| PlaybackEvent::PodcastPositionSaved)
-            }
-            None => Effect::none(),
-        };
+        let podcast_save = self.leave_podcast_episode(false);
         let Some(player) = &mut self.playback.player else {
             return PlaybackUpdate::effect(podcast_save);
         };
         let result = player.set_queue(tracks, start_index);
         self.start_or_log(result, "play_track_list failed")
             .also(podcast_save)
+    }
+
+    /// Stops following the current podcast episode and persists its progress
+    /// (marking it played when it was nearly over, or when `finished`: its
+    /// track ended on its own).
+    fn leave_podcast_episode(&mut self, finished: bool) -> Effect<PlaybackEvent> {
+        let Some(episode_id) = self.podcasts.current_episode_id.take() else {
+            return Effect::none();
+        };
+        // The id outlives the episode when the queue moved on by itself.
+        let Some(track) = self
+            .playback
+            .current_track
+            .as_ref()
+            .filter(|t| &*t.provider_id == "podcast")
+        else {
+            return Effect::none();
+        };
+        self.podcasts
+            .save_progress(episode_id, self.playback.position, track.duration, finished)
+            .map(|_| PlaybackEvent::PodcastPositionSaved)
     }
 
     /// Plays album `album` of the library starting at its track `start`.
@@ -579,7 +592,12 @@ impl Session {
                 && player.is_finished().unwrap_or(false)
             {
                 let result = player.advance_on_finish();
-                update = self.start_or_log(result, "Advance on finish failed");
+                // A finished episode is saved before the queue's next track
+                // becomes the current one.
+                let finished = self.leave_podcast_episode(true);
+                update = self
+                    .start_or_log(result, "Advance on finish failed")
+                    .also(finished);
             }
         }
 
@@ -607,10 +625,14 @@ impl Session {
                         if secs != self.podcasts.last_saved_position_secs && secs.is_multiple_of(5)
                         {
                             self.podcasts.last_saved_position_secs = secs;
-                            let position_ms = self.playback.position.as_millis() as i64;
                             position_save = self
                                 .podcasts
-                                .save_position(episode_id, position_ms, false)
+                                .save_progress(
+                                    episode_id,
+                                    self.playback.position,
+                                    track.duration,
+                                    false,
+                                )
                                 .map(|_| PlaybackEvent::PodcastPositionSaved);
                         }
                     }
