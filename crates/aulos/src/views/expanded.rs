@@ -3,6 +3,7 @@
 
 use crate::app::{App, Sheet};
 use crate::theme::{self, ColorExt, Theme, hex};
+use crate::widgets::gesture::{self, Axis, Pan, Swipe};
 use crate::widgets::{
     Covers, IconBtn, PillKind, cover_image, paint_icon, paint_text, paint_text_spaced, pill_button,
     slider_bar, text_width,
@@ -11,8 +12,8 @@ use aulos_core::config::RepeatMode;
 use aulos_core::format::{format_duration, format_duration_coarse};
 use aulos_core::library::{Lyrics, Track};
 use egui::{
-    Align, Color32, CornerRadius, FontId, Mesh, Rect, Sense, Shadow, Shape, Ui, UiBuilder, pos2,
-    vec2,
+    Align, Color32, Context, CornerRadius, FontId, Id, Mesh, Rect, Sense, Shadow, Shape, Ui,
+    UiBuilder, pos2, vec2,
 };
 use egui_phosphor::{fill, regular};
 use std::time::Duration;
@@ -45,6 +46,63 @@ impl Default for State {
             online_asked: false,
         }
     }
+}
+
+// -- touch gestures ------------------------------------------------------------
+
+/// Height of the header strip, which (with the gap above the cover) pulls the
+/// sheet down on touch.
+const HEADER_H: f32 = 64.0;
+
+fn pull_id() -> Id {
+    Id::unique("aulos_expanded_pull")
+}
+
+fn swipe_id() -> Id {
+    Id::unique("aulos_expanded_cover_swipe")
+}
+
+/// How far (points) the sheet is pulled down right now: it follows the
+/// finger, eases back when released short of closing, and keeps its offset
+/// while it slides away so a fling closes from where it was let go. `hidden`
+/// once the sheet is off screen.
+pub fn pull(ctx: &Context, hidden: bool) -> f32 {
+    if hidden {
+        gesture::reset_offset(ctx, pull_id());
+        return 0.0;
+    }
+    gesture::offset_shown(ctx, pull_id())
+}
+
+/// Acts on a vertical drag of a pull region: moves the sheet with the
+/// finger, then closes it past the distance / fling threshold or lets it
+/// settle back.
+fn apply_pull(app: &mut App, ctx: &Context, pan: &Pan) {
+    if pan.along(Axis::Vertical) {
+        gesture::set_offset_target(ctx, pull_id(), pan.total.y.max(0.0));
+    }
+    if let Some(release) = pan.released_along(Axis::Vertical) {
+        let offset = release.total.y.max(0.0);
+        if gesture::should_dismiss(offset, release.velocity.y, gesture::DISMISS_DIST) {
+            app.expanded = false;
+        } else {
+            gesture::set_offset_target(ctx, pull_id(), 0.0);
+        }
+    }
+}
+
+/// A strip that only pulls the sheet down (touch layouts).
+fn pull_region(app: &mut App, ui: &mut Ui, rect: Rect, salt: &str) {
+    if rect.height() < 1.0 || !theme::touch(ui.ctx()) {
+        return;
+    }
+    let resp = ui.interact(
+        rect,
+        Id::unique(("aulos_expanded_pull_region", salt)),
+        Sense::drag(),
+    );
+    let pan = gesture::pan(&resp);
+    apply_pull(app, ui.ctx(), &pan);
 }
 
 // -- shared helpers (also used by the mini player) ---------------------------
@@ -161,8 +219,15 @@ pub(super) fn seek_row(
     thumb: bool,
 ) {
     let t = Theme::get(ui.ctx());
+    let touch = theme::touch(ui.ctx());
+    // Finger-high hit area around the rail on touch.
+    let hit = if touch && rect.height() < theme::size::TOUCH {
+        Rect::from_center_size(rect.center(), vec2(rect.width(), theme::size::TOUCH))
+    } else {
+        rect
+    };
     let resp = ui.interact(
-        rect,
+        hit,
         ui.scope_id().with(("seek-row", height as u32)),
         if enabled {
             Sense::click_and_drag()
@@ -170,7 +235,14 @@ pub(super) fn seek_row(
             Sense::hover()
         },
     );
-    let pressed = resp.dragged() || resp.is_pointer_button_down_on();
+    // A drag that goes vertical is the sheet being pulled, not a seek.
+    let pan = if enabled && touch {
+        gesture::pan(&resp)
+    } else {
+        Pan::default()
+    };
+    let vertical = pan.along(Axis::Vertical);
+    let pressed = (resp.dragged() || resp.is_pointer_button_down_on()) && !vertical;
     let under_pointer = resp
         .interact_pointer_pos()
         .map(|p| ((p.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0));
@@ -196,7 +268,10 @@ pub(super) fn seek_row(
     }
 
     app.seek_preview = at.filter(|_| enabled);
-    if enabled && (resp.drag_stopped() || resp.clicked()) {
+    if enabled
+        && (resp.drag_stopped() || resp.clicked())
+        && pan.released_along(Axis::Vertical).is_none()
+    {
         let f = under_pointer.unwrap_or(frac);
         let u = app.session.seek_fraction(f);
         app.run(u);
@@ -344,6 +419,9 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     paint_backdrop(ui, app, rect, rgba(6, 18, 24, 0.6), rgba(6, 14, 18, 0.88));
 
     let track = app.session.playback.current_track.clone();
+    // Registered before the header's buttons so they keep their taps.
+    let strip = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + HEADER_H));
+    pull_region(app, ui, strip, "header");
     header(app, ui, rect, track.as_ref());
     let Some(track) = track else {
         let mid = Rect::from_center_size(rect.center(), vec2(rect.width(), 40.0));
@@ -376,7 +454,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 
     let pad = if rect.width() < 760.0 { 24.0 } else { 56.0 };
     let body = Rect::from_min_max(
-        pos2(rect.left() + pad, rect.top() + 64.0),
+        pos2(rect.left() + pad, rect.top() + HEADER_H),
         pos2(rect.right() - pad, rect.bottom() - 32.0),
     );
     if rect.width() < 760.0 {
@@ -407,6 +485,8 @@ fn tall(body: Rect) -> Rect {
 }
 
 fn header(app: &mut App, ui: &mut Ui, rect: Rect, track: Option<&Track>) {
+    // Finger-sized buttons need room between them.
+    let gap = if theme::touch(ui.ctx()) { 12.0 } else { 4.0 };
     let btn = Rect::from_min_size(
         pos2(rect.left() + 20.0, rect.top() + 12.0),
         vec2(32.0, 32.0),
@@ -428,7 +508,7 @@ fn header(app: &mut App, ui: &mut Ui, rect: Rect, track: Option<&Track>) {
     // One column (phones): the upcoming list is not on the page, so the
     // queue sheet gets a button here.
     if rect.width() < 760.0 {
-        let q = Rect::from_min_size(pos2(btn.right() + 4.0, btn.top()), vec2(32.0, 32.0));
+        let q = Rect::from_min_size(pos2(btn.right() + gap, btn.top()), vec2(32.0, 32.0));
         let open = app.sheet == Some(Sheet::Queue);
         let queue = ui.scope_builder(UiBuilder::new().max_rect(q), |ui| {
             IconBtn::new(regular::QUEUE)
@@ -475,7 +555,7 @@ fn header(app: &mut App, ui: &mut Ui, rect: Rect, track: Option<&Track>) {
     // The visualizer toggle sits left of the mini-player button.
     #[cfg(feature = "visualizer")]
     let buttons_left = if app.viz_available() {
-        let viz = Rect::from_min_size(pos2(pip.left() - 4.0 - 32.0, pip.top()), vec2(32.0, 32.0));
+        let viz = Rect::from_min_size(pos2(pip.left() - gap - 32.0, pip.top()), vec2(32.0, 32.0));
         let toggle = ui.scope_builder(UiBuilder::new().max_rect(viz), |ui| {
             IconBtn::new(regular::WAVEFORM)
                 .size(32.0)
@@ -494,7 +574,7 @@ fn header(app: &mut App, ui: &mut Ui, rect: Rect, track: Option<&Track>) {
     #[cfg(not(feature = "visualizer"))]
     let buttons_left = pip.left();
     #[cfg(feature = "visualizer")]
-    let extra = 36.0;
+    let extra = 32.0 + gap;
     #[cfg(not(feature = "visualizer"))]
     let extra = 0.0;
 
@@ -504,12 +584,12 @@ fn header(app: &mut App, ui: &mut Ui, rect: Rect, track: Option<&Track>) {
     let side = if with_volume {
         20.0 + pip_w + extra + 8.0 + VOLUME_W + 30.0 + 12.0
     } else {
-        20.0 + pip_w + extra + 36.0 + 12.0
+        20.0 + pip_w + extra + 32.0 + gap + 12.0
     };
     if with_volume {
         volume_control(app, ui, buttons_left - 8.0, rect.top() + 28.0);
     } else {
-        volume_popover(app, ui, buttons_left - 4.0, rect.top() + 28.0);
+        volume_popover(app, ui, buttons_left - gap, rect.top() + 28.0);
     }
 
     let mid_w = (rect.width() - 2.0 * side).max(40.0);
@@ -695,18 +775,66 @@ fn chip(
     w
 }
 
+/// Touch gestures on the artwork: a horizontal swipe skips (the cover
+/// follows the finger), a vertical drag pulls the sheet down, a double tap
+/// favourites. Returns the cover's horizontal offset to draw it at.
+fn cover_gestures(app: &mut App, ui: &mut Ui, cover: Rect, track: &Track) -> f32 {
+    let ctx = ui.ctx().clone();
+    if !theme::touch(&ctx) {
+        return 0.0;
+    }
+    let resp = ui.interact(
+        cover,
+        Id::unique("aulos_expanded_cover"),
+        Sense::click_and_drag(),
+    );
+    let pan = gesture::pan(&resp);
+    if pan.along(Axis::Horizontal) {
+        let reach = cover.width() * 0.5;
+        gesture::set_offset_target(&ctx, swipe_id(), (pan.total.x * 0.6).clamp(-reach, reach));
+    }
+    if let Some(release) = pan.released_along(Axis::Horizontal) {
+        gesture::set_offset_target(&ctx, swipe_id(), 0.0);
+        match release.swipe() {
+            Some(Swipe::Left) => {
+                let u = app.session.next_track();
+                app.run(u);
+            }
+            Some(Swipe::Right) => {
+                let u = app.session.previous_track();
+                app.run(u);
+            }
+            _ => {}
+        }
+    }
+    apply_pull(app, &ctx, &pan);
+    if resp.double_clicked() {
+        app.toggle_favorite(track);
+    }
+    gesture::offset_shown(&ctx, swipe_id())
+}
+
 fn left_column(app: &mut App, ui: &mut Ui, col: Rect, track: &Track) {
     const INFO_H: f32 = 203.0;
     let t = Theme::get(ui.ctx());
+    let touch = theme::touch(ui.ctx());
     // Title, seek bar and controls use one width (380pt, less in a narrow
     // column, never under 280pt); the square cover shrinks below it when the
     // window is too short, so the whole column always fits.
     let w = col.width().min(380.0).max(col.width().min(280.0));
+    // The title and artist lines leave room for the three buttons at the right
+    // (finger-sized, so wider, on touch).
+    let (btn_hit, btn_step) = if touch { (44.0, 44.0) } else { (30.0, 34.0) };
+    let reserved = if touch {
+        2.0 * btn_step + btn_hit + 12.0
+    } else {
+        102.0
+    };
     let mut title_job = egui::text::LayoutJob::simple(
         track.title.clone(),
         theme::semibold(26.0),
         Color32::WHITE,
-        w - 102.0,
+        w - reserved,
     );
     title_job.wrap.max_rows = 2;
     title_job.wrap.overflow_character = Some('\u{2026}');
@@ -721,6 +849,7 @@ fn left_column(app: &mut App, ui: &mut Ui, col: Rect, track: &Track) {
     // Cover.
     let cover_rect =
         Rect::from_center_size(pos2(col.center().x, top + cover / 2.0), vec2(cover, cover));
+    let drawn = cover_rect.translate(vec2(cover_gestures(app, ui, cover_rect, track), 0.0));
     ui.painter().add(
         Shadow {
             offset: [0, 30],
@@ -728,16 +857,16 @@ fn left_column(app: &mut App, ui: &mut Ui, col: Rect, track: &Track) {
             spread: 0,
             color: Color32::from_black_alpha(140),
         }
-        .as_shape(cover_rect, CornerRadius::same(10)),
+        .as_shape(drawn, CornerRadius::same(10)),
     );
     let key = track.cover_key();
     let tex = app.cover_large.as_ref().or_else(|| app.covers.thumb(&key));
-    cover_image(ui, &app.covers, cover_rect, tex, &key, 10);
+    cover_image(ui, &app.covers, drawn, tex, &key, 10);
     let fade = app.art_fade.progress(ui.ctx(), theme::motion::CROSSFADE);
     if let (Some(prev), true) = (app.art_fade.cover.as_ref(), fade < 1.0) {
         ui.painter().add(
             egui::epaint::RectShape::filled(
-                cover_rect,
+                drawn,
                 CornerRadius::same(10),
                 Color32::WHITE.gamma_multiply(1.0 - fade),
             )
@@ -747,6 +876,18 @@ fn left_column(app: &mut App, ui: &mut Ui, col: Rect, track: &Track) {
             ),
         );
     }
+
+    // The gap between the header and the cover also pulls the sheet down.
+    let screen = ui.max_rect();
+    pull_region(
+        app,
+        ui,
+        Rect::from_min_max(
+            pos2(screen.left(), screen.top() + HEADER_H),
+            pos2(screen.right(), cover_rect.top()),
+        ),
+        "above-cover",
+    );
 
     let info = top + cover + 22.0;
 
@@ -764,7 +905,7 @@ fn left_column(app: &mut App, ui: &mut Ui, col: Rect, track: &Track) {
     .filter(|part| !part.is_empty())
     .collect::<Vec<_>>()
     .join(" \u{00B7} ");
-    let sub_rect = Rect::from_min_size(pos2(x0, info + 33.0 + extra), vec2(w - 102.0, 20.0));
+    let sub_rect = Rect::from_min_size(pos2(x0, info + 33.0 + extra), vec2(w - reserved, 20.0));
     crate::widgets::marquee_text(
         ui,
         sub_rect,
@@ -781,11 +922,20 @@ fn left_column(app: &mut App, ui: &mut Ui, col: Rect, track: &Track) {
         .library
         .favorite_state(Some(track), &track.key())
         .unwrap_or(track.is_favorite);
-    let heart = Rect::from_min_size(pos2(x0 + w - 30.0, info + 28.0 + extra), vec2(30.0, 30.0));
+    let slot = |n: f32| {
+        Rect::from_min_size(
+            pos2(
+                x0 + w - btn_hit - n * btn_step,
+                info + 43.0 + extra - btn_hit / 2.0,
+            ),
+            vec2(btn_hit, btn_hit),
+        )
+    };
+    let heart = slot(0.0);
     // Track menu ("…") left of the heart.
-    let more = Rect::from_min_size(pos2(x0 + w - 64.0, info + 28.0 + extra), vec2(30.0, 30.0));
+    let more = slot(1.0);
     // Rating star left of the menu; it opens into five stars.
-    let star = Rect::from_min_size(pos2(x0 + w - 98.0, info + 28.0 + extra), vec2(30.0, 30.0));
+    let star = slot(2.0);
     let colors = crate::widgets::RatingColors {
         on: Color32::WHITE,
         off: SUB,
