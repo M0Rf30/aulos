@@ -209,9 +209,19 @@ impl MprisHandle {
     /// already completed. `Some(None)` means resolution finished but the
     /// track has no embedded art; `None` means it hasn't been resolved yet,
     /// and the caller should resolve it off-thread (see [`extract_art_url`])
-    /// and record the outcome via [`Self::cache_art_url`].
+    /// and record the outcome via [`Self::cache_art_url`]. A cached URL whose
+    /// file has since been pruned from the cover cache directory counts as
+    /// unresolved, so the art is extracted and written again.
     pub fn cached_art_url(&self, art_key: &str) -> Option<Option<String>> {
-        self.shared.art_cache.lock().get(art_key).cloned()
+        let mut cache = self.shared.art_cache.lock();
+        let cached = cache.get(art_key)?;
+        if let Some(url) = cached
+            && crate::file_uri_to_path(url).is_some_and(|path| !path.exists())
+        {
+            cache.remove(art_key);
+            return None;
+        }
+        Some(cached.clone())
     }
 
     /// Records a resolved cover-art URL for `art_key` (see [`art_key`]),
@@ -341,6 +351,29 @@ fn seek_target(previous: &MprisSnapshot, next: &MprisSnapshot) -> Option<i64> {
 /// `window` is the app's native window; only Windows needs it.
 pub fn mpris_stream(window: Option<NativeWindow>) -> impl Stream<Item = MprisEvent> {
     backend::stream(window)
+}
+
+#[cfg(test)]
+mod art_cache_tests {
+    use super::*;
+
+    #[test]
+    fn cached_url_of_a_pruned_file_is_resolved_again() {
+        let file = std::env::temp_dir().join(format!("aulos-mpris-art-{}.jpg", std::process::id()));
+        std::fs::write(&file, b"cover").unwrap();
+        let url = crate::path_to_file_uri(&file).unwrap();
+        let (shared, _rx) = SharedState::new();
+        let handle = MprisHandle { shared };
+
+        handle.cache_art_url("k".into(), Some(url.clone()));
+        handle.cache_art_url("none".into(), None);
+        assert_eq!(handle.cached_art_url("k"), Some(Some(url)));
+        assert_eq!(handle.cached_art_url("none"), Some(None));
+
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(handle.cached_art_url("k"), None);
+        assert_eq!(handle.cached_art_url("none"), Some(None));
+    }
 }
 
 #[cfg(test)]
