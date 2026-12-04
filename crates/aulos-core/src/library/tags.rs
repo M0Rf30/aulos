@@ -319,6 +319,8 @@ fn parse_replay_gain(s: &str) -> Option<f32> {
         .trim()
         .parse::<f32>()
         .ok()
+        // "nan"/"inf" parse, but a non-finite gain would poison the volume.
+        .filter(|g| g.is_finite())
 }
 
 /// Maps the raw `symphonia` tags collected by [`drain_metadata`] into
@@ -364,19 +366,27 @@ fn apply_tags(raw: &[SymTag], out: &mut AudioTags) {
                 continue;
             }
             StandardTag::TrackNumber(n) => {
-                out.track_number.get_or_insert(*n as u32);
+                if let Ok(n) = u32::try_from(*n) {
+                    out.track_number.get_or_insert(n);
+                }
                 continue;
             }
             StandardTag::TrackTotal(n) => {
-                out.track_total.get_or_insert(*n as u32);
+                if let Ok(n) = u32::try_from(*n) {
+                    out.track_total.get_or_insert(n);
+                }
                 continue;
             }
             StandardTag::DiscNumber(n) => {
-                out.disc_number.get_or_insert(*n as u32);
+                if let Ok(n) = u32::try_from(*n) {
+                    out.disc_number.get_or_insert(n);
+                }
                 continue;
             }
             StandardTag::DiscTotal(n) => {
-                out.disc_total.get_or_insert(*n as u32);
+                if let Ok(n) = u32::try_from(*n) {
+                    out.disc_total.get_or_insert(n);
+                }
                 continue;
             }
             StandardTag::RecordingDate(v) if !v.is_empty() => {
@@ -459,6 +469,15 @@ fn apply_tags(raw: &[SymTag], out: &mut AudioTags) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_gain_parsing_rejects_non_finite_values() {
+        assert_eq!(parse_replay_gain("-6.5 dB"), Some(-6.5));
+        assert_eq!(parse_replay_gain(" 3.25"), Some(3.25));
+        for bad in ["nan", "NaN dB", "inf", "-inf dB", "1e999", "loud"] {
+            assert_eq!(parse_replay_gain(bad), None, "{bad}");
+        }
+    }
 
     /// A mono 8 kHz 16-bit WAV with a RIFF `LIST`/`INFO` chunk of `entries`.
     fn wav_with_info(entries: &[(&[u8; 4], &str)]) -> Vec<u8> {
