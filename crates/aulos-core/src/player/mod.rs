@@ -505,6 +505,17 @@ impl Player {
         self.queue.order()
     }
 
+    /// Apply `f` to every queued copy of one track; see
+    /// [`queue::PlayQueue::update_tracks`].
+    pub fn update_queued_tracks(
+        &mut self,
+        provider_id: &str,
+        track_id: &str,
+        f: impl FnMut(&mut Track),
+    ) {
+        self.queue.update_tracks(provider_id, track_id, f);
+    }
+
     /// Current position in PLAY order.
     pub fn queue_index(&self) -> usize {
         self.queue.index()

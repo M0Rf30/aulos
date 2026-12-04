@@ -225,6 +225,11 @@ impl Session {
                 f(track);
             }
         }
+        // The queue holds its own copies: Previous/Next make one of them
+        // the current track again, which must not bring back stale state.
+        if let Some(player) = self.playback.player.as_mut() {
+            player.update_queued_tracks(provider_id, track_id, &mut f);
+        }
     }
 
     pub fn set_favorite_local(&mut self, provider_id: &str, track_id: &str, state: bool) {

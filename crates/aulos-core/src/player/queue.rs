@@ -229,6 +229,23 @@ impl PlayQueue {
 
     // -- Mutating: replace / add / remove / reorder --
 
+    /// Apply `f` to every queued track whose provider is `provider_id` and
+    /// whose key is `track_id`, in both play and unshuffled order, so an
+    /// edit (a rating, a favourite) survives moving back and forth through
+    /// the queue.
+    pub fn update_tracks(
+        &mut self,
+        provider_id: &str,
+        track_id: &str,
+        mut f: impl FnMut(&mut Track),
+    ) {
+        self.unshuffled
+            .iter_mut()
+            .chain(self.order.iter_mut())
+            .filter(|t| &*t.provider_id == provider_id && t.has_key(track_id))
+            .for_each(&mut f);
+    }
+
     /// Replace the queue with `tracks`, positioned at `start` (clamped to
     /// the last valid index). If shuffle is currently enabled, the new
     /// queue is immediately shuffled with the `start` entry pinned as the
@@ -665,6 +682,33 @@ mod tests {
 
     fn ids(q: &PlayQueue) -> Vec<i64> {
         q.order().iter().map(|t| t.id).collect()
+    }
+
+    // -- in-place updates --
+
+    /// Issue #38: a rating given while playing must still be there after
+    /// Next then Previous, shuffled or not.
+    #[test]
+    fn updated_tracks_keep_their_edit_when_revisited() {
+        for shuffle in [false, true] {
+            let mut q = PlayQueue::new();
+            q.set_shuffle(shuffle);
+            q.set((1..=4).map(track).collect(), 0);
+            let rated = q.current().unwrap().id.to_string();
+            q.update_tracks("local", &rated, |t| t.rating = Some(4));
+            q.update_tracks("other", &rated, |t| t.rating = Some(1));
+
+            q.advance(false).unwrap();
+            let Some(PreviousAction::Track(back)) = q.previous(Duration::ZERO) else {
+                panic!("Previous goes back a track");
+            };
+            assert_eq!(back.id.to_string(), rated);
+            assert_eq!(back.rating, Some(4), "shuffle={shuffle}");
+            q.set_shuffle(!shuffle);
+            let copies = q.order().iter().filter(|t| t.id.to_string() == rated);
+            assert!(copies.into_iter().all(|t| t.rating == Some(4)));
+            assert!(q.order().iter().filter(|t| t.rating.is_some()).count() == 1);
+        }
     }
 
     // -- empty queue --
