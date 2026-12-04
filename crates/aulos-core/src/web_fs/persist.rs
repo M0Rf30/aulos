@@ -11,7 +11,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use sqlite_wasm_rs::{MemVfsUtil, WasmOsCallback};
+use sqlite_wasm_rs::vfs::VfsFilesManager;
+use sqlite_wasm_rs::vfs::memvfs::MemVfsUtil;
+use sqlite_wasm_rs::vfs::transfer::DbTransfer;
 use wasm_bindgen::prelude::*;
 
 use super::idb;
@@ -31,8 +33,15 @@ fn db_name() -> String {
         .into_owned()
 }
 
-fn memvfs() -> MemVfsUtil<WasmOsCallback> {
-    MemVfsUtil::new()
+/// The in-memory file system SQLite registers as its default VFS.
+fn memvfs() -> MemVfsUtil {
+    // SAFETY: the browser build is single-threaded, so SQLite's registration
+    // and every use of the VFS stay on this thread. Initialising SQLite is
+    // what installs the VFS, and it is idempotent.
+    unsafe {
+        sqlite_wasm_rs::sqlite3_initialize();
+        MemVfsUtil::get().expect("SQLite's initialisation installs the memory VFS")
+    }
 }
 
 /// The database changed: save it soon.
@@ -45,7 +54,7 @@ pub fn mark_dirty() {
 pub(super) async fn restore() {
     let name = db_name();
     let vfs = memvfs();
-    if vfs.exists(&name) {
+    if vfs.contains(&name) == Ok(true) {
         return;
     }
     let bytes = match idb::get(KEY).await {

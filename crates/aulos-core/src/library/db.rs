@@ -89,8 +89,8 @@ impl LibraryDb {
         // that could have disappeared.
         let backing_present = cfg!(target_arch = "wasm32") || db_path.exists();
         let already_initialised = backing_present && schema_is_ready(db_path);
-        let conn = Connection::open(db_path).map_err(|e| format!("DB open error: {e}"))?;
-        Self::configure_connection(&conn)?;
+        let mut conn = Connection::open(db_path).map_err(|e| format!("DB open error: {e}"))?;
+        Self::configure_connection(&mut conn)?;
         if already_initialised {
             return Ok(Self { conn });
         }
@@ -113,8 +113,8 @@ impl LibraryDb {
 
     /// Open an in-memory database (useful for tests).
     pub fn open_memory() -> Result<Self, String> {
-        let conn = Connection::open_in_memory().map_err(|e| format!("DB error: {e}"))?;
-        Self::configure_connection(&conn)?;
+        let mut conn = Connection::open_in_memory().map_err(|e| format!("DB error: {e}"))?;
+        Self::configure_connection(&mut conn)?;
         conn.execute_batch(SCHEMA_BASE)
             .map_err(|e| format!("DB init error: {e}"))?;
 
@@ -123,7 +123,7 @@ impl LibraryDb {
         Ok(db)
     }
 
-    fn configure_connection(conn: &Connection) -> Result<(), String> {
+    fn configure_connection(conn: &mut Connection) -> Result<(), String> {
         // WAL enables concurrent reads during background scans; synchronous=NORMAL
         // reduces fsync overhead; cache_size=-8000 gives an 8 MB page cache.
         conn.execute_batch(
@@ -2294,8 +2294,8 @@ mod tests {
 
     #[test]
     fn migrations_roll_back_failures_and_are_idempotent() {
-        let conn = Connection::open_in_memory().unwrap();
-        LibraryDb::configure_connection(&conn).unwrap();
+        let mut conn = Connection::open_in_memory().unwrap();
+        LibraryDb::configure_connection(&mut conn).unwrap();
         conn.execute_batch(SCHEMA_BASE).unwrap();
         conn.execute_batch("CREATE VIEW idx_tracks_provider AS SELECT 1;")
             .unwrap();
@@ -2363,8 +2363,8 @@ mod tests {
 
     #[test]
     fn history_migration_upgrades_a_v7_database_without_data_loss() {
-        let conn = Connection::open_in_memory().unwrap();
-        LibraryDb::configure_connection(&conn).unwrap();
+        let mut conn = Connection::open_in_memory().unwrap();
+        LibraryDb::configure_connection(&mut conn).unwrap();
         conn.execute_batch(SCHEMA_BASE).unwrap();
         let db = LibraryDb { conn };
         db.run_migration().unwrap();
