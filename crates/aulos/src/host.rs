@@ -111,8 +111,10 @@ impl Watchdog {
                     let Some(mut app) = try_lock(&app) else {
                         continue;
                     };
-                    // A window closed to the tray is the headless loop's.
-                    if !app.is_hidden() && app.frames_stalled(FRAME_STALL) {
+                    // Without a window bound to the app the headless loop pumps. That is not
+                    // the same as `is_hidden`: a window asked to hide to the tray stays open,
+                    // and so possibly stalled, until its close runs.
+                    if app.is_attached() && app.frames_stalled(FRAME_STALL) {
                         app.pump_events();
                     }
                     if app.quit_stuck(QUIT_GRACE) {

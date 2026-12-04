@@ -134,6 +134,51 @@ pub struct Toast {
     pub life: f64,
 }
 
+/// What a close request of the window turns into.
+#[derive(Debug, PartialEq, Eq)]
+enum CloseOutcome {
+    /// The window closes (and the app quits unless it was hiding).
+    Close,
+    /// The window closes to the tray and the app stays.
+    HideToTray,
+    /// The close is called off: the window was shown again before the
+    /// close [`App::hide_window`] sent reached it.
+    KeepOpen,
+}
+
+/// The state a close request is decided on.
+struct CloseRequest {
+    /// The user chose to quit.
+    quitting: bool,
+    /// The close is the one [`App::hide_window`] sent.
+    hiding: bool,
+    /// The app is meant to be hidden in the tray.
+    window_hidden: bool,
+    close_to_tray: bool,
+    /// A tray icon is showing, so a hidden window cannot be lost.
+    tray_holds: bool,
+}
+
+impl CloseRequest {
+    fn outcome(&self) -> CloseOutcome {
+        if self.quitting {
+            CloseOutcome::Close
+        } else if self.hiding {
+            // Hiding and showing can both happen while the window runs no
+            // frames; the last one decides.
+            if self.window_hidden {
+                CloseOutcome::Close
+            } else {
+                CloseOutcome::KeepOpen
+            }
+        } else if self.close_to_tray && self.tray_holds {
+            CloseOutcome::HideToTray
+        } else {
+            CloseOutcome::Close
+        }
+    }
+}
+
 /// Results of work done off the UI thread that is not a `SessionEvent`.
 pub enum AppEvent {
     /// Blurred backdrop, accent and a large cover for `key`'s album.
@@ -250,8 +295,14 @@ pub struct App {
     tray: TrayState,
     /// The "stop after current song" state last pushed to the tray menu.
     tray_stop_after: bool,
+    /// A window's egui context is bound to the app: false while the app runs
+    /// headless in the tray (see `host.rs`), where its context is a private
+    /// one nothing is drawn with.
+    attached: bool,
     /// The window is hidden to the tray.
     window_hidden: bool,
+    /// [`Self::hide_window`] sent a close the window has not acted on yet.
+    hiding: bool,
     /// Whether the window was minimized in the previous frame (hiding on
     /// minimize acts on the edge only).
     was_minimized: bool,
@@ -392,7 +443,9 @@ impl App {
             smoke: Smoke::from_env(),
             tray: TrayState::Off,
             tray_stop_after: false,
+            attached: true,
             window_hidden: false,
+            hiding: false,
             was_minimized: false,
             quitting: false,
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
@@ -985,7 +1038,7 @@ impl App {
                 accent,
                 large,
             } => {
-                if self.window_hidden {
+                if !self.attached {
                     // No window to draw it in: the art is rebuilt when one
                     // opens (`attach`).
                     return;
@@ -1053,12 +1106,22 @@ impl App {
     /// new window when [`Self::show_window`] asks for one.
     fn hide_window(&mut self) {
         self.window_hidden = true;
+        self.hiding = true;
         self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         self.tray_window_changed();
     }
 
     /// Shows, un-minimizes and focuses the window; a window that was closed
     /// to the tray is opened again by the host.
+    ///
+    /// A window the compositor draws no frames for (Wayland: minimized,
+    /// covered, another workspace) runs the commands in eframe's logic-only
+    /// pass, a quarter second after the request, and a [`Self::hide_window`]
+    /// still waiting for its close is called off by [`Self::sync_tray`].
+    /// What cannot be done: a Wayland client can neither un-minimize nor
+    /// focus itself (winit ignores both commands there), so such a window
+    /// comes back when the compositor shows it; only a window closed to the
+    /// tray is created anew.
     fn show_window(&mut self) {
         self.window_hidden = false;
         self.ctx
@@ -1144,18 +1207,35 @@ impl App {
         self.sync_tray_icon();
         let cfg = &self.session.config.config;
         let (close_to_tray, minimize_to_tray) = (cfg.close_to_tray, cfg.minimize_to_tray);
-        let close_requested = ctx.input(|i| i.viewport().close_requested());
-        if close_requested && !self.quitting && close_to_tray && self.tray_can_hold_window() {
-            // The close goes through: the window is destroyed, the app stays.
-            self.window_hidden = true;
-            self.tray_window_changed();
-        } else if minimized
-            && !self.was_minimized
-            && !self.window_hidden
-            && minimize_to_tray
-            && self.tray_can_hold_window()
-        {
-            self.hide_window();
+        let close = ctx.input(|i| i.viewport().close_requested()).then(|| {
+            CloseRequest {
+                quitting: self.quitting,
+                // Seen now, whatever it turns into.
+                hiding: std::mem::take(&mut self.hiding),
+                window_hidden: self.window_hidden,
+                close_to_tray,
+                tray_holds: self.tray_can_hold_window(),
+            }
+            .outcome()
+        });
+        match close {
+            Some(CloseOutcome::HideToTray) => {
+                // The close goes through: the window is destroyed, the app stays.
+                self.window_hidden = true;
+                self.tray_window_changed();
+            }
+            Some(CloseOutcome::KeepOpen) => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose)
+            }
+            _ if minimized
+                && !self.was_minimized
+                && !self.window_hidden
+                && minimize_to_tray
+                && self.tray_can_hold_window() =>
+            {
+                self.hide_window();
+            }
+            _ => {}
         }
         self.was_minimized = minimized;
     }
@@ -1359,6 +1439,8 @@ impl App {
     /// photos and icons, …) stays; [`Self::attach`] rebuilds the rest.
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     pub fn detach(&mut self) {
+        self.attached = false;
+        self.hiding = false;
         self.ctx = Context::default();
         self.wake.detach();
         self.covers.rebind(self.ctx.clone());
@@ -1383,6 +1465,7 @@ impl App {
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     pub fn attach(&mut self, cc: &eframe::CreationContext<'_>) {
         Self::prepare_ctx(&cc.egui_ctx);
+        self.attached = true;
         self.ctx = cc.egui_ctx.clone();
         self.wake.attach(self.ctx.clone());
         self.covers.rebind(self.ctx.clone());
@@ -1419,7 +1502,8 @@ impl App {
         }
     }
 
-    /// Whether the user chose to quit (and no window is needed to say so).
+    /// Whether the app is meant to live on in the tray without a window (a
+    /// chosen quit ends that). The window may still be closing.
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     pub fn is_hidden(&self) -> bool {
         self.window_hidden && !self.quitting
@@ -1444,6 +1528,13 @@ impl App {
         let update = self.session.stop();
         self.run(update);
         eframe::App::on_exit(self);
+    }
+
+    /// Whether a window's context is bound to the app (false while it runs
+    /// headless): only then can the watchdog pump in the window's place.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    pub fn is_attached(&self) -> bool {
+        self.attached
     }
 
     /// Whether no UI frame has run for `limit`, so the watchdog pumps for it.
@@ -1767,11 +1858,11 @@ impl eframe::App for App {
         if !self.toasts.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
-        // Closing takes two passes (the Close command becomes a close event,
-        // the next pass acts on it). On an invisible Wayland surface eframe
-        // only runs logic-only passes for overdue repaint requests, so keep
-        // one pending until the window is gone.
-        if self.quitting {
+        // Closing or hiding takes two passes (the Close command becomes a
+        // close event, the next pass acts on it). On an invisible Wayland
+        // surface eframe only runs logic-only passes for overdue repaint
+        // requests, so keep one pending until the window is gone.
+        if self.quitting || self.hiding {
             ctx.request_repaint();
         }
         if let Some(mut smoke) = self.smoke.take() {
@@ -1876,7 +1967,7 @@ impl eframe::App for App {
 
 #[cfg(test)]
 mod tests {
-    use super::mouse_history;
+    use super::{CloseOutcome, CloseRequest, mouse_history};
     use crate::theme;
     use egui::{Context, Event, PointerButton, RawInput, pos2, vec2};
 
@@ -1942,5 +2033,48 @@ mod tests {
             history_buttons(vec![button_event(PointerButton::Extra2, false)]),
             (false, false)
         );
+    }
+
+    fn close(quitting: bool, hiding: bool, window_hidden: bool) -> CloseOutcome {
+        CloseRequest {
+            quitting,
+            hiding,
+            window_hidden,
+            close_to_tray: true,
+            tray_holds: true,
+        }
+        .outcome()
+    }
+
+    #[test]
+    fn closing_the_window_hides_it_when_a_tray_holds_it() {
+        assert_eq!(close(false, false, false), CloseOutcome::HideToTray);
+        let no_tray = CloseRequest {
+            quitting: false,
+            hiding: false,
+            window_hidden: false,
+            close_to_tray: true,
+            tray_holds: false,
+        };
+        assert_eq!(no_tray.outcome(), CloseOutcome::Close);
+        let off = CloseRequest {
+            close_to_tray: false,
+            tray_holds: true,
+            ..no_tray
+        };
+        assert_eq!(off.outcome(), CloseOutcome::Close);
+    }
+
+    #[test]
+    fn quitting_always_closes() {
+        assert_eq!(close(true, false, false), CloseOutcome::Close);
+        assert_eq!(close(true, true, false), CloseOutcome::Close);
+    }
+
+    #[test]
+    fn a_hide_shown_again_before_it_ran_is_called_off() {
+        // Hide, then Show, while the window ran no frame: the close arrives last.
+        assert_eq!(close(false, true, false), CloseOutcome::KeepOpen);
+        assert_eq!(close(false, true, true), CloseOutcome::Close);
     }
 }
