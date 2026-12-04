@@ -501,13 +501,20 @@ impl Session {
     }
 
     /// Store the password of a settings card in the keyring right away, so
-    /// it is never left as plaintext in the config file.
+    /// it is never left as plaintext in the config file. An empty password
+    /// deletes the keyring entry, unless the card says the entry is still
+    /// there (`in_keyring` without a password: the keyring could not be read
+    /// when the card was opened, so the user never saw it) — then the entry
+    /// and its reference are kept.
     fn store_entry_password(
         kind: &str,
         id: &str,
         password: &mut Option<String>,
         in_keyring: &mut bool,
     ) {
+        if *in_keyring && password.is_none() {
+            return;
+        }
         if password.as_deref().is_none_or(str::is_empty) {
             *password = None;
             if let Err(e) = crate::credentials::delete_password(id) {
@@ -837,6 +844,15 @@ impl Session {
 mod tests {
     use super::super::test_support::test_session;
     use super::*;
+
+    #[test]
+    fn saving_a_card_with_an_unread_keyring_password_keeps_its_reference() {
+        let mut password = None;
+        let mut in_keyring = true;
+        Session::store_entry_password("MPD", "unread-entry", &mut password, &mut in_keyring);
+        assert!(in_keyring);
+        assert_eq!(password, None);
+    }
 
     #[test]
     fn mpd_failure_marks_the_provider_and_connecting_clears_it() {
