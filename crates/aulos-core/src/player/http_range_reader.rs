@@ -1513,6 +1513,13 @@ mod tests {
         // The probe takes its time over the rest; the download must not run
         // on and trim the head meanwhile.
         thread::sleep(Duration::from_millis(100));
+        assert_eq!(
+            reader.shared.state.lock().stats.downloaded,
+            downloaded,
+            "no buffering meanwhile"
+        );
+        // Reading the head again lets the download resume, so the count is
+        // checked before.
         assert_eq!(reader.seek(SeekFrom::Start(0)).unwrap(), 0);
         assert_eq!(read_exactly(&mut reader, 5000), pattern(len)[..5000]);
 
@@ -1520,7 +1527,6 @@ mod tests {
         let state = reader.shared.state.lock();
         assert_eq!(state.stats.restarts, 0, "the buffered head was kept");
         assert_eq!(state.stats.underruns, 0);
-        assert_eq!(state.stats.downloaded, downloaded, "no buffering meanwhile");
     }
 
     #[test]
