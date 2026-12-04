@@ -47,7 +47,7 @@ playcore.workspace = true
 # held across an `.await` — parking_lot's non-poisoning guards are the
 # better fit there. Not used for the visualizer's `PcmBuffer` mutex, whose
 # type is fixed by `Player`'s existing `std::sync::Mutex` signature.
-parking_lot = "0.12"
+parking_lot = "0.13"
 
 # Database for music library
 rusqlite = { version = "0.40", features = ["bundled", "functions"] }
