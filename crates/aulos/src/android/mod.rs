@@ -7,6 +7,8 @@
 pub mod media;
 
 use android_activity::AndroidApp;
+use jni::objects::{JObject, JString, JValue};
+use jni::{Env, jni_sig, jni_str};
 
 /// The JavaVM and the activity object of this process, overwritten by every
 /// [`android_main`] (a relaunch in the same process gets a new activity; raw
@@ -16,19 +18,25 @@ static HOST: std::sync::Mutex<Option<(usize, usize)>> = std::sync::Mutex::new(No
 /// The app's private files directory, set once by [`android_main`].
 static BASE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
-/// The attached-thread JNI handles of [`HOST`].
-fn host() -> Option<(jni::JavaVM, jni::objects::JObject<'static>)> {
+/// Runs `f` on a thread attached to the JVM, with the activity object of
+/// [`HOST`]. `None` when there is no activity. Local references made by `f`
+/// are freed when it returns, and a Java exception it leaves pending comes
+/// back as the error.
+fn with_activity<T>(
+    f: impl FnOnce(&mut Env, &JObject) -> jni::errors::Result<T>,
+) -> Option<jni::errors::Result<T>> {
     let (vm, activity) = (*HOST
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner))?;
     // SAFETY: both pointers come from `android-activity`, which keeps the VM
     // and the activity alive for the whole process.
-    unsafe {
-        Some((
-            jni::JavaVM::from_raw(vm as *mut _).ok()?,
-            jni::objects::JObject::from_raw(activity as *mut _),
-        ))
-    }
+    let vm = unsafe { jni::JavaVM::from_raw(vm as *mut _) };
+    Some(vm.attach_current_thread(|env| {
+        // SAFETY: the activity reference outlives this call, and `JObject`
+        // does not free what it wraps.
+        let activity = unsafe { JObject::from_raw(env, activity as jni::sys::jobject) };
+        f(env, &activity)
+    }))
 }
 
 /// How long the first launch waits for the audio permission dialog.
@@ -39,16 +47,15 @@ const PERMISSION_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 /// [`PERMISSION_WAIT`]) so the first library scan already sees the files.
 /// Any JNI failure only means the user grants it in the system settings.
 fn ensure_audio_permission(base: Option<&std::path::Path>) {
-    use jni::objects::JValue;
     let asked = base.map(|b| b.join("permission_asked"));
     let first_time = asked.as_ref().is_some_and(|f| !f.exists());
-    let Some((vm, activity)) = host() else { return };
-    let Ok(mut env) = vm.attach_current_thread() else {
-        return;
-    };
-    let result = (|| -> jni::errors::Result<()> {
+    let result = with_activity(|env, activity| {
         let sdk = env
-            .get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?
+            .get_static_field(
+                jni_str!("android/os/Build$VERSION"),
+                jni_str!("SDK_INT"),
+                jni_sig!("I"),
+            )?
             .i()?;
         let name = if sdk >= 33 {
             "android.permission.READ_MEDIA_AUDIO"
@@ -56,44 +63,55 @@ fn ensure_audio_permission(base: Option<&std::path::Path>) {
             "android.permission.READ_EXTERNAL_STORAGE"
         };
         let permission = env.new_string(name)?;
-        let granted = |env: &mut jni::JNIEnv| -> jni::errors::Result<bool> {
+        let granted = |env: &mut Env| -> jni::errors::Result<bool> {
             Ok(env
                 .call_method(
-                    &activity,
-                    "checkSelfPermission",
-                    "(Ljava/lang/String;)I",
+                    activity,
+                    jni_str!("checkSelfPermission"),
+                    jni_sig!("(Ljava/lang/String;)I"),
                     &[JValue::Object(&permission)],
                 )?
                 .i()?
                 == 0)
         };
-        if granted(&mut env)? {
+        if granted(env)? {
             return Ok(());
         }
-        let class = env.find_class("java/lang/String")?;
-        let list = env.new_object_array(1, class, &permission)?;
-        env.call_method(
-            &activity,
-            "requestPermissions",
-            "([Ljava/lang/String;I)V",
-            &[JValue::Object(&list), JValue::Int(1)],
-        )?;
+        request_permission(env, activity, &permission, 1)?;
         if !first_time {
             return Ok(());
         }
         let deadline = std::time::Instant::now() + PERMISSION_WAIT;
-        while std::time::Instant::now() < deadline && !granted(&mut env)? {
+        while std::time::Instant::now() < deadline && !granted(env)? {
             std::thread::sleep(std::time::Duration::from_millis(200));
         }
         Ok(())
-    })();
+    });
+    let Some(result) = result else { return };
     if let Err(error) = result {
         tracing::warn!("audio permission request failed: {error}");
-        let _ = env.exception_clear();
     }
     if let Some(file) = asked {
         let _ = std::fs::write(file, b"");
     }
+}
+
+/// `activity.requestPermissions(new String[] { permission }, code)`.
+fn request_permission(
+    env: &mut Env,
+    activity: &JObject,
+    permission: &JString,
+    code: jni::sys::jint,
+) -> jni::errors::Result<()> {
+    let class = env.find_class(jni_str!("java/lang/String"))?;
+    let list = env.new_object_array(1, class, permission)?;
+    env.call_method(
+        activity,
+        jni_str!("requestPermissions"),
+        jni_sig!("([Ljava/lang/String;I)V"),
+        &[JValue::Object(&list), JValue::Int(code)],
+    )?;
+    Ok(())
 }
 
 /// Asks, once per install, for the notification permission (Android 13+; before
@@ -101,20 +119,19 @@ fn ensure_audio_permission(base: Option<&std::path::Path>) {
 /// when playback first starts, so the dialog explains itself. Never waits: the
 /// service plays either way, only its notification stays hidden when denied.
 fn ask_notification_permission() {
-    use jni::objects::JValue;
     let asked = BASE
         .get()
         .map(|base| base.join("notification_permission_asked"));
     if asked.as_ref().is_none_or(|file| file.exists()) {
         return;
     }
-    let Some((vm, activity)) = host() else { return };
-    let Ok(mut env) = vm.attach_current_thread() else {
-        return;
-    };
-    let result = (|| -> jni::errors::Result<()> {
+    let result = with_activity(|env, activity| {
         let sdk = env
-            .get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?
+            .get_static_field(
+                jni_str!("android/os/Build$VERSION"),
+                jni_str!("SDK_INT"),
+                jni_sig!("I"),
+            )?
             .i()?;
         if sdk < 33 {
             return Ok(());
@@ -122,9 +139,9 @@ fn ask_notification_permission() {
         let permission = env.new_string("android.permission.POST_NOTIFICATIONS")?;
         let granted = env
             .call_method(
-                &activity,
-                "checkSelfPermission",
-                "(Ljava/lang/String;)I",
+                activity,
+                jni_str!("checkSelfPermission"),
+                jni_sig!("(Ljava/lang/String;)I"),
                 &[JValue::Object(&permission)],
             )?
             .i()?
@@ -132,19 +149,11 @@ fn ask_notification_permission() {
         if granted {
             return Ok(());
         }
-        let class = env.find_class("java/lang/String")?;
-        let list = env.new_object_array(1, class, &permission)?;
-        env.call_method(
-            &activity,
-            "requestPermissions",
-            "([Ljava/lang/String;I)V",
-            &[JValue::Object(&list), JValue::Int(2)],
-        )?;
-        Ok(())
-    })();
+        request_permission(env, activity, &permission, 2)
+    });
+    let Some(result) = result else { return };
     if let Err(error) = result {
         tracing::warn!("notification permission request failed: {error}");
-        let _ = env.exception_clear();
     }
     if let Some(file) = asked {
         let _ = std::fs::write(file, b"");
@@ -156,59 +165,66 @@ fn ask_notification_permission() {
 /// reaches a text field through this. `None` when the clipboard is empty or
 /// holds no text.
 pub fn clipboard_text() -> Option<String> {
-    use jni::objects::{JObject, JString, JValue};
-    let (vm, activity) = host()?;
-    let mut env = vm.attach_current_thread().ok()?;
-    let read = env.with_local_frame(16, |env| -> jni::errors::Result<Option<String>> {
+    let read = with_activity(|env, activity| {
         let service = env.new_string("clipboard")?;
         let manager = env
             .call_method(
-                &activity,
-                "getSystemService",
-                "(Ljava/lang/String;)Ljava/lang/Object;",
+                activity,
+                jni_str!("getSystemService"),
+                jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
                 &[JValue::Object(&service)],
             )?
             .l()?;
         let clip = env
             .call_method(
                 &manager,
-                "getPrimaryClip",
-                "()Landroid/content/ClipData;",
+                jni_str!("getPrimaryClip"),
+                jni_sig!("()Landroid/content/ClipData;"),
                 &[],
             )?
             .l()?;
-        if clip.is_null() || env.call_method(&clip, "getItemCount", "()I", &[])?.i()? == 0 {
+        if clip.is_null()
+            || env
+                .call_method(&clip, jni_str!("getItemCount"), jni_sig!("()I"), &[])?
+                .i()?
+                == 0
+        {
             return Ok(None);
         }
         let item = env
             .call_method(
                 &clip,
-                "getItemAt",
-                "(I)Landroid/content/ClipData$Item;",
+                jni_str!("getItemAt"),
+                jni_sig!("(I)Landroid/content/ClipData$Item;"),
                 &[JValue::Int(0)],
             )?
             .l()?;
         let text = env
             .call_method(
                 &item,
-                "coerceToText",
-                "(Landroid/content/Context;)Ljava/lang/CharSequence;",
-                &[JValue::Object(&activity)],
+                jni_str!("coerceToText"),
+                jni_sig!("(Landroid/content/Context;)Ljava/lang/CharSequence;"),
+                &[JValue::Object(activity)],
             )?
             .l()?;
         if text.is_null() {
             return Ok(None);
         }
-        let text: JObject = env
-            .call_method(&text, "toString", "()Ljava/lang/String;", &[])?
+        let text = env
+            .call_method(
+                &text,
+                jni_str!("toString"),
+                jni_sig!("()Ljava/lang/String;"),
+                &[],
+            )?
             .l()?;
-        Ok(Some(env.get_string(&JString::from(text))?.into()))
-    });
+        let text = env.cast_local::<JString>(text)?;
+        Ok(Some(text.try_to_string(env)?))
+    })?;
     match read {
         Ok(text) => text.filter(|t| !t.is_empty()),
         Err(error) => {
             tracing::warn!("reading the clipboard failed: {error}");
-            let _ = env.exception_clear();
             None
         }
     }
@@ -217,18 +233,13 @@ pub fn clipboard_text() -> Option<String> {
 /// Puts `text` on the system clipboard, so a copy made in Aulos can be pasted
 /// into other apps.
 pub fn set_clipboard_text(text: &str) {
-    use jni::objects::JValue;
-    let Some((vm, activity)) = host() else { return };
-    let Ok(mut env) = vm.attach_current_thread() else {
-        return;
-    };
-    let result = env.with_local_frame(16, |env| -> jni::errors::Result<()> {
+    let result = with_activity(|env, activity| {
         let service = env.new_string("clipboard")?;
         let manager = env
             .call_method(
-                &activity,
-                "getSystemService",
-                "(Ljava/lang/String;)Ljava/lang/Object;",
+                activity,
+                jni_str!("getSystemService"),
+                jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
                 &[JValue::Object(&service)],
             )?
             .l()?;
@@ -236,62 +247,55 @@ pub fn set_clipboard_text(text: &str) {
         let body = env.new_string(text)?;
         let clip = env
             .call_static_method(
-                "android/content/ClipData",
-                "newPlainText",
-                "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;",
+                jni_str!("android/content/ClipData"),
+                jni_str!("newPlainText"),
+                jni_sig!(
+                    "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;"
+                ),
                 &[JValue::Object(&label), JValue::Object(&body)],
             )?
             .l()?;
         env.call_method(
             &manager,
-            "setPrimaryClip",
-            "(Landroid/content/ClipData;)V",
+            jni_str!("setPrimaryClip"),
+            jni_sig!("(Landroid/content/ClipData;)V"),
             &[JValue::Object(&clip)],
         )?;
         Ok(())
     });
-    if let Err(error) = result {
+    if let Some(Err(error)) = result {
         tracing::warn!("writing the clipboard failed: {error}");
-        let _ = env.exception_clear();
     }
 }
 
 /// Opens `url` in the user's browser with an `ACTION_VIEW` intent.
 pub fn open_url(url: &str) -> Result<(), String> {
-    use jni::objects::JValue;
-
-    let (vm, activity) = host().ok_or("Could not open the browser: no activity")?;
-    let mut env = vm
-        .attach_current_thread()
-        .map_err(|e| format!("Could not open the browser: {e}"))?;
-    let result = env.with_local_frame(16, |env| -> jni::errors::Result<()> {
+    let result = with_activity(|env, activity| {
         let action = env.new_string("android.intent.action.VIEW")?;
         let uri_text = env.new_string(url)?;
         let uri = env
             .call_static_method(
-                "android/net/Uri",
-                "parse",
-                "(Ljava/lang/String;)Landroid/net/Uri;",
+                jni_str!("android/net/Uri"),
+                jni_str!("parse"),
+                jni_sig!("(Ljava/lang/String;)Landroid/net/Uri;"),
                 &[JValue::Object(&uri_text)],
             )?
             .l()?;
         let intent = env.new_object(
-            "android/content/Intent",
-            "(Ljava/lang/String;Landroid/net/Uri;)V",
+            jni_str!("android/content/Intent"),
+            jni_sig!("(Ljava/lang/String;Landroid/net/Uri;)V"),
             &[JValue::Object(&action), JValue::Object(&uri)],
         )?;
         env.call_method(
-            &activity,
-            "startActivity",
-            "(Landroid/content/Intent;)V",
+            activity,
+            jni_str!("startActivity"),
+            jni_sig!("(Landroid/content/Intent;)V"),
             &[JValue::Object(&intent)],
         )?;
         Ok(())
-    });
-    result.map_err(|e| {
-        let _ = env.exception_clear();
-        format!("Could not open the browser: {e}")
     })
+    .ok_or("Could not open the browser: no activity")?;
+    result.map_err(|e| format!("Could not open the browser: {e}"))
 }
 
 /// The system bars and display cutout, in pixels: `[left, top, right, bottom]`.
@@ -332,64 +336,81 @@ fn window_insets() -> Option<WindowInsets> {
     {
         return value;
     }
-    let (vm, activity) = host()?;
-    let mut env = vm.attach_current_thread().ok()?;
-    // This runs on the permanent UI thread: the frame frees the local
-    // references of every poll.
-    let read = env.with_local_frame(16, |env| -> jni::errors::Result<Option<WindowInsets>> {
-        let window = env
-            .call_method(&activity, "getWindow", "()Landroid/view/Window;", &[])?
-            .l()?;
-        let decor = env
-            .call_method(&window, "getDecorView", "()Landroid/view/View;", &[])?
-            .l()?;
-        let insets = env
-            .call_method(
-                &decor,
-                "getRootWindowInsets",
-                "()Landroid/view/WindowInsets;",
-                &[],
-            )?
-            .l()?;
-        if insets.is_null() {
-            return Ok(None);
-        }
-        let mut side = |name: &str| -> jni::errors::Result<f32> {
-            Ok(env.call_method(&insets, name, "()I", &[])?.i()? as f32)
-        };
-        let system = [
-            side("getSystemWindowInsetLeft")?,
-            side("getSystemWindowInsetTop")?,
-            side("getSystemWindowInsetRight")?,
-            side("getSystemWindowInsetBottom")?,
-        ];
-        let stable_bottom = side("getStableInsetBottom")?;
-        let sdk = env
-            .get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?
-            .i()?;
-        let ime_bottom = if sdk >= 30 {
-            let ime = env
-                .call_static_method("android/view/WindowInsets$Type", "ime", "()I", &[])?
-                .i()?;
-            let ime = env
+    let read = with_activity(
+        |env, activity| -> jni::errors::Result<Option<WindowInsets>> {
+            let window = env
                 .call_method(
-                    &insets,
-                    "getInsets",
-                    "(I)Landroid/graphics/Insets;",
-                    &[jni::objects::JValue::Int(ime)],
+                    activity,
+                    jni_str!("getWindow"),
+                    jni_sig!("()Landroid/view/Window;"),
+                    &[],
                 )?
                 .l()?;
-            env.get_field(&ime, "bottom", "I")?.i()? as f32
-        } else {
-            (system[3] - stable_bottom).max(0.0)
-        };
-        Ok(Some(WindowInsets { system, ime_bottom }))
-    });
+            let decor = env
+                .call_method(
+                    &window,
+                    jni_str!("getDecorView"),
+                    jni_sig!("()Landroid/view/View;"),
+                    &[],
+                )?
+                .l()?;
+            let insets = env
+                .call_method(
+                    &decor,
+                    jni_str!("getRootWindowInsets"),
+                    jni_sig!("()Landroid/view/WindowInsets;"),
+                    &[],
+                )?
+                .l()?;
+            if insets.is_null() {
+                return Ok(None);
+            }
+            let mut side = |name: &jni::strings::JNIStr| -> jni::errors::Result<f32> {
+                Ok(env.call_method(&insets, name, jni_sig!("()I"), &[])?.i()? as f32)
+            };
+            let system = [
+                side(jni_str!("getSystemWindowInsetLeft"))?,
+                side(jni_str!("getSystemWindowInsetTop"))?,
+                side(jni_str!("getSystemWindowInsetRight"))?,
+                side(jni_str!("getSystemWindowInsetBottom"))?,
+            ];
+            let stable_bottom = side(jni_str!("getStableInsetBottom"))?;
+            let sdk = env
+                .get_static_field(
+                    jni_str!("android/os/Build$VERSION"),
+                    jni_str!("SDK_INT"),
+                    jni_sig!("I"),
+                )?
+                .i()?;
+            let ime_bottom = if sdk >= 30 {
+                let ime = env
+                    .call_static_method(
+                        jni_str!("android/view/WindowInsets$Type"),
+                        jni_str!("ime"),
+                        jni_sig!("()I"),
+                        &[],
+                    )?
+                    .i()?;
+                let ime = env
+                    .call_method(
+                        &insets,
+                        jni_str!("getInsets"),
+                        jni_sig!("(I)Landroid/graphics/Insets;"),
+                        &[JValue::Int(ime)],
+                    )?
+                    .l()?;
+                env.get_field(&ime, jni_str!("bottom"), jni_sig!("I"))?
+                    .i()? as f32
+            } else {
+                (system[3] - stable_bottom).max(0.0)
+            };
+            Ok(Some(WindowInsets { system, ime_bottom }))
+        },
+    )?;
     let value = match read {
         Ok(value) => value,
         Err(error) => {
             tracing::warn!("window insets unavailable: {error}");
-            let _ = env.exception_clear();
             None
         }
     };

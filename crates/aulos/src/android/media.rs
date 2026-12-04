@@ -20,15 +20,16 @@
 //! dex (a plain `cargo apk build`) the layer logs a warning and stays off.
 
 use std::collections::VecDeque;
-use std::ffi::c_void;
 use std::sync::{Mutex, PoisonError};
 
 use aulos_core::mpris::{MprisCommand, MprisSnapshot, MprisStatus, changed_beyond_ticking};
 use aulos_core::session::Session;
 use jni::errors::Result as JniResult;
-use jni::objects::{GlobalRef, JClass, JObject, JValue};
+use jni::objects::{Global, JClass, JObject, JValue};
+use jni::signature::MethodSignature;
+use jni::strings::JNIStr;
 use jni::sys::{jint, jlong};
-use jni::{JNIEnv, NativeMethod};
+use jni::{Env, NativeMethod, jni_sig, jni_str, native_method};
 
 const SERVICE_CLASS: &str = "io.github.m0rf30.aulos.MediaService";
 const CALLBACK_CLASS: &str = "io.github.m0rf30.aulos.MediaCallback";
@@ -59,9 +60,16 @@ static COMMANDS: Mutex<VecDeque<MprisCommand>> = Mutex::new(VecDeque::new());
 static REPAINT: Mutex<Option<egui::Context>> = Mutex::new(None);
 static STATE: Mutex<State> = Mutex::new(State::new());
 
+/// `MediaService.nativeCommand(int, long)`, registered with `RegisterNatives`.
+// jni 0.22.4's macro expands to the deprecated `Atomic::fetch_update`.
+#[allow(deprecated)]
+const NATIVE_COMMAND: NativeMethod = native_method! {
+    static fn native_command(command: jint, arg: jlong),
+};
+
 /// `MediaService.nativeCommand`, called on the Android main thread by the
 /// service (notification buttons) and the session callback (everything else).
-extern "system" fn native_command(_env: JNIEnv, _class: JClass, command: jint, arg: jlong) {
+fn native_command(_env: &mut Env, _class: JClass, command: jint, arg: jlong) -> JniResult<()> {
     let command = match command {
         CMD_PLAY => MprisCommand::Play,
         CMD_PAUSE => MprisCommand::Pause,
@@ -70,7 +78,7 @@ extern "system" fn native_command(_env: JNIEnv, _class: JClass, command: jint, a
         CMD_PREVIOUS => MprisCommand::Previous,
         // The position arrives in milliseconds.
         CMD_SEEK => MprisCommand::SetPosition(arg.saturating_mul(1000)),
-        _ => return,
+        _ => return Ok(()),
     };
     COMMANDS
         .lock()
@@ -83,6 +91,7 @@ extern "system" fn native_command(_env: JNIEnv, _class: JClass, command: jint, a
     {
         ctx.request_repaint();
     }
+    Ok(())
 }
 
 /// Publishes the session's playback state to Android and returns the
@@ -118,17 +127,21 @@ pub fn shutdown() {
     let Backend::Ready(handles) = backend else {
         return;
     };
-    let Some((vm, activity)) = super::host() else {
-        return;
-    };
-    let Ok(mut env) = vm.attach_current_thread() else {
-        return;
-    };
-    let result = env.with_local_frame(32, |env| -> JniResult<()> {
-        handles.stop_playback(env, &activity)?;
-        call_void(env, handles.session.as_obj(), "release", "()V", &[])
+    let result = super::with_activity(|env, activity| {
+        env.with_local_frame(32, |env| -> JniResult<()> {
+            handles.stop_playback(env, activity)?;
+            call_void(
+                env,
+                handles.session.as_obj(),
+                jni_str!("release"),
+                jni_sig!("()V"),
+                &[],
+            )
+        })
     });
-    clear_on_error(&mut env, "ending the media session", result);
+    if let Some(Err(error)) = result {
+        tracing::warn!("ending the media session failed: {error}");
+    }
 }
 
 /// What was built for the system and what has been published to it.
@@ -153,11 +166,11 @@ enum Backend {
 
 /// The Java objects the layer keeps.
 struct Handles {
-    session: GlobalRef,
+    session: Global<JObject<'static>>,
     /// `Class<MediaService>`.
-    service_class: GlobalRef,
-    notifications: GlobalRef,
-    wake_lock: GlobalRef,
+    service_class: Global<JClass<'static>>,
+    notifications: Global<JObject<'static>>,
+    wake_lock: Global<JObject<'static>>,
     /// The status-bar glyph (`res/drawable/ic_stat_aulos.xml`).
     small_icon: jint,
 }
@@ -247,35 +260,39 @@ impl State {
     }
 
     fn apply(&mut self, snapshot: &MprisSnapshot, art: Option<&[u8]>, change: Change) {
-        let Some((vm, activity)) = super::host() else {
-            return;
-        };
-        let Ok(mut env) = vm.attach_current_thread() else {
-            return;
-        };
-        if matches!(self.backend, Backend::Untried) {
-            match Handles::new(&mut env, &activity) {
-                Ok(handles) => self.backend = Backend::Ready(handles),
-                Err(error) => {
-                    tracing::warn!("Android media session unavailable: {error}");
-                    let _ = env.exception_clear();
-                    self.backend = Backend::Unavailable;
-                    return;
+        let asks_permission = snapshot.status == MprisStatus::Playing && !self.asked_permission;
+        let Self {
+            backend,
+            service_up,
+            asked_permission,
+            ..
+        } = self;
+        let result = super::with_activity(|env, activity| {
+            if matches!(backend, Backend::Untried) {
+                match Handles::new(env, activity) {
+                    Ok(handles) => *backend = Backend::Ready(handles),
+                    Err(error) => {
+                        tracing::warn!("Android media session unavailable: {error}");
+                        env.exception_clear();
+                        *backend = Backend::Unavailable;
+                        return Ok(());
+                    }
                 }
             }
-        }
-        let Backend::Ready(handles) = &self.backend else {
-            return;
-        };
-        if snapshot.status == MprisStatus::Playing && !self.asked_permission {
-            self.asked_permission = true;
-            super::ask_notification_permission();
-        }
-        let service_up = &mut self.service_up;
-        let result = env.with_local_frame(96, |env| {
-            handles.apply(env, &activity, snapshot, art, change, service_up)
+            let Backend::Ready(handles) = &*backend else {
+                return Ok(());
+            };
+            if asks_permission {
+                *asked_permission = true;
+                super::ask_notification_permission();
+            }
+            env.with_local_frame(96, |env| {
+                handles.apply(env, activity, snapshot, art, change, service_up)
+            })
         });
-        clear_on_error(&mut env, "publishing the media session", result);
+        if let Some(Err(error)) = result {
+            tracing::warn!("publishing the media session failed: {error}");
+        }
     }
 }
 
@@ -305,13 +322,13 @@ struct Change {
 impl Handles {
     /// Loads the dex classes, registers the native command, and creates the
     /// notification channel, the media session and the wake lock.
-    fn new(env: &mut JNIEnv, activity: &JObject) -> JniResult<Self> {
+    fn new(env: &mut Env, activity: &JObject) -> JniResult<Self> {
         env.with_local_frame(48, |env| {
             let loader = call(
                 env,
                 activity,
-                "getClassLoader",
-                "()Ljava/lang/ClassLoader;",
+                jni_str!("getClassLoader"),
+                jni_sig!("()Ljava/lang/ClassLoader;"),
                 &[],
             )?;
             // `FindClass` from this native thread only sees the boot class
@@ -321,67 +338,68 @@ impl Handles {
                 call(
                     env,
                     &loader,
-                    "loadClass",
-                    "(Ljava/lang/String;)Ljava/lang/Class;",
+                    jni_str!("loadClass"),
+                    jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"),
                     &[JValue::Object(&name)],
                 )
             };
             let service_class = load(SERVICE_CLASS)?;
             let callback_class = load(CALLBACK_CLASS)?;
-            let service_jclass = JClass::from(env.new_local_ref(&service_class)?);
-            env.register_native_methods(
-                &service_jclass,
-                &[NativeMethod {
-                    name: "nativeCommand".into(),
-                    sig: "(IJ)V".into(),
-                    fn_ptr: native_command as *mut c_void,
-                }],
-            )?;
+            let service_class = env.cast_local::<JClass>(service_class)?;
+            let callback_class = env.cast_local::<JClass>(callback_class)?;
+            // SAFETY: `native_command` matches `MediaService.nativeCommand(IJ)V`.
+            unsafe { env.register_native_methods(&service_class, &[NATIVE_COMMAND])? };
 
             let notifications = system_service(env, activity, "notification")?;
             let name = env.new_string(aulos_core::fl!("settings-playback"))?;
             let id = env.new_string(CHANNEL_ID)?;
             let channel = env.new_object(
-                "android/app/NotificationChannel",
-                "(Ljava/lang/String;Ljava/lang/CharSequence;I)V",
+                jni_str!("android/app/NotificationChannel"),
+                jni_sig!("(Ljava/lang/String;Ljava/lang/CharSequence;I)V"),
                 // IMPORTANCE_LOW: no sound, still in the shade.
                 &[JValue::Object(&id), JValue::Object(&name), JValue::Int(2)],
             )?;
-            call_void(env, &channel, "setShowBadge", "(Z)V", &[false.into()])?;
+            call_void(
+                env,
+                &channel,
+                jni_str!("setShowBadge"),
+                jni_sig!("(Z)V"),
+                &[false.into()],
+            )?;
             call_void(
                 env,
                 &notifications,
-                "createNotificationChannel",
-                "(Landroid/app/NotificationChannel;)V",
+                jni_str!("createNotificationChannel"),
+                jni_sig!("(Landroid/app/NotificationChannel;)V"),
                 &[JValue::Object(&channel)],
             )?;
 
             let tag = env.new_string("Aulos")?;
             let session = env.new_object(
-                "android/media/session/MediaSession",
-                "(Landroid/content/Context;Ljava/lang/String;)V",
+                jni_str!("android/media/session/MediaSession"),
+                jni_sig!("(Landroid/content/Context;Ljava/lang/String;)V"),
                 &[JValue::Object(activity), JValue::Object(&tag)],
             )?;
-            let callback = env.new_object(JClass::from(callback_class), "()V", &[])?;
+            let callback = env.new_object(&callback_class, jni_sig!("()V"), &[])?;
             // Callbacks run on the main thread: this thread has no looper.
             let main_looper = env
                 .call_static_method(
-                    "android/os/Looper",
-                    "getMainLooper",
-                    "()Landroid/os/Looper;",
+                    jni_str!("android/os/Looper"),
+                    jni_str!("getMainLooper"),
+                    jni_sig!("()Landroid/os/Looper;"),
                     &[],
                 )?
                 .l()?;
             let handler = env.new_object(
-                "android/os/Handler",
-                "(Landroid/os/Looper;)V",
+                jni_str!("android/os/Handler"),
+                jni_sig!("(Landroid/os/Looper;)V"),
                 &[JValue::Object(&main_looper)],
             )?;
             call_void(
                 env,
                 &session,
-                "setCallback",
-                "(Landroid/media/session/MediaSession$Callback;Landroid/os/Handler;)V",
+                jni_str!("setCallback"),
+                jni_sig!("(Landroid/media/session/MediaSession$Callback;Landroid/os/Handler;)V"),
                 &[JValue::Object(&callback), JValue::Object(&handler)],
             )?;
 
@@ -390,34 +408,40 @@ impl Handles {
             let wake_lock = call(
                 env,
                 &power,
-                "newWakeLock",
-                "(ILjava/lang/String;)Landroid/os/PowerManager$WakeLock;",
+                jni_str!("newWakeLock"),
+                jni_sig!("(ILjava/lang/String;)Landroid/os/PowerManager$WakeLock;"),
                 // PARTIAL_WAKE_LOCK
                 &[JValue::Int(1), JValue::Object(&tag)],
             )?;
             call_void(
                 env,
                 &wake_lock,
-                "setReferenceCounted",
-                "(Z)V",
+                jni_str!("setReferenceCounted"),
+                jni_sig!("(Z)V"),
                 &[false.into()],
             )?;
 
             let resources = call(
                 env,
                 activity,
-                "getResources",
-                "()Landroid/content/res/Resources;",
+                jni_str!("getResources"),
+                jni_sig!("()Landroid/content/res/Resources;"),
                 &[],
             )?;
-            let package = call(env, activity, "getPackageName", "()Ljava/lang/String;", &[])?;
+            let package = call(
+                env,
+                activity,
+                jni_str!("getPackageName"),
+                jni_sig!("()Ljava/lang/String;"),
+                &[],
+            )?;
             let icon_name = env.new_string("ic_stat_aulos")?;
             let kind = env.new_string("drawable")?;
             let small_icon = env
                 .call_method(
                     &resources,
-                    "getIdentifier",
-                    "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I",
+                    jni_str!("getIdentifier"),
+                    jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I"),
                     &[
                         JValue::Object(&icon_name),
                         JValue::Object(&kind),
@@ -438,7 +462,7 @@ impl Handles {
 
     fn apply(
         &self,
-        env: &mut JNIEnv,
+        env: &mut Env,
         activity: &JObject,
         snapshot: &MprisSnapshot,
         art: Option<&[u8]>,
@@ -451,8 +475,8 @@ impl Handles {
             call_void(
                 env,
                 self.session.as_obj(),
-                "setActive",
-                "(Z)V",
+                jni_str!("setActive"),
+                jni_sig!("(Z)V"),
                 &[false.into()],
             )?;
             *service_up = false;
@@ -461,8 +485,8 @@ impl Handles {
         call_void(
             env,
             self.session.as_obj(),
-            "setActive",
-            "(Z)V",
+            jni_str!("setActive"),
+            jni_sig!("(Z)V"),
             &[true.into()],
         )?;
         // The notification is rebuilt whole whenever the track or the buttons
@@ -471,7 +495,7 @@ impl Handles {
             Some(bytes) if change.meta || change.controls => decode_cover(env, bytes)
                 .unwrap_or_else(|error| {
                     tracing::warn!("cover for the media session unusable: {error}");
-                    let _ = env.exception_clear();
+                    env.exception_clear();
                     JObject::null()
                 }),
             _ => JObject::null(),
@@ -495,19 +519,25 @@ impl Handles {
 
     fn set_metadata(
         &self,
-        env: &mut JNIEnv,
+        env: &mut Env,
         snapshot: &MprisSnapshot,
         bitmap: &JObject,
     ) -> JniResult<()> {
-        let builder = env.new_object("android/media/MediaMetadata$Builder", "()V", &[])?;
-        let put_string = |env: &mut JNIEnv, key: &str, value: &str| -> JniResult<()> {
+        let builder = env.new_object(
+            jni_str!("android/media/MediaMetadata$Builder"),
+            jni_sig!("()V"),
+            &[],
+        )?;
+        let put_string = |env: &mut Env, key: &str, value: &str| -> JniResult<()> {
             let key = env.new_string(key)?;
             let value = env.new_string(value)?;
             call(
                 env,
                 &builder,
-                "putString",
-                "(Ljava/lang/String;Ljava/lang/String;)Landroid/media/MediaMetadata$Builder;",
+                jni_str!("putString"),
+                jni_sig!(
+                    "(Ljava/lang/String;Ljava/lang/String;)Landroid/media/MediaMetadata$Builder;"
+                ),
                 &[JValue::Object(&key), JValue::Object(&value)],
             )
             .map(drop)
@@ -520,8 +550,8 @@ impl Handles {
             call(
                 env,
                 &builder,
-                "putLong",
-                "(Ljava/lang/String;J)Landroid/media/MediaMetadata$Builder;",
+                jni_str!("putLong"),
+                jni_sig!("(Ljava/lang/String;J)Landroid/media/MediaMetadata$Builder;"),
                 &[
                     JValue::Object(&key),
                     JValue::Long(snapshot.length_us / 1000),
@@ -537,8 +567,10 @@ impl Handles {
                 call(
                     env,
                     &builder,
-                    "putBitmap",
-                    "(Ljava/lang/String;Landroid/graphics/Bitmap;)Landroid/media/MediaMetadata$Builder;",
+                    jni_str!("putBitmap"),
+                    jni_sig!(
+                        "(Ljava/lang/String;Landroid/graphics/Bitmap;)Landroid/media/MediaMetadata$Builder;"
+                    ),
                     &[JValue::Object(&key), JValue::Object(bitmap)],
                 )?;
             }
@@ -546,21 +578,21 @@ impl Handles {
         let metadata = call(
             env,
             &builder,
-            "build",
-            "()Landroid/media/MediaMetadata;",
+            jni_str!("build"),
+            jni_sig!("()Landroid/media/MediaMetadata;"),
             &[],
         )?;
         call_void(
             env,
             self.session.as_obj(),
-            "setMetadata",
-            "(Landroid/media/MediaMetadata;)V",
+            jni_str!("setMetadata"),
+            jni_sig!("(Landroid/media/MediaMetadata;)V"),
             &[JValue::Object(&metadata)],
         )
     }
 
     /// `state` is a `PlaybackState.STATE_*` constant.
-    fn set_state(&self, env: &mut JNIEnv, snapshot: &MprisSnapshot, state: jint) -> JniResult<()> {
+    fn set_state(&self, env: &mut Env, snapshot: &MprisSnapshot, state: jint) -> JniResult<()> {
         // ACTION_STOP | ACTION_PAUSE | ACTION_PLAY | ACTION_PLAY_PAUSE
         let mut actions: i64 = 0x1 | 0x2 | 0x4 | 0x200;
         if snapshot.can_go_previous {
@@ -575,22 +607,31 @@ impl Handles {
         if state == 0 {
             actions = 0;
         }
-        let builder = env.new_object("android/media/session/PlaybackState$Builder", "()V", &[])?;
+        let builder = env.new_object(
+            jni_str!("android/media/session/PlaybackState$Builder"),
+            jni_sig!("()V"),
+            &[],
+        )?;
         call(
             env,
             &builder,
-            "setActions",
-            "(J)Landroid/media/session/PlaybackState$Builder;",
+            jni_str!("setActions"),
+            jni_sig!("(J)Landroid/media/session/PlaybackState$Builder;"),
             &[JValue::Long(actions)],
         )?;
         let now = env
-            .call_static_method("android/os/SystemClock", "elapsedRealtime", "()J", &[])?
+            .call_static_method(
+                jni_str!("android/os/SystemClock"),
+                jni_str!("elapsedRealtime"),
+                jni_sig!("()J"),
+                &[],
+            )?
             .j()?;
         call(
             env,
             &builder,
-            "setState",
-            "(IJFJ)Landroid/media/session/PlaybackState$Builder;",
+            jni_str!("setState"),
+            jni_sig!("(IJFJ)Landroid/media/session/PlaybackState$Builder;"),
             &[
                 JValue::Int(state),
                 JValue::Long((snapshot.position_us / 1000).max(0)),
@@ -601,15 +642,15 @@ impl Handles {
         let built = call(
             env,
             &builder,
-            "build",
-            "()Landroid/media/session/PlaybackState;",
+            jni_str!("build"),
+            jni_sig!("()Landroid/media/session/PlaybackState;"),
             &[],
         )?;
         call_void(
             env,
             self.session.as_obj(),
-            "setPlaybackState",
-            "(Landroid/media/session/PlaybackState;)V",
+            jni_str!("setPlaybackState"),
+            jni_sig!("(Landroid/media/session/PlaybackState;)V"),
             &[JValue::Object(&built)],
         )
     }
@@ -618,172 +659,201 @@ impl Handles {
     /// with it or, when the service already runs, replaces the shown one.
     fn show_notification(
         &self,
-        env: &mut JNIEnv,
+        env: &mut Env,
         activity: &JObject,
         snapshot: &MprisSnapshot,
         bitmap: &JObject,
         service_up: &mut bool,
     ) -> JniResult<()> {
-        let service_class = JClass::from(env.new_local_ref(self.service_class.as_obj())?);
+        let service_class: &JClass = &self.service_class;
         let playing = snapshot.status == MprisStatus::Playing;
 
         let id = env.new_string(CHANNEL_ID)?;
         let builder = env.new_object(
-            "android/app/Notification$Builder",
-            "(Landroid/content/Context;Ljava/lang/String;)V",
+            jni_str!("android/app/Notification$Builder"),
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;)V"),
             &[JValue::Object(activity), JValue::Object(&id)],
         )?;
-        let set = |env: &mut JNIEnv, name: &str, sig: &str, arg: JValue| -> JniResult<()> {
-            call(env, &builder, name, sig, &[arg]).map(drop)
-        };
-        const BUILDER: &str = "Landroid/app/Notification$Builder;";
-        set(
+        // `Notification.Builder` setters all return the builder.
+        macro_rules! set {
+            ($env:expr, $name:tt, $sig:tt, $arg:expr) => {
+                call($env, &builder, jni_str!($name), jni_sig!($sig), &[$arg]).map(drop)
+            };
+        }
+        set!(
             env,
             "setSmallIcon",
-            &format!("(I){BUILDER}"),
-            JValue::Int(self.small_icon),
+            "(I)Landroid/app/Notification$Builder;",
+            JValue::Int(self.small_icon)
         )?;
         let title = env.new_string(&snapshot.title)?;
-        set(
+        set!(
             env,
             "setContentTitle",
-            &format!("(Ljava/lang/CharSequence;){BUILDER}"),
-            JValue::Object(&title),
+            "(Ljava/lang/CharSequence;)Landroid/app/Notification$Builder;",
+            JValue::Object(&title)
         )?;
         let artist = env.new_string(&snapshot.artist)?;
-        set(
+        set!(
             env,
             "setContentText",
-            &format!("(Ljava/lang/CharSequence;){BUILDER}"),
-            JValue::Object(&artist),
+            "(Ljava/lang/CharSequence;)Landroid/app/Notification$Builder;",
+            JValue::Object(&artist)
         )?;
         let album = env.new_string(&snapshot.album)?;
-        set(
+        set!(
             env,
             "setSubText",
-            &format!("(Ljava/lang/CharSequence;){BUILDER}"),
-            JValue::Object(&album),
+            "(Ljava/lang/CharSequence;)Landroid/app/Notification$Builder;",
+            JValue::Object(&album)
         )?;
         if !bitmap.is_null() {
-            set(
+            set!(
                 env,
                 "setLargeIcon",
-                &format!("(Landroid/graphics/Bitmap;){BUILDER}"),
-                JValue::Object(bitmap),
+                "(Landroid/graphics/Bitmap;)Landroid/app/Notification$Builder;",
+                JValue::Object(bitmap)
             )?;
         }
         let open = open_app_intent(env, activity)?;
-        set(
+        set!(
             env,
             "setContentIntent",
-            &format!("(Landroid/app/PendingIntent;){BUILDER}"),
-            JValue::Object(&open),
+            "(Landroid/app/PendingIntent;)Landroid/app/Notification$Builder;",
+            JValue::Object(&open)
         )?;
-        set(
+        set!(
             env,
             "setOnlyAlertOnce",
-            &format!("(Z){BUILDER}"),
-            true.into(),
+            "(Z)Landroid/app/Notification$Builder;",
+            true.into()
         )?;
-        set(env, "setShowWhen", &format!("(Z){BUILDER}"), false.into())?;
+        set!(
+            env,
+            "setShowWhen",
+            "(Z)Landroid/app/Notification$Builder;",
+            false.into()
+        )?;
         // A paused notification may be swiped away.
-        set(env, "setOngoing", &format!("(Z){BUILDER}"), playing.into())?;
+        set!(
+            env,
+            "setOngoing",
+            "(Z)Landroid/app/Notification$Builder;",
+            playing.into()
+        )?;
         // VISIBILITY_PUBLIC: the lock screen shows the track.
-        set(
+        set!(
             env,
             "setVisibility",
-            &format!("(I){BUILDER}"),
-            JValue::Int(1),
+            "(I)Landroid/app/Notification$Builder;",
+            JValue::Int(1)
         )?;
         let category = env.new_string("transport")?;
-        set(
+        set!(
             env,
             "setCategory",
-            &format!("(Ljava/lang/String;){BUILDER}"),
-            JValue::Object(&category),
+            "(Ljava/lang/String;)Landroid/app/Notification$Builder;",
+            JValue::Object(&category)
         )?;
 
         let mut buttons = Vec::new();
         if snapshot.can_go_previous {
             buttons.push((
-                "ic_media_previous",
+                jni_str!("ic_media_previous"),
                 aulos_core::fl!("previous"),
                 CMD_PREVIOUS,
             ));
         }
         if playing {
-            buttons.push(("ic_media_pause", aulos_core::fl!("pause"), CMD_PAUSE));
+            buttons.push((
+                jni_str!("ic_media_pause"),
+                aulos_core::fl!("pause"),
+                CMD_PAUSE,
+            ));
         } else {
-            buttons.push(("ic_media_play", aulos_core::fl!("play"), CMD_PLAY));
+            buttons.push((jni_str!("ic_media_play"), aulos_core::fl!("play"), CMD_PLAY));
         }
         if snapshot.can_go_next {
-            buttons.push(("ic_media_next", aulos_core::fl!("next"), CMD_NEXT));
+            buttons.push((jni_str!("ic_media_next"), aulos_core::fl!("next"), CMD_NEXT));
         }
         for (drawable, label, command) in &buttons {
             let action =
-                notification_action(env, activity, &service_class, drawable, label, *command)?;
-            set(
+                notification_action(env, activity, service_class, drawable, label, *command)?;
+            set!(
                 env,
                 "addAction",
-                &format!("(Landroid/app/Notification$Action;){BUILDER}"),
-                JValue::Object(&action),
+                "(Landroid/app/Notification$Action;)Landroid/app/Notification$Builder;",
+                JValue::Object(&action)
             )?;
         }
 
-        let style = env.new_object("android/app/Notification$MediaStyle", "()V", &[])?;
+        let style = env.new_object(
+            jni_str!("android/app/Notification$MediaStyle"),
+            jni_sig!("()V"),
+            &[],
+        )?;
         let token = call(
             env,
             self.session.as_obj(),
-            "getSessionToken",
-            "()Landroid/media/session/MediaSession$Token;",
+            jni_str!("getSessionToken"),
+            jni_sig!("()Landroid/media/session/MediaSession$Token;"),
             &[],
         )?;
         call(
             env,
             &style,
-            "setMediaSession",
-            "(Landroid/media/session/MediaSession$Token;)Landroid/app/Notification$MediaStyle;",
+            jni_str!("setMediaSession"),
+            jni_sig!(
+                "(Landroid/media/session/MediaSession$Token;)Landroid/app/Notification$MediaStyle;"
+            ),
             &[JValue::Object(&token)],
         )?;
         let compact: Vec<jint> = (0..buttons.len().min(3) as jint).collect();
-        let indices = env.new_int_array(compact.len() as i32)?;
-        env.set_int_array_region(&indices, 0, &compact)?;
+        let indices = env.new_int_array(compact.len())?;
+        indices.set_region(env, 0, &compact)?;
         call(
             env,
             &style,
-            "setShowActionsInCompactView",
-            "([I)Landroid/app/Notification$MediaStyle;",
+            jni_str!("setShowActionsInCompactView"),
+            jni_sig!("([I)Landroid/app/Notification$MediaStyle;"),
             &[JValue::Object(&indices)],
         )?;
-        set(
+        set!(
             env,
             "setStyle",
-            &format!("(Landroid/app/Notification$Style;){BUILDER}"),
-            JValue::Object(&style),
+            "(Landroid/app/Notification$Style;)Landroid/app/Notification$Builder;",
+            JValue::Object(&style)
         )?;
-        let notification = call(env, &builder, "build", "()Landroid/app/Notification;", &[])?;
+        let notification = call(
+            env,
+            &builder,
+            jni_str!("build"),
+            jni_sig!("()Landroid/app/Notification;"),
+            &[],
+        )?;
 
         // `MediaService.onStartCommand` reads it from here.
         env.set_static_field(
-            &service_class,
-            (&service_class, "notification", "Landroid/app/Notification;"),
+            service_class,
+            jni_str!("notification"),
+            jni_sig!("Landroid/app/Notification;"),
             JValue::Object(&notification),
         )?;
         if *service_up {
             return call_void(
                 env,
                 self.notifications.as_obj(),
-                "notify",
-                "(ILandroid/app/Notification;)V",
+                jni_str!("notify"),
+                jni_sig!("(ILandroid/app/Notification;)V"),
                 &[JValue::Int(NOTIFICATION_ID), JValue::Object(&notification)],
             );
         }
-        let intent = service_intent(env, activity, &service_class)?;
+        let intent = service_intent(env, activity, service_class)?;
         call(
             env,
             activity,
-            "startForegroundService",
-            "(Landroid/content/Intent;)Landroid/content/ComponentName;",
+            jni_str!("startForegroundService"),
+            jni_sig!("(Landroid/content/Intent;)Landroid/content/ComponentName;"),
             &[JValue::Object(&intent)],
         )?;
         *service_up = true;
@@ -792,10 +862,10 @@ impl Handles {
 
     /// Holds the wake lock while playing, for as long as the track can last
     /// (renewed on every state change), and releases it otherwise.
-    fn hold_wake_lock(&self, env: &mut JNIEnv, snapshot: &MprisSnapshot) -> JniResult<()> {
+    fn hold_wake_lock(&self, env: &mut Env, snapshot: &MprisSnapshot) -> JniResult<()> {
         let lock = self.wake_lock.as_obj();
         if snapshot.status != MprisStatus::Playing {
-            return call_void(env, lock, "release", "()V", &[]);
+            return call_void(env, lock, jni_str!("release"), jni_sig!("()V"), &[]);
         }
         let left_ms = if snapshot.length_us > 0 {
             ((snapshot.length_us - snapshot.position_us) / 1000).max(0) + WAKE_SLACK_MS
@@ -805,26 +875,29 @@ impl Handles {
         call_void(
             env,
             lock,
-            "acquire",
-            "(J)V",
+            jni_str!("acquire"),
+            jni_sig!("(J)V"),
             &[JValue::Long(left_ms.min(WAKE_CAP_MS))],
         )
     }
 
     /// Stops the service (and with it its notification) and releases the wake lock.
-    fn stop_playback(&self, env: &mut JNIEnv, activity: &JObject) -> JniResult<()> {
-        let service_class = JClass::from(env.new_local_ref(self.service_class.as_obj())?);
-        let intent = service_intent(env, activity, &service_class)?;
+    fn stop_playback(&self, env: &mut Env, activity: &JObject) -> JniResult<()> {
+        let service_class: &JClass = &self.service_class;
+        let intent = service_intent(env, activity, service_class)?;
         call(
             env,
             activity,
-            "stopService",
-            "(Landroid/content/Intent;)Z",
+            jni_str!("stopService"),
+            jni_sig!("(Landroid/content/Intent;)Z"),
             &[JValue::Object(&intent)],
         )?;
         let lock = self.wake_lock.as_obj();
-        if env.call_method(lock, "isHeld", "()Z", &[])?.z()? {
-            call_void(env, lock, "release", "()V", &[])?;
+        if env
+            .call_method(lock, jni_str!("isHeld"), jni_sig!("()Z"), &[])?
+            .z()?
+        {
+            call_void(env, lock, jni_str!("release"), jni_sig!("()V"), &[])?;
         }
         Ok(())
     }
@@ -832,13 +905,13 @@ impl Handles {
 
 /// `new Intent(activity, service)`.
 fn service_intent<'l>(
-    env: &mut JNIEnv<'l>,
+    env: &mut Env<'l>,
     activity: &JObject,
     service_class: &JClass,
 ) -> JniResult<JObject<'l>> {
     env.new_object(
-        "android/content/Intent",
-        "(Landroid/content/Context;Ljava/lang/Class;)V",
+        jni_str!("android/content/Intent"),
+        jni_sig!("(Landroid/content/Context;Ljava/lang/Class;)V"),
         &[JValue::Object(activity), JValue::Object(service_class)],
     )
 }
@@ -848,10 +921,10 @@ const PENDING_FLAGS: jint = 0x0400_0000 | 0x0800_0000;
 
 /// A notification button: the foreground service gets the command as an extra.
 fn notification_action<'l>(
-    env: &mut JNIEnv<'l>,
+    env: &mut Env<'l>,
     activity: &JObject,
     service_class: &JClass,
-    drawable: &str,
+    drawable: &JNIStr,
     label: &str,
     command: jint,
 ) -> JniResult<JObject<'l>> {
@@ -860,17 +933,19 @@ fn notification_action<'l>(
     call(
         env,
         &intent,
-        "putExtra",
-        "(Ljava/lang/String;I)Landroid/content/Intent;",
+        jni_str!("putExtra"),
+        jni_sig!("(Ljava/lang/String;I)Landroid/content/Intent;"),
         &[JValue::Object(&key), JValue::Int(command)],
     )?;
     // The command is also the request code: extras do not tell two pending
     // intents apart, request codes do.
     let pending = env
         .call_static_method(
-            "android/app/PendingIntent",
-            "getService",
-            "(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;",
+            jni_str!("android/app/PendingIntent"),
+            jni_str!("getService"),
+            jni_sig!(
+                "(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;"
+            ),
             &[
                 JValue::Object(activity),
                 JValue::Int(command),
@@ -880,20 +955,22 @@ fn notification_action<'l>(
         )?
         .l()?;
     let resource = env
-        .get_static_field("android/R$drawable", drawable, "I")?
+        .get_static_field(jni_str!("android/R$drawable"), drawable, jni_sig!("I"))?
         .i()?;
     let icon = env
         .call_static_method(
-            "android/graphics/drawable/Icon",
-            "createWithResource",
-            "(Landroid/content/Context;I)Landroid/graphics/drawable/Icon;",
+            jni_str!("android/graphics/drawable/Icon"),
+            jni_str!("createWithResource"),
+            jni_sig!("(Landroid/content/Context;I)Landroid/graphics/drawable/Icon;"),
             &[JValue::Object(activity), JValue::Int(resource)],
         )?
         .l()?;
     let label = env.new_string(label)?;
     let builder = env.new_object(
-        "android/app/Notification$Action$Builder",
-        "(Landroid/graphics/drawable/Icon;Ljava/lang/CharSequence;Landroid/app/PendingIntent;)V",
+        jni_str!("android/app/Notification$Action$Builder"),
+        jni_sig!(
+            "(Landroid/graphics/drawable/Icon;Ljava/lang/CharSequence;Landroid/app/PendingIntent;)V"
+        ),
         &[
             JValue::Object(&icon),
             JValue::Object(&label),
@@ -903,32 +980,34 @@ fn notification_action<'l>(
     call(
         env,
         &builder,
-        "build",
-        "()Landroid/app/Notification$Action;",
+        jni_str!("build"),
+        jni_sig!("()Landroid/app/Notification$Action;"),
         &[],
     )
 }
 
 /// A pending intent that brings the app to the front (a tap on the notification).
-fn open_app_intent<'l>(env: &mut JNIEnv<'l>, activity: &JObject) -> JniResult<JObject<'l>> {
+fn open_app_intent<'l>(env: &mut Env<'l>, activity: &JObject) -> JniResult<JObject<'l>> {
     let class = env.get_object_class(activity)?;
     let intent = env.new_object(
-        "android/content/Intent",
-        "(Landroid/content/Context;Ljava/lang/Class;)V",
+        jni_str!("android/content/Intent"),
+        jni_sig!("(Landroid/content/Context;Ljava/lang/Class;)V"),
         &[JValue::Object(activity), JValue::Object(&class)],
     )?;
     // FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_SINGLE_TOP
     call(
         env,
         &intent,
-        "addFlags",
-        "(I)Landroid/content/Intent;",
+        jni_str!("addFlags"),
+        jni_sig!("(I)Landroid/content/Intent;"),
         &[JValue::Int(0x1000_0000 | 0x2000_0000)],
     )?;
     env.call_static_method(
-        "android/app/PendingIntent",
-        "getActivity",
-        "(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;",
+        jni_str!("android/app/PendingIntent"),
+        jni_str!("getActivity"),
+        jni_sig!(
+            "(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;"
+        ),
         &[
             JValue::Object(activity),
             JValue::Int(0),
@@ -942,14 +1021,27 @@ fn open_app_intent<'l>(env: &mut JNIEnv<'l>, activity: &JObject) -> JniResult<JO
 /// Decodes cover bytes to a `Bitmap` of at most about [`ART_SIZE`] pixels on
 /// its longer side (sampled while decoding, so a huge cover is never fully
 /// expanded). A null object when the bytes are no image.
-fn decode_cover<'l>(env: &mut JNIEnv<'l>, bytes: &[u8]) -> JniResult<JObject<'l>> {
+fn decode_cover<'l>(env: &mut Env<'l>, bytes: &[u8]) -> JniResult<JObject<'l>> {
     let data = env.byte_array_from_slice(bytes)?;
     let length = bytes.len() as jint;
-    let options = env.new_object("android/graphics/BitmapFactory$Options", "()V", &[])?;
-    env.set_field(&options, "inJustDecodeBounds", "Z", true.into())?;
+    let options = env.new_object(
+        jni_str!("android/graphics/BitmapFactory$Options"),
+        jni_sig!("()V"),
+        &[],
+    )?;
+    env.set_field(
+        &options,
+        jni_str!("inJustDecodeBounds"),
+        jni_sig!("Z"),
+        true.into(),
+    )?;
     decode_with(env, &data, length, &options)?;
-    let width = env.get_field(&options, "outWidth", "I")?.i()?;
-    let height = env.get_field(&options, "outHeight", "I")?.i()?;
+    let width = env
+        .get_field(&options, jni_str!("outWidth"), jni_sig!("I"))?
+        .i()?;
+    let height = env
+        .get_field(&options, jni_str!("outHeight"), jni_sig!("I"))?
+        .i()?;
     if width <= 0 || height <= 0 {
         return Ok(JObject::null());
     }
@@ -957,22 +1049,32 @@ fn decode_cover<'l>(env: &mut JNIEnv<'l>, bytes: &[u8]) -> JniResult<JObject<'l>
     while width.max(height) / (sample * 2) >= ART_SIZE {
         sample *= 2;
     }
-    env.set_field(&options, "inJustDecodeBounds", "Z", false.into())?;
-    env.set_field(&options, "inSampleSize", "I", JValue::Int(sample))?;
+    env.set_field(
+        &options,
+        jni_str!("inJustDecodeBounds"),
+        jni_sig!("Z"),
+        false.into(),
+    )?;
+    env.set_field(
+        &options,
+        jni_str!("inSampleSize"),
+        jni_sig!("I"),
+        JValue::Int(sample),
+    )?;
     decode_with(env, &data, length, &options)
 }
 
 /// `BitmapFactory.decodeByteArray(data, 0, len, options)`.
 fn decode_with<'l>(
-    env: &mut JNIEnv<'l>,
+    env: &mut Env<'l>,
     data: &JObject,
     length: jint,
     options: &JObject,
 ) -> JniResult<JObject<'l>> {
     env.call_static_method(
-        "android/graphics/BitmapFactory",
-        "decodeByteArray",
-        "([BIILandroid/graphics/BitmapFactory$Options;)Landroid/graphics/Bitmap;",
+        jni_str!("android/graphics/BitmapFactory"),
+        jni_str!("decodeByteArray"),
+        jni_sig!("([BIILandroid/graphics/BitmapFactory$Options;)Landroid/graphics/Bitmap;"),
         &[
             JValue::Object(data),
             JValue::Int(0),
@@ -983,45 +1085,33 @@ fn decode_with<'l>(
     .l()
 }
 
-fn system_service<'l>(
-    env: &mut JNIEnv<'l>,
-    activity: &JObject,
-    name: &str,
-) -> JniResult<JObject<'l>> {
+fn system_service<'l>(env: &mut Env<'l>, activity: &JObject, name: &str) -> JniResult<JObject<'l>> {
     let name = env.new_string(name)?;
     call(
         env,
         activity,
-        "getSystemService",
-        "(Ljava/lang/String;)Ljava/lang/Object;",
+        jni_str!("getSystemService"),
+        jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
         &[JValue::Object(&name)],
     )
 }
 
-fn call<'l>(
-    env: &mut JNIEnv<'l>,
+fn call<'l, 'a, 'b>(
+    env: &mut Env<'l>,
     object: &JObject,
-    name: &str,
-    sig: &str,
+    name: impl AsRef<JNIStr>,
+    sig: impl AsRef<MethodSignature<'a, 'b>>,
     args: &[JValue],
 ) -> JniResult<JObject<'l>> {
     env.call_method(object, name, sig, args)?.l()
 }
 
-fn call_void(
-    env: &mut JNIEnv,
+fn call_void<'a, 'b>(
+    env: &mut Env,
     object: &JObject,
-    name: &str,
-    sig: &str,
+    name: impl AsRef<JNIStr>,
+    sig: impl AsRef<MethodSignature<'a, 'b>>,
     args: &[JValue],
 ) -> JniResult<()> {
     env.call_method(object, name, sig, args)?.v()
-}
-
-/// Logs a failed JNI sequence and clears the pending Java exception.
-fn clear_on_error(env: &mut JNIEnv, what: &str, result: JniResult<()>) {
-    if let Err(error) = result {
-        tracing::warn!("{what} failed: {error}");
-        let _ = env.exception_clear();
-    }
 }

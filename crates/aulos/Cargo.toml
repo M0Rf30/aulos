@@ -60,8 +60,8 @@ ksni = { version = "0.3.7", default-features = false, features = ["tokio"] }
 eframe = { version = "0.38.0", default-features = false, features = ["android-native-activity"] }
 android-activity = { version = "0.6", features = ["native-activity"] }
 tracing-android = "0.2"
-# Runtime permission request (the activity is reached over JNI).
-jni = "0.21"
+# The activity is reached over JNI: permissions, clipboard, insets, media session.
+jni = "0.22"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
 # The browser: `WebRunner` entry (see `main.rs`) and `tracing` to the console.
