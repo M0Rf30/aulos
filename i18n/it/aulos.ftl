@@ -857,6 +857,13 @@ home-similar-hint = Artisti che potrebbero piacerti
 home-not-in-library = Non nella tua libreria
 home-empty-scanning-body = Analisi della libreria… I suggerimenti appariranno appena la tua musica sarà indicizzata.
 home-empty-body = Aggiungi una cartella musicale o collega un server nelle Impostazioni. Radio internet e podcast funzionano senza alcuna libreria.
+source-unavailable-offline-title = { $name } non è raggiungibile
+source-unavailable-offline-body = Controlla l’indirizzo del server e la connessione, oppure passa a un’altra sorgente.
+source-unavailable-connecting-title = Connessione a { $name }…
+source-unavailable-connecting-body = La libreria apparirà non appena il server risponde.
+source-unavailable-empty-title = { $name } non contiene musica
+source-unavailable-empty-body = Il server ha risposto, ma la sua libreria è vuota. Passa a un’altra sorgente o controlla il server.
+source-switch = Cambia sorgente
 home-shuffle-everything = Riproduci tutto in casuale
 home-browse-albums = Sfoglia album
 home-see-all = Mostra tutto
@@ -1510,6 +1517,9 @@ overlays-username = Nome utente
 overlays-password = Password
 overlays-sign-in = Accedi
 overlays-cancel = Annulla
+overlays-switch-title = Passare a { $name } interrompe la riproduzione
+overlays-switch-body = La coda attuale viene svuotata e la musica in corso si ferma.
+overlays-switch = Passa
 
 # queue
 queue-empty-meta = Vuota
@@ -1534,7 +1544,14 @@ toolbar-back = Indietro
 toolbar-forward = Avanti
 toolbar-search-short = Cerca
 toolbar-search-long = Cerca album, artisti, brani
-toolbar-all-sources = Tutte le sorgenti
+toolbar-search-source = Cerca in { $source }
+
+# source switcher
+source-kind-local = Libreria locale
+source-kind-subsonic = Server Subsonic
+source-kind-mpd = Server MPD
+source-status-connecting = Connessione…
+source-status-offline = Offline
 
 # mini player
 mini-nothing-playing = Nessuna riproduzione

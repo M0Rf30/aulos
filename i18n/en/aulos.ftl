@@ -857,6 +857,13 @@ home-similar-hint = Artists you may like
 home-not-in-library = Not in your library
 home-empty-scanning-body = Scanning your library… Suggestions will appear as soon as your music is indexed.
 home-empty-body = Add a music folder or connect a server in Settings. Internet radio and podcasts work without any library.
+source-unavailable-offline-title = { $name } is unreachable
+source-unavailable-offline-body = Check the server address and your connection, or switch to another source.
+source-unavailable-connecting-title = Connecting to { $name }…
+source-unavailable-connecting-body = The library appears as soon as the server answers.
+source-unavailable-empty-title = { $name } has no music
+source-unavailable-empty-body = The server answered, but its library is empty. Switch to another source or check the server.
+source-switch = Switch source
 home-shuffle-everything = Shuffle everything
 home-browse-albums = Browse albums
 home-see-all = See all
@@ -1509,6 +1516,9 @@ overlays-username = Username
 overlays-password = Password
 overlays-sign-in = Sign in
 overlays-cancel = Cancel
+overlays-switch-title = Switching to { $name } stops playback
+overlays-switch-body = The current queue is cleared and the music playing now stops.
+overlays-switch = Switch
 
 # queue
 queue-empty-meta = Empty
@@ -1533,7 +1543,14 @@ toolbar-back = Back
 toolbar-forward = Forward
 toolbar-search-short = Search
 toolbar-search-long = Search albums, artists, songs
-toolbar-all-sources = All sources
+toolbar-search-source = Search { $source }
+
+# source switcher
+source-kind-local = Local library
+source-kind-subsonic = Subsonic server
+source-kind-mpd = MPD server
+source-status-connecting = Connecting…
+source-status-offline = Offline
 
 # mini player
 mini-nothing-playing = Nothing playing

@@ -479,12 +479,23 @@ impl ProviderRegistry {
         }
     }
 
-    /// List all registered provider IDs and names.
+    /// List all registered provider IDs and names: the local library first,
+    /// then the servers by name (a `HashMap` has no order of its own, and
+    /// the source switcher must not reshuffle between launches).
     pub fn list(&self) -> Vec<(String, String, ProviderType)> {
-        self.providers
+        let mut list: Vec<_> = self
+            .providers
             .values()
             .map(|p| (p.id().to_string(), p.name().to_string(), p.provider_type()))
-            .collect()
+            .collect();
+        list.sort_by_cached_key(|(id, name, kind)| {
+            (
+                *kind != ProviderType::Local,
+                name.to_lowercase(),
+                id.clone(),
+            )
+        });
+        list
     }
 }
 

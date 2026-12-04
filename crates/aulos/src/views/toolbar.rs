@@ -1,8 +1,9 @@
-//! The 56px toolbar: history, search, and the view controls of the library
-//! pages.
+//! The 56px toolbar: history, the source switcher, search, and the view
+//! controls of the library pages.
 
 use crate::app::{App, Route};
 use crate::theme::{self, ColorExt, Theme};
+use crate::views::sources;
 use crate::widgets::{IconBtn, paint_icon, paint_text, search_field, segmented};
 use aulos_core::config::ViewMode;
 use aulos_core::library::album_sort::AlbumSort;
@@ -73,15 +74,15 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 Route::Album(_) | Route::Artist(_) | Route::Genre(_)
             );
 
+            // The source switcher sits before the search, on every page.
+            sources::chip(app, ui);
+
             // Search: min(320, 42%) on desktop; the room the controls leave
             // on phones.
             let width = if compact {
-                let multi = app.session.providers.provider_list.len() > 1;
                 let controls = if browse && populated && !detail {
-                    // view toggle + sort icon + sources icon + gaps
-                    70.0 + 2.0 * (btn + 6.0)
-                } else if browse && !detail && multi {
-                    btn + 6.0
+                    // view toggle + sort icon + gaps
+                    70.0 + (btn + 6.0)
                 } else {
                     0.0
                 };
@@ -89,10 +90,16 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             } else {
                 320.0_f32.min(inner.width() * 0.42)
             };
-            let hint = if app.narrow() {
-                aulos_core::fl!("toolbar-search-short")
-            } else {
-                aulos_core::fl!("toolbar-search-long")
+            // With several sources, the hint names the one that is searched.
+            let providers = &app.session.providers;
+            let source = providers
+                .active_index
+                .filter(|_| providers.provider_list.len() > 1)
+                .and_then(|i| providers.provider_list.get(i));
+            let hint = match source {
+                Some((_, name)) => aulos_core::fl!("toolbar-search-source", source = name.clone()),
+                None if app.narrow() => aulos_core::fl!("toolbar-search-short"),
+                None => aulos_core::fl!("toolbar-search-long"),
             };
             let id = app.search_id;
             let resp = search_field(ui, &mut app.search, &hint, width, id);
@@ -127,14 +134,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                         };
                         app.session.config.save();
                     }
-                    sources_menu(app, ui);
                     sort_menu(app, ui, &root);
-                });
-            } else if browse && !detail && app.session.providers.provider_list.len() > 1 {
-                // An empty library has no view controls, but the way to
-                // another source (a server, say) must stay reachable.
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    sources_menu(app, ui);
                 });
             }
         },
@@ -236,45 +236,5 @@ fn sort_menu(app: &mut App, ui: &mut Ui, root: &Route) {
             Route::Artists => app.session.set_artists_sort(sort),
             _ => app.session.set_genres_sort(sort),
         }
-    }
-}
-
-/// The "All sources" dropdown: switches the active provider.
-fn sources_menu(app: &mut App, ui: &mut Ui) {
-    let providers = &app.session.providers;
-    // A single provider is just "all sources"; name the active one only when
-    // there is a choice.
-    let label = providers
-        .active_index
-        .filter(|_| providers.provider_list.len() > 1)
-        .and_then(|i| providers.provider_list.get(i))
-        .map_or_else(
-            || aulos_core::fl!("toolbar-all-sources"),
-            |(_, name)| name.clone(),
-        );
-    let resp = dropdown_button(ui, regular::HARD_DRIVES, &label, app.compact());
-
-    let entries: Vec<(usize, String, bool)> = {
-        let p = &app.session.providers;
-        p.provider_list
-            .iter()
-            .enumerate()
-            .map(|(i, (_, name))| (i, name.clone(), p.active_index == Some(i)))
-            .collect()
-    };
-    let mut chosen = None;
-    egui::Popup::menu(&resp).show(|ui| {
-        ui.set_min_width(180.0);
-        for (i, name, active) in &entries {
-            let mark = if *active { regular::CHECK } else { "" };
-            if ui.button(format!("{name}  {mark}")).clicked() {
-                chosen = Some(*i);
-                ui.close();
-            }
-        }
-    });
-    if let Some(i) = chosen {
-        let update = app.session.switch_provider(i);
-        app.run(update);
     }
 }

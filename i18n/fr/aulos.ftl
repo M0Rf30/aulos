@@ -857,6 +857,13 @@ home-similar-hint = Artistes qui pourraient vous plaire
 home-not-in-library = Pas dans votre bibliothèque
 home-empty-scanning-body = Analyse de votre bibliothèque… Les suggestions apparaîtront dès que votre musique sera indexée.
 home-empty-body = Ajoutez un dossier de musique ou connectez un serveur dans les Réglages. Les radios Internet et les podcasts fonctionnent sans bibliothèque.
+source-unavailable-offline-title = { $name } est injoignable
+source-unavailable-offline-body = Vérifiez l’adresse du serveur et votre connexion, ou passez à une autre source.
+source-unavailable-connecting-title = Connexion à { $name }…
+source-unavailable-connecting-body = La bibliothèque apparaîtra dès que le serveur répondra.
+source-unavailable-empty-title = { $name } ne contient aucune musique
+source-unavailable-empty-body = Le serveur a répondu, mais sa bibliothèque est vide. Passez à une autre source ou vérifiez le serveur.
+source-switch = Changer de source
 home-shuffle-everything = Tout lire en aléatoire
 home-browse-albums = Parcourir les albums
 home-see-all = Tout voir
@@ -1511,6 +1518,9 @@ overlays-username = Nom d’utilisateur
 overlays-password = Mot de passe
 overlays-sign-in = Se connecter
 overlays-cancel = Annuler
+overlays-switch-title = Passer à { $name } arrête la lecture
+overlays-switch-body = La file d’attente actuelle est vidée et la musique en cours s’arrête.
+overlays-switch = Changer
 
 # queue
 queue-empty-meta = Vide
@@ -1535,7 +1545,14 @@ toolbar-back = Précédent
 toolbar-forward = Suivant
 toolbar-search-short = Rechercher
 toolbar-search-long = Rechercher des albums, artistes, titres
-toolbar-all-sources = Toutes les sources
+toolbar-search-source = Rechercher dans { $source }
+
+# source switcher
+source-kind-local = Bibliothèque locale
+source-kind-subsonic = Serveur Subsonic
+source-kind-mpd = Serveur MPD
+source-status-connecting = Connexion…
+source-status-offline = Hors ligne
 
 # mini player
 mini-nothing-playing = Aucune lecture

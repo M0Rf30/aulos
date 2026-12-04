@@ -76,6 +76,84 @@ pub struct ProviderStatus {
     pub error: Option<String>,
 }
 
+/// How reachable a source is, for the switcher chip and the Home page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceHealth {
+    /// Healthy, or not known to fail.
+    Online,
+    /// An MPD server not connected yet, or a remote library still loading
+    /// its first data.
+    Connecting,
+    /// The last connection or library load failed, with the reason.
+    Offline(String),
+}
+
+/// One entry of the source switcher: a registered provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceInfo {
+    /// Row in [`ProvidersState::provider_list`], for
+    /// [`Session::switch_provider`].
+    pub index: usize,
+    pub id: String,
+    pub name: String,
+    pub kind: ProviderType,
+    pub active: bool,
+    pub health: SourceHealth,
+}
+
+/// What switching to another source does to the player; see
+/// [`plan_source_switch`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceSwitch {
+    /// Both sources play through the local engine: the player, its queue and
+    /// the current track carry on, and only the browsed library changes.
+    KeepPlayer,
+    /// The playback backend changes and nothing is playing: swap the player.
+    ReplacePlayer,
+    /// The playback backend changes while a track plays or is paused:
+    /// switching stops it, so the user is asked first.
+    ConfirmStop,
+}
+
+/// Decides what a switch from a `from` source to a `to` one does to the
+/// player. Local files and Subsonic streams both play through the local
+/// engine, and every queued track resolves its stream, cover and server
+/// calls through its own provider, so they can swap freely under a playing
+/// queue. MPD plays on its server through a backend bound to one client, so
+/// moving to or from it (or between two MPD servers) needs a new player.
+/// `playing` is whether a track is playing or paused.
+#[must_use]
+pub fn plan_source_switch(from: ProviderType, to: ProviderType, playing: bool) -> SourceSwitch {
+    if from != ProviderType::Mpd && to != ProviderType::Mpd {
+        SourceSwitch::KeepPlayer
+    } else if playing {
+        SourceSwitch::ConfirmStop
+    } else {
+        SourceSwitch::ReplacePlayer
+    }
+}
+
+/// The health of a source from what is known about it. `connected` is
+/// whether an MPD server's command connection is up (`true` for every other
+/// kind), `loading_first_data` whether it is the active source with a
+/// library load running and nothing loaded yet.
+fn source_health(
+    error: Option<&str>,
+    kind: ProviderType,
+    connected: bool,
+    loading_first_data: bool,
+) -> SourceHealth {
+    if let Some(error) = error {
+        SourceHealth::Offline(error.to_owned())
+    } else if (kind == ProviderType::Mpd && !connected)
+        || (kind != ProviderType::Local && loading_first_data)
+    {
+        SourceHealth::Connecting
+    } else {
+        SourceHealth::Online
+    }
+}
+
 /// Async results of the provider workflows; feed them to
 /// [`ProvidersState::apply_event`].
 #[derive(Debug, Clone)]
@@ -423,7 +501,7 @@ impl ProvidersState {
     }
 
     /// Records (`Some`) or clears (`None`) the failure of provider `id`.
-    fn note_health(&mut self, id: String, error: Option<impl std::fmt::Display>) {
+    pub(super) fn note_health(&mut self, id: String, error: Option<impl std::fmt::Display>) {
         match error {
             Some(e) => {
                 self.provider_errors.insert(id, e.to_string());
@@ -431,6 +509,23 @@ impl ProvidersState {
             None => {
                 self.provider_errors.remove(&id);
             }
+        }
+    }
+
+    /// Whether provider `id` has its connection up: always for the kinds
+    /// that connect per request, the command connection for an MPD server.
+    fn is_connected(&self, id: &str) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.mpd_providers
+                .iter()
+                .find(|p| p.id() == id)
+                .is_none_or(|mpd| mpd.client_clone().is_some())
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            _ = id;
+            true
         }
     }
 
@@ -468,12 +563,74 @@ impl ProvidersState {
 }
 
 impl Session {
+    /// Every registered source in selector order, for the source switcher.
+    #[must_use]
+    pub fn sources(&self) -> Vec<SourceInfo> {
+        (0..self.providers.provider_list.len())
+            .filter_map(|index| self.source_info(index))
+            .collect()
+    }
+
+    /// The source the library is browsing.
+    #[must_use]
+    pub fn active_source(&self) -> Option<SourceInfo> {
+        self.source_info(self.providers.active_index?)
+    }
+
+    fn source_info(&self, index: usize) -> Option<SourceInfo> {
+        let providers = &self.providers;
+        let (id, name) = providers.provider_list.get(index)?;
+        let kind = providers.registry.get(id)?.provider_type();
+        let active = providers.active_index == Some(index);
+        let loading_first_data = active && self.library.scanning && self.library.tracks.is_empty();
+        Some(SourceInfo {
+            index,
+            id: id.clone(),
+            name: name.clone(),
+            kind,
+            active,
+            health: source_health(
+                providers.provider_errors.get(id).map(String::as_str),
+                kind,
+                providers.is_connected(id),
+                loading_first_data,
+            ),
+        })
+    }
+
+    /// What switching to provider row `index` does to the player; `None`
+    /// when `index` is not a registered provider. [`SourceSwitch::ConfirmStop`]
+    /// is the caller's cue to ask before calling [`Self::switch_provider`].
+    #[must_use]
+    pub fn plan_switch(&self, index: usize) -> Option<SourceSwitch> {
+        let (id, _) = self.providers.provider_list.get(index)?;
+        let to = self.providers.registry.get(id)?.provider_type();
+        let from = self
+            .providers
+            .registry
+            .active()
+            .map_or(ProviderType::Local, MusicProvider::provider_type);
+        let playing = self
+            .playback
+            .player
+            .as_ref()
+            .is_some_and(|p| p.state() != PlaybackState::Stopped);
+        Some(plan_source_switch(from, to, playing))
+    }
+
     /// Make provider row `index` the active one. Persists the choice and
-    /// resets everything derived from the previous provider's library and
-    /// recreates the player for the new backend. The update carries the
-    /// library reload plus [`SessionChanges::artist_photos_cleared`]; it is
-    /// empty when `index` is not a registered provider.
+    /// resets everything derived from the previous provider's library. The
+    /// player is kept when both sources play through the local engine (see
+    /// [`plan_source_switch`]), so music carries on; otherwise it is
+    /// recreated for the new backend, which ends playback: ask first when
+    /// [`Self::plan_switch`] says [`SourceSwitch::ConfirmStop`]. The update
+    /// carries the library reload plus
+    /// [`SessionChanges::artist_photos_cleared`]; it is empty when `index` is
+    /// not a registered provider.
     pub fn switch_provider(&mut self, index: usize) -> SessionUpdate {
+        let Some(plan) = self.plan_switch(index) else {
+            return SessionUpdate::none();
+        };
         let Some((id, _name)) = self.providers.provider_list.get(index).cloned() else {
             return SessionUpdate::none();
         };
@@ -492,7 +649,9 @@ impl Session {
         self.library.clear_collections();
         self.refresh_search();
         self.artist_info.clear();
-        self.recreate_player();
+        if plan != SourceSwitch::KeepPlayer || self.playback.player.is_none() {
+            self.recreate_player();
+        }
         let mut reload = self.reload_library();
         reload.covers.cleared |= covers_cleared;
         let mut update = SessionUpdate::from(reload);
@@ -949,5 +1108,91 @@ mod tests {
         assert_eq!(statuses.len(), 1);
         assert_eq!(statuses[0].id, "sub-x");
         assert!(!statuses[0].active);
+    }
+
+    #[test]
+    fn a_source_is_offline_with_an_error_and_connecting_until_it_has_data() {
+        use ProviderType::{Local, Mpd, Subsonic};
+        let health = source_health;
+        assert_eq!(health(None, Subsonic, true, false), SourceHealth::Online);
+        assert_eq!(
+            health(Some("refused"), Mpd, false, true),
+            SourceHealth::Offline("refused".into())
+        );
+        // An MPD server counts as connecting until its connection is up.
+        assert_eq!(health(None, Mpd, false, false), SourceHealth::Connecting);
+        assert_eq!(health(None, Mpd, true, false), SourceHealth::Online);
+        // A remote library waiting for its first data is connecting too; the
+        // local one is read from disk and never is.
+        assert_eq!(health(None, Subsonic, true, true), SourceHealth::Connecting);
+        assert_eq!(health(None, Local, true, true), SourceHealth::Online);
+    }
+
+    #[test]
+    fn a_failed_library_load_marks_the_source_offline_until_one_completes() {
+        use crate::session::LibraryEvent;
+        let mut session = test_session();
+        let id = session.providers.registry.active_id().to_string();
+
+        let generation = session.library.begin_reload_generation();
+        let _ = session.apply_library_event(LibraryEvent::LoadFailed {
+            generation,
+            provider_id: id.clone(),
+            reason: "timed out".into(),
+            unauthorized: false,
+        });
+        assert_eq!(
+            session
+                .providers
+                .provider_errors
+                .get(&id)
+                .map(String::as_str),
+            Some("timed out")
+        );
+
+        let generation = session.library.begin_reload_generation();
+        let _ = session.apply_library_event(LibraryEvent::LoadComplete {
+            generation,
+            provider_id: id.clone(),
+        });
+        assert!(!session.providers.provider_errors.contains_key(&id));
+    }
+
+    #[test]
+    fn only_a_switch_that_leaves_the_local_engine_asks_and_replaces_the_player() {
+        use ProviderType::{Local, Mpd, Subsonic};
+        use SourceSwitch::{ConfirmStop, KeepPlayer, ReplacePlayer};
+        for (from, to) in [
+            (Local, Subsonic),
+            (Subsonic, Local),
+            (Subsonic, Subsonic),
+            (Local, Local),
+        ] {
+            for playing in [false, true] {
+                assert_eq!(
+                    plan_source_switch(from, to, playing),
+                    KeepPlayer,
+                    "{from:?}->{to:?}"
+                );
+            }
+        }
+        for (from, to) in [
+            (Local, Mpd),
+            (Mpd, Local),
+            (Subsonic, Mpd),
+            (Mpd, Subsonic),
+            (Mpd, Mpd),
+        ] {
+            assert_eq!(
+                plan_source_switch(from, to, false),
+                ReplacePlayer,
+                "{from:?}->{to:?}"
+            );
+            assert_eq!(
+                plan_source_switch(from, to, true),
+                ConfirmStop,
+                "{from:?}->{to:?}"
+            );
+        }
     }
 }

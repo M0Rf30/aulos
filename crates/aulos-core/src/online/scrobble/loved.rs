@@ -25,10 +25,10 @@ fn loved_key(artist: &str, title: &str) -> String {
 }
 
 /// What a loved-track sync has to do.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default)]
 pub struct LovedSyncPlan {
-    /// Ids of library tracks that are loved remotely but not yet favorites.
-    pub to_favorite: Vec<String>,
+    /// Library tracks that are loved remotely but not yet favorites.
+    pub to_favorite: Vec<Arc<Track>>,
     /// `(artist, title)` of favorites the remote service lacks, capped at
     /// [`MAX_BULK_LOVES`].
     pub to_love: Vec<(String, String)>,
@@ -48,7 +48,7 @@ pub fn plan_sync(tracks: &[Arc<Track>], loved: &[(String, String)]) -> LovedSync
         let key = loved_key(&t.artist, &t.title);
         if remote.contains(&key) {
             if !t.is_favorite {
-                plan.to_favorite.push(t.key());
+                plan.to_favorite.push(Arc::clone(t));
             }
         } else if t.is_favorite
             && plan.to_love.len() < MAX_BULK_LOVES
@@ -120,7 +120,8 @@ mod tests {
             ("Air".to_string(), "Sexy Boy".to_string()),
         ];
         let plan = plan_sync(&tracks, &loved);
-        assert_eq!(plan.to_favorite, vec!["1".to_string()]);
+        let favorite: Vec<String> = plan.to_favorite.iter().map(|t| t.key()).collect();
+        assert_eq!(favorite, ["1"]);
         assert_eq!(
             plan.to_love,
             vec![("Boards".to_string(), "Roygbiv".to_string())]

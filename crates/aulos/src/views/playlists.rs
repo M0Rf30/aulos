@@ -231,7 +231,7 @@ enum Act {
     Delete(Sel),
     /// Rate a track (`stars` 0 clears it).
     Rate {
-        id: String,
+        track: Box<Track>,
         stars: u8,
     },
     RemoveTrack {
@@ -1359,7 +1359,7 @@ fn track_rows(
                 paint_icon(ui.painter(), c, glyph, 12.0, color, on);
                 if star.clicked() {
                     out.acts.push(Act::Rate {
-                        id: track.key(),
+                        track: Box::new(track.clone()),
                         stars: if current == i + 1 { 0 } else { i + 1 },
                     });
                 }
@@ -2082,10 +2082,7 @@ fn apply(app: &mut App, out: Out) {
                 }
             }
             Act::Delete(sel) => delete(app, &sel),
-            Act::Rate { id, stars } => {
-                let effect = app.session.set_rating(id, stars);
-                app.run(effect);
-            }
+            Act::Rate { track, stars } => app.rate(&track, stars),
             Act::RemoveTrack { id, index } => {
                 if let Some(idx) = playlist_index(app, &id) {
                     let effect = app.session.remove_track_from_playlist(idx, index);

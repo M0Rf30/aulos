@@ -1237,18 +1237,23 @@ impl Session {
 
     /// A track was (un)favorited in Aulos: mirrors it to Last.fm when
     /// love-sync is on. Called by the library event handling.
-    pub(super) fn scrobble_favorite_changed(&mut self, track_id: &str, loved: bool) {
+    pub(super) fn scrobble_favorite_changed(
+        &mut self,
+        provider_id: &str,
+        track_id: &str,
+        loved: bool,
+    ) {
         let track = self
             .library
             .tracks
             .iter()
-            .find(|t| t.id.to_string() == track_id)
+            .find(|t| &*t.provider_id == provider_id && t.id.to_string() == track_id)
             .map(|t| &**t)
             .or(self
                 .playback
                 .current_track
                 .as_ref()
-                .filter(|t| t.id.to_string() == track_id))
+                .filter(|t| &*t.provider_id == provider_id && t.id.to_string() == track_id))
             .cloned();
         if let Some(track) = track {
             self.playback
@@ -1279,10 +1284,7 @@ impl Session {
 
         let cached_cover = self.cover_bytes.get(&track.cover_key());
         let lazy_cover = if cached_cover.is_none() {
-            self.providers.registry.active_shared().zip(
-                self.library
-                    .cover_hint_for(track.grouping_artist(), &track.album),
-            )
+            self.cover_target(&track)
         } else {
             None
         };
@@ -1437,6 +1439,7 @@ mod tests {
     fn a_confirmed_favorite_reaches_the_scrobbler() {
         use crate::session::LibraryEvent;
         let toggled = |track_id: &str| LibraryEvent::FavoriteToggled {
+            provider_id: "local".into(),
             track_id: track_id.into(),
             optimistic: true,
             result: Ok(true),

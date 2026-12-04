@@ -26,6 +26,7 @@ pub mod radio;
 pub mod settings;
 pub mod sidebar;
 pub mod songs;
+pub mod sources;
 pub mod tabbar;
 pub mod tagger;
 pub mod toasts;
@@ -121,8 +122,39 @@ pub fn enter(app: &mut App, route: &Route) {
     }
 }
 
+/// A library page of an unreachable source has nothing to show: the source's
+/// card replaces it. Playlists keep their own list when they have one.
+fn source_card(app: &mut App, ui: &mut egui::Ui) -> bool {
+    let playlists = &app.session.playlists;
+    let library_page = match app.route {
+        Route::Albums
+        | Route::Album(_)
+        | Route::Artists
+        | Route::Artist(_)
+        | Route::Songs
+        | Route::Genres
+        | Route::Genre(_)
+        | Route::Folders => true,
+        Route::Playlists => playlists.playlists.is_empty() && playlists.smart_playlists.is_empty(),
+        _ => false,
+    };
+    let Some(source) = library_page
+        .then(|| sources::offline_source(&app.session))
+        .flatten()
+    else {
+        return false;
+    };
+    if let Some(pick) = sources::unavailable_card(app, ui, &source) {
+        sources::apply(app, pick);
+    }
+    true
+}
+
 /// Draws the page of the current route into `ui`.
 pub fn show_page(app: &mut App, ui: &mut egui::Ui) {
+    if source_card(app, ui) {
+        return;
+    }
     match app.route.clone() {
         Route::Home => home::show(app, ui),
         Route::Albums | Route::Album(_) => albums::show(app, ui),

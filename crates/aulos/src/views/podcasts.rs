@@ -3,8 +3,9 @@
 use crate::app::App;
 use crate::theme::{self, Accent, ColorExt, Palette, Theme};
 use crate::widgets::{
-    IconBtn, PillKind, chip, cover_image, empty_state, empty_state_actions, empty_state_tinted,
-    paint_icon, paint_text, pill_button, search_field, segmented, skeleton, text_field,
+    EmptyState, IconBtn, PillKind, chip, cover_image, empty_state, empty_state_actions,
+    empty_state_tinted, paint_icon, paint_text, pill_button, search_field, segmented, skeleton,
+    text_field,
 };
 use aulos_core::online::UrlError;
 use aulos_core::online::podcast::{Cadence, EpisodeFilter, primary_episode};
@@ -443,12 +444,15 @@ fn subscriptions(
         } else {
             let (discover, add) = empty_state_actions(
                 ui,
-                regular::MICROPHONE_STAGE,
-                &aulos_core::fl!("podcasts-none-title"),
-                &aulos_core::fl!("podcasts-none-body"),
+                &EmptyState {
+                    icon: regular::MICROPHONE_STAGE,
+                    title: &aulos_core::fl!("podcasts-none-title"),
+                    body: &aulos_core::fl!("podcasts-none-body"),
+                    detail: None,
+                    error: false,
+                },
                 &aulos_core::fl!("podcasts-open-discover"),
                 Some(aulos_core::fl!("podcast-add-by-url").as_str()),
-                false,
             );
             if discover {
                 st.tab = TAB_DISCOVER;

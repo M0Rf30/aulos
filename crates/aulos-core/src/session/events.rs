@@ -34,14 +34,14 @@ use super::{
     RadioUpdate, Reload, Session,
 };
 use crate::config::Config;
-use crate::library::Album;
 use crate::library::artist_info::ArtistInfoOutcome;
 use crate::library::covers::CoverDelta;
 use crate::library::playlist_io::ImportSummary;
-use crate::provider::ProviderType;
+use crate::library::{Album, Track};
 use crate::provider::mpd_events::{MpdEvent, MpdStatusUpdate};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::provider::mpd_streams::{idle_stream, status_stream};
+use crate::provider::{MusicProvider, ProviderType};
 use crate::task::{Effect, interval_stream};
 use futures::StreamExt;
 use futures::stream::BoxStream;
@@ -150,6 +150,10 @@ pub enum SessionNotice {
     /// A provider action (favourite, rating, playlist mutation) failed; the
     /// session already rolled back what it had applied optimistically.
     ProviderActionFailed(String),
+    /// A library load failed and the library on screen was kept. The source
+    /// also records the error as its health, so a UI that shows that may
+    /// skip announcing it.
+    LibraryLoadFailed(String),
     /// A provider (MPD or Subsonic server) could not be connected.
     /// `unauthorized`: the Subsonic server rejected the credentials, so the
     /// UI should ask for new ones instead of offering a retry.
@@ -453,18 +457,49 @@ impl Session {
         cfg!(all(feature = "visualizer", target_os = "linux"))
     }
 
+    /// The provider that serves `track` and the album hint to fetch its
+    /// cover with. A queued track outlives a source switch, so it is served
+    /// by its own provider, not the active one; `None` for tracks of no
+    /// registered provider (radio, podcasts). The active provider's library
+    /// supplies the richer hint (cover source, quality) when it has the
+    /// album; otherwise the track itself stands in -- providers fall back
+    /// to the first track's cover.
+    #[must_use]
+    pub fn cover_target(&self, track: &Track) -> Option<(Arc<dyn MusicProvider>, Album)> {
+        let registry = &self.providers.registry;
+        let provider = registry.get_shared(&track.provider_id)?;
+        let from_library = (registry.active_id() == &*track.provider_id)
+            .then(|| {
+                self.library
+                    .cover_hint_for(track.grouping_artist(), &track.album)
+            })
+            .flatten();
+        let hint = from_library.unwrap_or_else(|| {
+            Album::new(
+                track.album.clone(),
+                track.grouping_artist().to_string(),
+                track.year,
+                vec![track.clone()],
+                None,
+            )
+        });
+        Some((provider, hint))
+    }
+
     /// Requests the full-size cover bytes of the album `hint` under `key`
-    /// (see [`crate::library::CoverArt::album_key`]) from the active
-    /// provider. Callers check [`CoverByteCache::should_load`] first -- it
-    /// is also checked here, so a redundant call is harmless -- and resolve
-    /// the `hint` album only then. The result arrives as
-    /// [`SessionEvent::CoverBytes`].
+    /// (see [`crate::library::CoverArt::album_key`]) from `provider`, as
+    /// resolved by [`Self::cover_target`]. Callers check
+    /// [`CoverByteCache::should_load`] first -- it is also checked here, so a
+    /// redundant call is harmless -- and resolve the target only then. The
+    /// result arrives as [`SessionEvent::CoverBytes`].
     ///
     /// [`CoverByteCache::should_load`]: crate::library::palette::CoverByteCache::should_load
-    pub fn load_cover_bytes(&mut self, key: String, hint: Album) -> Effect<SessionEvent> {
-        let Some(provider) = self.providers.registry.active_shared() else {
-            return Effect::none();
-        };
+    pub fn load_cover_bytes(
+        &mut self,
+        key: String,
+        provider: Arc<dyn MusicProvider>,
+        hint: Album,
+    ) -> Effect<SessionEvent> {
         if !self.cover_bytes.begin_load(&key) {
             return Effect::none();
         }
@@ -759,6 +794,9 @@ impl Session {
             LibraryApplied::ActionFailed(reason) => {
                 SessionUpdate::notice(SessionNotice::ProviderActionFailed(reason))
             }
+            LibraryApplied::LoadFailed(reason) => {
+                SessionUpdate::notice(SessionNotice::LibraryLoadFailed(reason))
+            }
             LibraryApplied::Unauthorized {
                 provider_id,
                 reason,
@@ -851,10 +889,6 @@ mod tests {
     use crate::provider::mpd_events::IdleSubsystem;
     use futures::StreamExt;
 
-    fn album(name: &str) -> Album {
-        Album::new(name.into(), "artist".into(), 2000, Vec::new(), None)
-    }
-
     #[test]
     fn domain_events_convert_into_their_variant() {
         assert!(matches!(
@@ -888,6 +922,7 @@ mod tests {
         let mut session = test_session();
         let update = session.apply_session_event(
             LibraryEvent::FavoriteToggled {
+                provider_id: "local".into(),
                 track_id: "t".into(),
                 optimistic: true,
                 result: Err("denied".into()),
@@ -897,6 +932,26 @@ mod tests {
         assert!(matches!(
             update.notices.as_slice(),
             [SessionNotice::ProviderActionFailed(reason)] if reason == "denied"
+        ));
+    }
+
+    #[test]
+    fn a_failed_library_load_is_not_a_provider_action_failure() {
+        let mut session = test_session();
+        let provider_id = session.providers.registry.active_id().to_string();
+        let generation = session.library.begin_reload_generation();
+        let update = session.apply_session_event(
+            LibraryEvent::LoadFailed {
+                generation,
+                provider_id,
+                reason: "connection refused".into(),
+                unauthorized: false,
+            }
+            .into(),
+        );
+        assert!(matches!(
+            update.notices.as_slice(),
+            [SessionNotice::LibraryLoadFailed(reason)] if reason == "connection refused"
         ));
     }
 
@@ -1142,9 +1197,47 @@ mod tests {
     }
 
     #[test]
-    fn the_cover_load_request_needs_an_active_provider() {
-        let mut session = test_session();
-        assert!(session.load_cover_bytes("k".into(), album("a")).is_none());
-        assert!(session.cover_bytes.should_load("k"));
+    fn a_queued_track_gets_its_cover_from_its_own_provider() {
+        use super::super::test_support::session_with_two_sources;
+        let (mut session, remote) = session_with_two_sources();
+        let local = track(7);
+
+        // Each is served by its provider, whichever one is browsed.
+        let (provider, hint) = session.cover_target(&remote).expect("target");
+        assert_eq!(provider.id(), "sub");
+        assert_eq!(hint.cover_key, remote.cover_key());
+        assert_eq!(hint.tracks.len(), 1);
+        assert_eq!(hint.tracks[0].path, remote.path);
+        assert_eq!(
+            session.cover_target(&local).expect("target").0.id(),
+            "local"
+        );
+
+        // The browsed library's album cover hint is not borrowed for a track
+        // of another provider that happens to share the album's name.
+        let mut album = Album::new(
+            local.album.clone(),
+            local.grouping_artist().to_string(),
+            0,
+            vec![local.clone()],
+            Some(crate::library::CoverSource::Url(
+                "http://local/cover".into(),
+            )),
+        );
+        album.refresh_derived();
+        session.library.albums = vec![Arc::new(album)];
+        let (_, hint) = session.cover_target(&local).expect("target");
+        assert!(hint.cover_source.is_some());
+        let (_, hint) = session.cover_target(&remote).expect("target");
+        assert!(hint.cover_source.is_none());
+    }
+
+    #[test]
+    fn a_track_of_no_registered_provider_has_no_cover_target() {
+        let session = test_session();
+        let mut radio = track(1);
+        radio.provider_id = "radio".into();
+        assert!(session.cover_target(&radio).is_none());
+        assert!(session.cover_bytes.should_load(&radio.cover_key()));
     }
 }

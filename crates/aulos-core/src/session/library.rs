@@ -132,12 +132,15 @@ pub enum LibraryEvent {
     /// Result of a favourite toggle; `optimistic` is the state already
     /// applied locally.
     FavoriteToggled {
+        /// The provider the track belongs to (not necessarily the active one).
+        provider_id: String,
         track_id: String,
         optimistic: bool,
         result: Result<bool, String>,
     },
     /// Result of a rating change; `previous` is restored on error.
     RatingSet {
+        provider_id: String,
         track_id: String,
         previous: Option<u8>,
         result: Result<(), String>,
@@ -184,11 +187,12 @@ pub enum LibraryApplied {
     /// The reload finished and the final sort ran; `covers` is the swap of
     /// a staged refresh into the visible covers (empty without one).
     Completed { covers: CoverDelta },
-    /// A provider action failed and its optimistic local change was undone,
-    /// or a reload failed and the visible library was kept.
+    /// A provider action failed and its optimistic local change was undone.
     ActionFailed(String),
+    /// A reload failed and the visible library was kept.
+    LoadFailed(String),
     /// A reload failed because the provider's server rejected the
-    /// credentials; the visible library was kept (as for `ActionFailed`).
+    /// credentials; the visible library was kept (as for `LoadFailed`).
     Unauthorized { provider_id: String, reason: String },
 }
 
@@ -202,11 +206,13 @@ impl Session {
             .is_stale_reload(self.providers.registry.active_id(), generation, provider_id)
     }
 
-    /// Apply `f` to every copy of the track with `track_id`: the library
-    /// lists, the playlists' tracks and the current track.
-    fn for_each_track(&mut self, track_id: &str, mut f: impl FnMut(&mut Track)) {
-        self.library.for_each_track(track_id, &mut f);
-        let active = self.providers.registry.active_id();
+    /// Apply `f` to every copy of the track `track_id` of provider
+    /// `provider_id`: the library lists (those hold the active provider's
+    /// tracks only), the playlists' tracks and the current track.
+    fn for_each_track(&mut self, provider_id: &str, track_id: &str, mut f: impl FnMut(&mut Track)) {
+        if self.providers.registry.active_id() == provider_id {
+            self.library.for_each_track(track_id, &mut f);
+        }
         let playlists = &mut self.playlists;
         let copies = playlists
             .playlists
@@ -215,22 +221,41 @@ impl Session {
             .chain(playlists.smart_playlist_tracks.iter_mut())
             .chain(self.playback.current_track.as_mut());
         for track in copies {
-            if &*track.provider_id == active && track.has_key(track_id) {
+            if &*track.provider_id == provider_id && track.has_key(track_id) {
                 f(track);
             }
         }
     }
 
-    pub fn set_favorite_local(&mut self, track_id: &str, state: bool) {
+    pub fn set_favorite_local(&mut self, provider_id: &str, track_id: &str, state: bool) {
         let now = crate::unix_now();
-        self.for_each_track(track_id, |t| {
+        self.for_each_track(provider_id, track_id, |t| {
             t.is_favorite = state;
             t.favorited_at = if state { now } else { 0 };
         });
     }
 
-    pub fn set_rating_local(&mut self, track_id: &str, rating: Option<u8>) {
-        self.for_each_track(track_id, |t| t.rating = rating);
+    pub fn set_rating_local(&mut self, provider_id: &str, track_id: &str, rating: Option<u8>) {
+        self.for_each_track(provider_id, track_id, |t| t.rating = rating);
+    }
+
+    /// The freshest copy of `track` held locally: the playing one, then the
+    /// active provider's library entry (a queued track of another provider
+    /// has none), else `track` itself.
+    fn freshest<'a>(&'a self, track: &'a Track) -> &'a Track {
+        let key = track.key();
+        let current = self
+            .playback
+            .current_track
+            .as_ref()
+            .filter(|c| c.provider_id == track.provider_id && c.has_key(&key));
+        let listed = || {
+            (self.providers.registry.active_id() == &*track.provider_id)
+                .then(|| self.library.tracks.iter().find(|t| t.has_key(&key)))
+                .flatten()
+                .map(|t| &**t)
+        };
+        current.or_else(listed).unwrap_or(track)
     }
 
     /// The header-search query changed (as the user types). A non-empty
@@ -700,6 +725,7 @@ impl Session {
                 if self.is_stale_reload(generation, &provider_id) {
                     return LibraryApplied::Stale;
                 }
+                self.providers.note_health(provider_id, None::<&str>);
                 self.library.scanning = false;
                 // Swaps a staged refresh in atomically (the previously
                 // displayed library was never cleared, so there is no
@@ -729,6 +755,8 @@ impl Session {
                 if self.is_stale_reload(generation, &provider_id) {
                     return LibraryApplied::Stale;
                 }
+                self.providers
+                    .note_health(provider_id.clone(), Some(&reason));
                 self.library.scanning = false;
                 // Never swap in an empty or truncated staging buffer: the
                 // library on screen (a cache seed or the previous load)
@@ -749,7 +777,7 @@ impl Session {
                         reason,
                     }
                 } else {
-                    LibraryApplied::ActionFailed(reason)
+                    LibraryApplied::LoadFailed(reason)
                 }
             }
             LibraryEvent::SyncSkipped {
@@ -766,7 +794,7 @@ impl Session {
                 self.library.cancel_reload(generation);
                 let covers = self.library.covers.complete_staged(false);
                 for (key, state) in &favorites {
-                    self.set_favorite_local(key, *state);
+                    self.set_favorite_local(&provider_id, key, *state);
                 }
                 self.refresh_search();
                 LibraryApplied::Completed { covers }
@@ -794,24 +822,26 @@ impl Session {
                 LibraryApplied::Done
             }
             LibraryEvent::FavoriteToggled {
+                provider_id,
                 track_id,
                 optimistic,
                 result,
             } => match result {
                 Ok(state) => {
                     if state != optimistic {
-                        self.set_favorite_local(&track_id, state);
+                        self.set_favorite_local(&provider_id, &track_id, state);
                     }
-                    self.scrobble_favorite_changed(&track_id, state);
+                    self.scrobble_favorite_changed(&provider_id, &track_id, state);
                     LibraryApplied::Done
                 }
                 Err(e) => {
                     tracing::warn!("toggle_favorite failed: {e}");
-                    self.set_favorite_local(&track_id, !optimistic);
+                    self.set_favorite_local(&provider_id, &track_id, !optimistic);
                     LibraryApplied::ActionFailed(e)
                 }
             },
             LibraryEvent::RatingSet {
+                provider_id,
                 track_id,
                 previous,
                 result,
@@ -819,7 +849,7 @@ impl Session {
                 Ok(()) => LibraryApplied::Done,
                 Err(e) => {
                     tracing::warn!("set_rating failed: {e}");
-                    self.set_rating_local(&track_id, previous);
+                    self.set_rating_local(&provider_id, &track_id, previous);
                     LibraryApplied::ActionFailed(e)
                 }
             },
@@ -900,22 +930,23 @@ impl Session {
     }
 
     /// Flip a track's favourite flag: optimistically locally, then against
-    /// the active provider.
-    pub fn toggle_favorite(&mut self, track_id: String) -> Effect<LibraryEvent> {
-        let Some(provider) = self.providers.registry.active_shared() else {
+    /// the provider the track belongs to, which is not the active one for a
+    /// track queued before a source switch.
+    pub fn toggle_favorite(&mut self, track: &Track) -> Effect<LibraryEvent> {
+        let Some(provider) = self.providers.registry.get_shared(&track.provider_id) else {
             return Effect::none();
         };
-        let optimistic = !self
-            .library
-            .favorite_state(self.playback.current_track.as_ref(), &track_id)
-            .unwrap_or(false);
-        self.set_favorite_local(&track_id, optimistic);
+        let track_id = track.key();
+        let provider_id = track.provider_id.to_string();
+        let optimistic = !self.freshest(track).is_favorite;
+        self.set_favorite_local(&provider_id, &track_id, optimistic);
         Effect::future(async move {
             let result = provider
                 .toggle_favorite(&track_id)
                 .await
                 .map_err(|e| e.to_string());
             LibraryEvent::FavoriteToggled {
+                provider_id,
                 track_id,
                 optimistic,
                 result,
@@ -924,21 +955,27 @@ impl Session {
     }
 
     /// Rate a track (`0` clears the rating): optimistically locally, then
-    /// against the active provider.
-    pub fn set_rating(&mut self, track_id: String, rating: u8) -> Effect<LibraryEvent> {
-        let Some(provider) = self.providers.registry.active_shared() else {
+    /// against the provider the track belongs to (see
+    /// [`Self::toggle_favorite`]).
+    pub fn set_rating(&mut self, track: &Track, rating: u8) -> Effect<LibraryEvent> {
+        let Some(provider) = self.providers.registry.get_shared(&track.provider_id) else {
             return Effect::none();
         };
-        let previous = self
-            .library
-            .rating_state(self.playback.current_track.as_ref(), &track_id);
-        self.set_rating_local(&track_id, if rating == 0 { None } else { Some(rating) });
+        let track_id = track.key();
+        let provider_id = track.provider_id.to_string();
+        let previous = self.freshest(track).rating;
+        self.set_rating_local(
+            &provider_id,
+            &track_id,
+            if rating == 0 { None } else { Some(rating) },
+        );
         Effect::future(async move {
             let result = provider
                 .set_rating(&track_id, rating)
                 .await
                 .map_err(|e| e.to_string());
             LibraryEvent::RatingSet {
+                provider_id,
                 track_id,
                 previous,
                 result,
@@ -1977,7 +2014,7 @@ mod tests {
 
     #[test]
     fn favorite_changes_reach_the_search_results() {
-        let mut session = test_session();
+        let mut session = super::super::test_support::session_with_two_sources().0;
         loaded(
             &mut session,
             vec![
@@ -1988,7 +2025,7 @@ mod tests {
         );
         drop(session.set_search_query("thriller".into()));
         session.apply_library_event(LibraryEvent::SearchDebounced(1));
-        session.set_favorite_local("2", true);
+        session.set_favorite_local("local", "2", true);
         assert!(session.library.visible_tracks()[0].is_favorite);
         assert!(session.library.visible_albums()[0].tracks[0].is_favorite);
     }
@@ -2196,7 +2233,7 @@ mod tests {
         );
 
         let applied = load_failed(&mut session, generation);
-        assert!(matches!(applied, LibraryApplied::ActionFailed(r) if r == "boom"));
+        assert!(matches!(applied, LibraryApplied::LoadFailed(r) if r == "boom"));
         assert!(!session.library.scanning);
         assert_eq!(visible_names(&session), ["A", "B"]);
         assert!(session.library.covers.contains("a") && session.library.covers.contains("b"));
@@ -2281,7 +2318,7 @@ mod tests {
         ));
 
         let applied = session.apply_library_event(event);
-        assert!(matches!(applied, LibraryApplied::ActionFailed(r) if r.contains("disk I/O")));
+        assert!(matches!(applied, LibraryApplied::LoadFailed(r) if r.contains("disk I/O")));
         assert_eq!(visible_names(&session), ["A"]);
         assert!(session.library.covers.contains("a"));
     }
@@ -2370,7 +2407,7 @@ mod tests {
         session.playlists.smart_playlist_tracks = vec![rated.clone()];
         session.playback.current_track = Some(rated.clone());
 
-        session.set_rating_local(&rated.key(), Some(4));
+        session.set_rating_local("local", &rated.key(), Some(4));
         let p = &session.playlists.playlists[0];
         assert_eq!(p.tracks[0].rating, Some(4));
         assert_eq!(p.tracks[1].rating, None);
@@ -2436,5 +2473,55 @@ mod tests {
         );
         assert!(matches!(applied, LibraryApplied::Stale));
         assert!(session.library.covers.is_empty());
+    }
+
+    #[test]
+    fn a_favorite_toggle_stays_with_the_provider_of_the_track() {
+        use super::super::test_support::session_with_two_sources;
+        let (mut session, remote) = session_with_two_sources();
+        // The browsed local library holds a track with the very same key.
+        session.library.tracks = vec![Arc::new(track(7))];
+        session.playback.current_track = Some(remote.clone());
+
+        drop(session.toggle_favorite(&remote));
+        assert!(session.playback.current_track.as_ref().unwrap().is_favorite);
+        assert!(!session.library.tracks[0].is_favorite);
+
+        // Toggling again flips the playing copy back, not the library's.
+        let mut stale = remote.clone();
+        stale.is_favorite = false;
+        drop(session.toggle_favorite(&stale));
+        assert!(!session.playback.current_track.as_ref().unwrap().is_favorite);
+        assert!(!session.library.tracks[0].is_favorite);
+
+        // And the local track is its own.
+        let local = Track::clone(&session.library.tracks[0]);
+        drop(session.toggle_favorite(&local));
+        assert!(session.library.tracks[0].is_favorite);
+        assert!(!session.playback.current_track.as_ref().unwrap().is_favorite);
+    }
+
+    #[test]
+    fn a_rating_stays_with_the_provider_of_the_track() {
+        use super::super::test_support::session_with_two_sources;
+        let (mut session, remote) = session_with_two_sources();
+        session.library.tracks = vec![Arc::new(track(7))];
+        session.playback.current_track = Some(remote.clone());
+
+        drop(session.set_rating(&remote, 5));
+        assert_eq!(
+            session.playback.current_track.as_ref().unwrap().rating,
+            Some(5)
+        );
+        assert_eq!(session.library.tracks[0].rating, None);
+    }
+
+    #[test]
+    fn a_track_of_an_unregistered_provider_is_left_alone() {
+        let mut session = test_session();
+        let mut radio = track(1);
+        radio.provider_id = "radio".into();
+        assert!(session.toggle_favorite(&radio).is_none());
+        assert!(session.set_rating(&radio, 3).is_none());
     }
 }

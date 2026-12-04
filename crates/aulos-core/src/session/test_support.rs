@@ -11,17 +11,17 @@ use super::{
     PlaybackState, PlaylistsState, ProvidersState, RadioState, Session,
 };
 use crate::config::Config;
-use crate::library::Track;
 use crate::library::artist_info::ArtistInfoStore;
 use crate::library::history::LOCAL_PROVIDER;
 use crate::library::home_state::HomeState;
 use crate::library::palette::CoverByteCache;
 use crate::library::properties::PropertiesState;
 use crate::library::state::LibraryState;
+use crate::library::{Album, Artist, Lyrics, Track};
 use crate::online::scrobble::ScrobbleController;
 use crate::player::eq_presets::EqPresetManager;
 use crate::player::extras::PlaybackExtrasState;
-use crate::provider::ProviderRegistry;
+use crate::provider::{MusicProvider, ProviderError, ProviderRegistry, ProviderType};
 use crate::tagger::TaggerState;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -160,4 +160,68 @@ pub(crate) fn track(id: i64) -> Track {
         added_at: 0,
         favorited_at: 0,
     }
+}
+
+/// A registrable provider with no library, for tests of how the session
+/// routes work to the provider a track belongs to.
+pub(super) struct StubProvider {
+    pub id: &'static str,
+    pub kind: ProviderType,
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+impl MusicProvider for StubProvider {
+    fn id(&self) -> &str {
+        self.id
+    }
+    fn name(&self) -> &str {
+        self.id
+    }
+    fn provider_type(&self) -> ProviderType {
+        self.kind
+    }
+    async fn browse_albums(&self) -> Result<Vec<Album>, ProviderError> {
+        Ok(Vec::new())
+    }
+    async fn browse_artists(&self) -> Result<Vec<Artist>, ProviderError> {
+        Ok(Vec::new())
+    }
+    async fn browse_tracks(&self) -> Result<Vec<Track>, ProviderError> {
+        Ok(Vec::new())
+    }
+    async fn search(&self, _query: &str) -> Result<Vec<Track>, ProviderError> {
+        Ok(Vec::new())
+    }
+    async fn get_cover_art(&self, _album: &Album) -> Result<Option<Vec<u8>>, ProviderError> {
+        Ok(None)
+    }
+    async fn get_lyrics(&self, _track: &Track) -> Result<Option<Lyrics>, ProviderError> {
+        Ok(None)
+    }
+    async fn sync_library(
+        &self,
+        _progress: Arc<crate::library::scan_progress::ScanProgress>,
+    ) -> Result<usize, ProviderError> {
+        Ok(0)
+    }
+}
+
+/// A session with the local library active and a Subsonic provider `"sub"`
+/// registered beside it, plus a track of that provider whose key (`"7"`)
+/// equals the id of the local track 7.
+pub(super) fn session_with_two_sources() -> (Session, Track) {
+    let mut session = test_session();
+    let db = crate::library::LibraryDb::open_memory().expect("db");
+    let local = crate::provider::local::LocalProvider::new(db, Vec::new());
+    session.providers.registry.register(Arc::new(local));
+    session.providers.registry.register(Arc::new(StubProvider {
+        id: "sub",
+        kind: ProviderType::Subsonic,
+    }));
+    assert!(session.providers.registry.set_active("local"));
+    let mut remote = track(7);
+    remote.provider_id = "sub".into();
+    remote.path = "7".into();
+    (session, remote)
 }

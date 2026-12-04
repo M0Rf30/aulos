@@ -3,8 +3,8 @@
 use crate::app::App;
 use crate::theme::{self, Accent, ColorExt, Palette, Theme};
 use crate::widgets::{
-    Covers, PillKind, avatar_tile, chip, cover_image, empty_state, empty_state_actions, paint_icon,
-    paint_text, pill_button, segmented, skeleton, text_field, text_width,
+    Covers, EmptyState, PillKind, avatar_tile, chip, cover_image, empty_state, empty_state_actions,
+    paint_icon, paint_text, pill_button, segmented, skeleton, text_field, text_width,
 };
 use aulos_core::online::UrlError;
 use aulos_core::online::radio::{
@@ -579,12 +579,15 @@ fn discover(
         let body = aulos_core::fl!("radio-unreachable-body", count = radio.stations.len());
         let (retry, saved) = empty_state_actions(
             ui,
-            regular::CELL_SIGNAL_X,
-            &aulos_core::fl!("radio-unreachable-title"),
-            &body,
+            &EmptyState {
+                icon: regular::CELL_SIGNAL_X,
+                title: &aulos_core::fl!("radio-unreachable-title"),
+                body: &body,
+                detail: None,
+                error: true,
+            },
             &aulos_core::fl!("radio-retry"),
             Some(aulos_core::fl!("radio-go-to-saved").as_str()),
-            true,
         );
         if retry {
             intents.push(match st.last {

@@ -857,6 +857,13 @@ home-similar-hint = Künstler, die dir gefallen könnten
 home-not-in-library = Nicht in deiner Mediathek
 home-empty-scanning-body = Mediathek wird gescannt… Vorschläge erscheinen, sobald deine Musik indiziert ist.
 home-empty-body = Füge in den Einstellungen einen Musikordner hinzu oder verbinde einen Server. Internetradio und Podcasts funktionieren ohne Mediathek.
+source-unavailable-offline-title = { $name } ist nicht erreichbar
+source-unavailable-offline-body = Prüfe die Serveradresse und deine Verbindung oder wechsle zu einer anderen Quelle.
+source-unavailable-connecting-title = Verbindung zu { $name } wird hergestellt…
+source-unavailable-connecting-body = Die Bibliothek erscheint, sobald der Server antwortet.
+source-unavailable-empty-title = { $name } enthält keine Musik
+source-unavailable-empty-body = Der Server hat geantwortet, aber seine Bibliothek ist leer. Wechsle zu einer anderen Quelle oder prüfe den Server.
+source-switch = Quelle wechseln
 home-shuffle-everything = Alles zufällig wiedergeben
 home-browse-albums = Alben durchsuchen
 home-see-all = Alle anzeigen
@@ -1509,6 +1516,9 @@ overlays-username = Benutzername
 overlays-password = Passwort
 overlays-sign-in = Anmelden
 overlays-cancel = Abbrechen
+overlays-switch-title = Der Wechsel zu { $name } beendet die Wiedergabe
+overlays-switch-body = Die aktuelle Warteschlange wird geleert und die laufende Musik stoppt.
+overlays-switch = Wechseln
 
 # queue
 queue-empty-meta = Leer
@@ -1533,7 +1543,14 @@ toolbar-back = Zurück
 toolbar-forward = Vor
 toolbar-search-short = Suchen
 toolbar-search-long = Alben, Künstler, Titel suchen
-toolbar-all-sources = Alle Quellen
+toolbar-search-source = { $source } durchsuchen
+
+# source switcher
+source-kind-local = Lokale Bibliothek
+source-kind-subsonic = Subsonic-Server
+source-kind-mpd = MPD-Server
+source-status-connecting = Verbindung wird hergestellt…
+source-status-offline = Offline
 
 # mini player
 mini-nothing-playing = Keine Wiedergabe

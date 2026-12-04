@@ -7,7 +7,7 @@
 
 use crate::app::{App, Route};
 use crate::theme::{self, ColorExt, Theme};
-use crate::views::menus;
+use crate::views::{menus, sources};
 use crate::widgets::{
     IconBtn, PillKind, avatar_tile, cover_image, empty_state, gradient_fill, paint_icon,
     paint_text, pill_button, seed_colors, skeleton,
@@ -17,6 +17,8 @@ use aulos_core::library::history::{AlbumRef, DecadeCount, HomeData};
 use aulos_core::library::home::artist_tracks;
 use aulos_core::library::home_state::{Greeting, decade_label};
 use aulos_core::library::{CoverArt, Track};
+use aulos_core::provider::ProviderType;
+use aulos_core::session::{Session, SourceInfo};
 use chrono::Timelike;
 use egui::scroll_area::ScrollBarVisibility;
 use egui::{
@@ -65,6 +67,8 @@ enum Act {
     PlayDecade,
     ShuffleAll,
     Goto(Route),
+    /// An action of the unavailable-source card.
+    Source(sources::Pick),
     OpenUrl(String),
 }
 
@@ -165,6 +169,7 @@ fn apply(app: &mut App, out: Out) {
             play_shuffled(app, tracks);
         }
         Act::Goto(route) => app.navigate(route),
+        Act::Source(pick) => sources::apply(app, pick),
         Act::OpenUrl(url) => {
             if url.starts_with("https://")
                 && let Err(error) = aulos_core::desktop::browser::open_in_browser(&url)
@@ -197,12 +202,32 @@ pub fn play_shuffled(app: &mut App, tracks: Vec<Track>) {
 // Home
 // ---------------------------------------------------------------------------
 
+/// The active source, when Home has nothing to show for it and says why
+/// ([`sources::unavailable_card`]) instead of the first-run welcome. A local library
+/// is never "unavailable": it shows the welcome.
+fn unavailable_source(session: &Session) -> Option<SourceInfo> {
+    let nothing = session.library.albums.is_empty()
+        && session
+            .home
+            .data
+            .as_ref()
+            .is_none_or(|d| d.total_albums == 0);
+    session
+        .active_source()
+        .filter(|s| nothing && s.kind != ProviderType::Local)
+}
+
 fn home_page(app: &App, ui: &mut Ui, st: &mut State, out: &mut Out) {
     let library_albums = app.session.library.albums.len();
     let data = app.session.home.data.as_ref();
     let nothing = library_albums == 0 && data.is_none_or(|d| d.total_albums == 0);
     if nothing {
-        welcome(app, ui, out);
+        match unavailable_source(&app.session) {
+            Some(source) => {
+                out.act = sources::unavailable_card(app, ui, &source).map(Act::Source);
+            }
+            None => welcome(app, ui, out),
+        }
         return;
     }
     let State { offsets, asked } = st;
@@ -216,7 +241,12 @@ fn home_page(app: &App, ui: &mut Ui, st: &mut State, out: &mut Out) {
                 bottom: 32,
             })
             .show(ui, |ui| {
-                greeting(app, ui, library_albums);
+                greeting(
+                    app,
+                    ui,
+                    library_albums,
+                    app.session.active_source().as_ref(),
+                );
                 ui.add_space(SECTION_GAP);
 
                 let Some(data) = data else {
@@ -387,7 +417,7 @@ fn home_page(app: &App, ui: &mut Ui, st: &mut State, out: &mut Out) {
     });
 }
 
-fn greeting(app: &App, ui: &mut Ui, library_albums: usize) {
+fn greeting(app: &App, ui: &mut Ui, library_albums: usize, source: Option<&SourceInfo>) {
     let pal = app.pal;
     let text = Greeting::for_hour(chrono::Local::now().hour())
         .text_for(&app.session.config.config.user_name);
@@ -456,6 +486,11 @@ fn greeting(app: &App, ui: &mut Ui, library_albums: usize) {
                 );
             }
         },
+    }
+    // With several sources, the header says which one the shelves are from.
+    if let Some(source) = source.filter(|_| app.session.providers.provider_list.len() > 1) {
+        ui.add_space(6.0);
+        sources::badge(ui, &pal, source);
     }
 }
 

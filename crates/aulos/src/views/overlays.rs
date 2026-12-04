@@ -16,6 +16,13 @@ pub struct State {
     connect: Option<ConnectFailure>,
     auth: Option<AuthDraft>,
     prompt: Option<Prompt>,
+    switch: Option<SwitchStop>,
+}
+
+/// A source switch that ends the playback, waiting for the user's word.
+struct SwitchStop {
+    index: usize,
+    name: String,
 }
 
 /// A provider that could not be reached. `mpd` / `subsonic` index the edit
@@ -60,6 +67,7 @@ enum Act {
     Retry,
     LocalOnly,
     EditServer,
+    ConfirmSwitch,
 }
 
 /// A provider connection failed (`ProviderConnectFailed`). Repeated failures
@@ -115,6 +123,16 @@ pub fn on_connect_failed(app: &mut App, provider: &str, reason: &str, unauthoriz
     }
 }
 
+/// Asks before switching to source `index` stops the playback.
+pub fn confirm_switch(app: &mut App, index: usize) {
+    if let Some((_, name)) = app.session.providers.provider_list.get(index) {
+        app.views.overlays.switch = Some(SwitchStop {
+            index,
+            name: name.clone(),
+        });
+    }
+}
+
 /// A single-line text dialog. `on_submit` receives the trimmed, non-empty text.
 pub fn prompt(
     app: &mut App,
@@ -140,7 +158,7 @@ pub fn prompt(
 /// Whether a dialog is open. Lets Esc go to the dialog before other sheets.
 pub fn active(app: &App) -> bool {
     let state = &app.views.overlays;
-    state.connect.is_some() || state.auth.is_some() || state.prompt.is_some()
+    state.any()
 }
 
 pub fn show(app: &mut App, ctx: &Context) {
@@ -159,6 +177,8 @@ pub fn show(app: &mut App, ctx: &Context) {
         prompt_dialog(ctx, pal, &mut st)
     } else if st.auth.is_some() {
         auth_dialog(ctx, pal, &mut st)
+    } else if st.switch.is_some() {
+        switch_dialog(ctx, pal, &st)
     } else if st.connect.is_some() {
         connect_dialog(ctx, pal, &st, has_local)
     } else {
@@ -176,7 +196,10 @@ pub fn show(app: &mut App, ctx: &Context) {
 
 impl State {
     fn any(&self) -> bool {
-        self.prompt.is_some() || self.auth.is_some() || self.connect.is_some()
+        self.prompt.is_some()
+            || self.auth.is_some()
+            || self.switch.is_some()
+            || self.connect.is_some()
     }
 }
 
@@ -185,7 +208,8 @@ fn apply(app: &mut App, act: Act) {
         Act::None => {}
         Act::Dismiss => {
             let st = &mut app.views.overlays;
-            if st.prompt.take().is_none() && st.auth.take().is_none() {
+            if st.prompt.take().is_none() && st.auth.take().is_none() && st.switch.take().is_none()
+            {
                 st.connect = None;
             }
         }
@@ -226,7 +250,12 @@ fn apply(app: &mut App, act: Act) {
                 .iter()
                 .position(|(id, _)| id == "local");
             if let Some(i) = local {
-                let update = app.session.switch_provider(i);
+                app.switch_source(i);
+            }
+        }
+        Act::ConfirmSwitch => {
+            if let Some(stop) = app.views.overlays.switch.take() {
+                let update = app.session.switch_provider(stop.index);
                 app.run(update);
             }
         }
@@ -310,6 +339,44 @@ fn footer(ui: &mut Ui, buttons: &[(String, Option<&str>, PillKind, Act)]) -> Act
         }
     });
     act
+}
+
+fn switch_dialog(ctx: &Context, pal: Palette, st: &State) -> Act {
+    let Some(stop) = st.switch.as_ref() else {
+        return Act::None;
+    };
+    dialog(ctx, "overlay_switch", pal, 420.0, |ui| {
+        ui.horizontal_top(|ui| {
+            badge(ui, regular::ARROWS_LEFT_RIGHT, pal.warn);
+            ui.vertical(|ui| {
+                ui.add_space(2.0);
+                title(
+                    ui,
+                    pal,
+                    &aulos_core::fl!("overlays-switch-title", name = stop.name.clone()),
+                );
+                ui.add_space(4.0);
+                body_text(ui, pal, &aulos_core::fl!("overlays-switch-body"));
+            });
+        });
+        footer(
+            ui,
+            &[
+                (
+                    aulos_core::fl!("overlays-switch"),
+                    None,
+                    PillKind::Primary,
+                    Act::ConfirmSwitch,
+                ),
+                (
+                    aulos_core::fl!("overlays-cancel"),
+                    None,
+                    PillKind::Ghost,
+                    Act::Dismiss,
+                ),
+            ],
+        )
+    })
 }
 
 fn connect_dialog(ctx: &Context, pal: Palette, st: &State, has_local: bool) -> Act {

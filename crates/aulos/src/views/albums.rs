@@ -10,11 +10,11 @@ use crate::widgets::{
 };
 use aulos_core::config::ViewMode;
 use aulos_core::format::format_duration;
-use aulos_core::library::Album;
 use aulos_core::library::album_filter::{AlbumFilter, AlbumFilterCache};
 use aulos_core::library::quality::AudioQuality;
 use aulos_core::library::queue_source::QueueSource;
 use aulos_core::library::release_kind::ReleaseKind;
+use aulos_core::library::{Album, Track};
 use egui::{
     Align, CornerRadius, Layout, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
 };
@@ -49,7 +49,7 @@ enum Action {
     QueueAlbum { album: usize, next: bool },
     Menu(MenuAction),
     Favorite(aulos_core::library::Track),
-    Rate { id: String, stars: u8 },
+    Rate { track: Track, stars: u8 },
     Select(String),
     Go(Route),
     ClearSearch,
@@ -83,10 +83,7 @@ fn apply(app: &mut App, action: Action) {
         }
         Action::Menu(a) => menus::apply(app, a),
         Action::Favorite(track) => app.toggle_favorite(&track),
-        Action::Rate { id, stars } => {
-            let eff = app.session.set_rating(id, stars);
-            app.run(eff);
-        }
+        Action::Rate { track, stars } => app.rate(&track, stars),
         Action::Select(id) => app.views.albums.selected = Some(id),
         Action::Go(route) => app.navigate(route),
         Action::ClearSearch => app.clear_search(),
@@ -1129,11 +1126,11 @@ fn detail(app: &mut App, ui: &mut Ui, key: &str, actions: &mut Vec<Action>) {
                         });
                     }
                     if out.toggle_favorite {
-                        actions.push(Action::Favorite(aulos_core::library::Track::clone(track)));
+                        actions.push(Action::Favorite(Track::clone(track)));
                     }
                     if let Some(stars) = out.set_rating {
                         actions.push(Action::Rate {
-                            id: track.key(),
+                            track: Track::clone(track),
                             stars,
                         });
                     }
