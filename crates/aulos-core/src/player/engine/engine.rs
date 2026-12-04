@@ -511,7 +511,7 @@ struct ThreadContext {
     /// Fade in/out ramp control shared with the output's device callback.
     fade: Arc<FadeControl>,
     /// Set (together with `stop_flag`) when this thread should fade out
-    /// before closing its stream — see `PlaybackEngine::retire_gracefully`.
+    /// before closing its stream — see `PlaybackEngine::retire`.
     graceful_stop: Arc<AtomicBool>,
     #[cfg(feature = "visualizer")]
     pcm_buffer: Arc<Mutex<Option<Arc<std::sync::Mutex<PcmBuffer>>>>>,
@@ -555,9 +555,10 @@ pub struct PlaybackEngine {
     status: Arc<SharedStatus>,
     fade: Arc<FadeControl>,
     graceful_stop: Arc<AtomicBool>,
-    /// Threads told to fade out and exit that may still be running; joined
-    /// by the next playback thread (or on drop) so `stop()`/`play()` never
-    /// block the UI thread for the duration of a fade.
+    /// Threads told to stop (some fading out) that may still be running;
+    /// joined by the next playback thread (or, bounded, on drop) so
+    /// `stop()`/`play()` never block the UI thread for the duration of a
+    /// fade or a stalled network read.
     retiring: Vec<thread::JoinHandle<()>>,
     #[cfg(feature = "visualizer")]
     pcm_buffer: Arc<Mutex<Option<Arc<std::sync::Mutex<PcmBuffer>>>>>,
@@ -610,21 +611,6 @@ impl PlaybackEngine {
         }
     }
 
-    /// Signal the current playback thread to stop and join it (together
-    /// with any thread still fading out behind it). Leaves
-    /// `run_state`/`status` untouched — callers decide what those should
-    /// become afterward (a fresh `play()` vs. a real `stop()`).
-    fn join_thread(&mut self) {
-        self.stop_flag.store(true, Ordering::Release);
-        self.command_tx = None;
-        if let Some(handle) = self.thread.take() {
-            let _ = handle.join();
-        }
-        for handle in self.retiring.drain(..) {
-            let _ = handle.join();
-        }
-    }
-
     /// Whether a fade-out is worth doing right now: fades are enabled and
     /// audio is audibly running (not paused/stopped/still opening).
     fn can_fade_out(&self) -> bool {
@@ -634,17 +620,25 @@ impl PlaybackEngine {
             && self.thread.as_ref().is_some_and(|h| !h.is_finished())
     }
 
-    /// Ask the current thread to fade out and exit WITHOUT waiting for it.
+    /// Tell the current thread to stop (with a fade-out when `graceful`)
+    /// WITHOUT waiting for it: it may be blocked on a stalled HTTP connect
+    /// or read for tens of seconds, and the callers run on the UI thread.
     /// Returns every handle the caller is now responsible for joining
-    /// (this thread plus earlier retirees).
-    fn retire_gracefully(&mut self) -> Vec<thread::JoinHandle<()>> {
-        self.graceful_stop.store(true, Ordering::Release);
+    /// (this thread plus earlier retirees that are still running); the next
+    /// playback thread joins them before it opens its output, and
+    /// [`Drop`] joins them with a bound.
+    /// Leaves `run_state`/`status` untouched: callers decide what those
+    /// become (a fresh `play()` vs. a real `stop()`).
+    fn retire(&mut self, graceful: bool) -> Vec<thread::JoinHandle<()>> {
+        if graceful {
+            self.graceful_stop.store(true, Ordering::Release);
+        }
         self.stop_flag.store(true, Ordering::Release);
         self.command_tx = None;
         let mut handles = std::mem::take(&mut self.retiring);
-        if let Some(handle) = self.thread.take() {
-            handles.push(handle);
-        }
+        handles.extend(self.thread.take());
+        // A thread that already ended needs no join.
+        handles.retain(|handle| !handle.is_finished());
         handles
     }
 
@@ -653,23 +647,13 @@ impl PlaybackEngine {
     /// precomputed dB adjustment, converted to a linear multiplier once
     /// here.
     ///
-    /// With fades enabled and audio running, the old thread fades out on
-    /// its own and the new thread waits for it before opening its output,
-    /// so a manual skip is "fade out, then fade in" without blocking the
-    /// caller. Otherwise the old thread is stopped and joined immediately.
+    /// The old thread is never joined here: with fades enabled and audio
+    /// running it fades out on its own, otherwise it is just told to stop,
+    /// and the new thread waits for it before opening its output. A manual
+    /// skip is thus "fade out, then fade in" without blocking the caller,
+    /// and a source stuck connecting cannot freeze the UI.
     pub fn play(&mut self, source: PlaySource, replay_gain_db: Option<f32>) -> Result<()> {
-        let prev = if self.can_fade_out() {
-            self.retire_gracefully()
-        } else {
-            self.stop_flag.store(true, Ordering::Release);
-            self.command_tx = None;
-            if let Some(handle) = self.thread.take() {
-                let _ = handle.join();
-            }
-            // Predecessors that are already fading out are not waited for
-            // here; the new thread joins them before it opens its output.
-            std::mem::take(&mut self.retiring)
-        };
+        let prev = self.retire(self.can_fade_out());
         // Each thread owns its own stop flags: the retired one keeps
         // seeing `true` while the new one starts from `false`.
         self.stop_flag = Arc::new(AtomicBool::new(false));
@@ -752,15 +736,12 @@ impl PlaybackEngine {
         self.run_state.store(RUN_PLAYING, Ordering::Release);
     }
 
-    /// Stop playback entirely. With fades enabled and audio running, the
-    /// thread fades out and exits in the background (joined later); the
-    /// caller is never blocked for the fade's duration.
+    /// Stop playback entirely. The thread exits in the background (after a
+    /// fade-out when fades are enabled and audio is running) and is joined
+    /// later; the caller is never blocked, not for the fade and not for a
+    /// source that is stalled.
     pub fn stop(&mut self) {
-        if self.can_fade_out() {
-            self.retiring = self.retire_gracefully();
-        } else {
-            self.join_thread();
-        }
+        self.retiring = self.retire(self.can_fade_out());
         self.run_state.store(RUN_STOPPED, Ordering::Release);
         *self.next_track.lock() = None;
         self.status.reset_for_stop();
@@ -877,15 +858,27 @@ impl PlaybackEngine {
     }
 }
 
+/// How long [`PlaybackEngine`]'s drop waits for playback threads to wind
+/// down. A thread stuck in a network read is left to the process exit.
+const DROP_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Join the threads that end within `timeout` (in total); detach the rest.
+fn join_bounded(handles: Vec<thread::JoinHandle<()>>, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    for handle in handles {
+        while !handle.is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        if handle.is_finished() {
+            let _ = handle.join();
+        }
+    }
+}
+
 impl Drop for PlaybackEngine {
     fn drop(&mut self) {
-        self.stop_flag.store(true, Ordering::Release);
-        if let Some(handle) = self.thread.take() {
-            let _ = handle.join();
-        }
-        for handle in self.retiring.drain(..) {
-            let _ = handle.join();
-        }
+        let handles = self.retire(false);
+        join_bounded(handles, DROP_JOIN_TIMEOUT);
     }
 }
 
@@ -920,6 +913,9 @@ fn playback_thread_main(
         for handle in prev {
             let _ = handle.join();
         }
+        // A predecessor that was stopped without waiting may have reached
+        // any of these (even `probing`) while winding down.
+        ctx.status.probing.store(true, Ordering::Release);
         ctx.status.track_finished.store(false, Ordering::Release);
         ctx.status.queue_exhausted.store(false, Ordering::Release);
         ctx.status.position_nanos.store(0, Ordering::Release);
@@ -1389,7 +1385,7 @@ impl PcmSink {
     }
 
     /// Close the output. When this thread was retired gracefully (see
-    /// `PlaybackEngine::retire_gracefully`) the buffered audio is faded to
+    /// `PlaybackEngine::retire`) the buffered audio is faded to
     /// silence first. Capped below the output's buffer depth since nothing
     /// is decoded during this wait.
     fn stop(&mut self) {
@@ -2154,6 +2150,51 @@ mod tests {
 
         record_icy_title(&slot, Some(&title("StreamTitle='Next';")));
         assert_eq!(slot.lock().as_deref(), Some("Next"));
+    }
+
+    /// A thread standing in for a playback thread stuck on a network read
+    /// until `release` fires.
+    fn stalled_thread() -> (thread::JoinHandle<()>, mpsc::Sender<()>) {
+        let (release, blocked) = mpsc::channel::<()>();
+        let handle = thread::spawn(move || {
+            let _ = blocked.recv();
+        });
+        (handle, release)
+    }
+
+    #[test]
+    fn stop_does_not_wait_for_a_stalled_playback_thread() {
+        let mut engine = idle_engine();
+        let (handle, release) = stalled_thread();
+        engine.thread = Some(handle);
+
+        let started = Instant::now();
+        engine.stop();
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert_eq!(engine.retiring.len(), 1, "left to be joined later");
+        assert!(engine.thread.is_none());
+
+        // A later stop keeps tracking it until it ends, then forgets it.
+        engine.stop();
+        assert_eq!(engine.retiring.len(), 1);
+        release.send(()).unwrap();
+        while !engine.retiring[0].is_finished() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        engine.stop();
+        assert!(engine.retiring.is_empty());
+    }
+
+    #[test]
+    fn join_bounded_gives_up_on_a_stalled_thread() {
+        let (stalled, release) = stalled_thread();
+        let finished = thread::spawn(|| {});
+        let started = Instant::now();
+        join_bounded(vec![finished, stalled], Duration::from_millis(100));
+        let waited = started.elapsed();
+        assert!(waited >= Duration::from_millis(100), "{waited:?}");
+        assert!(waited < Duration::from_secs(2), "{waited:?}");
+        release.send(()).unwrap();
     }
 
     #[test]
