@@ -258,6 +258,10 @@ pub struct App {
     /// The user chose to quit (tray menu, MPRIS): the close is not
     /// intercepted.
     quitting: bool,
+    /// Desktop: when [`Self::quit`] first ran, so the host can finish a quit
+    /// whose close request no frame ever carried (see [`Self::quit_stuck`]).
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    quit_requested_at: Option<std::time::Instant>,
     /// The running visualizer (None: hidden, nothing renders or captures).
     #[cfg(feature = "visualizer")]
     pub viz: Option<crate::viz::Viz>,
@@ -391,6 +395,8 @@ impl App {
             window_hidden: false,
             was_minimized: false,
             quitting: false,
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            quit_requested_at: None,
             #[cfg(feature = "visualizer")]
             viz: None,
             #[cfg(feature = "visualizer")]
@@ -1035,6 +1041,9 @@ impl App {
     /// headless loop (see `host.rs`).
     fn quit(&mut self) {
         self.quitting = true;
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        self.quit_requested_at
+            .get_or_insert_with(std::time::Instant::now);
         self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
@@ -1416,11 +1425,25 @@ impl App {
         self.window_hidden && !self.quitting
     }
 
-    /// Whether a quit is pending: the watchdog finishes it when no frame
-    /// comes to carry the window's close request (see `host.rs`).
+    /// Whether a quit was requested at least `grace` ago and no frame has
+    /// run since, so the window's close request is still waiting for one
+    /// (an invisible Wayland surface gets no frame callbacks). A window that
+    /// draws, even rarely, closes through eframe as usual.
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-    pub fn is_quitting(&self) -> bool {
-        self.quitting
+    pub fn quit_stuck(&self, grace: std::time::Duration) -> bool {
+        self.quit_requested_at
+            .is_some_and(|at| at.elapsed() >= grace && self.last_frame < at)
+    }
+
+    /// Finishes a [`Self::quit_stuck`] quit without the window: stops
+    /// playback (the output closes its device cleanly, DoP included) and runs
+    /// the same cleanup as eframe's exit path. The caller then ends the
+    /// process.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    pub fn finish_stuck_quit(&mut self) {
+        let update = self.session.stop();
+        self.run(update);
+        eframe::App::on_exit(self);
     }
 
     /// Whether no UI frame has run for `limit`, so the watchdog pumps for it.
@@ -1743,6 +1766,13 @@ impl eframe::App for App {
         self.toasts.retain(|t| now - t.born < t.life);
         if !self.toasts.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(250));
+        }
+        // Closing takes two passes (the Close command becomes a close event,
+        // the next pass acts on it). On an invisible Wayland surface eframe
+        // only runs logic-only passes for overdue repaint requests, so keep
+        // one pending until the window is gone.
+        if self.quitting {
+            ctx.request_repaint();
         }
         if let Some(mut smoke) = self.smoke.take() {
             if smoke.step(self, ctx) {
