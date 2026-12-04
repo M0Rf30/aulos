@@ -1002,6 +1002,17 @@ fn resolve_start(
     }
 }
 
+/// Take the look-ahead track out of its slot. A function of its own so the
+/// slot's lock is released before the caller opens the track (an HTTP
+/// connect + probe, blocking the controlling side's `queue_next` and
+/// `clear_next` meanwhile) or runs a crossfade, and so that
+/// [`requeue_next`], which locks the slot again, cannot self-deadlock: a
+/// guard held in a `let` chain or an `if let` scrutinee lives for the whole
+/// block.
+fn claim_next(ctx: &ThreadContext) -> Option<PendingTrack> {
+    ctx.next_track.lock().take()
+}
+
 /// Open a pre-queued track's decoder, computing its linear gain. Logs and
 /// returns `None` on failure (mirrors rmpd's `next_song` handling: a failed
 /// open is treated as "nothing pending", never propagated as a hard error).
@@ -1141,10 +1152,8 @@ fn run_dsd(
 
         if bytes_read == 0 {
             ctx.status.track_finished.store(true, Ordering::Release);
-            let next =
-                ctx.next_track.lock().take().and_then(|p| {
-                    open_pending(p, &ctx.stop_flag, ctx.gapless.load(Ordering::Acquire))
-                });
+            let next = claim_next(ctx)
+                .and_then(|p| open_pending(p, &ctx.stop_flag, ctx.gapless.load(Ordering::Acquire)));
             let _ = output.stop();
             return match next {
                 Some((next_decoder, next_gain)) => DsdOutcome::Advance(next_decoder, next_gain),
@@ -1534,7 +1543,7 @@ fn run_pcm(
                 ((duration - crossfade_secs as f64) * samples_per_second as f64).max(0.0) as u64;
             if total_samples >= cf_start
                 && !crossfade_suppressed
-                && let Some(pending) = ctx.next_track.lock().take()
+                && let Some(pending) = claim_next(ctx)
             {
                 match open_pending(pending, &ctx.stop_flag, ctx.gapless.load(Ordering::Acquire)) {
                     Some((next_decoder, next_gain))
@@ -1645,10 +1654,8 @@ fn run_pcm(
             // EOS: claim a pre-fetched next track regardless of format/DSD
             // -ness — unlike rmpd, aulos rebuilds the output on a format
             // change instead of refusing the gapless advance outright.
-            let gapless_next =
-                ctx.next_track.lock().take().and_then(|p| {
-                    open_pending(p, &ctx.stop_flag, ctx.gapless.load(Ordering::Acquire))
-                });
+            let gapless_next = claim_next(ctx)
+                .and_then(|p| open_pending(p, &ctx.stop_flag, ctx.gapless.load(Ordering::Acquire)));
 
             match gapless_next {
                 Some((next_decoder, next_gain))
@@ -1950,6 +1957,50 @@ mod tests {
 
     fn idle_engine() -> PlaybackEngine {
         PlaybackEngine::new(new_shared_coeffs(), Arc::new(AtomicBool::new(true)))
+    }
+
+    /// A short mono 16-bit WAV in the temp dir; unique per `name` and process.
+    fn test_wav(name: &str, frames: u32) -> PathBuf {
+        let path =
+            std::env::temp_dir().join(format!("aulos-engine-{}-{name}.wav", std::process::id()));
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 8_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+        for n in 0..frames {
+            writer.write_sample((n % 100) as i16).unwrap();
+        }
+        writer.finalize().unwrap();
+        path
+    }
+
+    #[test]
+    fn a_claimed_look_ahead_can_be_handed_back_without_deadlock() {
+        // The crossfade abandons by calling `requeue_next`, which locks the
+        // slot `claim_next` just emptied; that must work on the same thread.
+        let path = test_wav("requeue", 800);
+        let engine = idle_engine();
+        let ctx = engine.context();
+        *ctx.next_track.lock() = Some(PendingTrack {
+            source: PendingSource::Lazy(PlaySource::LocalFile(path.clone())),
+            replay_gain_db: Some(-6.0),
+        });
+
+        let pending = claim_next(&ctx).expect("slot holds the track");
+        assert!(ctx.next_track.try_lock().is_some_and(|slot| slot.is_none()));
+        let (decoder, gain) = open_pending(pending, &ctx.stop_flag, true).expect("opens");
+        requeue_next(decoder, gain, &ctx);
+
+        let slot = ctx.next_track.lock();
+        let requeued = slot.as_ref().expect("handed back");
+        assert!(matches!(requeued.source, PendingSource::Opened(_)));
+        let db = requeued.replay_gain_db.expect("gain kept");
+        assert!((db + 6.0).abs() < 0.01, "{db}");
+        drop(slot);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
