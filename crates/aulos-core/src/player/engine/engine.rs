@@ -1894,27 +1894,42 @@ fn run_crossfade(
             };
         }
 
-        let n_mix = n_next;
         let progress = (overlap_done as f32 / window.max(1) as f32).clamp(0.0, 1.0);
         let (g_out, g_in) = crossfade::equal_power_gains(progress);
 
-        let mix = &mut cur_buf[..n_mix];
-        for s in mix.iter_mut() {
-            *s *= gain * g_out;
-        }
-        crossfade::mix_into(mix, &next_buf[..n_mix], 1.0, next_gain * g_in);
-
-        if sink.finish(mix, ctx).is_err() {
+        // An incoming track that ends mid-chunk leaves `n_cur - n_next`
+        // outgoing samples with nothing to blend: they still play.
+        let chunk = &mut cur_buf[..n_cur];
+        blend_chunk(
+            chunk,
+            &next_buf[..n_next],
+            gain * g_out,
+            next_gain * g_in,
+            gain,
+        );
+        if sink.finish(chunk, ctx).is_err() {
             return CrossfadeOutcome::Stopped;
         }
 
-        overlap_done += n_mix as u64;
-        next_played += n_mix as u64;
+        overlap_done += n_next as u64;
+        next_played += n_next as u64;
         // Position keeps tracking the OUTGOING track's sample count during
         // the blend — the UI's "current track" identity only switches once
         // `Transitioned` is returned, matching where `track_finished` flips.
         // The outgoing decoder consumed `n_cur` samples this pass.
         advance_position(total_samples, n_cur, samples_per_second, ctx);
+    }
+}
+
+/// Blend one chunk of the outgoing track (`cur`) with the incoming one
+/// (`next`, never longer than `cur`): the overlapping prefix is mixed with
+/// the two fade gains, any remainder of `cur` is the outgoing track alone
+/// at `tail_gain`.
+fn blend_chunk(cur: &mut [f32], next: &[f32], cur_gain: f32, next_gain: f32, tail_gain: f32) {
+    let (blended, tail) = cur.split_at_mut(next.len());
+    crossfade::mix_into(blended, next, cur_gain, next_gain);
+    for s in tail {
+        *s *= tail_gain;
     }
 }
 
@@ -2195,6 +2210,17 @@ mod tests {
         assert!(waited >= Duration::from_millis(100), "{waited:?}");
         assert!(waited < Duration::from_secs(2), "{waited:?}");
         release.send(()).unwrap();
+    }
+
+    #[test]
+    fn blend_chunk_keeps_the_outgoing_samples_the_incoming_track_cannot_cover() {
+        let mut cur = [1.0, 1.0, 1.0, 1.0, 1.0];
+        blend_chunk(&mut cur, &[2.0, 2.0], 0.5, 0.25, 0.75);
+        assert_eq!(cur, [1.0, 1.0, 0.75, 0.75, 0.75]);
+
+        let mut cur = [1.0, 1.0];
+        blend_chunk(&mut cur, &[2.0, 4.0], 0.5, 0.25, 0.75);
+        assert_eq!(cur, [1.0, 1.5]);
     }
 
     #[test]
