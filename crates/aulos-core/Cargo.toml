@@ -236,7 +236,7 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 # command center) share the same crates; Linux uses its own D-Bus code above.
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
 # Media keys and now-playing metadata (SMTC / MPNowPlayingInfoCenter). No D-Bus.
-souvlaki = { version = "0.8", default-features = false }
+souvlaki = { version = "0.9", default-features = false }
 # Sleep/idle inhibition while playing (SetThreadExecutionState / IOPMAssertion).
 keepawake = "0.6"
 # Native track-change notifications (WinRT toasts / NSUserNotification). No

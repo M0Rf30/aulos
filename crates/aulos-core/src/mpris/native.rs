@@ -27,8 +27,9 @@ use super::{
 /// The step of a transport "seek forward/backward" button with no amount.
 const SEEK_STEP: Duration = Duration::from_secs(5);
 
-/// The command a media-control event stands for.
-fn command(event: MediaControlEvent) -> MprisCommand {
+/// The command a media-control event stands for; `None` for events aulos has
+/// no command for (`MediaControlEvent` is non-exhaustive).
+fn command(event: MediaControlEvent) -> Option<MprisCommand> {
     let signed = |direction: SeekDirection, amount: Duration| {
         let micros = i64::try_from(amount.as_micros()).unwrap_or(i64::MAX);
         match direction {
@@ -36,7 +37,7 @@ fn command(event: MediaControlEvent) -> MprisCommand {
             SeekDirection::Backward => -micros,
         }
     };
-    match event {
+    Some(match event {
         MediaControlEvent::Play => MprisCommand::Play,
         MediaControlEvent::Pause => MprisCommand::Pause,
         MediaControlEvent::Toggle => MprisCommand::PlayPause,
@@ -54,7 +55,9 @@ fn command(event: MediaControlEvent) -> MprisCommand {
         MediaControlEvent::OpenUri(uri) => MprisCommand::OpenUri(uri),
         MediaControlEvent::Raise => MprisCommand::Raise,
         MediaControlEvent::Quit => MprisCommand::Quit,
-    }
+        MediaControlEvent::SetShuffle(enabled) => MprisCommand::Shuffle(enabled),
+        _ => return None,
+    })
 }
 
 /// The cover URL in the form `souvlaki` wants on this OS. Windows loads a
@@ -148,9 +151,9 @@ fn open(
     .map_err(|e| format!("{e:?}"))?;
     controls
         .attach(move |event| {
-            let _ = commands
-                .clone()
-                .try_send(MprisEvent::Command(command(event)));
+            if let Some(command) = command(event) {
+                let _ = commands.clone().try_send(MprisEvent::Command(command));
+            }
         })
         .map_err(|e| format!("{e:?}"))?;
     Ok(controls)
