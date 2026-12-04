@@ -169,9 +169,10 @@ pub fn signed_form(
 pub fn classify_error_code(code: i64, message: &str) -> ScrobbleError {
     let msg = format!("{message} (code {code})");
     match code {
-        // Auth failed, invalid session key, invalid API key, token problems,
-        // suspended API key, login required.
-        4 | 9 | 10 | 14 | 15 | 17 | 26 => ScrobbleError::Auth(msg),
+        // Auth failed, invalid session key, invalid API key, invalid method
+        // signature (a wrong API secret), token problems, suspended API key,
+        // login required. Settling these would drop the queued listens.
+        4 | 9 | 10 | 13 | 14 | 15 | 17 | 26 => ScrobbleError::Auth(msg),
         // Operation failed, service offline / temporarily unavailable, rate limit.
         8 | 11 | 16 | 29 => ScrobbleError::Transient(msg),
         _ => ScrobbleError::Rejected(msg),
@@ -479,6 +480,10 @@ mod tests {
         ));
         assert!(matches!(
             classify_error_code(26, "x"),
+            ScrobbleError::Auth(_)
+        ));
+        assert!(matches!(
+            classify_error_code(13, "x"),
             ScrobbleError::Auth(_)
         ));
         assert!(matches!(
