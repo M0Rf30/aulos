@@ -777,20 +777,34 @@ impl LibraryState {
     #[must_use]
     pub fn find_artist(&self, name: &str) -> Option<usize> {
         let name = name.trim();
-        let exact = |n: &str| {
+        // Artists differing only by case are separate entries, so the
+        // spelling that was asked for wins over the first case-insensitive hit.
+        let find = |n: &str| {
             self.artists
                 .iter()
-                .position(|a| a.name.trim().eq_ignore_ascii_case(n))
+                .position(|a| a.name.trim() == n)
+                .or_else(|| {
+                    self.artists
+                        .iter()
+                        .position(|a| a.name.trim().eq_ignore_ascii_case(n))
+                })
         };
-        exact(name).or_else(|| primary_artist(name).and_then(exact))
+        find(name).or_else(|| primary_artist(name).and_then(find))
     }
 
-    /// Index of the album with this exact `(artist, name)` identity.
+    /// Index of the album with this `(artist, name)` identity, preferring
+    /// the artist spelled exactly as given over a case-only variant.
     #[must_use]
     pub fn find_album_exact(&self, artist: &str, album: &str) -> Option<usize> {
+        let same_album = |a: &Album| names_match(&a.name, album);
         self.albums
             .iter()
-            .position(|a| names_match(&a.name, album) && names_match(&a.artist, artist))
+            .position(|a| same_album(a) && a.artist.trim() == artist.trim())
+            .or_else(|| {
+                self.albums
+                    .iter()
+                    .position(|a| same_album(a) && names_match(&a.artist, artist))
+            })
     }
 
     /// Index of the album `(artist, name)`, falling back to any album of
@@ -1015,6 +1029,72 @@ mod tests {
         assert_eq!(lib.find_album(" beta ", "hits"), Some(1));
         assert_eq!(lib.find_album_exact("Gamma", "Hits"), None);
         assert_eq!(lib.find_album("Gamma", "Hits"), Some(0));
+    }
+
+    #[test]
+    fn find_artist_resolves_case_variants_to_their_own_entry() {
+        let album = |name: &str, artist: &str| {
+            Arc::new(Album::new(
+                name.into(),
+                artist.into(),
+                2000,
+                Vec::new(),
+                None,
+            ))
+        };
+        let lower = Artist::new(
+            "Children of Bodom".into(),
+            vec![
+                album("A", "Children of Bodom"),
+                album("B", "Children of Bodom"),
+            ],
+        );
+        let upper = Artist::new(
+            "Children Of Bodom".into(),
+            (1..=4)
+                .map(|i| album(&format!("U{i}"), "Children Of Bodom"))
+                .collect(),
+        );
+        let lib = LibraryState {
+            artists: vec![upper, lower],
+            ..LibraryState::default()
+        };
+        let albums = |name: &str| lib.artists[lib.find_artist(name).unwrap()].albums.len();
+        assert_eq!(albums("Children of Bodom"), 2);
+        assert_eq!(albums("Children Of Bodom"), 4);
+        assert_eq!(albums(" Children of Bodom "), 2);
+        // A spelling the library doesn't have still resolves case-insensitively.
+        assert!(lib.find_artist("CHILDREN OF BODOM").is_some());
+        assert_eq!(
+            lib.find_artist("Children of Bodom feat. X"),
+            lib.find_artist("Children of Bodom")
+        );
+    }
+
+    #[test]
+    fn find_album_exact_prefers_the_exact_artist_spelling() {
+        let lib = LibraryState {
+            albums: vec![
+                Arc::new(Album::new(
+                    "Hits".into(),
+                    "Bodom Of".into(),
+                    1,
+                    Vec::new(),
+                    None,
+                )),
+                Arc::new(Album::new(
+                    "Hits".into(),
+                    "Bodom of".into(),
+                    2,
+                    Vec::new(),
+                    None,
+                )),
+            ],
+            ..LibraryState::default()
+        };
+        assert_eq!(lib.find_album_exact("Bodom of", "Hits"), Some(1));
+        assert_eq!(lib.find_album_exact("Bodom Of", "Hits"), Some(0));
+        assert_eq!(lib.find_album_exact("BODOM OF", "Hits"), Some(0));
     }
 
     #[test]

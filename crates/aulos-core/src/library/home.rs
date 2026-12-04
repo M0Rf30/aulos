@@ -68,9 +68,18 @@ impl HomeCache {
 /// Every track of every album credited to `artist`, album by album.
 #[must_use]
 pub fn artist_tracks(albums: &[Arc<Album>], artist: &str) -> Vec<Track> {
+    // Artists differing only by case are separate entries: when the exact
+    // spelling exists, only its albums count.
+    let exact = albums.iter().any(|a| a.artist.trim() == artist.trim());
     albums
         .iter()
-        .filter(|a| names_match(&a.artist, artist))
+        .filter(|a| {
+            if exact {
+                a.artist.trim() == artist.trim()
+            } else {
+                names_match(&a.artist, artist)
+            }
+        })
         .flat_map(|a| a.tracks.iter().map(|t| Track::clone(t)))
         .collect()
 }
@@ -268,6 +277,18 @@ mod tests {
         assert_eq!(tracks[0].album, "B");
         assert_eq!(tracks[3].album, "C");
         assert!(artist_tracks(&library(), "Nobody").is_empty());
+    }
+
+    #[test]
+    fn artist_tracks_keeps_case_variants_apart() {
+        let albums = vec![
+            album("A", "Bodom of", 2000, 2),
+            album("B", "Bodom Of", 2001, 3),
+        ];
+        assert_eq!(artist_tracks(&albums, "Bodom of").len(), 2);
+        assert_eq!(artist_tracks(&albums, "Bodom Of").len(), 3);
+        // A spelling the library lacks still matches case-insensitively.
+        assert_eq!(artist_tracks(&albums, "BODOM OF").len(), 5);
     }
 
     #[test]
