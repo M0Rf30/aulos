@@ -17,14 +17,18 @@ all-features = true
 
 [advisories]
 version = 2
-# Vulnerabilities always fail. "Unmaintained" notices are not vulnerabilities
-# and mostly hit transitive crates (zbus family, paste, basic-toml, ...) we
-# cannot replace, so they are not reported; "unsound" ones only count for
-# crates we depend on directly.
-unmaintained = "none"
+# Vulnerabilities always fail. "Unmaintained" and "unsound" notices only count
+# for crates we depend on directly: transitive ones (zbus family, paste,
+# basic-toml, heapless via flacenc, ...) have no fix on our side.
+# Dependabot alerts cover vulnerabilities published between lockfile changes.
+unmaintained = "workspace"
 unsound = "workspace"
 yanked = "warn"
-ignore = []
+ignore = [
+    # chrono is unmaintained; also used by feed-rs, so dropping it from our
+    # own code would not remove it. Revisit when feed-rs moves to jiff.
+    "RUSTSEC-2026-0543",
+]
 
 [licenses]
 version = 2
