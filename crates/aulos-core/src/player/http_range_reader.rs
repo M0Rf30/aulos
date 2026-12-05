@@ -1839,7 +1839,12 @@ mod tests {
 
     #[test]
     fn stop_unblocks_a_seek_waiting_for_the_response() {
-        let server = serve(Script::new(1024 * 1024));
+        // Stalled far before the target: without it a fast runner buffers
+        // the whole body first, and the seek lands in it without waiting.
+        let server = serve(Script {
+            stall_at: Some(64 * 1024),
+            ..Script::new(1024 * 1024)
+        });
         let stop = Arc::new(AtomicBool::new(false));
         let mut reader = HttpRangeReader::open_with(
             server.url.clone(),
