@@ -34,7 +34,9 @@ chrono = "0.4"
 tracing.workspace = true
 # MilkDrop visualizer (feature `visualizer`). 0.2 drives the host's own wgpu 30
 # device, the very one eframe renders with, so frames never leave the GPU.
-lactea = { version = "0.2.2", optional = true }
+# lactea 0.2.4 moved to wgpu 31 while eframe 0.38 is still on wgpu 30: hold at
+# 0.2.3 until eframe follows.
+lactea = { version = ">=0.2.3, <0.2.4", optional = true }
 
 # Everything that needs an operating system: the tokio runtime the core's
 # effects run on, native dialogs, the console log.
