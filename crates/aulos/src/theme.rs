@@ -509,7 +509,42 @@ pub fn install_fonts(ctx: &egui::Context) {
         keys.insert(0, name.into());
         f.families.insert(FontFamily::Name(name.into()), keys);
     }
+    if let Some(cjk) = system_cjk_font() {
+        f.font_data.insert(FAMILY_CJK.into(), Arc::new(cjk));
+        for keys in f.families.values_mut() {
+            keys.push(FAMILY_CJK.into());
+        }
+    }
     ctx.set_fonts(f);
+}
+
+const FAMILY_CJK: &str = "system-cjk";
+
+/// A Chinese/Japanese/Korean font from the system, the last fallback of every
+/// family: Geist has no CJK glyphs, and bundling one would add ~20 MB. Covers
+/// the zh-CN and ja interface as well as CJK tags in the library.
+#[cfg(not(target_arch = "wasm32"))]
+fn system_cjk_font() -> Option<FontData> {
+    // Collections load their first face; for Noto Sans CJK that is JP, which
+    // also covers Simplified Chinese.
+    const CANDIDATES: &[&str] = &[
+        "/system/fonts/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/google-noto-sans-cjk-vf-fonts/NotoSansCJK-VF.ttc",
+        "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+        "/usr/share/fonts/adobe-source-han-sans/SourceHanSans.ttc",
+    ];
+    CANDIDATES
+        .iter()
+        .find_map(|path| std::fs::read(path).ok().map(FontData::from_owned))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn system_cjk_font() -> Option<FontData> {
+    None
 }
 
 pub fn regular(size: f32) -> FontId {
