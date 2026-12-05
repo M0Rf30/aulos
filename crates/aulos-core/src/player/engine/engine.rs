@@ -1090,7 +1090,7 @@ fn playback_thread_main(
                 Ok((encoder, output)) => match run_dsd(decoder, encoder, output, &command_rx, &ctx)
                 {
                     DsdOutcome::Advance(next_decoder, next_gain) => {
-                        decoder = next_decoder;
+                        decoder = *next_decoder;
                         gain = next_gain;
                         live_retry = None;
                         continue 'song;
@@ -1125,7 +1125,7 @@ fn playback_thread_main(
             &ctx,
         ) {
             PcmOutcome::Advance(next_decoder, next_gain) => {
-                decoder = next_decoder;
+                decoder = *next_decoder;
                 gain = next_gain;
                 live_retry = None;
                 continue 'song;
@@ -1219,7 +1219,7 @@ fn try_dop(decoder: &SymphoniaDecoder) -> Result<(DopEncoder, DopOutput)> {
 enum DsdOutcome {
     /// Advance to a freshly-opened decoder (the outer loop re-decides
     /// DSD-vs-PCM for it from scratch).
-    Advance(SymphoniaDecoder, f32),
+    Advance(Box<SymphoniaDecoder>, f32),
     Done,
 }
 
@@ -1323,7 +1323,7 @@ fn run_dsd(
             return match next {
                 Some(Ok((next_decoder, next_gain))) => {
                     ctx.status.track_finished.store(true, Ordering::Release);
-                    DsdOutcome::Advance(next_decoder, next_gain)
+                    DsdOutcome::Advance(Box::new(next_decoder), next_gain)
                 }
                 Some(Err(e)) => {
                     // Not a finished track: the controlling side would step
@@ -1399,7 +1399,7 @@ impl WriteStalls {
 enum PcmOutcome {
     /// Advance to a freshly-opened decoder that needs a rebuilt output
     /// (format changed, or it turned out to be DSD).
-    Advance(SymphoniaDecoder, f32),
+    Advance(Box<SymphoniaDecoder>, f32),
     Done,
 }
 
@@ -1796,7 +1796,7 @@ fn run_pcm(
                                 ctx.status.track_finished.store(true, Ordering::Release);
                                 live_retry = None;
                                 crossfade_suppressed = false;
-                                decoder = nd;
+                                decoder = *nd;
                                 gain = ng;
                                 total_samples = samples_played;
                                 sink.eq.reset_states();
@@ -1833,7 +1833,7 @@ fn run_pcm(
                         // anyway.
                         ctx.status.track_finished.store(true, Ordering::Release);
                         sink.stop();
-                        return PcmOutcome::Advance(next_decoder, next_gain);
+                        return PcmOutcome::Advance(Box::new(next_decoder), next_gain);
                     }
                     Err(e) => {
                         // The current track plays on. Leave the failure in
@@ -1869,7 +1869,7 @@ fn run_pcm(
                         }
                         ReconnectOutcome::FormatChanged(nd, ng) => {
                             sink.stop();
-                            return PcmOutcome::Advance(nd, ng);
+                            return PcmOutcome::Advance(Box::new(nd), ng);
                         }
                     }
                 }
@@ -1905,7 +1905,7 @@ fn run_pcm(
                 Some(Ok((next_decoder, next_gain))) => {
                     ctx.status.track_finished.store(true, Ordering::Release);
                     sink.stop();
-                    return PcmOutcome::Advance(next_decoder, next_gain);
+                    return PcmOutcome::Advance(Box::new(next_decoder), next_gain);
                 }
                 Some(Err(e)) => {
                     // Not a finished track: the controlling side would step
@@ -1943,7 +1943,7 @@ fn run_pcm(
                             ReconnectOutcome::FormatChanged(nd, ng) => {
                                 ctx.status.track_finished.store(true, Ordering::Release);
                                 sink.stop();
-                                return PcmOutcome::Advance(nd, ng);
+                                return PcmOutcome::Advance(Box::new(nd), ng);
                             }
                         }
                     }
@@ -1978,7 +1978,7 @@ enum CrossfadeOutcome {
     /// The blend completed (window exhausted, or the outgoing track ended
     /// inside it) — caller should switch to `decoder`.
     Transitioned {
-        decoder: SymphoniaDecoder,
+        decoder: Box<SymphoniaDecoder>,
         gain: f32,
         samples_played: u64,
     },
@@ -2043,7 +2043,7 @@ fn run_crossfade(
 
         if overlap_done >= window {
             return CrossfadeOutcome::Transitioned {
-                decoder: next_decoder,
+                decoder: Box::new(next_decoder),
                 gain: next_gain,
                 samples_played: next_played,
             };
@@ -2059,7 +2059,7 @@ fn run_crossfade(
         if n_cur == 0 {
             // Outgoing ended inside the window — switch fully now.
             return CrossfadeOutcome::Transitioned {
-                decoder: next_decoder,
+                decoder: Box::new(next_decoder),
                 gain: next_gain,
                 samples_played: next_played,
             };
