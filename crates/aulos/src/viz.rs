@@ -1,6 +1,6 @@
 //! The MilkDrop visualizer engine (feature `visualizer`).
 //!
-//! lactea 0.2 renders with a host-provided wgpu 30 device, which is the very
+//! lactea 0.3 renders with a host-provided wgpu 31 device, which is the very
 //! one eframe draws with, so a frame never leaves the GPU: [`Loop`] drives a
 //! [`lactea::Engine`] into one `Rgba8Unorm` texture, and the UI shows that
 //! texture through a registered native egui texture (re-pointed in place
@@ -311,6 +311,7 @@ impl Target {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         Self {
             view: texture.create_view(&wgpu::TextureViewDescriptor::default()),

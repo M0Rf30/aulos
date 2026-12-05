@@ -32,9 +32,9 @@ web-time = "1"
 # Local hour of day for the Home greeting.
 chrono = "0.4"
 tracing.workspace = true
-# MilkDrop visualizer (feature `visualizer`). 0.2 drives the host's own wgpu 30
+# MilkDrop visualizer (feature `visualizer`). 0.3 drives the host's own wgpu 31
 # device, the very one eframe renders with, so frames never leave the GPU.
-lactea = { version = "0.2.2", optional = true }
+lactea = { version = "0.3.0", optional = true }
 
 # Everything that needs an operating system: the tokio runtime the core's
 # effects run on, native dialogs, the console log.

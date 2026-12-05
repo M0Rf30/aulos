@@ -64,3 +64,17 @@ strip = "symbols"
 inherits = "release"
 debug = true
 strip = false
+
+# eframe 0.38 is on wgpu 30 and lactea 0.3 on wgpu 31; they share one device, so
+# egui comes from 0.38.0 plus the wgpu 31 port (M0Rf30/egui, branch wgpu-31)
+# until an eframe release moves to wgpu 31. Drop this section then.
+[patch.crates-io]
+ecolor = { git = "https://github.com/M0Rf30/egui", rev = "8cdf8bf4c78d96180ed0a571987fb9cfe3ab8d04" }
+eframe = { git = "https://github.com/M0Rf30/egui", rev = "8cdf8bf4c78d96180ed0a571987fb9cfe3ab8d04" }
+egui = { git = "https://github.com/M0Rf30/egui", rev = "8cdf8bf4c78d96180ed0a571987fb9cfe3ab8d04" }
+egui-wgpu = { git = "https://github.com/M0Rf30/egui", rev = "8cdf8bf4c78d96180ed0a571987fb9cfe3ab8d04" }
+egui-winit = { git = "https://github.com/M0Rf30/egui", rev = "8cdf8bf4c78d96180ed0a571987fb9cfe3ab8d04" }
+egui_glow = { git = "https://github.com/M0Rf30/egui", rev = "8cdf8bf4c78d96180ed0a571987fb9cfe3ab8d04" }
+emath = { git = "https://github.com/M0Rf30/egui", rev = "8cdf8bf4c78d96180ed0a571987fb9cfe3ab8d04" }
+epaint = { git = "https://github.com/M0Rf30/egui", rev = "8cdf8bf4c78d96180ed0a571987fb9cfe3ab8d04" }
+epaint_default_fonts = { git = "https://github.com/M0Rf30/egui", rev = "8cdf8bf4c78d96180ed0a571987fb9cfe3ab8d04" }
