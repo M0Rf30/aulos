@@ -293,6 +293,8 @@ struct State {
     /// A restart happened and no byte has been read since: the wait is a
     /// seek's latency, not an underrun.
     fresh_restart: bool,
+    /// The current download got a success response (reset by every restart).
+    answered: bool,
     stats: Stats,
 }
 
@@ -328,6 +330,10 @@ impl Shared {
         loop {
             match &state.phase {
                 Phase::Connecting => {}
+                // The server answered and the body broke before this thread
+                // woke: the open succeeded, and the reads report the failure
+                // after the bytes that did arrive.
+                Phase::Failed(_) if state.answered => return Ok(()),
                 Phase::Failed(failure) => return Err(failure.clone()),
                 Phase::Streaming | Phase::Complete => return Ok(()),
             }
@@ -376,6 +382,7 @@ impl HttpRangeReader {
                 content_type: None,
                 closed: false,
                 fresh_restart: false,
+                answered: false,
                 stats: Stats::default(),
             }),
             changed: Condvar::new(),
@@ -613,6 +620,7 @@ fn restart(shared: &Arc<Shared>, state: &mut MutexGuard<'_, State>, target: u64)
     state.window = Window::new(target);
     state.pos = target;
     state.phase = Phase::Connecting;
+    state.answered = false;
     state.fresh_restart = true;
     state.stats.restarts += 1;
     if let Err(e) = spawn_download(shared, generation, target) {
@@ -802,6 +810,7 @@ fn request(
             state.stats.headers = Some(shared.started.elapsed());
         }
         state.phase = Phase::Streaming;
+        state.answered = true;
         // Registered before the reader can see the response, so that a seek
         // to the end right after the open finds the fetch under way.
         if generation == 0
