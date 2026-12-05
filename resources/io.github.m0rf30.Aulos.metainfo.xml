@@ -26,6 +26,7 @@
     <binary>aulos</binary>
   </provides>
   <releases>
+    <release version="0.18.2" date="2026-12-05" />
     <release version="0.18.1" date="2026-12-05" />
     <release version="0.18.0" date="2026-12-04" />
     <release version="0.17.0" date="2026-11-08" />

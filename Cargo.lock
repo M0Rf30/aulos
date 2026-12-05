@@ -585,7 +585,7 @@ dependencies = [
 
 [[package]]
 name = "aulos"
-version = "0.18.1"
+version = "0.18.2"
 dependencies = [
  "android-activity",
  "aulos-core",
@@ -618,7 +618,7 @@ dependencies = [
 
 [[package]]
 name = "aulos-core"
-version = "0.18.1"
+version = "0.18.2"
 dependencies = [
  "apple-native-keyring-store",
  "ashpd",
