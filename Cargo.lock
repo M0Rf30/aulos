@@ -599,7 +599,7 @@ dependencies = [
  "js-sys",
  "ksni",
  "lactea",
- "playcore 0.2.0",
+ "playcore",
  "raw-window-handle",
  "rfd",
  "tagcore",
@@ -654,7 +654,7 @@ dependencies = [
  "opensubsonic",
  "parking_lot 0.13.0",
  "pipewire",
- "playcore 0.2.0",
+ "playcore",
  "regex",
  "reqwest",
  "ron",
@@ -1068,9 +1068,9 @@ dependencies = [
 [[package]]
 name = "chromaprint-next"
 version = "0.1.0"
-source = "git+https://github.com/M0Rf30/chromaprint-next?branch=improvements%2Fdeps-and-review#6bedb4aba59a04f002c8bad5ed43b57574931360"
+source = "git+https://github.com/attilagyorffy/chromaprint-next?rev=6eb8d2aba5ff171a2d54bd613e9342c26654d25c#6eb8d2aba5ff171a2d54bd613e9342c26654d25c"
 dependencies = [
- "realfft",
+ "rustfft",
  "thiserror 2.0.21",
 ]
 
@@ -4836,15 +4836,6 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "playcore"
-version = "0.1.0"
-source = "git+https://github.com/M0Rf30/playcore?tag=v0.1.0#0b344515e02927131a42f1e87d12459818e67765"
-dependencies = [
- "log",
- "symphonia",
-]
-
-[[package]]
-name = "playcore"
 version = "0.2.0"
 source = "git+https://github.com/M0Rf30/playcore?tag=v0.2.0#f228826d367b80a933747ac82fa8db44a355d614"
 dependencies = [
@@ -6875,7 +6866,7 @@ dependencies = [
 [[package]]
 name = "symphonia-tagging"
 version = "0.6.1"
-source = "git+https://github.com/M0Rf30/Symphonia?branch=rmpd-next#1692e6a1aaefe8da2c4314e0df7b75a6dd17bed7"
+source = "git+https://github.com/M0Rf30/Symphonia?branch=rmpd-next#a18ef585e830b9ce4ee9c6a78c513fe82dbc8d3f"
 dependencies = [
  "log",
  "symphonia-common",
@@ -6951,13 +6942,13 @@ dependencies = [
 
 [[package]]
 name = "tagcore"
-version = "0.1.0"
-source = "git+https://github.com/M0Rf30/tagcore?tag=v0.1.0#c97c9f54a15e40c84b86585c2c6549dba313d2a9"
+version = "0.1.1"
+source = "git+https://github.com/M0Rf30/tagcore?tag=v0.1.1#5061e69face253d2b7a875268f2a8ec6446e8ed2"
 dependencies = [
  "chromaprint-next",
  "image",
  "log",
- "playcore 0.1.0",
+ "playcore",
  "regex",
  "serde",
  "serde_json",
