@@ -44,7 +44,7 @@ The name comes from the *aulos*, the double pipe of ancient Greece; the logo's t
 - Experimental file converter with CUE splitting ([converter](docs/usage/converter.md))
 - GPU MilkDrop-style visualizer ([visualizer](docs/usage/visualizer.md))
 - MPRIS, media keys, notifications, system tray and sleep inhibit ([desktop integration](docs/usage/desktop-integration.md))
-- Android APK on every release ([Android](docs/getting-started/android.md)), six interface languages ([languages](docs/configuration/languages.md))
+- Android APK on every release ([Android](docs/getting-started/android.md)), nineteen interface languages ([languages](docs/configuration/languages.md))
 
 ## Quickstart
 

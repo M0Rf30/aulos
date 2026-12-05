@@ -60,10 +60,23 @@ pub fn native_name(tag: &str) -> String {
     match tag {
         "en" => "English",
         "it" => "Italiano",
+        "nap" => "Napulitano",
         "de" => "Deutsch",
         "fr" => "Français",
         "es" => "Español",
         "pt-BR" => "Português (Brasil)",
+        "nl" => "Nederlands",
+        "pl" => "Polski",
+        "cs" => "Čeština",
+        "ro" => "Română",
+        "sv" => "Svenska",
+        "tr" => "Türkçe",
+        "el" => "Ελληνικά",
+        "ru" => "Русский",
+        "uk" => "Українська",
+        "zh-CN" => "简体中文",
+        "ja" => "日本語",
+        "ko" => "한국어",
         other => other,
     }
     .to_owned()
@@ -198,7 +211,7 @@ mod tests {
         }
     }
 
-    /// A message nothing references is dead translation work in six files.
+    /// A message nothing references is dead translation work in every locale.
     #[test]
     fn every_english_message_is_referenced_from_rust() {
         let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
