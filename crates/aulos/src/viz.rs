@@ -1,33 +1,34 @@
 //! The lactea visualizer: engine, presets, audio feed and settings, on top of a [`Backend`] that
 //! gets the picture into the window.
 //!
-//! gpui-ce renders with wgpu 29, lactea with wgpu 31, so they cannot share wgpu objects. Where
-//! gpui exposes its GPU device, lactea wraps it through raw native handles and draws straight
-//! into a texture gpui composites (no copy, no second device):
+//! gpui-ce's renderer and lactea are on the same wgpu (the root manifest patches `gpui_ce_wgpu`
+//! to wgpu 31), so where gpui renders with wgpu (Linux, FreeBSD, macOS, the browser) `surface` hands
+//! lactea gpui's own device and draws straight into a texture gpui composites: no copy, no second
+//! device.
 //!
-//! * `vulkan` (Linux, FreeBSD): `VkInstance`/`VkDevice`/queue and the target's `VkImage`;
-//! * `metal` (macOS, with gpui's wgpu renderer): `MTLDevice`/`MTLCommandQueue` and the target's
-//!   `MTLTexture`.
-//!
-//! Everywhere else (Windows, whose gpui renders with Direct3D 11, and any platform whose device
-//! cannot be wrapped) `readback` runs lactea on a device of its own and hands each finished frame
-//! to gpui as an image. `AULOS_VIZ_READBACK=1` forces it on the other platforms.
+//! Everywhere else (Windows, whose gpui renders with Direct3D 11, and Android, whose window does
+//! not expose its device) `readback` runs lactea on a device of its own and hands each finished
+//! frame to gpui as an image. `AULOS_VIZ_READBACK=1` forces it on the platforms that can share
+//! gpui's device, and it is also the fallback there when gpui's backend is one lactea cannot use.
+//! The browser has no fallback: without WebGPU (gpui falls back to WebGL2) the visualizer reports
+//! that no GPU is usable.
 //!
 //! The engine setup, preset rotation and PCM feed follow the egui app's `viz.rs`, but the
 //! renderer runs on the UI thread, once per gpui frame.
 
+#[cfg(not(target_arch = "wasm32"))]
 mod readback;
-#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
-mod shared;
-
-#[cfg(target_os = "macos")]
-mod metal;
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
-mod vulkan;
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "macos",
+    target_arch = "wasm32"
+))]
+mod surface;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use aulos_core::player::pcm::PcmBuffer;
 use aulos_core::visualizer::PCM_FEED_SAMPLES;
@@ -52,6 +53,7 @@ const PCM_STALE_TIMEOUT: Duration = Duration::from_millis(100);
 const SILENCE_SAMPLES: usize = (SAMPLE_RATE as usize / 60) * 2;
 /// Set to anything but `0` to render on lactea's own device and read frames back, also where
 /// gpui's device could be shared.
+#[cfg(not(target_arch = "wasm32"))]
 const READBACK_ENV: &str = "AULOS_VIZ_READBACK";
 
 /// What the visualizer remembers between openings (kept in the config).
@@ -197,22 +199,18 @@ fn engine_for(
 /// Starts the error text when no GPU device could be opened at all.
 const NO_GPU: &str = "no GPU: ";
 
-/// Opens the best backend for `window`: gpui's own device where it can be wrapped, else
-/// lactea's own with read-back. `Ok(None)`: gpui's device is lost, try again later.
+/// Opens the best backend for `window`: gpui's own device where it can be shared, else lactea's
+/// own with read-back. `Ok(None)`: gpui's device is lost, try again later.
+#[cfg(not(target_arch = "wasm32"))]
 fn open(
     window: &Window,
     window_size: [u32; 2],
     seed: u64,
     settings: &Settings,
 ) -> Result<Option<Opened>, String> {
-    #[cfg(target_os = "macos")]
-    use metal::open as open_shared;
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    use vulkan::open as open_shared;
-
     #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
     if !std::env::var(READBACK_ENV).is_ok_and(|v| !v.is_empty() && v != "0") {
-        match open_shared(window, window_size, seed, settings) {
+        match surface::open(window, window_size, seed, settings) {
             Ok(opened) => return Ok(opened),
             Err(e) => log::warn!("lactea cannot use gpui's device ({e}); reading frames back"),
         }
@@ -220,6 +218,17 @@ fn open(
     #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "macos")))]
     let _ = (window, READBACK_ENV);
     readback::open(window_size, seed, settings).map(Some)
+}
+
+/// The browser: gpui's device, which must be WebGPU.
+#[cfg(target_arch = "wasm32")]
+fn open(
+    window: &Window,
+    window_size: [u32; 2],
+    seed: u64,
+    settings: &Settings,
+) -> Result<Option<Opened>, String> {
+    surface::open(window, window_size, seed, settings)
 }
 
 /// lactea's engine and preset rotation, with the backend it draws through.
@@ -255,8 +264,8 @@ pub struct Viz {
 
 impl Viz {
     pub fn new(settings: Settings) -> Self {
-        let seed = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let seed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
             .map_or(0x9E37_79B9_7F4A_7C15, |d| d.as_nanos() as u64);
         let entries = Arc::new(source::find_presets());
         Self {

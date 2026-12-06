@@ -58,6 +58,13 @@ dirs = "7"
 walkdir = "2"
 urlencoding = "2"
 
+# gpui-ce 0.3.0 renders with wgpu 29, lactea with wgpu 31. This branch of the M0Rf30/gpui-ce
+# fork is the published `gpui_ce_wgpu` 0.3.0 moved to wgpu 31, so both share one wgpu and the
+# visualizer draws into gpui's own device (`crates/aulos/src/viz/surface.rs`). Drop it once gpui-ce
+# releases on wgpu 31.
+[patch.crates-io]
+gpui_ce_wgpu = { git = "https://github.com/M0Rf30/gpui-ce", rev = "76bf96d0caab46b6ea944d718b50d3bbe8b04265" }
+
 [profile.release]
 lto = "thin"
 strip = "symbols"

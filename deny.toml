@@ -84,4 +84,6 @@ allow-git = [
     "https://github.com/M0Rf30/Symphonia",
     "https://github.com/M0Rf30/opensubsonic-rs",
     "https://github.com/M0Rf30/mpd_client",
+    # gpui_ce_wgpu 0.3.0 on wgpu 31 (see the root manifest's [patch.crates-io])
+    "https://github.com/M0Rf30/gpui-ce",
 ]

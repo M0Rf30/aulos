@@ -43,10 +43,7 @@ mod topmost;
 mod tray;
 #[cfg(ui)]
 mod views;
-#[cfg(all(ui, not(target_arch = "wasm32")))]
-mod viz;
-#[cfg(target_arch = "wasm32")]
-#[path = "viz_web.rs"]
+#[cfg(ui)]
 mod viz;
 #[cfg(ui)]
 mod widgets;

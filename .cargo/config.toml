@@ -10,4 +10,7 @@ rustflags = ["--cfg", "tokio_unstable"]
 rustflags = [
     "--cfg", "tokio_unstable",
     "--cfg", "getrandom_backend=\"wasm_js\"",
+    # The default 1 MiB stack overflows in unoptimised builds (`trunk serve`): opening the
+    # visualizer runs lactea's setup inside gpui's frame.
+    "-C", "link-arg=-zstack-size=8388608",
 ]

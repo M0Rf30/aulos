@@ -19,6 +19,10 @@ crate-type = ["cdylib", "rlib"]
 aulos-core.workspace = true
 i18n-embed-fl.workspace = true
 tracing.workspace = true
+# The visualizer engine and its wgpu (31, the one gpui-ce's renderer is patched to, see the root
+# manifest); lactea-render selects the wgpu backends per target.
+lactea = "0.3.3"
+wgpu = { version = "31", default-features = false }
 
 # The gpui-ce build: desktop (Linux, FreeBSD, macOS, Windows) and the browser.
 [target.'cfg(not(any(target_os = "android")))'.dependencies]
@@ -37,40 +41,28 @@ gpui_ce_elements = "0.3.0"
 image.workspace = true
 web-time = "1"
 
-# Desktop only: the tokio runtime behind the session's effects, the log, the native dialogs, the
-# visualizer engine (lactea). The browser has none: see `src/viz_web.rs`.
+# gpui's device is shared with lactea where gpui renders with wgpu (Linux, FreeBSD, macOS with
+# the `macos-wgpu` renderer, the browser). Elsewhere lactea runs on its own device and the frames
+# are read back (`viz/readback.rs`).
+[target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos", target_arch = "wasm32"))'.dependencies]
+gpui_ce_wgpu = { version = "0.3.0", features = ["custom-gpu"] }
+
+# Desktop only: the tokio runtime behind the session's effects, the log, the native dialogs, and
+# lactea's own-device helpers (read-back). The browser has none of them.
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
-lactea = "0.3.3"
 lactea-host = "0.3.3"
-# lactea's wgpu (31), whose backends are chosen per target below; gpui-ce's own (29) comes
-# through `gpui_ce_wgpu::wgpu` where gpui exposes its device.
-wgpu = { version = "31", default-features = false }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 gpui_platform = { package = "gpui_ce_platform", version = "0.3.0" }
 # Native file and folder pickers (XDG desktop portal).
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 
-# gpui's device is shared with lactea where gpui renders with wgpu (Linux, FreeBSD; macOS with
-# the `macos-wgpu` renderer, see below). Elsewhere lactea runs on its own device and the frames
-# are read back (`viz/readback.rs`).
-[target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))'.dependencies]
-gpui_ce_wgpu = { version = "0.3.0", features = ["custom-gpu"] }
-
-# Vulkan device sharing: the same ash as both wgpu-hal versions turns gpui's handles into raw ones.
-[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
-ash = { version = "0.38", default-features = false }
-
-# lactea's wgpu backend per target: Vulkan (Linux, FreeBSD, Android), Metal, Direct3D 12.
-[target.'cfg(all(unix, not(target_vendor = "apple")))'.dependencies]
-wgpu = { version = "31", default-features = false, features = ["vulkan"] }
-
 # macOS: gpui's wgpu renderer instead of its native Metal one exposes the window's device
 # (`WgpuContextHandle`), so the visualizer draws into a texture of gpui's own Metal device.
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui_platform = { package = "gpui_ce_platform", version = "0.3.0", features = ["macos-wgpu"] }
+# The mini player's always-on-top request sets the window level (`topmost.rs`).
 objc2 = "0.6"
-wgpu = { version = "31", default-features = false, features = ["metal"] }
 
 # The mini player's always-on-top request: `_NET_WM_STATE` on X11, the window level on macOS.
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.x11rb]
@@ -82,11 +74,11 @@ ksni = { version = "0.3.7", default-features = false, features = ["tokio"] }
 # Windows: the media session (SMTC) binds to the native window handle.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
-wgpu = { version = "31", default-features = false, features = ["dx12"] }
 
 # Android: gpui-ce on its android-activity backend (`gpui_ce_mobile`, reached through
 # `gpui_ce_platform`), the NativeActivity glue `android_main` receives and logcat output. The
-# visualizer runs on lactea's own Vulkan device and is read back (`viz/readback.rs`).
+# visualizer runs on lactea's own Vulkan device and is read back (`viz/readback.rs`): gpui-ce's
+# Android window does not expose its device.
 [target.'cfg(target_os = "android")'.dependencies]
 aulos-core = { workspace = true, features = ["visualizer"] }
 android-activity = { version = "0.6", features = ["native-activity"] }
@@ -97,7 +89,6 @@ gpui = { package = "gpui-ce", version = "0.3.0", default-features = false, featu
 gpui_mobile = { package = "gpui_ce_mobile", version = "0.3.0" }
 # Text input element (selection, clipboard, IME, caret) for the search box and forms.
 gpui_ce_elements = "0.3.0"
-lactea = "0.3.3"
 lactea-host = "0.3.3"
 chrono = "0.4"
 log = "0.4"
