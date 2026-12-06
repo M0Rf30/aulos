@@ -661,6 +661,7 @@ dependencies = [
  "lactea",
  "lactea-host",
  "log",
+ "objc2 0.6.5",
  "playcore",
  "raw-window-handle",
  "rfd",
@@ -676,7 +677,9 @@ dependencies = [
  "web-sys",
  "web-time",
  "wgpu 31.0.1",
+ "windows-sys 0.61.2",
  "winresource",
+ "x11rb",
 ]
 
 [[package]]
