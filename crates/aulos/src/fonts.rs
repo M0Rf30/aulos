@@ -11,18 +11,12 @@ pub const ICONS_FILL: &str = "Phosphor-Fill";
 
 pub fn install(cx: &App) {
     let fonts: Vec<Cow<'static, [u8]>> = vec![
-        Cow::Borrowed(include_bytes!("../../aulos/assets/fonts/Geist-Regular.ttf")),
-        Cow::Borrowed(include_bytes!("../../aulos/assets/fonts/Geist-Medium.ttf")),
-        Cow::Borrowed(include_bytes!(
-            "../../aulos/assets/fonts/Geist-SemiBold.ttf"
-        )),
-        Cow::Borrowed(include_bytes!("../../aulos/assets/fonts/Geist-Bold.ttf")),
-        Cow::Borrowed(include_bytes!(
-            "../../aulos/assets/fonts/GeistMono-Medium.ttf"
-        )),
-        Cow::Borrowed(include_bytes!(
-            "../../aulos/assets/fonts/GeistMono-SemiBold.ttf"
-        )),
+        Cow::Borrowed(include_bytes!("../assets/fonts/Geist-Regular.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/Geist-Medium.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/Geist-SemiBold.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/Geist-Bold.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/GeistMono-Medium.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/GeistMono-SemiBold.ttf")),
         Cow::Borrowed(include_bytes!("../assets/fonts/Phosphor.ttf")),
         Cow::Borrowed(include_bytes!("../assets/fonts/Phosphor-Fill.ttf")),
     ];

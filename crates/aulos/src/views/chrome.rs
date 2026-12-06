@@ -1,92 +1,241 @@
-//! The main window layout: sidebar | toolbar + page, now-playing bar below,
-//! side sheets floating on top.
+//! The window layout: sidebar, toolbar, page, now bar, and the side sheet frame.
 
-use super::{now_bar, properties, queue, sidebar, tabbar, toolbar};
-use crate::app::App;
-use crate::theme::{self, size};
-use egui::{Frame, Margin, Panel};
+use std::time::Instant;
 
-pub fn show(app: &mut App, ui: &mut egui::Ui) {
+use gpui::{
+    Animation, AnimationExt, AnyElement, Context, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, Styled, Window, div,
+};
+
+use crate::app::AulosApp;
+use crate::overlay::Sheet;
+use crate::theme::{Palette, dp, motion, radius};
+use crate::widgets::{Icon, IconButton};
+
+/// A value easing towards a target over a fixed time .
+pub struct Tween {
+    from: f32,
+    to: f32,
+    start: Instant,
+    secs: f32,
+    ease_out: bool,
+}
+
+impl Tween {
+    /// At rest at `value`; `ease_out` decelerates (cubic) instead of moving linearly.
+    pub fn new(value: f32, ease_out: bool) -> Self {
+        Self {
+            from: value,
+            to: value,
+            start: Instant::now(),
+            secs: 0.0,
+            ease_out,
+        }
+    }
+
+    fn progress(&self) -> f32 {
+        if self.secs <= 0.0 {
+            return 1.0;
+        }
+        let k = (self.start.elapsed().as_secs_f32() / self.secs).clamp(0.0, 1.0);
+        if self.ease_out {
+            1.0 - (1.0 - k).powi(3)
+        } else {
+            k
+        }
+    }
+
+    /// The value now.
+    pub fn value(&self) -> f32 {
+        self.from + (self.to - self.from) * self.progress()
+    }
+
+    /// Whether it is still moving.
+    pub fn active(&self) -> bool {
+        self.secs > 0.0 && self.start.elapsed().as_secs_f32() < self.secs && self.from != self.to
+    }
+
+    /// Heads for `to` over `secs` (`0.0` jumps); a repeat of the current target is ignored.
+    pub fn set(&mut self, to: f32, secs: f32) {
+        if (to - self.to).abs() < f32::EPSILON {
+            return;
+        }
+        self.from = if secs <= 0.0 { to } else { self.value() };
+        self.to = to;
+        self.start = Instant::now();
+        self.secs = secs;
+    }
+}
+
+/// UI-only state of the window frame.
+#[derive(Default)]
+pub struct State {
+    /// The sheet shown last frame, and how many times a sheet has opened (the slide-in
+    /// animation's identity).
+    sheet_seen: Option<Sheet>,
+    sheet_opens: u64,
+    /// The now bar's volume popover (narrow layouts) is open.
+    pub volume_open: bool,
+}
+
+/// The window's height in dp.
+pub fn window_height(window: &Window) -> f32 {
+    f32::from(window.viewport_size().height) / f32::from(window.rem_size()) * 16.0
+}
+
+/// Lays out the window below the overlays.
+pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
+    app.views.expanded.retire_art(window);
+    if app.views.mini.on {
+        return super::mini::render(app, window, cx);
+    }
+    super::sidebar::sync(app, window);
     let pal = app.pal;
-    let line = egui::Stroke::new(
-        1.0,
-        if pal.dark {
-            theme::hex(0x22201E)
-        } else {
-            pal.stroke
-        },
-    );
-
-    let compact = app.compact();
-    if compact {
-        // Outermost: the tab bar; the player strip sits right above it.
-        Panel::bottom("tab_bar")
-            .exact_size(size::TAB_BAR)
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(Frame::new().fill(pal.bg_sidebar).inner_margin(Margin::ZERO))
-            .show(ui, |ui| {
-                let r = ui.max_rect();
-                ui.painter().hline(r.x_range(), r.top() + 0.5, line);
-                tabbar::show(app, ui);
-            });
+    let slide = app.views.expanded.slide();
+    if app.views.expanded.sliding() {
+        window.request_animation_frame();
     }
-
-    Panel::bottom("now_bar")
-        .exact_size(if compact {
-            size::MINI_BAR
+    let covered = app.views.expanded.open && slide >= 1.0 && !app.views.expanded.sliding();
+    let mut root = div().relative().flex().flex_col().size_full();
+    if !covered {
+        let toolbar = super::toolbar::render(app, window, cx);
+        let page = super::render_page(app, window, cx);
+        let sidebar = (!app.compact()).then(|| super::sidebar::render(app, cx));
+        let content = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .bg(pal.bg)
+            .child(toolbar)
+            .child(div().flex().flex_col().flex_1().min_h_0().child(page));
+        let main = div()
+            .flex()
+            .flex_row()
+            .flex_1()
+            .min_h_0()
+            .children(sidebar)
+            .child(content);
+        root = root.child(main);
+        root = if app.compact() {
+            root.child(super::now_bar::render_compact(app, cx))
+                .child(super::tabbar::render(app, cx))
         } else {
-            size::NOW_BAR
-        })
-        .resizable(false)
-        .show_separator_line(false)
-        .frame(Frame::new().fill(pal.bg_bar).inner_margin(Margin::ZERO))
-        .show(ui, |ui| {
-            let r = ui.max_rect();
-            ui.painter().hline(r.x_range(), r.top() + 0.5, line);
-            now_bar::show(app, ui);
-        });
-
-    // 180ms collapse; the rail layout takes over at the midpoint.
-    let collapse = theme::motion::animate(
-        ui.ctx(),
-        egui::Id::unique("sidebar_collapse"),
-        app.narrow() || app.sidebar_collapsed,
-        theme::motion::PANEL,
-    );
-    ui.ctx()
-        .data_mut(|d| d.insert_temp(egui::Id::unique("sidebar_rail"), collapse > 0.5));
-    if !compact {
-        Panel::left("sidebar")
-            .exact_size(size::SIDEBAR + (size::RAIL - size::SIDEBAR) * collapse)
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(Frame::new().fill(pal.bg_sidebar).inner_margin(Margin::ZERO))
-            .show(ui, |ui| {
-                let r = ui.max_rect();
-                ui.painter().vline(r.right() - 0.5, r.y_range(), line);
-                sidebar::show(app, ui);
-            });
+            root.child(super::now_bar::render(app, window, cx))
+        };
     }
+    if slide > 0.0 {
+        let height = window_height(window);
+        let layer = super::expanded::render(app, window, cx);
+        root = root.child(
+            div()
+                .absolute()
+                .left_0()
+                .top(dp(height * (1.0 - slide)))
+                .w_full()
+                .h(dp(height))
+                .child(layer),
+        );
+    }
+    let sheet = sheet(app, window, cx);
+    root.children(sheet).into_any_element()
+}
 
-    let hero_tint: Option<egui::Color32> =
-        ui.ctx().data(|d| d.get_temp(egui::Id::unique("hero_tint")));
-    Panel::top("toolbar")
-        .exact_size(size::TOOLBAR)
-        .resizable(false)
-        .show_separator_line(false)
-        .frame(
-            Frame::new()
-                .fill(hero_tint.unwrap_or(pal.bg))
-                .inner_margin(Margin::ZERO),
+/// The open side sheet: an absolute panel at the right edge between the toolbar and the now bar,
+/// sliding in from the right when it opens. The body comes from `queue::render` /
+/// `properties::render`.
+fn sheet(
+    app: &mut AulosApp,
+    window: &mut Window,
+    cx: &mut Context<AulosApp>,
+) -> Option<AnyElement> {
+    let pal = app.pal;
+    let kind = app.sheet;
+    let state = &mut app.views.chrome;
+    if kind != state.sheet_seen {
+        if kind.is_some() {
+            state.sheet_opens += 1;
+        }
+        state.sheet_seen = kind;
+    }
+    let opens = state.sheet_opens;
+    let kind = kind?;
+    let (width, top, bottom) = super::sheet_extent(app, kind);
+    let body = match kind {
+        Sheet::Queue => super::queue::render(app, window, cx),
+        Sheet::Properties => super::properties::render(app, window, cx),
+    };
+    let reduce = app.session.config.config.reduce_motion;
+    let panel = div()
+        .id("sheet")
+        .absolute()
+        .right(dp(8.0))
+        .top(dp(top))
+        .bottom(dp(bottom))
+        .w(dp(width))
+        .flex()
+        .flex_col()
+        .occlude()
+        .overflow_hidden()
+        .bg(pal.surface_1)
+        .border_1()
+        .border_color(pal.track)
+        .rounded(dp(radius::LG))
+        .shadow_lg()
+        .child(body);
+    if reduce {
+        return Some(panel.into_any_element());
+    }
+    Some(
+        panel
+            .with_animation(
+                ("sheet-in", opens as usize),
+                Animation::new(std::time::Duration::from_secs_f32(motion::PANEL)),
+                move |panel, t| panel.right(dp(8.0 - (1.0 - t) * (width + 16.0))),
+            )
+            .into_any_element(),
+    )
+}
+
+/// The header of a side sheet: `title`, an optional dim `meta` line next to it, `actions`, and a
+/// close button.
+pub fn sheet_header(
+    title: String,
+    meta: Option<String>,
+    actions: Vec<AnyElement>,
+    pal: &Palette,
+    cx: &mut Context<AulosApp>,
+) -> AnyElement {
+    div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .gap(dp(4.0))
+        .h(dp(52.0))
+        .pl(dp(16.0))
+        .pr(dp(10.0))
+        .child(
+            div()
+                .text_size(dp(15.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title),
         )
-        .show(ui, |ui| toolbar::show(app, ui));
-
-    egui::CentralPanel::default()
-        .frame(Frame::new().fill(pal.bg).inner_margin(Margin::ZERO))
-        .show(ui, |ui| super::show_page(app, ui));
-
-    let ctx = ui.ctx().clone();
-    queue::show(app, &ctx);
-    properties::show(app, &ctx);
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(dp(12.0))
+                .text_color(pal.text_2)
+                .children(meta),
+        )
+        .children(actions)
+        .child(
+            IconButton::new("sheet-close", Icon::X, pal.text_2, pal.hover)
+                .size(28.0, 14.0)
+                .on_click(cx.listener(|app, _, _, cx| app.close_sheet(cx))),
+        )
+        .into_any_element()
 }

@@ -12,7 +12,7 @@
   <description>
     <p>
       Aulos is a music player built on a UI-independent Rust backend. The
-      current egui front end is an early prototype: it browses and plays a
+      current gpui-ce front end is an early prototype: it browses and plays a
       local library, with MPD and Subsonic/OpenSubsonic providers, embedded
       cover art and lyrics handled by the backend.
     </p>

@@ -1,200 +1,245 @@
-use super::text::{layout, paint_icon};
-use crate::theme::{self, ColorExt, Theme};
-use egui::{
-    Align2, Color32, CornerRadius, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+//! Clickable controls: icon buttons, pills (primary / accent / secondary / outline / ghost /
+//! danger / active), filter chips and the page "back" row.
+//!
+//! Handlers have gpui's `Fn(&ClickEvent, &mut Window, &mut App)` shape, which is what
+//! `cx.listener(|app, _, window, cx| ...)` produces inside a page's `render`.
+
+use gpui::ColorExt as _;
+use gpui::{
+    App, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, RenderOnce, Rgba, SharedString, StatefulInteractiveElement, Styled, Window, div,
 };
 
-/// Keyboard focus ring: a 2px accent outline just outside `rect`.
-pub fn focus_ring(ui: &Ui, resp: &Response, rect: Rect, radius: CornerRadius) {
-    if resp.has_focus() && ui.input(|i| i.any_touches() || !i.pointer.any_down()) {
-        let t = Theme::get(ui.ctx());
-        ui.painter().rect_stroke(
-            rect.expand(1.0),
-            radius,
-            Stroke::new(2.0, t.accent.fill),
-            StrokeKind::Outside,
-        );
-    }
-}
+use super::icon::{Icon, icon};
+use super::tooltip::tip;
+use crate::theme::{FONT, ThemeExt, dp, radius};
 
-/// The phone layout's "back to the list" row: a touch-high caret + `label`
-/// filling `rect`. True when tapped.
-pub fn back_row(ui: &mut Ui, rect: Rect, label: &str) -> bool {
-    let t = Theme::get(ui.ctx());
-    let resp = ui.interact(
-        rect,
-        ui.scope_id().with(("back-row", label)),
-        Sense::click(),
-    );
-    if resp.hovered() {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(8), t.pal.text.alpha(0.05));
-    }
-    paint_icon(
-        ui.painter(),
-        pos2(rect.left() + 20.0, rect.center().y),
-        egui_phosphor::regular::CARET_LEFT,
-        18.0,
-        t.pal.text,
-        false,
-    );
-    super::text::paint_text(
-        ui.painter(),
-        Rect::from_min_max(pos2(rect.left() + 40.0, rect.top()), rect.right_bottom()),
-        egui::Align::Min,
-        label,
-        theme::semibold(16.0),
-        t.pal.text,
-    );
-    resp.clicked()
-}
+pub type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
-/// A square icon button: transparent, tinted on hover, accent when `active`.
-pub struct IconBtn<'a> {
-    glyph: &'a str,
+/// A square button with one glyph. `disc` makes it a filled circle (the play button).
+#[derive(IntoElement)]
+pub struct IconButton {
+    id: ElementId,
+    icon: Icon,
     size: f32,
-    icon: f32,
-    active: bool,
-    fill: bool,
-    dot: bool,
-    enabled: bool,
-    color: Option<Color32>,
-    tip: Option<std::borrow::Cow<'a, str>>,
+    glyph: f32,
+    color: Rgba,
+    fill: Option<Rgba>,
+    hover: Rgba,
+    filled: bool,
+    disabled: bool,
+    dot: Option<Rgba>,
     round: bool,
+    tip: Option<SharedString>,
+    on_click: Option<ClickHandler>,
 }
 
-impl<'a> IconBtn<'a> {
-    pub fn new(glyph: &'a str) -> Self {
+impl IconButton {
+    pub fn new(id: impl Into<ElementId>, icon: Icon, color: Rgba, hover: Rgba) -> Self {
         Self {
-            glyph,
-            size: 30.0,
-            icon: 17.0,
-            active: false,
-            fill: false,
-            dot: false,
-            enabled: true,
-            color: None,
-            tip: None,
+            id: id.into(),
+            icon,
+            size: 32.0,
+            glyph: 18.0,
+            color,
+            fill: None,
+            hover,
+            filled: false,
+            disabled: false,
+            dot: None,
             round: false,
+            tip: None,
+            on_click: None,
         }
     }
-    pub fn size(mut self, v: f32) -> Self {
-        self.size = v;
-        self
+
+    /// The toolbar/list default: `text_2` glyph, `hover` tint, 30 dp with a 17 dp glyph.
+    pub fn ghost(id: impl Into<ElementId>, icon: Icon, cx: &App) -> Self {
+        let pal = cx.pal();
+        Self::new(id, icon, pal.text_2, pal.hover).size(30.0, 17.0)
     }
-    pub fn icon_size(mut self, v: f32) -> Self {
-        self.icon = v;
-        self
+
+    /// Like [`ghost`](Self::ghost), accent-tinted while `active`.
+    pub fn toggle(id: impl Into<ElementId>, icon: Icon, active: bool, cx: &App) -> Self {
+        let button = Self::ghost(id, icon, cx);
+        if active {
+            button.color(cx.accent().text).filled()
+        } else {
+            button
+        }
     }
-    /// Accent-tinted ("on") state.
-    pub fn active(mut self, v: bool) -> Self {
-        self.active = v;
-        self
-    }
-    /// Use the filled glyph variant (`egui_phosphor::fill::*`).
-    pub fn filled(mut self, v: bool) -> Self {
-        self.fill = v;
-        self
-    }
-    /// A small accent dot under the icon (shuffle/repeat "on").
-    pub fn dot(mut self, v: bool) -> Self {
-        self.dot = v;
-        self
-    }
-    pub fn enabled(mut self, v: bool) -> Self {
-        self.enabled = v;
-        self
-    }
-    pub fn color(mut self, c: Color32) -> Self {
-        self.color = Some(c);
-        self
-    }
-    pub fn tip(mut self, t: impl Into<std::borrow::Cow<'a, str>>) -> Self {
-        self.tip = Some(t.into());
-        self
-    }
-    pub fn round(mut self, v: bool) -> Self {
-        self.round = v;
+
+    /// Button side and glyph size, in dp.
+    pub fn size(mut self, size: f32, glyph: f32) -> Self {
+        self.size = size;
+        self.glyph = glyph;
         self
     }
 
-    pub fn show(self, ui: &mut Ui) -> Response {
-        let t = Theme::get(ui.ctx());
-        // Finger-sized hit box on touch layouts.
-        let size = if theme::touch(ui.ctx()) {
-            self.size.max(theme::size::TOUCH)
-        } else {
-            self.size
-        };
-        let sense = if self.enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        };
-        // A caller that pinned the button to a slot of its drawn size gets the
-        // bigger box grown around the slot's centre, not from its corner, so
-        // the glyph stays where the caller placed (and painted around) it.
-        let slot = ui.max_rect();
-        let pinned = size > self.size && slot.width() <= self.size && slot.height() <= self.size;
-        let (rect, mut resp) = if pinned {
-            let rect = Rect::from_center_size(slot.center(), Vec2::splat(size));
-            (rect, ui.allocate_rect(rect, sense))
-        } else {
-            ui.allocate_exact_size(Vec2::splat(size), sense)
-        };
-        let radius = if self.round {
-            CornerRadius::same(255)
-        } else {
-            CornerRadius::same(7)
-        };
-        let fg = if !self.enabled {
-            t.pal.text_5
-        } else if self.active {
-            t.accent.text
-        } else {
-            self.color.unwrap_or(if resp.hovered() {
-                t.pal.text
+    pub fn color(mut self, color: Rgba) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// A circle of `fill` behind the glyph.
+    pub fn disc(mut self, fill: Rgba) -> Self {
+        self.fill = Some(fill);
+        self
+    }
+
+    /// The solid glyph set.
+    pub fn filled(mut self) -> Self {
+        self.filled = true;
+        self
+    }
+
+    /// A round hover tint (instead of rounded-square).
+    pub fn round(mut self) -> Self {
+        self.round = true;
+        self
+    }
+
+    /// A small status dot at the top right (provider status, unread).
+    pub fn dot(mut self, color: Rgba) -> Self {
+        self.dot = Some(color);
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn tip(mut self, text: impl Into<SharedString>) -> Self {
+        self.tip = Some(text.into());
+        self
+    }
+
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Box::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for IconButton {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let hover = self.hover;
+        let base = div()
+            .id(self.id)
+            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_none()
+            .size(dp(self.size))
+            .rounded(dp(if self.fill.is_some() || self.round {
+                self.size / 2.0
             } else {
-                t.pal.text_2
-            })
+                radius::SM
+            }))
+            .child(icon(self.icon, self.glyph, self.filled, self.color))
+            .children(self.dot.map(|color| {
+                div()
+                    .absolute()
+                    .top(dp(self.size * 0.18))
+                    .right(dp(self.size * 0.18))
+                    .size(dp(7.0))
+                    .rounded(dp(3.5))
+                    .bg(color)
+            }));
+        let base = match self.fill {
+            Some(fill) => base.bg(fill),
+            None => base,
         };
-        if self.active {
-            ui.painter()
-                .rect_filled(rect, radius, t.accent.fill.alpha(0.14));
-        } else if self.enabled && resp.hovered() {
-            ui.painter()
-                .rect_filled(rect, radius, t.pal.text.alpha(0.07));
+        let base = match self.tip {
+            Some(text) => base.tooltip(tip(text)),
+            None => base,
+        };
+        if self.disabled {
+            return base.opacity(0.4).into_any_element();
         }
-        paint_icon(
-            ui.painter(),
-            rect.center(),
-            self.glyph,
-            self.icon,
-            fg,
-            self.fill,
-        );
-        if self.dot {
-            ui.painter().circle_filled(
-                pos2(rect.center().x, rect.bottom() - 4.0),
-                1.75,
-                t.accent.fill,
-            );
+        let base = base
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .hover(move |s| {
+                if self.fill.is_some() {
+                    s.opacity(0.88)
+                } else {
+                    s.bg(hover)
+                }
+            });
+        match self.on_click {
+            Some(handler) => base.on_click(handler).into_any_element(),
+            None => base.into_any_element(),
         }
-        if self.enabled {
-            focus_ring(ui, &resp, rect, radius);
-        }
-        if let Some(tip) = self.tip {
-            resp = resp.on_hover_text(tip);
-        }
-        resp
     }
 }
 
-pub fn icon_button(ui: &mut Ui, glyph: &str, size: f32) -> Response {
-    IconBtn::new(glyph).size(size).show(ui)
+/// A pill-shaped button with a label, in the colours `fill` and `ink` (the accent for the
+/// main action of a page). See [`Pill`] for the themed kinds.
+#[derive(IntoElement)]
+pub struct Button {
+    id: ElementId,
+    label: SharedString,
+    fill: Rgba,
+    ink: Rgba,
+    on_click: Option<ClickHandler>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+impl Button {
+    pub fn new(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        fill: Rgba,
+        ink: Rgba,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            fill,
+            ink,
+            on_click: None,
+        }
+    }
+
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Box::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for Button {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let base = div()
+            .id(self.id)
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(dp(34.0))
+            .px(dp(16.0))
+            .rounded(dp(17.0))
+            .bg(self.fill)
+            .text_color(self.ink)
+            .font_family(FONT)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(dp(13.5))
+            .cursor_pointer()
+            .hover(|s| s.opacity(0.88))
+            .child(self.label);
+        match self.on_click {
+            Some(handler) => base.on_click(handler),
+            None => base,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PillKind {
     /// Inverse (text-coloured) fill.
     Primary,
@@ -208,259 +253,256 @@ pub enum PillKind {
     Ghost,
     /// Red text on tint.
     Danger,
-    /// Pressed toggle: strong-stroke fill with an inset hairline.
+    /// Pressed toggle: strong-stroke fill with a hairline.
     Active,
 }
 
-/// A fully-rounded pill button of `height`. `icon` is an optional leading
-/// glyph. Width follows the label unless `min_width` is wider.
-pub fn pill_button(
-    ui: &mut Ui,
-    label: &str,
-    icon: Option<&str>,
-    kind: PillKind,
-    height: f32,
-    min_width: f32,
-) -> Response {
-    pill_button_enabled(ui, label, icon, kind, height, min_width, true)
-}
-
-pub fn pill_button_enabled(
-    ui: &mut Ui,
-    label: &str,
-    icon: Option<&str>,
+/// A fully rounded themed button of `height` dp (default 34) with an optional leading glyph.
+#[derive(IntoElement)]
+pub struct Pill {
+    id: ElementId,
+    label: SharedString,
+    icon: Option<Icon>,
     kind: PillKind,
     height: f32,
     min_width: f32,
     enabled: bool,
-) -> Response {
-    let t = Theme::get(ui.ctx());
-    let p = &t.pal;
-    let font = theme::semibold(13.0);
-    let galley = layout(
-        ui.painter(),
-        label,
-        font.clone(),
-        Color32::WHITE,
-        400.0,
-        0.0,
-    );
-    let icon_w = if icon.is_some() { 16.0 + 6.0 } else { 0.0 };
-    let pad = (height * 0.5).clamp(10.0, 18.0);
-    let w = (galley.size().x + icon_w + pad * 2.0).max(min_width);
-    let (rect, resp) = ui.allocate_exact_size(
-        vec2(w, height),
-        if enabled {
-            Sense::click()
+    on_click: Option<ClickHandler>,
+}
+
+impl Pill {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: PillKind) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            icon: None,
+            kind,
+            height: 34.0,
+            min_width: 0.0,
+            enabled: true,
+            on_click: None,
+        }
+    }
+
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = height;
+        self
+    }
+
+    pub fn min_width(mut self, width: f32) -> Self {
+        self.min_width = width;
+        self
+    }
+
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Box::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for Pill {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (p, accent) = (cx.pal(), cx.accent());
+        let (bg, hover_bg, fg, border) = match self.kind {
+            PillKind::Primary => (p.text, p.text_1, p.bg, None),
+            PillKind::Accent => (accent.fill, accent.fill.opacity(0.92), accent.on_fill, None),
+            PillKind::Secondary => (p.surface_hi, p.stroke_strong, p.text, None),
+            PillKind::Outline => (
+                gpui::rgba(0x00000000),
+                p.hover,
+                p.text_1,
+                Some(p.stroke_strong),
+            ),
+            PillKind::Ghost => (gpui::rgba(0x00000000), p.text.opacity(0.07), p.text_1, None),
+            PillKind::Danger => (
+                p.danger.opacity(0.12),
+                p.danger.opacity(0.2),
+                p.danger,
+                None,
+            ),
+            PillKind::Active => (p.stroke_strong, p.stroke_strong, p.text, Some(p.text_5)),
+        };
+        let (bg, fg) = if self.enabled {
+            (bg, fg)
         } else {
-            Sense::hover()
-        },
-    );
-    let hov = enabled && resp.hovered();
-    let (bg, fg, stroke) = match kind {
-        PillKind::Primary => (if hov { p.text_1 } else { p.text }, p.bg, None),
-        PillKind::Accent => (
-            if hov {
-                t.accent.fill.gamma_multiply(0.92)
-            } else {
-                t.accent.fill
-            },
-            t.accent.on_fill,
-            None,
-        ),
-        PillKind::Secondary => (
-            if hov { p.stroke_strong } else { p.surface_hi },
-            p.text,
-            None,
-        ),
-        PillKind::Outline => (
-            if hov { p.hover } else { Color32::TRANSPARENT },
-            p.text_1,
-            Some(p.stroke_strong),
-        ),
-        PillKind::Ghost => (
-            if hov {
-                p.text.alpha(0.07)
-            } else {
-                Color32::TRANSPARENT
-            },
-            p.text_1,
-            None,
-        ),
-        PillKind::Danger => (p.danger.alpha(if hov { 0.2 } else { 0.12 }), p.danger, None),
-        PillKind::Active => (p.stroke_strong, p.text, Some(p.text_5)),
-    };
-    let (bg, fg) = if enabled {
-        (bg, fg)
-    } else {
-        (p.surface_hi.alpha(0.5), p.text_5)
-    };
-    let r = CornerRadius::same((height / 2.0) as u8);
-    ui.painter().rect_filled(rect, r, bg);
-    if let Some(s) = stroke {
-        ui.painter()
-            .rect_stroke(rect, r, Stroke::new(1.0, s), StrokeKind::Inside);
-    }
-    let content_w = galley.size().x + icon_w;
-    let mut x = rect.center().x - content_w / 2.0;
-    if let Some(g) = icon {
-        paint_icon(
-            ui.painter(),
-            pos2(x + 8.0, rect.center().y),
-            g,
-            16.0,
-            fg,
-            false,
-        );
-        x += icon_w;
-    }
-    let galley = layout(ui.painter(), label, font, fg, 400.0, 0.0);
-    ui.painter()
-        .galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, fg);
-    if enabled {
-        focus_ring(ui, &resp, rect, r);
-    }
-    resp
-}
-
-/// A filter chip: 28px, rounded, bordered; filled when `selected`.
-/// `trailing` is an optional glyph (a dropdown caret).
-pub fn chip(ui: &mut Ui, label: &str, selected: bool, trailing: Option<&str>) -> Response {
-    let t = Theme::get(ui.ctx());
-    let p = &t.pal;
-    let font = theme::medium(13.0);
-    let galley = layout(
-        ui.painter(),
-        label,
-        font.clone(),
-        Color32::WHITE,
-        400.0,
-        0.0,
-    );
-    let tw = if trailing.is_some() { 18.0 } else { 0.0 };
-    let (rect, resp) =
-        ui.allocate_exact_size(vec2(galley.size().x + 24.0 + tw, 28.0), Sense::click());
-    let (bg, fg, bd) = if selected {
-        (p.text, p.bg, p.text)
-    } else if resp.hovered() {
-        (p.hover, p.text, p.stroke_strong)
-    } else {
-        (Color32::TRANSPARENT, p.text_1, p.stroke)
-    };
-    ui.painter().rect_filled(rect, CornerRadius::same(14), bg);
-    ui.painter().rect_stroke(
-        rect,
-        CornerRadius::same(14),
-        Stroke::new(1.0, bd),
-        StrokeKind::Inside,
-    );
-    focus_ring(ui, &resp, rect, CornerRadius::same(14));
-    let galley = layout(ui.painter(), label, font, fg, 400.0, 0.0);
-    ui.painter().galley(
-        pos2(rect.left() + 12.0, rect.center().y - galley.size().y / 2.0),
-        galley,
-        fg,
-    );
-    if let Some(g) = trailing {
-        paint_icon(
-            ui.painter(),
-            pos2(rect.right() - 14.0, rect.center().y),
-            g,
-            12.0,
-            fg,
-            false,
-        );
-    }
-    resp
-}
-
-/// A segmented control; items are labels or icon glyphs. Returns true when
-/// the selection changed.
-pub fn segmented(ui: &mut Ui, selected: &mut usize, items: &[&str], height: f32) -> bool {
-    let t = Theme::get(ui.ctx());
-    let p = &t.pal;
-    let font = theme::medium(12.5);
-    // Text widths first: the cell padding (12pt a side) shrinks to 3pt when
-    // the whole control would not fit the row.
-    let text_w: Vec<f32> = items
-        .iter()
-        .map(|s| {
-            if super::text::is_icon(s) {
-                height
-            } else {
-                layout(ui.painter(), s, font.clone(), Color32::WHITE, 300.0, 0.0)
-                    .size()
-                    .x
-            }
-        })
-        .collect();
-    let labels = items.iter().filter(|s| !super::text::is_icon(s)).count();
-    let natural: f32 = text_w.iter().sum::<f32>() + 4.0 + 24.0 * labels as f32;
-    let pad = if labels == 0 || natural <= ui.available_width() {
-        24.0
-    } else {
-        (24.0 - (natural - ui.available_width()) / labels as f32).clamp(6.0, 24.0)
-    };
-    let widths: Vec<f32> = items
-        .iter()
-        .zip(&text_w)
-        .map(|(s, w)| if super::text::is_icon(s) { *w } else { w + pad })
-        .collect();
-    let total: f32 = widths.iter().sum::<f32>() + 4.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(total, height + 4.0), Sense::hover());
-    ui.painter()
-        .rect_filled(rect, CornerRadius::same(8), p.surface_2);
-    ui.painter().rect_stroke(
-        rect,
-        CornerRadius::same(8),
-        Stroke::new(1.0, p.stroke),
-        StrokeKind::Inside,
-    );
-    let mut changed = false;
-    let mut x = rect.left() + 2.0;
-    for (i, (item, w)) in items.iter().zip(&widths).enumerate() {
-        let cell = Rect::from_min_size(pos2(x, rect.top() + 2.0), vec2(*w, height));
-        let resp = ui.interact(cell, ui.scope_id().with(("seg", i, item)), Sense::click());
-        let sel = *selected == i;
-        if sel {
-            ui.painter()
-                .rect_filled(cell, CornerRadius::same(6), p.seg_sel);
-        } else if resp.hovered() {
-            ui.painter()
-                .rect_filled(cell, CornerRadius::same(6), p.text.alpha(0.05));
+            (p.surface_hi.opacity(0.5), p.text_5)
+        };
+        let pad = (self.height * 0.5).clamp(10.0, 18.0);
+        let base = div()
+            .id(self.id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .gap(dp(6.0))
+            .h(dp(self.height))
+            .min_w(dp(self.min_width))
+            .px(dp(pad))
+            .rounded(dp(self.height / 2.0))
+            .bg(bg)
+            .text_color(fg)
+            .font_family(FONT)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(dp(13.0))
+            .whitespace_nowrap()
+            .children(self.icon.map(|i| icon(i, 16.0, false, fg)))
+            .child(self.label);
+        let base = match border {
+            Some(color) => base.border_1().border_color(color),
+            None => base,
+        };
+        if !self.enabled {
+            return base.into_any_element();
         }
-        let fg = if sel { p.text } else { p.text_2 };
-        if super::text::is_icon(item) {
-            paint_icon(ui.painter(), cell.center(), item, 15.0, fg, false);
+        let base = base.cursor_pointer().hover(move |s| s.bg(hover_bg));
+        match self.on_click {
+            Some(handler) => base.on_click(handler).into_any_element(),
+            None => base.into_any_element(),
+        }
+    }
+}
+
+/// A filter chip: 28 dp, rounded, bordered; filled when `selected`. `trailing` is an optional
+/// glyph (a dropdown caret).
+#[derive(IntoElement)]
+pub struct Chip {
+    id: ElementId,
+    label: SharedString,
+    selected: bool,
+    trailing: Option<Icon>,
+    on_click: Option<ClickHandler>,
+}
+
+impl Chip {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, selected: bool) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            selected,
+            trailing: None,
+            on_click: None,
+        }
+    }
+
+    pub fn trailing(mut self, icon: Icon) -> Self {
+        self.trailing = Some(icon);
+        self
+    }
+
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Box::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for Chip {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = cx.pal();
+        let (bg, fg, bd) = if self.selected {
+            (p.text, p.bg, p.text)
         } else {
-            ui.painter()
-                .text(cell.center(), Align2::CENTER_CENTER, item, font.clone(), fg);
+            (gpui::rgba(0x00000000), p.text_1, p.stroke)
+        };
+        let selected = self.selected;
+        let base = div()
+            .id(self.id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(dp(4.0))
+            .h(dp(28.0))
+            .px(dp(12.0))
+            .rounded(dp(14.0))
+            .bg(bg)
+            .border_1()
+            .border_color(bd)
+            .text_color(fg)
+            .font_family(FONT)
+            .font_weight(FontWeight::MEDIUM)
+            .text_size(dp(13.0))
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .hover(move |s| {
+                if selected {
+                    s
+                } else {
+                    s.bg(p.hover)
+                        .border_color(p.stroke_strong)
+                        .text_color(p.text)
+                }
+            })
+            .child(self.label)
+            .children(self.trailing.map(|i| icon(i, 12.0, false, fg)));
+        match self.on_click {
+            Some(handler) => base.on_click(handler),
+            None => base,
         }
-        if resp.clicked() && !sel {
-            *selected = i;
-            changed = true;
-        }
-        x += *w;
     }
-    changed
 }
 
-/// An on/off switch (34×20).
-pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
-    let t = Theme::get(ui.ctx());
-    let (rect, mut resp) = ui.allocate_exact_size(vec2(34.0, 20.0), Sense::click());
-    if resp.clicked() {
-        *on = !*on;
-        resp.mark_changed();
+/// The "back to the list" row of a detail page: caret + label.
+#[derive(IntoElement)]
+pub struct BackRow {
+    id: ElementId,
+    label: SharedString,
+    on_click: Option<ClickHandler>,
+}
+
+impl BackRow {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            on_click: None,
+        }
     }
-    let k = ui
-        .ctx()
-        .animate_bool_with_time(resp.id, *on, theme::motion::HOVER);
-    let bg = theme::lerp_color(t.pal.stroke_strong, t.accent.fill, k);
-    ui.painter().rect_filled(rect, CornerRadius::same(10), bg);
-    let knob = if *on { t.accent.on_fill } else { t.pal.text_1 };
-    let x = rect.left() + 10.0 + 14.0 * k;
-    ui.painter()
-        .circle_filled(pos2(x, rect.center().y), 7.0, knob);
-    resp
+
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Box::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for BackRow {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = cx.pal();
+        let base = div()
+            .id(self.id)
+            .flex()
+            .items_center()
+            .gap(dp(8.0))
+            .h(dp(44.0))
+            .px(dp(12.0))
+            .rounded(dp(8.0))
+            .text_color(p.text)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(dp(16.0))
+            .cursor_pointer()
+            .hover(move |s| s.bg(p.text.opacity(0.05)))
+            .child(icon(Icon::CaretLeft, 18.0, false, p.text))
+            .child(self.label);
+        match self.on_click {
+            Some(handler) => base.on_click(handler),
+            None => base,
+        }
+    }
 }

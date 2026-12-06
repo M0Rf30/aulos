@@ -1,675 +1,493 @@
-//! The navigation sidebar: 224px wide, or a 64px icon rail when narrow.
+//! The navigation sidebar: library, listen and playlist sections, Tagger/Converter/Settings in
+//! the footer; collapsing to an icon rail when the window is narrow or the user collapses it.
 
-use crate::app::{App, Route};
-use crate::theme::{self, ColorExt, Palette, Theme};
-use crate::widgets::{paint_icon, paint_text};
-use egui::{Align, CornerRadius, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
-use egui_phosphor::{fill, regular};
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, PathBuilder,
+    Rgba, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, point, px,
+};
 
-pub(super) struct Item {
-    pub(super) route: Route,
-    pub(super) icon: &'static str,
-    pub(super) icon_fill: &'static str,
-    pub(super) label: fn() -> String,
-    pub(super) key: Option<&'static str>,
+use super::chrome::Tween;
+
+use crate::app::AulosApp;
+use crate::route::{LIBRARY, LISTEN, Route};
+use crate::theme::{FONT_MONO, Palette, dp, motion, radius, size};
+use crate::widgets::{Icon, icon, tip};
+
+/// Whether the sidebar is drawn as the icon rail.
+pub fn is_rail(app: &AulosApp) -> bool {
+    app.sidebar_collapsed || app.narrow()
 }
 
-pub(super) const LIBRARY: [Item; 7] = [
-    Item {
-        route: Route::Home,
-        icon: regular::HOUSE,
-        icon_fill: fill::HOUSE,
-        label: || aulos_core::fl!("sidebar-home"),
-        key: Some("1"),
-    },
-    Item {
-        route: Route::Albums,
-        icon: regular::VINYL_RECORD,
-        icon_fill: fill::VINYL_RECORD,
-        label: || aulos_core::fl!("sidebar-albums"),
-        key: Some("2"),
-    },
-    Item {
-        route: Route::Artists,
-        icon: regular::MICROPHONE,
-        icon_fill: fill::MICROPHONE,
-        label: || aulos_core::fl!("sidebar-artists"),
-        key: Some("3"),
-    },
-    Item {
-        route: Route::Songs,
-        icon: regular::MUSIC_NOTES,
-        icon_fill: fill::MUSIC_NOTES,
-        label: || aulos_core::fl!("sidebar-songs"),
-        key: Some("4"),
-    },
-    Item {
-        route: Route::Genres,
-        icon: regular::SHAPES,
-        icon_fill: fill::SHAPES,
-        label: || aulos_core::fl!("sidebar-genres"),
-        key: Some("5"),
-    },
-    Item {
-        route: Route::Folders,
-        icon: regular::FOLDER_SIMPLE,
-        icon_fill: fill::FOLDER_SIMPLE,
-        label: || aulos_core::fl!("sidebar-folders"),
-        key: Some("6"),
-    },
-    Item {
-        route: Route::Playlists,
-        icon: regular::PLAYLIST,
-        icon_fill: fill::PLAYLIST,
-        label: || aulos_core::fl!("sidebar-playlists"),
-        key: Some("7"),
-    },
-];
+/// The collapse animation: `0.0` is the full sidebar, `1.0` the icon rail.
+#[derive(Default)]
+pub struct State {
+    t: Option<Tween>,
+}
 
-pub(super) const LISTEN: [Item; 2] = [
-    Item {
-        route: Route::Podcasts,
-        icon: regular::MICROPHONE_STAGE,
-        icon_fill: fill::MICROPHONE_STAGE,
-        label: || aulos_core::fl!("sidebar-podcasts"),
-        key: Some("8"),
-    },
-    Item {
-        route: Route::Radio,
-        icon: regular::RADIO,
-        icon_fill: fill::RADIO,
-        label: || aulos_core::fl!("sidebar-radio"),
-        key: None,
-    },
-];
+/// Starts or advances the collapse animation for this frame; call once per frame before the
+/// layout. Asks for another frame while it runs.
+pub fn sync(app: &mut AulosApp, window: &mut Window) {
+    let target = if is_rail(app) { 1.0 } else { 0.0 };
+    let secs = if app.session.config.config.reduce_motion {
+        0.0
+    } else {
+        motion::PANEL
+    };
+    let t = app
+        .views
+        .sidebar
+        .t
+        .get_or_insert_with(|| Tween::new(target, false));
+    t.set(target, secs);
+    if t.active() {
+        window.request_animation_frame();
+    }
+}
 
-/// A wide nav row: icon, label, optional keycap; `h` px high.
+fn progress(app: &AulosApp) -> f32 {
+    app.views
+        .sidebar
+        .t
+        .as_ref()
+        .map_or(if is_rail(app) { 1.0 } else { 0.0 }, Tween::value)
+}
+
+/// The width the sidebar takes right now, in dp.
+pub fn width(app: &AulosApp) -> f32 {
+    size::SIDEBAR + (size::RAIL - size::SIDEBAR) * progress(app)
+}
+
+/// The mark: two bars skewed by -14 degrees, bottom-aligned, 4x18 in the accent and 4x13 in
+/// the ink colour.
+fn logo(accent: Rgba, ink: Rgba) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let scale = f32::from(window.rem_size()) / 16.0;
+            let skew = (-14.0_f32).to_radians().tan();
+            // The 18 dp box is centred in the 20 dp element, the bars 11 dp wide together.
+            let origin = bounds.origin
+                + point(
+                    (bounds.size.width - px(11.0 * scale)) / 2.0 + px(2.0 * scale),
+                    (bounds.size.height - px(18.0 * scale)) / 2.0,
+                );
+            let bar = |window: &mut Window, x: f32, h: f32, color: Rgba| {
+                let (w, base) = (4.0, 18.0);
+                let top = base - h;
+                let dx = |y: f32| skew * (y - 9.0);
+                let at = |x: f32, y: f32| origin + point(px(x * scale), px(y * scale));
+                let mut path = PathBuilder::fill();
+                path.move_to(at(x + dx(top), top));
+                path.line_to(at(x + w + dx(top), top));
+                path.line_to(at(x + w + dx(base), base));
+                path.line_to(at(x + dx(base), base));
+                path.close();
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, color);
+                }
+            };
+            bar(window, 0.0, 18.0, accent);
+            bar(window, 7.0, 13.0, ink);
+        },
+    )
+    .size(dp(20.0))
+}
+
+fn id(prefix: &str, name: &str) -> SharedString {
+    format!("{prefix}-{name}").into()
+}
+
+pub fn render(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pal = app.pal;
+    let rail = progress(app) > 0.5;
+    let body = if rail {
+        rail_body(app, &pal, cx)
+    } else {
+        wide_body(app, &pal, cx)
+    };
+    div()
+        .w(dp(width(app)))
+        .h_full()
+        .flex_none()
+        .overflow_hidden()
+        .bg(pal.bg_sidebar)
+        .border_r_1()
+        .border_color(pal.stroke)
+        .child(body)
+        .into_any_element()
+}
+
+// -- rows ------------------------------------------------------------------------------------
+
 fn wide_row(
-    ui: &mut Ui,
-    pal: &Palette,
-    it: &Item,
-    selected: bool,
-    h: f32,
-    icon_px: f32,
-    trailing: Option<&str>,
-) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
-    if selected {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(6), pal.surface_sel);
-    } else if resp.hovered() {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(6), pal.text.alpha(0.05));
-    }
-    let fg = if selected {
-        pal.text
-    } else if resp.hovered() {
-        pal.text_1
+    app: &AulosApp,
+    route: Route,
+    height: f32,
+    glyph: f32,
+    muted: bool,
+    key: Option<u8>,
+    cx: &mut Context<AulosApp>,
+) -> gpui::Stateful<gpui::Div> {
+    let pal = app.pal;
+    let selected = app.route.root() == route;
+    let rest = if muted { pal.text_3 } else { pal.text_2 };
+    let fg = if selected { pal.text } else { rest };
+    let mut row = div()
+        .id(id("nav", route.key()))
+        .flex()
+        .items_center()
+        .gap(dp(10.0))
+        .h(dp(height))
+        .px(dp(10.0))
+        .rounded(dp(radius::SM))
+        .cursor_pointer()
+        .text_size(dp(13.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(fg)
+        .on_click({
+            let route = route.clone();
+            cx.listener(move |app, _, _, cx| app.navigate(route.clone(), cx))
+        })
+        .child(icon(route.icon(), glyph, selected, fg))
+        .child(div().flex_1().min_w_0().truncate().child(route.label()));
+    row = if selected {
+        row.bg(pal.surface_sel)
     } else {
-        pal.text_2
+        row.hover(move |s| s.bg(pal.hover).text_color(pal.text_1))
     };
-    let (glyph, filled) = if selected {
-        (it.icon_fill, true)
-    } else {
-        (it.icon, false)
-    };
-    paint_icon(
-        ui.painter(),
-        pos2(rect.left() + 10.0 + icon_px / 2.0, rect.center().y),
-        glyph,
-        icon_px,
-        fg,
-        filled,
-    );
-    let text_rect = Rect::from_min_max(
-        pos2(rect.left() + 10.0 + icon_px + 10.0, rect.top()),
-        pos2(rect.right() - 10.0, rect.bottom()),
-    );
-    paint_text(
-        ui.painter(),
-        text_rect,
-        Align::Min,
-        &(it.label)(),
-        theme::medium(13.0),
-        fg,
-    );
-    if let Some(k) = trailing {
-        paint_text(
-            ui.painter(),
-            rect.shrink2(vec2(10.0, 0.0)),
-            Align::Max,
-            k,
-            theme::mono(11.0),
-            pal.text_4,
-        );
-    }
-    resp
+    row.when_some(key, |row, key| {
+        row.child(
+            div()
+                .flex_none()
+                .font_family(FONT_MONO)
+                .text_size(dp(11.0))
+                .text_color(pal.text_4)
+                .child(key.to_string()),
+        )
+    })
 }
 
-fn rail_row(ui: &mut Ui, pal: &Palette, it: &Item, selected: bool) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(40.0, 36.0), Sense::click());
-    if selected {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(8), pal.surface_sel);
-    } else if resp.hovered() {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(8), pal.text.alpha(0.05));
-    }
+fn rail_row(app: &AulosApp, route: Route, cx: &mut Context<AulosApp>) -> gpui::Stateful<gpui::Div> {
+    let pal = app.pal;
+    let selected = app.route.root() == route;
     let fg = if selected { pal.text } else { pal.text_2 };
-    let (glyph, filled) = if selected {
-        (it.icon_fill, true)
-    } else {
-        (it.icon, false)
-    };
-    paint_icon(ui.painter(), rect.center(), glyph, 18.0, fg, filled);
-    resp.on_hover_text((it.label)())
-}
-
-fn logo(ui: &Ui, origin: egui::Pos2, accent: egui::Color32, ink: egui::Color32) {
-    // Two bars skewed by -14deg, bottom-aligned: 4x18 accent and 4x13 ink.
-    let skew = (-14.0_f32).to_radians().tan();
-    let bar = |x: f32, h: f32, color: egui::Color32| {
-        let (w, base) = (4.0, origin.y + 18.0);
-        let top = base - h;
-        // Skew around the bar's vertical centre line of the 18px box.
-        let dx = |y: f32| skew * (y - (origin.y + 9.0));
-        let pts = vec![
-            pos2(x + dx(top), top),
-            pos2(x + w + dx(top), top),
-            pos2(x + w + dx(base), base),
-            pos2(x + dx(base), base),
-        ];
-        ui.painter()
-            .add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
-    };
-    bar(origin.x, 18.0, accent);
-    bar(origin.x + 7.0, 13.0, ink);
-}
-
-fn goto(app: &mut App, route: &Route) {
-    if app.route != *route {
-        app.navigate(route.clone());
-    }
-}
-
-pub fn show(app: &mut App, ui: &mut Ui) {
-    let t = Theme::get(ui.ctx());
-    let pal = t.pal;
-    let outer = ui.max_rect();
-    let current = app.route.root();
-    let converter = app.session.config.config.experimental_converter;
-
-    let rail_mode: bool = ui
-        .ctx()
-        .data(|d| d.get_temp(egui::Id::unique("sidebar_rail")))
-        .unwrap_or(app.narrow() || app.sidebar_collapsed);
-    if rail_mode {
-        rail(app, ui, &pal);
-        return;
-    }
-
-    let inner = Rect::from_min_max(outer.min + vec2(10.0, 12.0), outer.max - vec2(11.0, 12.0));
-    ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
-        ui.spacing_mut().item_spacing = vec2(0.0, 1.0);
-
-        // Logo row.
-        let (row, _) = ui.allocate_exact_size(vec2(inner.width(), 40.0), Sense::hover());
-        logo(
-            ui,
-            pos2(row.left() + 14.0, row.center().y - 9.0),
-            t.accent.fill,
-            pal.text,
-        );
-        paint_text(
-            ui.painter(),
-            Rect::from_min_size(pos2(row.left() + 10.0 + 22.0, row.top()), vec2(80.0, 40.0)),
-            Align::Min,
-            "aulos",
-            theme::semibold(17.0),
-            pal.text,
-        );
-        let collapse = ui
-            .interact(
-                Rect::from_center_size(pos2(row.right() - 18.0, row.center().y), vec2(28.0, 28.0)),
-                ui.scope_id().with("collapse"),
-                Sense::click(),
-            )
-            .on_hover_text(aulos_core::fl!("sidebar-collapse"));
-        paint_icon(
-            ui.painter(),
-            pos2(row.right() - 18.0, row.center().y),
-            regular::SIDEBAR_SIMPLE,
-            16.0,
-            if collapse.hovered() {
-                pal.text
-            } else {
-                pal.text_3
-            },
-            false,
-        );
-        if collapse.clicked() {
-            app.sidebar_collapsed = true;
-        }
-        ui.add_space(4.0);
-
-        // The navigation scrolls in the space above the pinned footer
-        // (tools, separator, Settings), so Settings is always visible.
-        let converter_rows = f32::from(u8::from(converter));
-        let footer_h = 30.0 * (1.0 + converter_rows) + 8.0 + 1.0 + 8.0 + 34.0 + 6.0;
-        let nav_h = (ui.available_height() - footer_h).max(0.0);
-        let (nav_rect, _) = ui.allocate_exact_size(vec2(inner.width(), nav_h), Sense::hover());
-        ui.scope_builder(egui::UiBuilder::new().max_rect(nav_rect), |ui| {
-            egui::ScrollArea::vertical()
-                .auto_shrink(false)
-                .id_salt("sidebar-nav")
-                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = vec2(0.0, 1.0);
-                    section_label(ui, &aulos_core::fl!("sidebar-section-library"), 10.0, false);
-                    for it in &LIBRARY {
-                        if wide_row(ui, &pal, it, current == it.route, 32.0, 17.0, it.key).clicked()
-                        {
-                            goto(app, &it.route);
-                        }
-                    }
-                    section_label(ui, &aulos_core::fl!("sidebar-section-listen"), 16.0, false);
-                    for it in &LISTEN {
-                        if wide_row(ui, &pal, it, current == it.route, 32.0, 17.0, None).clicked() {
-                            goto(app, &it.route);
-                        }
-                    }
-                    if section_label(
-                        ui,
-                        &aulos_core::fl!("sidebar-section-playlists"),
-                        16.0,
-                        true,
-                    ) {
-                        crate::views::playlists::begin_create(app);
-                    }
-                    playlist_list(app, ui, &pal);
-                });
-        });
-
-        // Footer: tools and settings.
-        let tool = |ui: &mut Ui,
-                    route: Route,
-                    icon: &'static str,
-                    icon_fill: &'static str,
-                    label: fn() -> String,
-                    lab: bool| {
-            let selected = current == route;
-            let it = Item {
-                route: route.clone(),
-                icon,
-                icon_fill,
-                label,
-                key: None,
-            };
-            // Unselected tool rows are dimmer (text_3) than the nav rows.
-            let tool_pal = Palette {
-                text_2: pal.text_3,
-                ..pal
-            };
-            let resp = wide_row(ui, &tool_pal, &it, selected, 30.0, 15.0, None);
-            if lab {
-                let r = Rect::from_center_size(
-                    pos2(resp.rect.right() - 10.0 - 14.0, resp.rect.center().y),
-                    vec2(28.0, 15.0),
-                );
-                ui.painter().rect_stroke(
-                    r,
-                    CornerRadius::same(3),
-                    Stroke::new(1.0, pal.stroke_strong),
-                    StrokeKind::Inside,
-                );
-                paint_text(
-                    ui.painter(),
-                    r,
-                    Align::Center,
-                    &aulos_core::fl!("sidebar-lab-badge"),
-                    theme::mono_semibold(9.5),
-                    pal.text_3,
-                );
-            }
-            resp.clicked().then_some(route)
-        };
-        let mut go = tool(
-            ui,
-            Route::Tagger,
-            regular::TAG,
-            fill::TAG,
-            || aulos_core::fl!("sidebar-tag-editor"),
-            false,
-        );
-        if converter {
-            go = tool(
-                ui,
-                Route::Converter,
-                regular::ARROWS_LEFT_RIGHT,
-                fill::ARROWS_LEFT_RIGHT,
-                || aulos_core::fl!("sidebar-converter"),
-                true,
-            )
-            .or(go);
-        }
-        ui.add_space(8.0);
-        let (sep, _) = ui.allocate_exact_size(vec2(inner.width(), 1.0), Sense::hover());
-        ui.painter().rect_filled(
-            sep.shrink2(vec2(4.0, 0.0)),
-            0.0,
-            if pal.dark {
-                theme::hex(0x22201E)
-            } else {
-                pal.stroke
-            },
-        );
-        ui.add_space(8.0);
-        let settings = Item {
-            route: Route::Settings,
-            icon: regular::GEAR_SIX,
-            icon_fill: fill::GEAR_SIX,
-            label: || aulos_core::fl!("sidebar-settings"),
-            key: None,
-        };
-        let resp = wide_row(
-            ui,
-            &pal,
-            &settings,
-            current == Route::Settings,
-            34.0,
-            16.0,
-            None,
-        );
-        status_dots(app, ui, &pal, resp.rect, false);
-        if resp.clicked() {
-            go = Some(Route::Settings);
-        }
-        if let Some(route) = go {
-            goto(app, &route);
-        }
-    });
-}
-
-fn section_label(ui: &mut Ui, text: &str, top: f32, plus: bool) -> bool {
-    let t = Theme::get(ui.ctx());
-    // Design: padding `top 10 7`, 10.5px line box; the text sits in the line box.
-    let (full, _) =
-        ui.allocate_exact_size(vec2(ui.available_width(), top + 10.5 + 7.0), Sense::hover());
-    let rect = Rect::from_min_size(full.min + vec2(0.0, top), vec2(full.width(), 10.5));
-    let font = theme::semibold(10.5);
-    crate::widgets::paint_text_spaced(
-        ui.painter(),
-        rect.shrink2(vec2(10.0, 0.0)),
-        Align::Min,
-        text,
-        font,
-        t.pal.text_3,
-        0.84,
-    );
-    let mut clicked = false;
-    if plus {
-        let c = pos2(rect.right() - 17.0, rect.center().y);
-        let hit = Rect::from_center_size(c, vec2(20.0, 18.0));
-        let r = ui.interact(hit, ui.scope_id().with(text), Sense::click());
-        paint_icon(
-            ui.painter(),
-            c,
-            regular::PLUS,
-            14.0,
-            if r.hovered() {
-                t.pal.text
-            } else {
-                t.pal.text_3
-            },
-            false,
-        );
-        clicked = r
-            .on_hover_text(aulos_core::fl!("sidebar-new-playlist"))
-            .clicked();
-    }
-    clicked
-}
-
-fn playlist_list(app: &mut App, ui: &mut Ui, pal: &Palette) {
-    let mut open: Option<(bool, String)> = None;
-    let on_page = app.route == Route::Playlists;
-    let pl = &app.session.playlists;
-    for p in &pl.playlists {
-        let selected = on_page && crate::views::playlists::is_open(app, false, &p.id);
-        if list_row(ui, pal, regular::PLAYLIST, &p.name, selected).clicked() {
-            open = Some((false, p.id.clone()));
-        }
-    }
-    for p in &pl.smart_playlists {
-        let selected = on_page && crate::views::playlists::is_open(app, true, &p.id.to_string());
-        if list_row(ui, pal, fill::SPARKLE, &p.name, selected).clicked() {
-            open = Some((true, p.id.to_string()));
-        }
-    }
-    if let Some((smart, id)) = open {
-        goto(app, &Route::Playlists);
-        crate::views::playlists::open(app, smart, &id);
-    }
-}
-
-fn list_row(ui: &mut Ui, pal: &Palette, icon: &str, label: &str, selected: bool) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+    let row = div()
+        .id(id("rail", route.key()))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .w(dp(40.0))
+        .h(dp(36.0))
+        .rounded(dp(8.0))
+        .cursor_pointer()
+        .tooltip(tip(route.label()))
+        .on_click({
+            let route = route.clone();
+            cx.listener(move |app, _, _, cx| app.navigate(route.clone(), cx))
+        })
+        .child(icon(route.icon(), 18.0, selected, fg));
     if selected {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(6), pal.surface_sel);
-    } else if resp.hovered() {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(6), pal.text.alpha(0.05));
-    }
-    let fg = if selected || resp.hovered() {
-        pal.text
+        row.bg(pal.surface_sel)
     } else {
-        pal.text_2
-    };
-    paint_icon(
-        ui.painter(),
-        pos2(rect.left() + 10.0 + 7.5, rect.center().y),
-        icon,
-        15.0,
-        fg,
-        false,
-    );
-    paint_text(
-        ui.painter(),
-        Rect::from_min_max(
-            pos2(rect.left() + 35.0, rect.top()),
-            pos2(rect.right() - 10.0, rect.bottom()),
-        ),
-        Align::Min,
-        label,
-        theme::regular(13.0),
-        fg,
-    );
-    resp
+        row.hover(move |s| s.bg(pal.hover))
+    }
 }
 
-/// Provider status dots: one per configured provider (active one green).
-fn status_dots(app: &App, ui: &Ui, pal: &Palette, rect: Rect, corner: bool) {
+/// A one-pixel rule between sections.
+fn rule(pal: &Palette) -> gpui::Div {
+    div().flex_none().h(dp(1.0)).bg(pal.line())
+}
+
+/// Small status dots of the sources, on the Settings row (worst first, at most three).
+fn status_dots(app: &AulosApp, pal: &Palette) -> Option<AnyElement> {
     let mut statuses = app.session.providers.statuses();
-    // Three dots at most; failing providers win a slot over healthy ones.
     statuses.sort_by_key(|s| s.error.is_none());
     statuses.truncate(3);
-    let n = statuses.len();
-    let mut x = if corner {
-        rect.right() - 8.0 - 3.5
-    } else {
-        rect.right() - 10.0 - 3.5
-    };
-    let y = if corner {
-        rect.top() + 11.0
-    } else {
-        rect.center().y
-    };
-    let right = x + 3.5;
-    for status in statuses.iter().rev() {
-        let color = if status.error.is_some() {
+    if statuses.is_empty() {
+        return None;
+    }
+    let tooltip = statuses
+        .iter()
+        .map(|s| match &s.error {
+            Some(error) => format!("{}: {error}", s.name),
+            None => s.name.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let dots = statuses.iter().rev().map(|s| {
+        let color: Rgba = if s.error.is_some() {
             pal.danger
-        } else if status.active {
+        } else if s.active {
             pal.ok
         } else {
             pal.text_5
         };
-        if corner {
-            ui.painter().circle_filled(pos2(x, y), 5.5, pal.bg_sidebar);
-        }
-        ui.painter().circle_filled(pos2(x, y), 3.5, color);
-        x -= 11.0;
-    }
-    if n > 0 {
-        let strip = Rect::from_min_max(pos2(x + 11.0 - 3.5, y - 6.0), pos2(right, y + 6.0));
-        let tip = statuses
-            .iter()
-            .map(|s| match &s.error {
-                Some(e) => format!("{}: {e}", s.name),
-                None => s.name.clone(),
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        ui.interact(strip, ui.scope_id().with("provider-dots"), Sense::hover())
-            .on_hover_text(tip);
-    }
+        super::sources::dot(color)
+    });
+    Some(
+        div()
+            .id("provider-dots")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(dp(4.0))
+            .tooltip(tip(tooltip))
+            .children(dots)
+            .into_any_element(),
+    )
 }
 
-fn rail(app: &mut App, ui: &mut Ui, pal: &Palette) {
-    let t = Theme::get(ui.ctx());
-    let outer = ui.max_rect();
-    let current = app.route.root();
-    let inner = Rect::from_min_max(outer.min + vec2(0.0, 12.0), outer.max - vec2(1.0, 12.0));
-    ui.scope_builder(
-        egui::UiBuilder::new()
-            .max_rect(inner)
-            .layout(egui::Layout::top_down(Align::Center)),
-        |ui| {
-            ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
-            let (row, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
-            logo(
-                ui,
-                pos2(row.center().x - 5.5, row.center().y - 9.0),
-                t.accent.fill,
-                pal.text,
-            );
-            if !app.narrow() {
-                let resp = ui
-                    .interact(row, ui.scope_id().with("expand"), Sense::click())
-                    .on_hover_text(aulos_core::fl!("sidebar-expand"));
-                if resp.clicked() {
-                    app.sidebar_collapsed = false;
-                }
-            }
-            ui.add_space(6.0);
-            let mut go = None;
-            // Pages scroll above the pinned Settings (tools are not in the rail).
-            let footer_h = 38.0 + 8.0;
-            let nav_h = (ui.available_height() - footer_h).max(0.0);
-            let (nav_rect, _) =
-                ui.allocate_exact_size(vec2(ui.available_width(), nav_h), Sense::hover());
-            ui.scope_builder(
-                egui::UiBuilder::new()
-                    .max_rect(nav_rect)
-                    .layout(egui::Layout::top_down(Align::Center)),
-                |ui| {
-                    let area = egui::ScrollArea::vertical()
-                        .auto_shrink(false)
-                        .id_salt("rail-nav")
-                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                        .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
-                            for it in &LIBRARY {
-                                if rail_row(ui, pal, it, current == it.route).clicked() {
-                                    go = Some(it.route.clone());
-                                }
-                            }
-                            ui.add_space(8.0);
-                            let (sep, _) = ui.allocate_exact_size(vec2(24.0, 1.0), Sense::hover());
-                            ui.painter().rect_filled(
-                                sep,
-                                0.0,
-                                if pal.dark {
-                                    theme::hex(0x22201E)
-                                } else {
-                                    pal.stroke
-                                },
-                            );
-                            ui.add_space(8.0);
-                            for it in &LISTEN {
-                                if rail_row(ui, pal, it, current == it.route).clicked() {
-                                    go = Some(it.route.clone());
-                                }
-                            }
-                        });
-                    // Rows cut by the viewport fade out so scrolling is evident.
-                    let top_hidden = area.state.clamped_offset().y > 1.0;
-                    let bottom_hidden = area.state.clamped_offset().y + area.inner_rect.height()
-                        < area.content_size.y - 1.0;
-                    scroll_fades(
-                        ui,
-                        area.inner_rect,
-                        pal.bg_sidebar,
-                        top_hidden,
-                        bottom_hidden,
-                    );
-                },
-            );
-            // Settings at the bottom.
-            let settings = Item {
-                route: Route::Settings,
-                icon: regular::GEAR_SIX,
-                icon_fill: fill::GEAR_SIX,
-                label: || aulos_core::fl!("sidebar-settings"),
-                key: None,
-            };
-            let resp = rail_row(ui, pal, &settings, current == Route::Settings);
-            let active_ok = app.session.providers.active_index.is_some();
-            let dot = pos2(resp.rect.right() - 8.0 - 3.5, resp.rect.top() + 7.0 + 3.5);
-            ui.painter().circle_filled(dot, 5.5, pal.bg_sidebar);
-            ui.painter()
-                .circle_filled(dot, 3.5, if active_ok { pal.ok } else { pal.warn });
-            if resp.clicked() {
-                go = Some(Route::Settings);
-            }
-            if let Some(route) = go {
-                goto(app, &route);
-            }
-        },
-    );
+// -- expanded --------------------------------------------------------------------------------
+
+fn section_label(text: String, pal: &Palette, top: f32) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .h(dp(top + 17.5))
+        .pt(dp(top))
+        .px(dp(10.0))
+        .text_size(dp(10.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(pal.text_3)
+        .child(text)
 }
 
-/// Vertical `bg` fades over the top and bottom edges of `rect`.
-fn scroll_fades(ui: &Ui, rect: Rect, bg: egui::Color32, top: bool, bottom: bool) {
-    use egui::epaint::{Mesh, Vertex};
-    const H: f32 = 18.0;
-    let mut mesh = Mesh::default();
-    let mut band = |y0: f32, y1: f32, c0: egui::Color32, c1: egui::Color32| {
-        let i = mesh.vertices.len() as u32;
-        for (x, y, c) in [
-            (rect.left(), y0, c0),
-            (rect.right(), y0, c0),
-            (rect.right(), y1, c1),
-            (rect.left(), y1, c1),
-        ] {
-            mesh.vertices.push(Vertex {
-                pos: pos2(x, y),
-                uv: egui::epaint::WHITE_UV,
-                color: c,
-            });
-        }
-        mesh.indices.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
-    };
-    if top {
-        band(rect.top(), rect.top() + H, bg, egui::Color32::TRANSPARENT);
-    }
-    if bottom {
-        band(
-            rect.bottom() - H,
-            rect.bottom(),
-            egui::Color32::TRANSPARENT,
-            bg,
+fn wide_body(app: &AulosApp, pal: &Palette, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pal = *pal;
+    let converter = app.session.config.config.experimental_converter;
+
+    let header = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(dp(40.0))
+        .px(dp(10.0))
+        .gap(dp(8.0))
+        .child(logo(app.accent.fill, pal.text))
+        .child(
+            div()
+                .flex_1()
+                .text_size(dp(17.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("aulos"),
+        )
+        .child(
+            div()
+                .id("sidebar-collapse")
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(dp(28.0))
+                .rounded(dp(radius::SM))
+                .cursor_pointer()
+                .hover(move |s| s.bg(pal.hover))
+                .tooltip(tip(aulos_core::fl!("sidebar-collapse")))
+                .on_click(cx.listener(|app, _, _, cx| app.toggle_sidebar(cx)))
+                .child(icon(Icon::SidebarSimple, 16.0, false, pal.text_3)),
         );
+
+    let mut nav = div()
+        .id("sidebar-nav")
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .gap(dp(1.0))
+        .overflow_y_scroll()
+        .child(section_label(
+            aulos_core::fl!("sidebar-section-library"),
+            &pal,
+            10.0,
+        ));
+    for route in LIBRARY {
+        let key = route.digit();
+        nav = nav.child(wide_row(app, route, 32.0, 17.0, false, key, cx));
     }
-    ui.painter().add(egui::Shape::mesh(mesh));
+    nav = nav.child(section_label(
+        aulos_core::fl!("sidebar-section-listen"),
+        &pal,
+        16.0,
+    ));
+    for route in LISTEN {
+        let key = route.digit();
+        nav = nav.child(wide_row(app, route, 32.0, 17.0, false, key, cx));
+    }
+    nav = nav.child(
+        section_label(aulos_core::fl!("sidebar-section-playlists"), &pal, 16.0).child(
+            div()
+                .id("sidebar-new-playlist")
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(dp(20.0))
+                .cursor_pointer()
+                .tooltip(tip(aulos_core::fl!("sidebar-new-playlist")))
+                .on_click(cx.listener(|app, _, window, cx| {
+                    super::playlists::begin_create(app, window, cx);
+                }))
+                .child(icon(Icon::Plus, 14.0, false, pal.text_3)),
+        ),
+    );
+    nav = nav.children(playlist_rows(app, &pal, cx));
+
+    let tool = |route: Route, lab: bool, cx: &mut Context<AulosApp>| {
+        let row = wide_row(app, route, 30.0, 15.0, true, None, cx);
+        row.when(lab, |row| {
+            row.child(
+                div()
+                    .flex_none()
+                    .px(dp(4.0))
+                    .h(dp(15.0))
+                    .flex()
+                    .items_center()
+                    .rounded(dp(3.0))
+                    .border_1()
+                    .border_color(pal.stroke_strong)
+                    .font_family(FONT_MONO)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(dp(9.5))
+                    .text_color(pal.text_3)
+                    .child(aulos_core::fl!("sidebar-lab-badge")),
+            )
+        })
+    };
+    let settings = wide_row(app, Route::Settings, 34.0, 16.0, false, None, cx)
+        .when_some(status_dots(app, &pal), |row, dots| row.child(dots));
+    let footer = div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap(dp(1.0))
+        .child(tool(Route::Tagger, false, cx))
+        .when(converter, |d| d.child(tool(Route::Converter, true, cx)))
+        .child(div().h(dp(8.0)))
+        .child(rule(&pal).mx(dp(4.0)))
+        .child(div().h(dp(8.0)))
+        .child(settings);
+
+    div()
+        .flex()
+        .flex_col()
+        .size_full()
+        .px(dp(10.0))
+        .py(dp(12.0))
+        .gap(dp(4.0))
+        .child(header)
+        .child(nav)
+        .child(footer)
+        .into_any_element()
+}
+
+/// One row per playlist (smart playlists after the plain ones, with a sparkle).
+fn playlist_rows(app: &AulosApp, pal: &Palette, cx: &mut Context<AulosApp>) -> Vec<AnyElement> {
+    let pal = *pal;
+    let on_page = app.route == Route::Playlists;
+    let lists = &app.session.playlists;
+    let plain = lists
+        .playlists
+        .iter()
+        .map(|p| (false, p.id.clone(), p.name.clone()));
+    let smart = lists
+        .smart_playlists
+        .iter()
+        .map(|p| (true, p.id.to_string(), p.name.clone()));
+    plain
+        .chain(smart)
+        .map(|(is_smart, playlist, name)| {
+            let selected = on_page && super::playlists::is_open(app, is_smart, &playlist);
+            let fg = if selected { pal.text } else { pal.text_2 };
+            let row = div()
+                .id(id("playlist", &format!("{is_smart}-{playlist}")))
+                .flex()
+                .items_center()
+                .gap(dp(10.0))
+                .h(dp(30.0))
+                .px(dp(10.0))
+                .rounded(dp(radius::SM))
+                .cursor_pointer()
+                .text_size(dp(13.0))
+                .text_color(fg)
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.navigate(Route::Playlists, cx);
+                    super::playlists::open(app, is_smart, &playlist, cx);
+                }))
+                .child(icon(
+                    if is_smart {
+                        Icon::Sparkle
+                    } else {
+                        Icon::Playlist
+                    },
+                    15.0,
+                    is_smart,
+                    fg,
+                ))
+                .child(div().flex_1().min_w_0().truncate().child(name));
+            if selected {
+                row.bg(pal.surface_sel)
+            } else {
+                row.hover(move |s| s.bg(pal.hover).text_color(pal.text))
+            }
+            .into_any_element()
+        })
+        .collect()
+}
+
+// -- rail ------------------------------------------------------------------------------------
+
+fn rail_body(app: &AulosApp, pal: &Palette, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pal = *pal;
+    let logo = div()
+        .id("rail-logo")
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(dp(40.0))
+        .when(!app.narrow(), |d| {
+            d.cursor_pointer()
+                .tooltip(tip(aulos_core::fl!("sidebar-expand")))
+                .on_click(cx.listener(|app, _, _, cx| app.toggle_sidebar(cx)))
+        })
+        .child(logo(app.accent.fill, pal.text));
+
+    let mut nav = div()
+        .id("rail-nav")
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .items_center()
+        .gap(dp(2.0))
+        .overflow_y_scroll();
+    for route in LIBRARY {
+        nav = nav.child(rail_row(app, route, cx));
+    }
+    nav = nav.child(rule(&pal).w(dp(24.0)).my(dp(8.0)));
+    for route in LISTEN {
+        nav = nav.child(rail_row(app, route, cx));
+    }
+
+    let ok = app.session.providers.active_index.is_some();
+    let settings = rail_row(app, Route::Settings, cx).relative().child(
+        super::sources::dot(if ok { pal.ok } else { pal.warn })
+            .absolute()
+            .top(dp(7.0))
+            .right(dp(8.0))
+            .border_2()
+            .border_color(pal.bg_sidebar),
+    );
+    div()
+        .flex()
+        .flex_col()
+        .size_full()
+        .items_center()
+        .py(dp(12.0))
+        .gap(dp(6.0))
+        .child(logo)
+        .child(nav)
+        .child(settings)
+        .into_any_element()
 }

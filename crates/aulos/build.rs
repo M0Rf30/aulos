@@ -11,6 +11,13 @@
 //! changes.
 
 fn main() {
+    // `desktop`: the gpui-ce build. Android and the browser have their own entry points.
+    println!("cargo::rustc-check-cfg=cfg(desktop)");
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    if os != "android" && arch != "wasm32" {
+        println!("cargo::rustc-cfg=desktop");
+    }
     println!("cargo:rerun-if-changed=assets/aulos.ico");
     #[cfg(windows)]
     embed_resources();

@@ -1,116 +1,249 @@
+//! Single-line text input: a styled box around `gpui_ce_elements`' editable text element, which
+//! brings selection (keyboard, mouse, double/triple click), clipboard, IME, undo and a blinking
+//! caret.
+//!
+//! Two pieces, like the element itself:
+//! * [`InputField`], the state handle a page keeps (in its `State`): read, set, focus, and
+//!   subscribe to `TextChanged` through [`InputField::state`];
+//! * [`TextField`] / [`search_field`], the element drawn from a handle, with `on_submit` (Enter)
+//!   and `on_cancel` (Esc) callbacks.
+//!
+//! ```ignore
+//! let field = InputField::new(cx); // once, e.g. in State::default or enter()
+//! cx.subscribe(&field.state(), |app, _, _: &TextChanged, cx| { /* typed */ }).detach();
+//! TextField::new(&field).placeholder("Name").on_submit(|window, cx| { /* Enter */ })
+//! ```
+//!
+//! Not supported by the element yet: masked (password) text.
+
+use gpui::ColorExt as _;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use gpui::{
+    AnyElement, App, AppContext as _, ElementId, Entity, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
+    StatefulInteractiveElement, Styled, Window, actions, div,
+};
+use gpui_ce_elements::editable_text::{
+    EditableTextState, StringStorage,
+    actions::{DEFAULT_INPUT_CONTEXT, Enter, default_bindings},
+    text_input,
+};
+
 use super::badge::keycap;
-use crate::theme::{self, ColorExt, Theme};
-use egui::{CornerRadius, Response, Sense, Stroke, StrokeKind, TextEdit, Ui, vec2};
+use super::icon::{Icon, icon};
+use crate::theme::{FONT, ThemeExt, dp};
 
-/// The toolbar search field: magnifier, input, keycap hint (`/`, `Esc` when
-/// focused). Returns the text edit's response; `.changed()` on edits.
-pub fn search_field(
-    ui: &mut Ui,
-    text: &mut String,
-    hint: &str,
-    width: f32,
-    id: egui::Id,
-) -> Response {
-    let t = Theme::get(ui.ctx());
-    let focused = ui.memory(|m| m.has_focus(id));
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 32.0), Sense::hover());
-    let r = CornerRadius::same(8);
-    ui.painter().rect_filled(rect, r, t.pal.surface_2);
-    if focused {
-        ui.painter().rect_stroke(
-            rect.expand(1.5),
-            CornerRadius::same(10),
-            Stroke::new(3.0, t.pal.text.alpha(0.16)),
-            StrokeKind::Outside,
-        );
-    }
-    ui.painter().rect_stroke(
-        rect,
-        r,
-        Stroke::new(1.0, if focused { t.pal.text } else { t.pal.stroke }),
-        StrokeKind::Inside,
-    );
-    let mut child = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(rect.shrink2(vec2(10.0, 0.0)))
-            .layout(egui::Layout::left_to_right(egui::Align::Center)),
-    );
-    child.spacing_mut().item_spacing.x = 8.0;
-    child.label(
-        egui::RichText::new(egui_phosphor::regular::MAGNIFYING_GLASS)
-            .font(theme::icon(15.0))
-            .color(t.pal.text_2),
-    );
-    let hint_w = if focused || text.is_empty() {
-        36.0
-    } else {
-        0.0
-    };
-    let edit = TextEdit::singleline(text)
-        .id(id)
-        .hint_text(egui::RichText::new(hint).color(t.pal.text_3))
-        .frame(egui::Frame::NONE)
-        .desired_width((child.available_width() - hint_w - 8.0).max(20.0))
-        .font(theme::regular(13.0))
-        .align(egui::Align2::LEFT_CENTER);
-    let resp = child.add(edit);
-    if hint_w > 0.0 {
-        child.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            keycap(ui, if focused { "Esc" } else { "/" });
-        });
-    }
-    resp
+actions!(
+    aulos_input,
+    [
+        /// Escape inside a text field: the owner decides (clear, close, cancel).
+        InputCancel
+    ]
+);
+
+type Callback = Box<dyn Fn(&mut Window, &mut App) + 'static>;
+
+/// Registers the editing key bindings of every text field. Escape is rebound to
+/// [`InputCancel`] so the field's owner (not the element) decides what it means.
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys(default_bindings().as_keybindings(Some(DEFAULT_INPUT_CONTEXT)));
+    cx.bind_keys([gpui::KeyBinding::new(
+        "escape",
+        InputCancel,
+        Some(DEFAULT_INPUT_CONTEXT),
+    )]);
 }
 
-/// A bordered single-line text field of `height` (settings, tag editor).
-pub fn text_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> Response {
-    let t = Theme::get(ui.ctx());
-    let edit = TextEdit::singleline(text)
-        .hint_text(egui::RichText::new(hint).color(t.pal.text_3))
-        .desired_width(width)
-        .margin(vec2(10.0, 6.0))
-        .font(theme::regular(13.0))
-        .background_color(t.pal.surface_2);
-    let resp = ui.add(edit);
-    let focused = resp.has_focus();
-    reveal_focused(ui, &resp);
-    ui.painter().rect_stroke(
-        resp.rect,
-        CornerRadius::same(8),
-        Stroke::new(1.0, if focused { t.pal.text } else { t.pal.input_bd }),
-        StrokeKind::Inside,
-    );
-    resp
+/// The state behind one text field. Cheap to clone; all clones are the same field.
+#[derive(Clone)]
+pub struct InputField {
+    id: ElementId,
+    state: Entity<EditableTextState>,
 }
 
-/// Keeps a focused field on screen: scrolls the enclosing scroll area when the
-/// field is (partly) outside its viewport. The soft keyboard shrinks the
-/// window after the tap that focused the field, which can push a field in the
-/// lower half of a page under the keyboard; this follows the shrinking window
-/// until the field shows. No-op outside a scroll area.
-pub fn reveal_focused(ui: &Ui, resp: &Response) {
-    if !resp.has_focus() {
-        return;
+impl InputField {
+    pub fn new(cx: &mut App) -> Self {
+        Self::from_state(cx.new(|cx| EditableTextState::new(StringStorage::default(), cx)))
     }
-    let view = ui.clip_rect();
-    if resp.rect.top() < view.top() || resp.rect.bottom() > view.bottom() {
-        resp.scroll_to_me(None);
+
+    /// A field over an existing editable-text entity (a masked one, see `SecretField`).
+    pub fn from_state(state: Entity<EditableTextState>) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        Self {
+            id: ElementId::from(("aulos-input", n)),
+            state,
+        }
+    }
+
+    /// The editable-text entity; subscribe to its `TextChanged` event to follow typing.
+    pub fn state(&self) -> Entity<EditableTextState> {
+        self.state.clone()
+    }
+
+    pub fn text(&self, cx: &App) -> String {
+        self.state.read(cx).as_str().to_owned()
+    }
+
+    pub fn is_empty(&self, cx: &App) -> bool {
+        self.state.read(cx).as_str().is_empty()
+    }
+
+    /// Replaces the content (the caret goes to the end); emits `TextChanged`.
+    pub fn set_text(&self, text: &str, cx: &mut App) {
+        self.state.update(cx, |state, cx| state.emplace(text, cx));
+    }
+
+    pub fn clear(&self, cx: &mut App) {
+        if !self.is_empty(cx) {
+            self.set_text("", cx);
+        }
+    }
+
+    pub fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.state.focus_handle(cx)
+    }
+
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.focus_handle(cx), cx);
+    }
+
+    pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        self.focus_handle(cx).is_focused(window)
     }
 }
 
-/// Records that the text field `id` is a password field. egui keeps no such
-/// flag where a caller can read it, and the Android edit bar must not offer
-/// Copy and Cut there (egui ignores both on a password field).
-pub fn mark_password(ctx: &egui::Context, id: egui::Id) {
-    ctx.data_mut(|d| d.insert_temp(password_key(id), true));
+/// A bordered single-line field (settings, tag editor, dialogs): 32 dp high, 8 dp corners.
+#[derive(IntoElement)]
+pub struct TextField {
+    field: InputField,
+    placeholder: SharedString,
+    leading: Option<Icon>,
+    /// Show a `/` (idle) or `Esc` (focused) keycap on the right, as the search box does.
+    key_hint: bool,
+    trailing: Option<AnyElement>,
+    on_submit: Option<Callback>,
+    on_cancel: Option<Callback>,
 }
 
-/// Whether [`mark_password`] was called for the field `id`.
-#[cfg(target_os = "android")]
-pub fn is_password(ctx: &egui::Context, id: egui::Id) -> bool {
-    ctx.data(|d| d.get_temp::<bool>(password_key(id)).unwrap_or(false))
+impl TextField {
+    pub fn new(field: &InputField) -> Self {
+        Self {
+            field: field.clone(),
+            placeholder: SharedString::default(),
+            leading: None,
+            key_hint: false,
+            trailing: None,
+            on_submit: None,
+            on_cancel: None,
+        }
+    }
+
+    pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
+        self.placeholder = placeholder.into();
+        self
+    }
+
+    pub fn leading(mut self, icon: Icon) -> Self {
+        self.leading = Some(icon);
+        self
+    }
+
+    pub fn key_hint(mut self) -> Self {
+        self.key_hint = true;
+        self
+    }
+
+    /// An element drawn at the right end of the box (a mode switch).
+    pub fn trailing(mut self, element: impl IntoElement) -> Self {
+        self.trailing = Some(element.into_any_element());
+        self
+    }
+
+    /// Enter pressed in the field.
+    pub fn on_submit(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_submit = Some(Box::new(handler));
+        self
+    }
+
+    /// Escape pressed in the field. Without a handler Escape blurs the field.
+    pub fn on_cancel(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_cancel = Some(Box::new(handler));
+        self
+    }
 }
 
-fn password_key(id: egui::Id) -> egui::Id {
-    egui::Id::unique("password_field").with(id)
+/// The toolbar search box: magnifier, input, keycap hint.
+pub fn search_field(field: &InputField, placeholder: impl Into<SharedString>) -> TextField {
+    TextField::new(field)
+        .placeholder(placeholder)
+        .leading(Icon::MagnifyingGlass)
+        .key_hint()
+}
+
+impl RenderOnce for TextField {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (pal, accent) = (cx.pal(), cx.accent());
+        let focused = self.field.is_focused(window, cx);
+        let empty = self.field.is_empty(cx);
+        let state = self.field.state();
+        let field = self.field.clone();
+        let on_cancel = self.on_cancel;
+        let on_submit = self.on_submit;
+
+        let input = text_input(self.field.id.clone())
+            .state(state.downgrade())
+            .placeholder(self.placeholder)
+            .placeholder_color(gpui::rgb_to_hsla(pal.text_3))
+            .caret_color(gpui::rgb_to_hsla(pal.text))
+            .selection_color(gpui::rgb_to_hsla(accent.fill.opacity(0.35)))
+            .caret_blink_interval_500ms()
+            .flex_1()
+            .min_w_0()
+            .min_h_auto()
+            .max_h_auto()
+            .whitespace_nowrap()
+            .overflow_x_scroll();
+
+        let mut root = div()
+            .id((self.field.id.clone(), "field"))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(dp(8.0))
+            .w_full()
+            .h(dp(32.0))
+            .px(dp(10.0))
+            .rounded(dp(8.0))
+            .bg(pal.surface_2)
+            .border_1()
+            .border_color(if focused { pal.text } else { pal.input_bd })
+            .font_family(FONT)
+            .text_size(dp(13.0))
+            .text_color(pal.text)
+            .cursor_text()
+            .on_action(move |_: &InputCancel, window, cx| match &on_cancel {
+                Some(handler) => handler(window, cx),
+                None => window.blur(cx),
+            })
+            .on_action(move |_: &Enter, window, cx| {
+                if let Some(handler) = &on_submit {
+                    handler(window, cx);
+                }
+            })
+            // A click on the padding focuses the field too.
+            .on_click(move |_, window, cx| field.focus(window, cx));
+        if let Some(leading) = self.leading {
+            root = root.child(icon(leading, 15.0, false, pal.text_2));
+        }
+        root = root.child(input);
+        if self.key_hint && (focused || empty) {
+            root = root.child(keycap(if focused { "Esc" } else { "/" }, pal));
+        }
+        if let Some(trailing) = self.trailing {
+            root = root.child(trailing);
+        }
+        root
+    }
 }

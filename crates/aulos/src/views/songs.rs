@@ -1,46 +1,34 @@
-//! The songs page: every track of the library (or the search results) in one
-//! virtualised list.
+//! The songs page: every track of the library (or the search results) in one virtualised list.
 
-use crate::app::App;
-use crate::theme;
-use crate::views::menus::{self, MenuAction};
-use crate::widgets::{self, Columns, HEADER_HEIGHT, PillKind, row_height};
+use std::ops::Range;
+
 use aulos_core::format::format_thousands;
 use aulos_core::library::state::SortField;
-use egui::{Frame, Margin, ScrollArea, Sense, Ui, vec2};
-use egui_phosphor::regular;
+use gpui::{
+    AnyElement, Context, IntoElement, ParentElement, ScrollStrategy, Styled,
+    UniformListScrollHandle, Window, div, uniform_list,
+};
+
+use super::{PageKey, home};
+use crate::app::AulosApp;
+use crate::theme::dp;
+use crate::widgets::{
+    Columns, EmptyState, HEADER_HEIGHT, Icon, Pill, PillKind, TrackHeader, current_key, row_height,
+    skeleton, title_count, track_row,
+};
 
 #[derive(Default)]
 pub struct State {
-    /// `Track::key` of the selected (single-clicked) track.
+    /// `Track::key` of the selected (clicked) track.
     selected: Option<String>,
     /// `(visible_epoch, total seconds)` of the list the title row shows.
     totals: Option<(u64, u64)>,
     /// Active sort column (`None` = the library's initial title order).
     sort: Option<SortField>,
+    scroll: UniformListScrollHandle,
 }
 
-/// Called when the route is entered: start loading what the page needs.
-pub fn enter(_app: &mut App) {}
-
-/// What the user asked for while the library was borrowed.
-enum Intent {
-    Play(usize),
-    Favorite(usize),
-    Rate(usize, u8),
-    Menu(Box<MenuAction>),
-    Select(String),
-    ShuffleAll,
-    Sort(SortField),
-    ClearSearch,
-}
-
-pub fn show(app: &mut App, ui: &mut Ui) {
-    let mut state = std::mem::take(&mut app.views.songs);
-    let intents = draw(app, ui, &mut state);
-    app.views.songs = state;
-    apply(app, intents);
-}
+pub fn enter(_app: &mut AulosApp, _cx: &mut Context<AulosApp>) {}
 
 /// `13 d 6 h`, `2 h 44 m`, `5 m`.
 fn total_label(secs: u64) -> String {
@@ -54,221 +42,220 @@ fn total_label(secs: u64) -> String {
     }
 }
 
-fn draw(app: &App, ui: &mut Ui, state: &mut State) -> Vec<Intent> {
+pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
     let pal = app.pal;
     let pad = app.page_pad();
     let library = &app.session.library;
-    let tracks = library.visible_tracks();
-    let mut intents = Vec::new();
-    let mut shuffle_all = false;
+    let count = library.visible_tracks().len();
+    let has_tracks = !library.tracks.is_empty();
+    let scanning = library.scanning;
+    let query = library.search_query().trim().to_owned();
 
     let epoch = library.visible_epoch();
-    let total_secs = match state.totals {
+    let total_secs = match app.views.songs.totals {
         Some((e, s)) if e == epoch => s,
         _ => {
-            let s = tracks.iter().map(|t| t.duration.as_secs()).sum();
-            state.totals = Some((epoch, s));
+            let s = library
+                .visible_tracks()
+                .iter()
+                .map(|t| t.duration.as_secs())
+                .sum();
+            app.views.songs.totals = Some((epoch, s));
             s
         }
     };
 
-    let margin = Margin::symmetric(pad as i8, 0);
-    ui.spacing_mut().item_spacing.y = 0.0;
-    ui.add_space(4.0);
-    Frame::NONE.inner_margin(margin).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(aulos_core::fl!("songs"))
-                    .font(theme::semibold(26.0))
-                    .color(pal.text),
-            );
-            if !tracks.is_empty() {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} · {}",
-                        format_thousands(tracks.len() as u64),
-                        total_label(total_secs)
-                    ))
-                    .font(theme::mono(13.0))
-                    .color(pal.text_3),
-                );
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let enabled = !library.tracks.is_empty();
-                if widgets::pill_button_enabled(
-                    ui,
-                    &aulos_core::fl!("songs-shuffle-all"),
-                    Some(regular::SHUFFLE),
-                    PillKind::Primary,
-                    30.0,
-                    0.0,
-                    enabled,
-                )
-                .clicked()
-                {
-                    shuffle_all = true;
-                }
-            });
-        });
+    let count_text = (count > 0).then(|| {
+        format!(
+            "{} · {}",
+            format_thousands(count as u64),
+            total_label(total_secs)
+        )
     });
-    ui.add_space(14.0);
+    let shuffle = Pill::new(
+        "songs-shuffle",
+        aulos_core::fl!("songs-shuffle-all"),
+        PillKind::Primary,
+    )
+    .icon(Icon::Shuffle)
+    .height(30.0)
+    .enabled(has_tracks)
+    .on_click(cx.listener(|app, _, _, cx| {
+        let tracks = aulos_core::library::owned_tracks(&app.session.library.tracks);
+        home::play_shuffled(app, tracks, cx);
+    }));
+    let head = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .flex_none()
+        .px(dp(pad))
+        .pt(dp(4.0))
+        .pb(dp(14.0))
+        .child(title_count(aulos_core::fl!("songs"), count_text, pal))
+        .child(shuffle);
 
-    if tracks.is_empty() {
-        if library.tracks.is_empty() && library.scanning {
-            loading(ui, pad);
-        } else if library.tracks.is_empty() {
-            widgets::empty_state(
-                ui,
-                regular::MUSIC_NOTES,
-                &aulos_core::fl!("songs-empty-title"),
-                &aulos_core::fl!("songs-empty-body"),
-                None,
-            );
+    let body: AnyElement = if count == 0 {
+        if !has_tracks && scanning {
+            loading(app, f32::from(window.viewport_size().height), cx)
+        } else if !has_tracks {
+            EmptyState::new(
+                Icon::MusicNotes,
+                aulos_core::fl!("songs-empty-title"),
+                aulos_core::fl!("songs-empty-body"),
+            )
+            .into_any_element()
         } else {
-            let body = aulos_core::fl!(
-                "songs-no-search-matches-body",
-                query = library.search_query().trim()
-            );
-            if widgets::empty_state(
-                ui,
-                regular::MAGNIFYING_GLASS,
-                &aulos_core::fl!("songs-no-search-matches-title"),
-                &body,
-                Some(&aulos_core::fl!("albums-no-match-search-clear")),
-            ) {
-                intents.push(Intent::ClearSearch);
-            }
+            EmptyState::new(
+                Icon::MagnifyingGlass,
+                aulos_core::fl!("songs-no-search-matches-title"),
+                aulos_core::fl!("songs-no-search-matches-body", query = query.as_str()),
+            )
+            .action(
+                Pill::new(
+                    "songs-clear-search",
+                    aulos_core::fl!("albums-no-match-search-clear"),
+                    PillKind::Secondary,
+                )
+                .on_click(cx.listener(|app, _, window, cx| app.clear_search(window, cx))),
+            )
+            .into_any_element()
         }
     } else {
         let cols = Columns::songs(app.class);
-        let row_h = row_height(ui.ctx());
-        let sorted = state.sort.unwrap_or(SortField::Title);
-        Frame::NONE.inner_margin(margin).show(ui, |ui| {
-            if let Some(field) = widgets::track_header_sortable(
-                ui,
-                cols,
-                &aulos_core::fl!("songs-column-number"),
-                sorted,
-            ) {
-                intents.push(Intent::Sort(field));
-            }
-        });
-        let current = app.session.playback.current_track.as_ref().map(|t| t.key());
-        let current = current.as_deref();
-        ui.spacing_mut().item_spacing.y = 0.0;
-        ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show_rows(ui, row_h, tracks.len(), |ui, range| {
-                Frame::NONE.inner_margin(margin).show(ui, |ui| {
-                    for i in range {
-                        let track = &tracks[i];
-                        let number = (i + 1).to_string();
-                        let out = widgets::track_row(
-                            ui,
-                            track,
-                            &number,
-                            current.is_some_and(|k| track.has_key(k)),
-                            state.selected.as_deref().is_some_and(|k| track.has_key(k)),
-                            cols,
-                        );
-                        let real = library.track_index(i);
-                        if out.response.clicked()
-                            && !out.toggle_favorite
-                            && out.set_rating.is_none()
-                            && !out.more.clicked()
-                        {
-                            intents.push(Intent::Select(track.key()));
-                            intents.push(Intent::Play(real));
-                        }
-                        if out.toggle_favorite {
-                            intents.push(Intent::Favorite(real));
-                        }
-                        if let Some(n) = out.set_rating {
-                            intents.push(Intent::Rate(real, n));
-                        }
-                        let playlists = &app.session.playlists.playlists;
-                        if let Some(action) = menus::track_menu(&out.response, track, playlists)
-                            .or_else(|| menus::track_menu_click(&out.more, track, playlists))
-                        {
-                            intents.push(Intent::Menu(Box::new(action)));
-                        }
-                    }
+        let height = row_height(app.compact());
+        let sorted = app.views.songs.sort.unwrap_or(SortField::Title);
+        let this = cx.entity();
+        let header = TrackHeader::new(cols, aulos_core::fl!("songs-column-number"), pal)
+            .sorted(Some(sorted))
+            .on_sort(move |field, _, cx| {
+                this.update(cx, |app, cx| {
+                    app.views.songs.sort = Some(field);
+                    app.session.sort_tracks(field);
+                    cx.notify();
                 });
             });
-    }
+        let list = uniform_list(
+            "songs-list",
+            count,
+            cx.processor(move |app, range: Range<usize>, _window, cx| {
+                let current = current_key(app);
+                let selected = app.views.songs.selected.clone();
+                range
+                    .filter_map(|i| {
+                        let track = app.session.library.visible_tracks().get(i)?.clone();
+                        let is_current = current.as_deref().is_some_and(|k| track.has_key(k));
+                        let is_selected = selected.as_deref().is_some_and(|k| track.has_key(k));
+                        let key = track.key();
+                        Some(track_row(
+                            app,
+                            cx,
+                            ("song", i),
+                            &track,
+                            (i + 1).to_string(),
+                            cols,
+                            height,
+                            is_current,
+                            is_selected,
+                            move |app, _, _, cx| {
+                                app.views.songs.selected = Some(key.clone());
+                                play_at(app, i, cx);
+                            },
+                        ))
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&app.views.songs.scroll)
+        .flex_1()
+        .px(dp(pad));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(div().px(dp(pad)).flex_none().child(header))
+            .child(list)
+            .into_any_element()
+    };
 
-    if shuffle_all {
-        intents.push(Intent::ShuffleAll);
-    }
-    intents
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(head)
+        .child(div().flex_1().min_h_0().child(body))
+        .into_any_element()
+}
+
+/// Plays visible row `i`.
+fn play_at(app: &mut AulosApp, i: usize, cx: &mut Context<AulosApp>) {
+    let real = app.session.library.track_index(i);
+    let update = app.session.play_library_track(real);
+    app.run(update, cx);
 }
 
 /// Skeleton rows while the first scan has not produced any track yet.
-fn loading(ui: &mut Ui, pad: f32) {
-    let width = ui.available_width() - pad * 2.0;
-    ui.add_space(HEADER_HEIGHT);
-    let row_h = row_height(ui.ctx());
-    let rows = ((ui.available_height() / row_h) as usize).clamp(4, 16);
-    for _ in 0..rows {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
-        let inner = egui::Rect::from_min_size(
-            rect.min + vec2(pad + 10.0, 11.0),
-            vec2((width - 20.0).max(0.0), 14.0),
-        );
-        let title = egui::Rect::from_min_size(inner.min, vec2(inner.width() * 0.32, 14.0));
-        let album = egui::Rect::from_min_size(
-            inner.min + vec2(inner.width() * 0.55, 0.0),
-            vec2(inner.width() * 0.2, 14.0),
-        );
-        widgets::skeleton(ui, title, 4);
-        widgets::skeleton(ui, album, 4);
-    }
+fn loading(app: &AulosApp, window_height: f32, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pad = app.page_pad();
+    let height = row_height(app.compact());
+    let rows = (((window_height - 120.0) / height) as usize).clamp(4, 16);
+    div()
+        .flex()
+        .flex_col()
+        .px(dp(pad))
+        .pt(dp(HEADER_HEIGHT))
+        .children((0..rows).map(|i| {
+            div()
+                .h(dp(height))
+                .flex()
+                .flex_row()
+                .items_center()
+                .px(dp(10.0))
+                .child(div().w(gpui::relative(0.32)).child(skeleton(
+                    ("songs-sk-title", i),
+                    None,
+                    14.0,
+                    cx,
+                )))
+                .child(div().w(gpui::relative(0.23)))
+                .child(div().w(gpui::relative(0.2)).child(skeleton(
+                    ("songs-sk-album", i),
+                    None,
+                    14.0,
+                    cx,
+                )))
+        }))
+        .into_any_element()
 }
 
-fn apply(app: &mut App, intents: Vec<Intent>) {
-    for intent in intents {
-        match intent {
-            Intent::Select(id) => app.views.songs.selected = Some(id),
-            Intent::ShuffleAll => shuffle_all(app),
-            Intent::Sort(field) => {
-                app.views.songs.sort = Some(field);
-                app.session.sort_tracks(field);
-            }
-            Intent::Play(index) => {
-                let update = app.session.play_library_track(index);
-                app.run(update);
-            }
-            Intent::Favorite(index) => {
-                if let Some(track) = app.session.library.tracks.get(index).cloned() {
-                    app.toggle_favorite(&track);
-                }
-            }
-            Intent::Rate(index, n) => {
-                if let Some(track) = app.session.library.tracks.get(index).cloned() {
-                    app.rate(&track, n);
-                }
-            }
-            Intent::Menu(action) => menus::apply(app, *action),
-            Intent::ClearSearch => app.clear_search(),
-        }
-    }
-}
-
-/// Turns shuffle on and starts the whole library at a random track.
-fn shuffle_all(app: &mut App) {
-    if app.session.library.tracks.is_empty() {
+pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {
+    let library = &app.session.library;
+    let tracks = library.visible_tracks();
+    if tracks.is_empty() {
         return;
     }
-    if !app.session.config.config.shuffle {
-        let update = app.session.toggle_shuffle();
-        app.run(update);
-    }
-    let tracks = aulos_core::library::owned_tracks(&app.session.library.tracks);
-    let nanos = web_time::SystemTime::now()
-        .duration_since(web_time::UNIX_EPOCH)
-        .map(|d| d.subsec_nanos() as usize)
-        .unwrap_or(0);
-    let start = nanos % tracks.len();
-    let update = app.session.play_tracks(tracks, start);
-    app.run(update);
+    let at = app
+        .views
+        .songs
+        .selected
+        .as_deref()
+        .and_then(|k| tracks.iter().position(|t| t.has_key(k)));
+    let target = match key {
+        PageKey::Down => at.map_or(0, |i| (i + 1).min(tracks.len() - 1)),
+        PageKey::Up => at.map_or(0, |i| i.saturating_sub(1)),
+        PageKey::Confirm => {
+            if let Some(i) = at {
+                play_at(app, i, cx);
+            }
+            return;
+        }
+    };
+    let selected = tracks[target].key();
+    app.views.songs.selected = Some(selected);
+    app.views
+        .songs
+        .scroll
+        .scroll_to_item(target, ScrollStrategy::Nearest);
+    cx.notify();
 }

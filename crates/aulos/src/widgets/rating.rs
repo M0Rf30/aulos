@@ -1,126 +1,168 @@
-// SPDX-FileCopyrightText: 2026 Gianluca Boiano
-// SPDX-License-Identifier: GPL-3.0-only
+//! A star that opens into a 1-5 rating: hovering it lays five stars over what follows, leaving
+//! folds it back. For places a full star column has no room (now bar, expanded view).
 
-//! A star that opens into a 1–5 rating: hovering it (tapping on touch
-//! screens) lays five stars over what follows it, and leaving them folds it
-//! back. Used where a full star column has no room (now-playing bar,
-//! expanded view).
+use gpui::{
+    App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, Rgba,
+    StatefulInteractiveElement, Styled, Window, div,
+};
 
-use super::paint_icon;
-use crate::theme;
-use egui::{Color32, CornerRadius, Id, Rect, Sense, Ui, pos2, vec2};
-use egui_phosphor::{fill, regular};
+use super::icon::{Icon, icon};
+use crate::theme::{ThemeExt, dp, radius};
 
-/// Colours of the stars: `on` for set stars, `off`/`hover` for the others,
-/// `backdrop` behind the open row (the surface the widget sits on).
-pub struct RatingColors {
-    pub on: Color32,
-    pub off: Color32,
-    pub hover: Color32,
-    pub backdrop: Color32,
+type OnRate = Box<dyn Fn(u8, &mut Window, &mut App) + 'static>;
+
+#[derive(Default)]
+struct Hover {
+    cell: bool,
+    row: bool,
+    /// The star under the pointer, 1-based.
+    star: u8,
 }
 
-/// Draws the folded star in `rect` (rating `current`, 0 = none) and, while
-/// open, the five-star row starting at `rect`'s left. Returns the new rating
-/// when a star is clicked (clicking the current one clears it).
-pub fn rating_stars(
-    ui: &mut Ui,
-    id: Id,
-    rect: Rect,
+/// The folded star for `current` (0 = unrated); `on_rate` gets the new rating (clicking the
+/// current one clears it to 0).
+#[derive(IntoElement)]
+pub struct RatingStars {
+    id: ElementId,
     current: u8,
-    icon: f32,
-    colors: &RatingColors,
-) -> Option<u8> {
-    let open_id = id.with("open");
-    let mut open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
-    let touch = theme::touch(ui.ctx());
-    let step = rect.width();
-    let mut row = Rect::from_min_size(rect.min, vec2(step * 5.0, rect.height()));
-    // Kept inside the visible area: it opens leftwards near the right edge.
-    let overflow = row.right() - ui.clip_rect().right();
-    if overflow > 0.0 {
-        row = row.translate(vec2(-overflow.min(step * 4.0), 0.0));
+    size: f32,
+    on: Rgba,
+    off: Rgba,
+    hover: Rgba,
+    backdrop: Rgba,
+    on_rate: Option<OnRate>,
+}
+
+impl RatingStars {
+    pub fn new(id: impl Into<ElementId>, current: u8, cx: &App) -> Self {
+        let p = cx.pal();
+        let a = cx.accent();
+        Self {
+            id: id.into(),
+            current,
+            size: 24.0,
+            on: a.text,
+            off: p.text_4,
+            hover: a.text,
+            backdrop: p.surface_3,
+            on_rate: None,
+        }
     }
 
-    let mut picked = None;
-    if open {
-        let pad = vec2(4.0, 2.0);
-        let area = row.expand2(pad);
-        let pointer = ui.ctx().pointer_hover_pos();
-        let hovered_star = pointer
-            .filter(|p| row.contains(*p))
-            .map(|p| (((p.x - row.left()) / step) as u8).min(4) + 1);
-        // A foreground layer: the row spills over whatever is drawn after
-        // the widget, which must neither cover it nor take its clicks.
-        egui::Area::new(id.with("row"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(area.min)
-            .show(ui.ctx(), |ui| {
-                // Sizes the area to the row.
-                let _ = ui.allocate_exact_size(area.size(), Sense::hover());
-                ui.painter()
-                    .rect_filled(area, CornerRadius::same(6), colors.backdrop);
-                for i in 0..5u8 {
-                    let cell = Rect::from_min_size(
-                        pos2(row.left() + step * f32::from(i), row.top()),
-                        rect.size(),
-                    );
-                    let star = ui.interact(cell, id.with(("star", i)), Sense::click());
-                    let lit = i < hovered_star.unwrap_or(current);
-                    let color = match (lit, hovered_star.is_some()) {
-                        (true, true) => colors.hover,
-                        (true, false) => colors.on,
-                        (false, _) => colors.off,
-                    };
-                    let glyph = if lit { fill::STAR } else { regular::STAR };
-                    paint_icon(ui.painter(), cell.center(), glyph, icon, color, lit);
-                    if star.clicked() {
-                        picked = Some(if current == i + 1 { 0 } else { i + 1 });
-                    }
-                }
-            });
-        // Fold after a pick, or once the pointer leaves the row (touch: a
-        // tap elsewhere).
-        let outside = pointer.is_none_or(|p| !area.contains(p));
-        let away = if touch {
-            ui.input(|i| i.pointer.any_pressed()) && outside
-        } else {
-            outside
-        };
-        if picked.is_some() || away {
-            open = false;
-        }
-    } else {
-        let resp = ui
-            .interact(rect, id, Sense::click())
-            .on_hover_text(aulos_core::fl!("rate-track"));
-        let rated = current > 0;
-        let color = if rated {
-            colors.on
-        } else if resp.hovered() {
-            colors.hover
-        } else {
-            colors.off
-        };
-        let glyph = if rated { fill::STAR } else { regular::STAR };
-        paint_icon(ui.painter(), rect.center(), glyph, icon, color, rated);
-        if rated {
-            // The number of stars, small in the corner.
-            ui.painter().text(
-                pos2(rect.right() + 1.0, rect.bottom()),
-                egui::Align2::RIGHT_BOTTOM,
-                current.to_string(),
-                theme::semibold(9.0),
-                colors.on,
-            );
-        }
-        if resp.hovered() && !touch || resp.clicked() {
-            open = true;
-        }
+    /// Side of one star cell, in dp.
+    pub fn size(mut self, size: f32) -> Self {
+        self.size = size;
+        self
     }
-    ui.data_mut(|d| d.insert_temp(open_id, open));
-    if open {
-        ui.ctx().request_repaint();
+
+    /// Colours of a rated star, an unrated one, and the hovered preview.
+    pub fn colors(mut self, on: Rgba, off: Rgba, hover: Rgba) -> Self {
+        self.on = on;
+        self.off = off;
+        self.hover = hover;
+        self
     }
-    picked
+
+    pub fn backdrop(mut self, color: Rgba) -> Self {
+        self.backdrop = color;
+        self
+    }
+
+    pub fn on_rate(mut self, handler: impl Fn(u8, &mut Window, &mut App) + 'static) -> Self {
+        self.on_rate = Some(Box::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for RatingStars {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state((self.id.clone(), "hover"), cx, |_, _| Hover::default());
+        let (open, hovered) = {
+            let s = state.read(cx);
+            (s.cell || s.row, s.star)
+        };
+        let step = self.size;
+        let current = self.current;
+        let cell_state = state.clone();
+        let mut root = div()
+            .id(self.id.clone())
+            .relative()
+            .flex_none()
+            .size(dp(step))
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_hover(move |h, _, cx| {
+                cell_state.update(cx, |s, cx| {
+                    s.cell = *h;
+                    cx.notify();
+                });
+            })
+            .child(icon(
+                Icon::Star,
+                17.0,
+                current > 0,
+                if current > 0 { self.on } else { self.off },
+            ));
+        if open {
+            let row_state = state.clone();
+            let on_rate = std::rc::Rc::new(self.on_rate);
+            let mut row = div()
+                .id((self.id.clone(), "row"))
+                .absolute()
+                .top(dp(-2.0))
+                .left(dp(-4.0))
+                .flex()
+                .flex_row()
+                .p(dp(2.0))
+                .px(dp(4.0))
+                .rounded(dp(radius::SM))
+                .bg(self.backdrop)
+                .occlude()
+                .on_hover(move |h, _, cx| {
+                    row_state.update(cx, |s, cx| {
+                        s.row = *h;
+                        if !*h {
+                            s.star = 0;
+                        }
+                        cx.notify();
+                    });
+                });
+            for i in 0..5u8 {
+                let lit = i < if hovered > 0 { hovered } else { current };
+                let color = match (lit, hovered > 0) {
+                    (true, true) => self.hover,
+                    (true, false) => self.on,
+                    (false, _) => self.off,
+                };
+                let star_state = state.clone();
+                let on_rate = on_rate.clone();
+                row = row.child(
+                    div()
+                        .id((self.id.clone(), i.to_string()))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(dp(step))
+                        .cursor_pointer()
+                        .on_hover(move |h, _, cx| {
+                            if *h {
+                                star_state.update(cx, |s, cx| {
+                                    s.star = i + 1;
+                                    cx.notify();
+                                });
+                            }
+                        })
+                        .on_click(move |_, window, cx| {
+                            if let Some(rate) = on_rate.as_ref() {
+                                rate(if current == i + 1 { 0 } else { i + 1 }, window, cx);
+                            }
+                        })
+                        .child(icon(Icon::Star, 17.0, lit, color)),
+                );
+            }
+            root = root.child(row);
+        }
+        root
+    }
 }

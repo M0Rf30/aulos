@@ -1,58 +1,56 @@
-use super::text::{layout, paint_text};
-use crate::theme::{self, Quality, Theme};
-use egui::{Align, Color32, CornerRadius, Sense, Stroke, StrokeKind, Ui, Vec2, vec2};
+//! Small labels: tag badges (quality tiers, `LAB`, `NEW`), keycaps, count pills.
 
-/// A bordered pill-ish mono tag (9.5px, semibold, +0.04em): used for quality
-/// tiers, `LAB`, `NEW`, `ON AIR`…
-pub fn tag_badge(
-    ui: &mut Ui,
-    text: &str,
-    fg: Color32,
-    bg: Color32,
-    border: Color32,
-) -> egui::Response {
-    let font = theme::mono_semibold(9.5);
-    let galley = layout(ui.painter(), text, font, fg, 200.0, 0.38);
-    let size = galley.size() + vec2(8.0, 6.0);
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(size.x, size.y.max(15.0)), Sense::hover());
-    let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(theme::radius::XS), bg);
-    p.rect_stroke(
-        rect,
-        CornerRadius::same(theme::radius::XS),
-        Stroke::new(1.0, border),
-        StrokeKind::Inside,
-    );
-    p.galley(rect.center() - galley.size() / 2.0, galley, fg);
-    resp
+use gpui::{Div, FontWeight, IntoElement, ParentElement, Rgba, Styled, div};
+
+use crate::theme::{FONT_MONO, Palette, Quality, dp, radius};
+
+/// A bordered mono tag (9.5 dp, semibold, spaced): quality tiers, `LAB`, `NEW`, `ON AIR`.
+pub fn tag_badge(text: impl Into<String>, fg: Rgba, bg: Rgba, border: Rgba) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_none()
+        .h(dp(15.0))
+        .px(dp(4.0))
+        .rounded(dp(radius::XS))
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .text_color(fg)
+        .font_family(FONT_MONO)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(dp(9.5))
+        .line_height(dp(12.0))
+        .child(text.into())
 }
 
 /// The quality tier badge (`LOSSY`, `CD`, `HI-RES`, `DSD`).
-pub fn quality_badge(ui: &mut Ui, q: Quality) -> egui::Response {
-    let dark = Theme::get(ui.ctx()).pal.dark;
-    tag_badge(ui, q.label(), q.fg(dark), q.bg(dark), q.border(dark))
+pub fn quality_badge(quality: Quality, pal: Palette) -> Div {
+    let dark = pal.dark;
+    tag_badge(
+        quality.label(),
+        quality.fg(dark),
+        quality.bg(dark),
+        quality.border(dark),
+    )
 }
 
 /// A keyboard hint in a bordered box (`/`, `Esc`).
-pub fn keycap(ui: &mut Ui, text: &str) -> egui::Response {
-    let t = Theme::get(ui.ctx());
-    let font = theme::mono(11.0);
-    let galley = layout(ui.painter(), text, font, t.pal.text_3, 80.0, 0.0);
-    let size = vec2(galley.size().x + 12.0, 20.0);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
-    ui.painter().rect_stroke(
-        rect,
-        CornerRadius::same(4),
-        Stroke::new(1.0, t.pal.input_bd),
-        StrokeKind::Inside,
-    );
-    paint_text(
-        ui.painter(),
-        rect,
-        Align::Center,
-        text,
-        theme::mono(11.0),
-        t.pal.text_3,
-    );
-    resp
+pub fn keycap(text: impl Into<String>, pal: Palette) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_none()
+        .h(dp(20.0))
+        .min_w(dp(20.0))
+        .px(dp(6.0))
+        .rounded(dp(radius::XS))
+        .border_1()
+        .border_color(pal.input_bd)
+        .text_color(pal.text_3)
+        .font_family(FONT_MONO)
+        .text_size(dp(11.0))
+        .child(text.into())
 }

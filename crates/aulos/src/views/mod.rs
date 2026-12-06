@@ -1,15 +1,39 @@
 //! Views: the window chrome plus one module per page / sheet / overlay.
 //!
-//! Every page exposes `State` (its UI-only state, a field of [`State`]),
-//! `enter(app)` (called when the route is entered) and
-//! `show(app, ui)` (draws into the central area).
+//! # The page convention
+//!
+//! Every page module (`home`, `albums`, `artists`, `songs`, `genres`, `folders`, `playlists`,
+//! `podcasts`, `radio`, `tagger`, `converter`, `settings`) exposes the same four items:
+//!
+//! ```ignore
+//! /// UI-only state (scroll offsets, the open dialog, a selected row). Never session data.
+//! /// It is a field of [`State`] and reachable as `app.views.<page>`.
+//! #[derive(Default)]
+//! pub struct State { .. }
+//!
+//! /// The route was entered (not called again while the page stays open): start the loading
+//! /// the page needs, reset its state.
+//! pub fn enter(app: &mut AulosApp, cx: &mut Context<AulosApp>);
+//!
+//! /// Draws the page into the area under the toolbar. Runs on every frame of the window.
+//! pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement;
+//!
+//! /// Up / Down / Enter, when no text field has focus (see [`PageKey`]).
+//! pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>);
+//! ```
+//!
+//! Sheets (`queue`, `properties`) have `State`, `enter` and a `render` that draws the sheet body
+//! including `chrome::sheet_header`. Overlays (`overlays`, `menus`, `toasts`) are the shared
+//! layers described in `PORTING.md`. A page that serves several routes (`albums` also draws
+//! `Route::Album(key)`) reads `app.route`.
+//!
+//! The dispatch lives here: [`enter`], [`render_page`] and [`on_key`]. Nothing outside the page's
+//! own module should need to change when a page is ported.
 
 pub mod albums;
 pub mod artists;
 pub mod chrome;
 pub mod converter;
-#[cfg(target_os = "android")]
-pub mod edit_bar;
 pub mod expanded;
 pub mod folders;
 pub mod genres;
@@ -18,6 +42,7 @@ pub mod menus;
 pub mod mini;
 pub mod now_bar;
 pub mod overlays;
+pub mod placeholder;
 pub mod playlists;
 pub mod podcasts;
 pub mod properties;
@@ -26,16 +51,28 @@ pub mod radio;
 pub mod settings;
 pub mod sidebar;
 pub mod songs;
+pub mod source_dialogs;
 pub mod sources;
 pub mod tabbar;
 pub mod tagger;
 pub mod toasts;
 pub mod toolbar;
-#[cfg(feature = "visualizer")]
 pub mod visualizer;
 
-use crate::app::{App, Route};
-use crate::widgets::gesture;
+use gpui::{AnyElement, Context, IntoElement, Window};
+
+use crate::app::AulosApp;
+use crate::overlay::Sheet;
+use crate::route::Route;
+use crate::theme::size;
+
+/// A key a page may handle (arrows and Enter), delivered while no text field has focus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageKey {
+    Up,
+    Down,
+    Confirm,
+}
 
 /// UI-only state of every view.
 #[derive(Default)]
@@ -53,117 +90,32 @@ pub struct State {
     pub converter: converter::State,
     pub settings: settings::State,
     pub queue: queue::State,
+    pub properties: properties::State,
     pub expanded: expanded::State,
     pub mini: mini::State,
+    pub chrome: chrome::State,
+    pub sidebar: sidebar::State,
     pub overlays: overlays::State,
     pub menus: menus::State,
-    #[cfg(feature = "visualizer")]
-    pub visualizer: visualizer::State,
 }
 
-impl State {
-    /// Forgets every texture held by a view: they belong to a window that
-    /// closed.
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-    pub fn release_textures(&mut self) {
-        self.tagger.release_textures();
-    }
-}
-
-/// Where a side sheet (queue, properties) sits: `(width, top, bottom)` in
-/// screen points. Desktop sheets float at the right edge between the toolbar
-/// and the now bar; phone sheets span the width and stop above the player
-/// strip and tab bar.
-pub fn sheet_extent(app: &App, content: egui::Rect, top_gap: f32) -> (f32, f32, f32) {
-    use crate::theme::size;
+/// Where a side sheet (queue, properties) sits: `(width, top, bottom)` in dp from the window's
+/// edges. Desktop sheets float at the right edge between the toolbar and the now bar (the
+/// properties sheet leaves a small gap under the toolbar); phone sheets span the width.
+pub fn sheet_extent(app: &AulosApp, sheet: Sheet) -> (f32, f32, f32) {
     if app.compact() {
-        (
-            content.width() - 16.0,
-            content.top() + 8.0,
-            // The full-screen player has no bars under it.
-            if app.expanded {
-                content.bottom() - 8.0
-            } else {
-                content.bottom() - size::MINI_BAR - size::TAB_BAR - 8.0
-            },
-        )
+        (app.width - 16.0, 8.0, size::MINI_BAR + size::TAB_BAR + 8.0)
     } else {
+        let gap = match sheet {
+            Sheet::Queue => 0.0,
+            Sheet::Properties => 8.0,
+        };
         (
             if app.narrow() { 340.0 } else { 360.0 },
-            content.top() + size::TOOLBAR + top_gap,
-            content.bottom() - size::NOW_BAR - 8.0,
+            size::TOOLBAR + gap,
+            size::NOW_BAR + 8.0,
         )
     }
-}
-
-/// Height of the grab handle strip on top of a phone sheet.
-pub(super) const GRAB_H: f32 = 20.0;
-
-/// How far a phone sheet pulled down by the grab handle is shown: it follows
-/// the finger and eases back (or away, once dismissed).
-pub fn sheet_pull(ctx: &egui::Context, id: egui::Id) -> f32 {
-    gesture::offset_shown(ctx, id)
-}
-
-/// Forgets a sheet's pull while it is closed.
-pub fn sheet_reset(ctx: &egui::Context, id: egui::Id) {
-    gesture::reset_offset(ctx, id);
-    ctx.data_mut(|d| d.remove::<bool>(id.with("closing")));
-}
-
-/// The phone sheet's grab handle: a pill above the header. Dragging the
-/// handle or the `header_h`-high header below it pulls the sheet down
-/// (`sheet_pull` moves it); past a quarter of its `height` (at most
-/// [`gesture::DISMISS_DIST`]) or on a downward fling it slides off the
-/// screen, `travel` points away, and this returns true once it has. The body
-/// is left alone so its scrolling keeps its drags. Call it first thing in the
-/// sheet, before the header's own buttons, so they keep their taps.
-pub fn sheet_grab(
-    ui: &mut egui::Ui,
-    pal: crate::theme::Palette,
-    id: egui::Id,
-    header_h: f32,
-    height: f32,
-    travel: f32,
-) -> bool {
-    let ctx = ui.ctx().clone();
-    let closing_id = id.with("closing");
-    let closing = ctx
-        .data(|d| d.get_temp::<bool>(closing_id))
-        .unwrap_or(false);
-    let rect = egui::Rect::from_min_size(
-        ui.cursor().min,
-        egui::vec2(ui.available_width(), GRAB_H + header_h),
-    );
-    let mut dismissed = false;
-    if closing {
-        // Done once it has slid out (at once under reduced motion).
-        dismissed = gesture::offset_shown(&ctx, id) >= travel - 0.5;
-    } else {
-        let resp = ui.interact(rect, id.with("grab"), egui::Sense::drag());
-        let pan = gesture::pan(&resp);
-        if pan.along(gesture::Axis::Vertical) {
-            gesture::set_offset_target(&ctx, id, pan.total.y.max(0.0));
-        }
-        if let Some(release) = pan.released_along(gesture::Axis::Vertical) {
-            let offset = release.total.y.max(0.0);
-            let threshold = (height * 0.25).min(gesture::DISMISS_DIST);
-            if gesture::should_dismiss(offset, release.velocity.y, threshold) {
-                gesture::set_offset_target(&ctx, id, travel);
-                ctx.data_mut(|d| d.insert_temp(closing_id, true));
-            } else {
-                gesture::set_offset_target(&ctx, id, 0.0);
-            }
-        }
-    }
-    let pill = egui::Rect::from_center_size(
-        egui::pos2(rect.center().x, rect.top() + GRAB_H / 2.0 + 2.0),
-        egui::vec2(36.0, 4.0),
-    );
-    ui.painter()
-        .rect_filled(pill, egui::CornerRadius::same(2), pal.stroke_strong);
-    ui.add_space(GRAB_H);
-    dismissed
 }
 
 /// The index a dragged row ends up at when it is dropped into insert `slot`
@@ -176,26 +128,44 @@ pub fn drop_target(from: usize, slot: usize) -> Option<usize> {
 }
 
 /// Starts whatever loading the page of `route` needs.
-pub fn enter(app: &mut App, route: &Route) {
+pub fn enter(app: &mut AulosApp, route: &Route, cx: &mut Context<AulosApp>) {
     match route {
-        Route::Home => home::enter(app),
-        Route::Albums | Route::Album(_) => albums::enter(app),
-        Route::Artists | Route::Artist(_) => artists::enter(app),
-        Route::Songs => songs::enter(app),
-        Route::Genres | Route::Genre(_) => genres::enter(app),
-        Route::Folders => folders::enter(app),
-        Route::Playlists => playlists::enter(app),
-        Route::Podcasts => podcasts::enter(app),
-        Route::Radio => radio::enter(app),
-        Route::Tagger => tagger::enter(app),
-        Route::Converter => converter::enter(app),
-        Route::Settings => settings::enter(app),
+        Route::Home => home::enter(app, cx),
+        Route::Albums | Route::Album(_) => albums::enter(app, cx),
+        Route::Artists | Route::Artist(_) => artists::enter(app, cx),
+        Route::Songs => songs::enter(app, cx),
+        Route::Genres | Route::Genre(_) => genres::enter(app, cx),
+        Route::Folders => folders::enter(app, cx),
+        Route::Playlists => playlists::enter(app, cx),
+        Route::Podcasts => podcasts::enter(app, cx),
+        Route::Radio => radio::enter(app, cx),
+        Route::Tagger => tagger::enter(app, cx),
+        Route::Converter => converter::enter(app, cx),
+        Route::Settings => settings::enter(app, cx),
     }
 }
 
-/// A library page of an unreachable source has nothing to show: the source's
-/// card replaces it. Playlists keep their own list when they have one.
-fn source_card(app: &mut App, ui: &mut egui::Ui) -> bool {
+/// Up / Down / Enter for the page of the current route.
+pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {
+    match app.route.clone() {
+        Route::Home => home::on_key(app, key, cx),
+        Route::Albums | Route::Album(_) => albums::on_key(app, key, cx),
+        Route::Artists | Route::Artist(_) => artists::on_key(app, key, cx),
+        Route::Songs => songs::on_key(app, key, cx),
+        Route::Genres | Route::Genre(_) => genres::on_key(app, key, cx),
+        Route::Folders => folders::on_key(app, key, cx),
+        Route::Playlists => playlists::on_key(app, key, cx),
+        Route::Podcasts => podcasts::on_key(app, key, cx),
+        Route::Radio => radio::on_key(app, key, cx),
+        Route::Tagger => tagger::on_key(app, key, cx),
+        Route::Converter => converter::on_key(app, key, cx),
+        Route::Settings => settings::on_key(app, key, cx),
+    }
+}
+
+/// A library page of an unreachable source has nothing to show: the source's card replaces it.
+/// Playlists keep their own list when they have one.
+fn source_card(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> Option<AnyElement> {
     let playlists = &app.session.playlists;
     let library_page = match app.route {
         Route::Albums
@@ -209,36 +179,34 @@ fn source_card(app: &mut App, ui: &mut egui::Ui) -> bool {
         Route::Playlists => playlists.playlists.is_empty() && playlists.smart_playlists.is_empty(),
         _ => false,
     };
-    let Some(source) = library_page
+    let source = library_page
         .then(|| sources::offline_source(&app.session))
-        .flatten()
-    else {
-        return false;
-    };
-    if let Some(pick) = sources::unavailable_card(app, ui, &source) {
-        sources::apply(app, pick);
-    }
-    true
+        .flatten()?;
+    Some(sources::unavailable_card(app, &source, cx).into_any_element())
 }
 
-/// Draws the page of the current route into `ui`.
-pub fn show_page(app: &mut App, ui: &mut egui::Ui) {
-    if source_card(app, ui) {
-        return;
+/// Draws the page of the current route.
+pub fn render_page(
+    app: &mut AulosApp,
+    window: &mut Window,
+    cx: &mut Context<AulosApp>,
+) -> AnyElement {
+    if let Some(card) = source_card(app, cx) {
+        return card;
     }
     match app.route.clone() {
-        Route::Home => home::show(app, ui),
-        Route::Albums | Route::Album(_) => albums::show(app, ui),
-        Route::Artists | Route::Artist(_) => artists::show(app, ui),
-        Route::Songs => songs::show(app, ui),
-        Route::Genres | Route::Genre(_) => genres::show(app, ui),
-        Route::Folders => folders::show(app, ui),
-        Route::Playlists => playlists::show(app, ui),
-        Route::Podcasts => podcasts::show(app, ui),
-        Route::Radio => radio::show(app, ui),
-        Route::Tagger => tagger::show(app, ui),
-        Route::Converter => converter::show(app, ui),
-        Route::Settings => settings::show(app, ui),
+        Route::Home => home::render(app, window, cx),
+        Route::Albums | Route::Album(_) => albums::render(app, window, cx),
+        Route::Artists | Route::Artist(_) => artists::render(app, window, cx),
+        Route::Songs => songs::render(app, window, cx),
+        Route::Genres | Route::Genre(_) => genres::render(app, window, cx),
+        Route::Folders => folders::render(app, window, cx),
+        Route::Playlists => playlists::render(app, window, cx),
+        Route::Podcasts => podcasts::render(app, window, cx),
+        Route::Radio => radio::render(app, window, cx),
+        Route::Tagger => tagger::render(app, window, cx),
+        Route::Converter => converter::render(app, window, cx),
+        Route::Settings => settings::render(app, window, cx),
     }
 }
 

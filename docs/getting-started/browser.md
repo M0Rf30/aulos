@@ -1,6 +1,6 @@
 # Aulos in your browser
 
-**[m0rf30.github.io/aulos](https://m0rf30.github.io/aulos/)**: the same egui interface, compiled to WebAssembly. It runs entirely client-side (WebGPU, with a WebGL2 fallback) and nothing is sent to a server.
+**[m0rf30.github.io/aulos](https://m0rf30.github.io/aulos/)**: the same interface, compiled to WebAssembly. It runs entirely client-side (WebGPU, with a WebGL2 fallback) and nothing is sent to a server.
 
 The browser build is a preview. Pick a music folder (Chromium keeps it across reloads and asks permission again; Firefox and Safari need the folder picked again after a reload) or connect a Subsonic/OpenSubsonic server, and play it with Web Audio and media keys. Podcast and radio directories, feeds and station playlists work over `fetch` (a feed must allow CORS), but live radio audio and MPD are not available yet.
 

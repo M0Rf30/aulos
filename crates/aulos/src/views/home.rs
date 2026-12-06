@@ -1,454 +1,316 @@
-//! The home page: a time-of-day greeting over shelves of albums and artists
-//! built from the play history (`session.home`), the decade tiles and the
-//! decade grid.
+//! The home page: a time-of-day greeting over shelves of albums and artists built from the play
+//! history (`session.home`), the decade tiles and the decade grid.
 //!
-//! Cards carry only `(artist, name)`; the library is searched for the album
-//! when a card is clicked (or its context menu opened), never per frame.
+//! Cards carry only `(artist, name)`; the library is searched for the album when its context
+//! menu is opened, never per frame.
 
-use crate::app::{App, Route};
-use crate::theme::{self, ColorExt, Theme};
-use crate::views::{menus, sources};
-use crate::widgets::{
-    IconBtn, PillKind, avatar_tile, cover_image, empty_state, gradient_fill, paint_icon,
-    paint_text, pill_button, seed_colors, skeleton,
-};
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+
 use aulos_core::library::album_sort::AlbumSort;
 use aulos_core::library::history::{AlbumRef, DecadeCount, HomeData};
 use aulos_core::library::home::artist_tracks;
 use aulos_core::library::home_state::{Greeting, decade_label};
 use aulos_core::library::{CoverArt, Track};
-use aulos_core::provider::ProviderType;
-use aulos_core::session::{Session, SourceInfo};
-use chrono::Timelike;
-use egui::scroll_area::ScrollBarVisibility;
-use egui::{
-    Align, Color32, CornerRadius, Frame, Id, Layout, Margin, Rect, RichText, ScrollArea, Sense,
-    Shape, Ui, pos2, vec2,
+use aulos_core::session::SourceInfo;
+use chrono::{Datelike, Timelike};
+use gpui::ColorExt as _;
+use gpui::{
+    AnyElement, ClickEvent, Context, ElementId, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    UniformListScrollHandle, Window, div, point, px, relative, uniform_list,
 };
-use egui_phosphor::{fill, regular};
-use std::collections::{HashMap, HashSet};
+
+use super::{PageKey, menus, sources};
+use crate::app::AulosApp;
+use crate::overlay::Menu;
+use crate::route::Route;
+use crate::theme::{FONT_MONO, dp, radius};
+use crate::widgets::{
+    ContextMenuExt, EmptyState, Icon, IconButton, Pill, PillKind, avatar, brand_mark, cover,
+    cover_scrim, diagonal, more_trigger, play_disc, seed_colors, skeleton, tip,
+};
 
 const CARD: f32 = 148.0;
 const CARD_GAP: f32 = 20.0;
-/// 8px gap plus the two text rows under a cover.
+/// 8 dp gap plus the two text rows under a cover.
 const CARD_TEXT: f32 = 44.0;
 const SECTION_GAP: f32 = 28.0;
 
+/// UI-only state of the page.
 #[derive(Default)]
 pub struct State {
-    /// Horizontal scroll offset of every shelf, by shelf id.
-    offsets: HashMap<Id, f32>,
+    /// Horizontal scroll of every shelf, by shelf id.
+    shelves: HashMap<String, ScrollHandle>,
     /// Artists whose photo was already asked for this visit.
     asked: HashSet<String>,
+    scroll: ScrollHandle,
+    decade_scroll: UniformListScrollHandle,
 }
 
-/// Called when the route is entered: start loading what the page needs.
-pub fn enter(app: &mut App) {
+/// The route was entered: start whatever loading the page needs.
+pub fn enter(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     app.views.home.asked.clear();
+    app.views.home.scroll.set_offset(point(px(0.0), px(0.0)));
     let effect = app.session.enter_home();
-    app.run(effect);
+    app.run(effect, cx);
 }
 
-/// What a click on the page asked for; applied once drawing is done.
-enum Act {
-    OpenAlbum(String, String),
-    PlayAlbum(String, String),
-    OpenArtist(String),
-    PlayArtist(String),
-    Reroll,
-    OpenDecade(u32),
-    /// Play the Favourites list from this row.
-    PlayFavourites(usize),
-    /// Open the Albums page (ordered by date added when asked).
-    SeeAllAlbums {
-        recently_added: bool,
-    },
-    CloseDecade,
-    PlayDecade,
-    ShuffleAll,
-    Goto(Route),
-    /// An action of the unavailable-source card.
-    Source(sources::Pick),
-    OpenUrl(String),
+/// Up / Down / Enter while no text field has focus: the page has no selectable rows.
+pub fn on_key(_app: &mut AulosApp, _key: PageKey, _cx: &mut Context<AulosApp>) {}
+
+fn eid(prefix: &str, a: usize, b: usize) -> ElementId {
+    ElementId::NamedInteger(format!("{prefix}-{a}").into(), b as u64)
 }
 
-/// Everything drawing collects for after the library borrow ends.
-#[derive(Default)]
-struct Out {
-    act: Option<Act>,
-    photos: Vec<String>,
-    /// Suggested artists outside the library, which only get a public photo.
-    suggested_photos: Vec<String>,
-    menu: Option<menus::MenuAction>,
+fn content_width(app: &AulosApp) -> f32 {
+    (app.width - super::sidebar::width(app) - 2.0 * app.page_pad()).max(CARD)
 }
 
-/// Drawing context shared by the card helpers.
-struct Cx<'a> {
-    app: &'a App,
-    out: &'a mut Out,
-    asked: &'a mut HashSet<String>,
-}
-
-pub fn show(app: &mut App, ui: &mut Ui) {
-    let mut st = std::mem::take(&mut app.views.home);
-    let mut out = Out::default();
+pub fn render(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
     if app.session.home.decade.is_some() {
-        decade_page(app, ui, &mut out);
-    } else {
-        home_page(app, ui, &mut st, &mut out);
+        return decade_page(app, cx);
     }
-    app.views.home = st;
-    apply(app, out);
-}
-
-fn apply(app: &mut App, out: Out) {
-    for name in out.photos {
-        let effect = app.session.fetch_artist_info_for(&name);
-        app.run(effect);
-    }
-    for name in out.suggested_photos {
-        let effect = app.session.fetch_suggested_artist_photo(&name);
-        app.run(effect);
-    }
-    if let Some(menu) = out.menu {
-        menus::apply(app, menu);
-    }
-    let Some(act) = out.act else { return };
-    match act {
-        Act::OpenAlbum(artist, name) => {
-            app.navigate(Route::Album(CoverArt::album_key(&artist, &name)))
-        }
-        Act::PlayAlbum(artist, name) => {
-            if let Some(idx) = app.session.library.find_album_exact(&artist, &name) {
-                let update = app.session.play_album(idx, 0);
-                app.run(update);
-            }
-        }
-        Act::OpenArtist(name) => app.navigate(Route::Artist(name)),
-        Act::PlayArtist(name) => {
-            let tracks = artist_tracks(&app.session.library.albums, &name);
-            if !tracks.is_empty() {
-                let update = app.session.play_tracks(tracks, 0);
-                app.run(update);
-            }
-        }
-        Act::Reroll => {
-            let effect = app.session.reroll_random_picks();
-            app.run(effect);
-        }
-        Act::OpenDecade(decade) => {
-            let effect = app.session.open_decade(decade);
-            app.run(effect);
-        }
-        Act::PlayFavourites(start) => {
-            let tracks = app
-                .session
-                .home
-                .data
-                .as_ref()
-                .map(|d| d.favourites.clone())
-                .unwrap_or_default();
-            if start < tracks.len() {
-                let update = app.session.play_tracks(tracks, start);
-                app.run(update);
-            }
-        }
-        Act::SeeAllAlbums { recently_added } => {
-            if recently_added {
-                app.session.set_albums_sort(AlbumSort::RecentlyAdded);
-            }
-            app.navigate(Route::Albums);
-        }
-        Act::CloseDecade => app.session.home.decade = None,
-        Act::PlayDecade => {
-            let tracks = app.session.decade_tracks();
-            play_shuffled(app, tracks);
-        }
-        Act::ShuffleAll => {
-            let tracks = aulos_core::library::owned_tracks(&app.session.library.tracks);
-            play_shuffled(app, tracks);
-        }
-        Act::Goto(route) => app.navigate(route),
-        Act::Source(pick) => sources::apply(app, pick),
-        Act::OpenUrl(url) => {
-            if url.starts_with("https://")
-                && let Err(error) = aulos_core::desktop::browser::open_in_browser(&url)
-            {
-                app.toast_error(error);
-            }
-        }
-    }
-}
-
-/// Turns shuffle on and starts `tracks` at a random position.
-pub fn play_shuffled(app: &mut App, tracks: Vec<Track>) {
-    if tracks.is_empty() {
-        return;
-    }
-    if !app.session.config.config.shuffle {
-        let update = app.session.toggle_shuffle();
-        app.run(update);
-    }
-    let nanos = web_time::SystemTime::now()
-        .duration_since(web_time::UNIX_EPOCH)
-        .map(|d| d.subsec_nanos() as usize)
-        .unwrap_or(0);
-    let start = nanos % tracks.len();
-    let update = app.session.play_tracks(tracks, start);
-    app.run(update);
-}
-
-// ---------------------------------------------------------------------------
-// Home
-// ---------------------------------------------------------------------------
-
-/// The active source, when Home has nothing to show for it and says why
-/// ([`sources::unavailable_card`]) instead of the first-run welcome. A local library
-/// is never "unavailable": it shows the welcome.
-fn unavailable_source(session: &Session) -> Option<SourceInfo> {
-    let nothing = session.library.albums.is_empty()
-        && session
+    let library_albums = app.session.library.albums.len();
+    let nothing = library_albums == 0
+        && app
+            .session
             .home
             .data
             .as_ref()
             .is_none_or(|d| d.total_albums == 0);
-    session
-        .active_source()
-        .filter(|s| nothing && s.kind != ProviderType::Local)
+    if nothing {
+        let unavailable = app
+            .session
+            .active_source()
+            .filter(|s| s.kind != aulos_core::provider::ProviderType::Local);
+        return match unavailable {
+            Some(source) => sources::unavailable_card(app, &source, cx),
+            None => welcome(app, cx),
+        };
+    }
+    // The shelves borrow the data while cards need the app: lend it out for the frame.
+    let data = app.session.home.data.take();
+    let mut asks = Vec::new();
+    let page = home_page(app, cx, data.as_ref(), library_albums, &mut asks);
+    app.session.home.data = data;
+    for (name, library) in asks {
+        let effect = if library {
+            app.session.fetch_artist_info_for(&name)
+        } else {
+            app.session.fetch_suggested_artist_photo(&name)
+        };
+        app.run(effect, cx);
+    }
+    page
 }
 
-fn home_page(app: &App, ui: &mut Ui, st: &mut State, out: &mut Out) {
-    let library_albums = app.session.library.albums.len();
-    let data = app.session.home.data.as_ref();
-    let nothing = library_albums == 0 && data.is_none_or(|d| d.total_albums == 0);
-    if nothing {
-        match unavailable_source(&app.session) {
-            Some(source) => {
-                out.act = sources::unavailable_card(app, ui, &source).map(Act::Source);
-            }
-            None => welcome(app, ui, out),
-        }
+/// Turns shuffle on and starts `tracks` at a random position.
+pub fn play_shuffled(app: &mut AulosApp, tracks: Vec<Track>, cx: &mut Context<AulosApp>) {
+    if tracks.is_empty() {
         return;
     }
-    let State { offsets, asked } = st;
-    let pad = app.page_pad() as i8;
-    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-        Frame::NONE
-            .inner_margin(Margin {
-                left: pad,
-                right: pad,
-                top: 6,
-                bottom: 32,
-            })
-            .show(ui, |ui| {
-                greeting(
-                    app,
-                    ui,
-                    library_albums,
-                    app.session.active_source().as_ref(),
-                );
-                ui.add_space(SECTION_GAP);
-
-                let Some(data) = data else {
-                    loading_shelves(ui);
-                    return;
-                };
-                let mut cx = Cx { app, out, asked };
-
-                if data.history_available && data.total_plays == 0 {
-                    no_history(ui, &mut cx);
-                    ui.add_space(SECTION_GAP);
-                }
-                if !data.recently_played.is_empty() {
-                    album_shelf(
-                        ui,
-                        &mut cx,
-                        offsets,
-                        "recent",
-                        &aulos_core::fl!("queue-history-label"),
-                        None,
-                        Some(Act::SeeAllAlbums {
-                            recently_added: false,
-                        }),
-                        &data.recently_played,
-                    );
-                    ui.add_space(SECTION_GAP);
-                }
-                favourites_and_decades(ui, &mut cx, data);
-                if !data.most_played_month.is_empty() {
-                    album_shelf(
-                        ui,
-                        &mut cx,
-                        offsets,
-                        "most",
-                        &aulos_core::fl!("home-most-played-month"),
-                        None,
-                        Some(Act::SeeAllAlbums {
-                            recently_added: false,
-                        }),
-                        &data.most_played_month,
-                    );
-                    ui.add_space(SECTION_GAP);
-                }
-                if !data.top_artists_month.is_empty() {
-                    let title = aulos_core::fl!("home-top-artists-month");
-                    let head = Head {
-                        title: &title,
-                        hint: None,
-                        action: None,
-                        see_all: true,
-                    };
-                    let clicked = shelf(
-                        ui,
-                        offsets,
-                        Id::unique(("home-shelf", "top-artists")),
-                        head,
-                        |ui| {
-                            for a in &data.top_artists_month {
-                                let sub = aulos_core::fl!("home-plays", count = i64::from(a.plays));
-                                artist_card(ui, &mut cx, &a.name, &sub, ArtistKind::Library);
-                            }
-                        },
-                    );
-                    if clicked.see_all {
-                        cx.out.act = Some(Act::Goto(Route::Artists));
-                    }
-                    ui.add_space(SECTION_GAP);
-                }
-                for s in &app.session.home.similar {
-                    if s.is_empty() {
-                        continue;
-                    }
-                    let title =
-                        aulos_core::fl!("home-because-you-listened", artist = s.seed.as_str());
-                    let similar_hint = aulos_core::fl!("home-similar-hint");
-                    let in_library = aulos_core::fl!("home-in-library");
-                    let not_in_library = aulos_core::fl!("home-not-in-library");
-                    let head = Head {
-                        title: &title,
-                        hint: Some(&similar_hint),
-                        action: None,
-                        see_all: true,
-                    };
-                    let clicked = shelf(
-                        ui,
-                        offsets,
-                        Id::unique(("home-shelf", "similar", &s.seed)),
-                        head,
-                        |ui| {
-                            for name in &s.in_library {
-                                artist_card(ui, &mut cx, name, &in_library, ArtistKind::Library);
-                            }
-                            for d in &s.discover {
-                                let kind = ArtistKind::Discover {
-                                    url: &d.url,
-                                    site: d.site,
-                                };
-                                artist_card(ui, &mut cx, &d.name, &not_in_library, kind);
-                            }
-                        },
-                    );
-                    if clicked.see_all {
-                        cx.out.act = Some(Act::Goto(Route::Artists));
-                    }
-                    ui.add_space(SECTION_GAP);
-                }
-                if !data.recently_added.is_empty() {
-                    album_shelf(
-                        ui,
-                        &mut cx,
-                        offsets,
-                        "added",
-                        &aulos_core::fl!("home-recently-added"),
-                        None,
-                        Some(Act::SeeAllAlbums {
-                            recently_added: true,
-                        }),
-                        &data.recently_added,
-                    );
-                    ui.add_space(SECTION_GAP);
-                }
-                if !data.rediscover.is_empty() {
-                    let hint = aulos_core::fl!("home-rediscover-hint");
-                    album_shelf(
-                        ui,
-                        &mut cx,
-                        offsets,
-                        "rediscover",
-                        &aulos_core::fl!("home-rediscover"),
-                        Some(&hint),
-                        Some(Act::SeeAllAlbums {
-                            recently_added: false,
-                        }),
-                        &data.rediscover,
-                    );
-                    ui.add_space(SECTION_GAP);
-                }
-                if !data.random.is_empty() {
-                    let title = aulos_core::fl!("home-random-picks");
-                    let shuffle_tip = aulos_core::fl!("home-shuffle-picks");
-                    let head = Head {
-                        title: &title,
-                        hint: None,
-                        action: Some((regular::SHUFFLE, &shuffle_tip)),
-                        see_all: true,
-                    };
-                    let clicked = shelf(
-                        ui,
-                        offsets,
-                        Id::unique(("home-shelf", "random")),
-                        head,
-                        |ui| {
-                            for a in &data.random {
-                                album_card(ui, &mut cx, a);
-                            }
-                        },
-                    );
-                    if clicked.action {
-                        cx.out.act = Some(Act::Reroll);
-                    } else if clicked.see_all {
-                        cx.out.act = Some(Act::SeeAllAlbums {
-                            recently_added: false,
-                        });
-                    }
-                    ui.add_space(SECTION_GAP);
-                }
-            });
-    });
+    if !app.session.config.config.shuffle {
+        app.toggle_shuffle(cx);
+    }
+    let start = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos() as usize)
+        % tracks.len();
+    let update = app.session.play_tracks(tracks, start);
+    app.run(update, cx);
 }
 
-fn greeting(app: &App, ui: &mut Ui, library_albums: usize, source: Option<&SourceInfo>) {
+fn page_scroll(app: &AulosApp, body: impl IntoElement) -> AnyElement {
+    div()
+        .id("home-page")
+        .size_full()
+        .overflow_y_scroll()
+        .track_scroll(&app.views.home.scroll)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .px(dp(app.page_pad()))
+                .pt(dp(6.0))
+                .pb(dp(32.0))
+                .child(body),
+        )
+        .into_any_element()
+}
+
+fn home_page(
+    app: &mut AulosApp,
+    cx: &mut Context<AulosApp>,
+    data: Option<&HomeData>,
+    library_albums: usize,
+    asks: &mut Vec<(String, bool)>,
+) -> AnyElement {
+    let mut page = div().flex().flex_col().gap(dp(SECTION_GAP));
+    page = page.child(greeting(app, library_albums));
+    let Some(data) = data else {
+        return page_scroll(app, page.child(loading_shelves(app, cx)));
+    };
+    if data.history_available && data.total_plays == 0 {
+        page = page.child(no_history(app, cx));
+    }
+    if !data.recently_played.is_empty() {
+        let cards = album_cards(app, cx, "recent", &data.recently_played);
+        page = page.child(shelf(
+            app,
+            cx,
+            Head::new("recent", aulos_core::fl!("queue-history-label")).see_all(SeeAll::Albums),
+            cards,
+        ));
+    }
+    if !data.favourites.is_empty() || !data.decades.is_empty() {
+        page = page.child(favourites_and_decades(app, cx, data));
+    }
+    if !data.most_played_month.is_empty() {
+        let cards = album_cards(app, cx, "most", &data.most_played_month);
+        page = page.child(shelf(
+            app,
+            cx,
+            Head::new("most", aulos_core::fl!("home-most-played-month")).see_all(SeeAll::Albums),
+            cards,
+        ));
+    }
+    if !data.top_artists_month.is_empty() {
+        let mut cards = Vec::new();
+        for (i, a) in data.top_artists_month.iter().enumerate() {
+            let sub = aulos_core::fl!("home-plays", count = i64::from(a.plays));
+            cards.push(artist_card(
+                app,
+                cx,
+                eid("top-artist", 0, i),
+                &a.name,
+                &sub,
+                None,
+                asks,
+            ));
+        }
+        page = page.child(shelf(
+            app,
+            cx,
+            Head::new("top-artists", aulos_core::fl!("home-top-artists-month"))
+                .see_all(SeeAll::Artists),
+            cards,
+        ));
+    }
+    let similar = app.session.home.similar.clone();
+    for (s_i, s) in similar.iter().enumerate() {
+        if s.is_empty() {
+            continue;
+        }
+        let in_library = aulos_core::fl!("home-in-library");
+        let not_in_library = aulos_core::fl!("home-not-in-library");
+        let mut cards = Vec::new();
+        for (i, name) in s.in_library.iter().enumerate() {
+            cards.push(artist_card(
+                app,
+                cx,
+                eid("similar", s_i, i),
+                name,
+                &in_library,
+                None,
+                asks,
+            ));
+        }
+        for (i, d) in s.discover.iter().enumerate() {
+            cards.push(artist_card(
+                app,
+                cx,
+                eid("discover", s_i, i),
+                &d.name,
+                &not_in_library,
+                Some((d.url.clone(), d.site)),
+                asks,
+            ));
+        }
+        page = page.child(shelf(
+            app,
+            cx,
+            Head::new(
+                format!("similar-{}", s.seed),
+                aulos_core::fl!("home-because-you-listened", artist = s.seed.as_str()),
+            )
+            .hint(aulos_core::fl!("home-similar-hint"))
+            .see_all(SeeAll::Artists),
+            cards,
+        ));
+    }
+    if !data.recently_added.is_empty() {
+        let cards = album_cards(app, cx, "added", &data.recently_added);
+        page = page.child(shelf(
+            app,
+            cx,
+            Head::new("added", aulos_core::fl!("home-recently-added"))
+                .see_all(SeeAll::RecentlyAdded),
+            cards,
+        ));
+    }
+    if !data.rediscover.is_empty() {
+        let cards = album_cards(app, cx, "rediscover", &data.rediscover);
+        page = page.child(shelf(
+            app,
+            cx,
+            Head::new("rediscover", aulos_core::fl!("home-rediscover"))
+                .hint(aulos_core::fl!("home-rediscover-hint"))
+                .see_all(SeeAll::Albums),
+            cards,
+        ));
+    }
+    if !data.random.is_empty() {
+        let cards = album_cards(app, cx, "random", &data.random);
+        page = page.child(shelf(
+            app,
+            cx,
+            Head::new("random", aulos_core::fl!("home-random-picks"))
+                .see_all(SeeAll::Albums)
+                .reroll(),
+            cards,
+        ));
+    }
+    page_scroll(app, page)
+}
+
+fn greeting(app: &AulosApp, library_albums: usize) -> AnyElement {
     let pal = app.pal;
     let text = Greeting::for_hour(chrono::Local::now().hour())
         .text_for(&app.session.config.config.user_name);
-    ui.label(
-        RichText::new(text)
-            .font(theme::semibold(30.0))
-            .color(pal.text),
-    );
-    ui.add_space(4.0);
     let resume = app
         .session
         .home
         .data
         .as_ref()
         .and_then(|data| data.resume.as_ref());
-    match &app.session.playback.current_track {
+    let regular = |s: String| div().flex_none().text_color(pal.text_2).child(s);
+    let strong = |s: String| {
+        div()
+            .flex_none()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(pal.text)
+            .child(s)
+    };
+    let sub = div()
+        .flex()
+        .flex_row()
+        .min_w_0()
+        .overflow_hidden()
+        .text_size(dp(14.0));
+    let sub = match &app.session.playback.current_track {
         Some(track) if !track.is_live_stream() => {
             let artist = if track.artist.is_empty() {
                 String::new()
             } else {
                 format!(" · {}", track.artist)
             };
-            let now_playing = format!("{} ", aulos_core::fl!("queue-now-playing-label"));
-            crate::widgets::truncated_runs(
-                ui,
-                &[
-                    (&now_playing, theme::regular(14.0), pal.text_2),
-                    (&track.title, theme::medium(14.0), pal.text),
-                    (&artist, theme::regular(14.0), pal.text_2),
-                ],
-            );
+            sub.child(regular(format!(
+                "{} ",
+                aulos_core::fl!("queue-now-playing-label")
+            )))
+            .child(strong(track.title.clone()))
+            .child(regular(artist))
         }
         _ => match resume {
             Some(resume) => {
@@ -456,902 +318,647 @@ fn greeting(app: &App, ui: &mut Ui, library_albums: usize, source: Option<&Sourc
                 // The album is emphasised in the sentence.
                 let (before, album, after) = match label.find(&resume.album) {
                     Some(at) => (
-                        &label[..at],
-                        &label[at..at + resume.album.len()],
-                        &label[at + resume.album.len()..],
+                        label[..at].to_owned(),
+                        label[at..at + resume.album.len()].to_owned(),
+                        label[at + resume.album.len()..].to_owned(),
                     ),
-                    None => (label.as_str(), "", ""),
+                    None => (label.clone(), String::new(), String::new()),
                 };
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    let font = theme::regular(14.0);
-                    ui.label(RichText::new(before).font(font.clone()).color(pal.text_2));
-                    ui.label(
-                        RichText::new(album)
-                            .font(theme::medium(14.0))
-                            .color(pal.text),
-                    );
-                    ui.label(RichText::new(after).font(font).color(pal.text_2));
-                });
+                sub.child(regular(before))
+                    .child(strong(album))
+                    .child(regular(after))
             }
-            None => {
-                let text = aulos_core::fl!(
-                    "home-subtitle",
-                    count = i64::try_from(library_albums).unwrap_or(i64::MAX)
-                );
-                ui.label(
-                    RichText::new(text)
-                        .font(theme::regular(14.0))
-                        .color(pal.text_2),
-                );
-            }
+            None => sub.child(regular(aulos_core::fl!(
+                "home-subtitle",
+                count = i64::try_from(library_albums).unwrap_or(i64::MAX)
+            ))),
         },
-    }
-    // With several sources, the header says which one the shelves are from.
-    if let Some(source) = source.filter(|_| app.session.providers.provider_list.len() > 1) {
-        ui.add_space(6.0);
-        sources::badge(ui, &pal, source);
-    }
-}
-
-/// The two skewed bars of the brand mark, centred on `center`.
-fn brand_mark(ui: &Ui, center: egui::Pos2, pal: &theme::Palette) {
-    let skew = -14.0_f32.to_radians().tan();
-    let bars = [
-        (10.0_f32, 52.0_f32, pal.reed, -8.5),
-        (10.0, 38.0, pal.stroke_strong, 8.5),
-    ];
-    for (w, h, color, dx) in bars {
-        let bottom = 26.0;
-        let pts = [
-            (-w / 2.0, bottom - h),
-            (w / 2.0, bottom - h),
-            (w / 2.0, bottom),
-            (-w / 2.0, bottom),
-        ]
-        .into_iter()
-        .map(|(x, y)| pos2(center.x + dx + x + skew * y, center.y + y))
-        .collect();
-        ui.painter()
-            .add(Shape::convex_polygon(pts, color, egui::Stroke::NONE));
-    }
+    };
+    let badge = app
+        .session
+        .active_source()
+        .filter(|_| app.session.providers.provider_list.len() > 1)
+        .map(|source: SourceInfo| div().mt(dp(6.0)).child(sources::badge(&source, &pal)));
+    div()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .text_size(dp(30.0))
+                .line_height(dp(38.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(pal.text)
+                .child(text),
+        )
+        .child(div().mt(dp(4.0)).child(sub))
+        .children(badge)
+        .into_any_element()
 }
 
 /// The empty library: the welcome block (no shelves can exist yet).
-fn welcome(app: &App, ui: &mut Ui, out: &mut Out) {
+fn welcome(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
     let pal = app.pal;
-    let scanning = app.session.library.scanning;
-    let avail = ui.available_rect_before_wrap();
-    ui.allocate_ui_with_layout(avail.size(), Layout::top_down(Align::Center), |ui| {
-        ui.add_space((avail.height() * 0.5 - 130.0).max(24.0));
-        let (mark, _) = ui.allocate_exact_size(vec2(60.0, 56.0), Sense::hover());
-        brand_mark(ui, mark.center(), &pal);
-        ui.add_space(14.0);
-        ui.label(
-            RichText::new(aulos_core::fl!("home-welcome-title"))
-                .font(theme::semibold(22.0))
-                .color(pal.text),
-        );
-        ui.add_space(8.0);
-        let body = if scanning {
-            aulos_core::fl!("home-empty-scanning-body")
-        } else {
-            aulos_core::fl!("home-empty-body")
-        };
-        ui.allocate_ui(vec2(avail.width().min(420.0), 60.0), |ui| {
-            ui.with_layout(Layout::top_down(Align::Center), |ui| {
-                ui.label(
-                    RichText::new(body)
-                        .font(theme::regular(14.0))
-                        .color(pal.text_2),
-                );
-            });
-        });
-        ui.add_space(8.0);
-        let width = 160.0 + 120.0 + 8.0;
-        ui.allocate_ui_with_layout(
-            vec2(width, 34.0),
-            Layout::left_to_right(Align::Center),
-            |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                if pill_button(
-                    ui,
-                    &aulos_core::fl!("home-open-settings"),
-                    Some(regular::GEAR),
-                    PillKind::Accent,
-                    34.0,
-                    0.0,
+    let body = if app.session.library.scanning {
+        aulos_core::fl!("home-empty-scanning-body")
+    } else {
+        aulos_core::fl!("home-empty-body")
+    };
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(dp(8.0))
+        .child(brand_mark(pal))
+        .child(
+            div()
+                .mt(dp(6.0))
+                .text_size(dp(22.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(pal.text)
+                .child(aulos_core::fl!("home-welcome-title")),
+        )
+        .child(
+            div()
+                .max_w(dp(420.0))
+                .text_center()
+                .text_size(dp(14.0))
+                .text_color(pal.text_2)
+                .child(body),
+        )
+        .child(
+            div()
+                .mt(dp(8.0))
+                .flex()
+                .flex_row()
+                .gap(dp(8.0))
+                .child(
+                    Pill::new(
+                        "home-settings",
+                        aulos_core::fl!("home-open-settings"),
+                        PillKind::Accent,
+                    )
+                    .icon(Icon::GearSix)
+                    .height(34.0)
+                    .on_click(cx.listener(|app, _, _, cx| app.navigate(Route::Settings, cx))),
                 )
-                .clicked()
-                {
-                    out.act = Some(Act::Goto(Route::Settings));
-                }
-                if pill_button(
-                    ui,
-                    &aulos_core::fl!("home-browse-radio"),
-                    Some(regular::BROADCAST),
-                    PillKind::Secondary,
-                    34.0,
-                    0.0,
-                )
-                .clicked()
-                {
-                    out.act = Some(Act::Goto(Route::Radio));
-                }
-            },
-        );
-    });
+                .child(
+                    Pill::new(
+                        "home-radio",
+                        aulos_core::fl!("home-browse-radio"),
+                        PillKind::Secondary,
+                    )
+                    .icon(Icon::Radio)
+                    .height(34.0)
+                    .on_click(cx.listener(|app, _, _, cx| app.navigate(Route::Radio, cx))),
+                ),
+        )
+        .into_any_element()
 }
 
-/// History empty but music present: the design's centred "this page fills
-/// up" block with [Shuffle everything] [Browse albums].
-fn no_history(ui: &mut Ui, cx: &mut Cx) {
-    let pal = cx.app.pal;
-    ui.vertical_centered(|ui| {
-        ui.add_space(24.0);
-        let (mark, _) = ui.allocate_exact_size(vec2(60.0, 56.0), Sense::hover());
-        brand_mark(ui, mark.center(), &pal);
-        ui.add_space(14.0);
-        ui.label(
-            RichText::new(aulos_core::fl!("home-welcome-title"))
-                .font(theme::semibold(22.0))
-                .color(pal.text),
-        );
-        ui.add_space(8.0);
-        ui.allocate_ui(vec2(ui.available_width().min(420.0), 44.0), |ui| {
-            ui.with_layout(Layout::top_down(Align::Center), |ui| {
-                ui.label(
-                    RichText::new(aulos_core::fl!("home-no-history-hint"))
-                        .font(theme::regular(14.0))
-                        .color(pal.text_2),
-                );
-            });
-        });
-        ui.add_space(8.0);
-        let width = 170.0 + 130.0 + 8.0;
-        // Phones: one button per line (the labels outgrow a shared row).
-        let stacked = cx.app.compact();
-        let (size, layout) = if stacked {
-            (
-                vec2(ui.available_width(), 34.0 * 2.0 + 8.0),
-                Layout::top_down(Align::Center),
-            )
+/// History empty but music present: the centred "this page fills up" block.
+fn no_history(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pal = app.pal;
+    let stacked = app.compact();
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(dp(8.0))
+        .py(dp(24.0))
+        .child(brand_mark(pal))
+        .child(
+            div()
+                .mt(dp(6.0))
+                .text_size(dp(22.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(pal.text)
+                .child(aulos_core::fl!("home-welcome-title")),
+        )
+        .child(
+            div()
+                .max_w(dp(420.0))
+                .text_center()
+                .text_size(dp(14.0))
+                .text_color(pal.text_2)
+                .child(aulos_core::fl!("home-no-history-hint")),
+        )
+        .child(
+            div()
+                .mt(dp(8.0))
+                .flex()
+                .when_stacked(stacked)
+                .items_center()
+                .gap(dp(8.0))
+                .child(
+                    Pill::new(
+                        "home-shuffle-all",
+                        aulos_core::fl!("home-shuffle-everything"),
+                        PillKind::Accent,
+                    )
+                    .icon(Icon::Shuffle)
+                    .height(34.0)
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        let tracks = aulos_core::library::owned_tracks(&app.session.library.tracks);
+                        play_shuffled(app, tracks, cx);
+                    })),
+                )
+                .child(
+                    Pill::new(
+                        "home-browse-albums",
+                        aulos_core::fl!("home-browse-albums"),
+                        PillKind::Secondary,
+                    )
+                    .height(34.0)
+                    .on_click(cx.listener(|app, _, _, cx| app.navigate(Route::Albums, cx))),
+                ),
+        )
+        .into_any_element()
+}
+
+trait Stack {
+    fn when_stacked(self, stacked: bool) -> Self;
+}
+
+impl Stack for gpui::Div {
+    fn when_stacked(self, stacked: bool) -> Self {
+        if stacked {
+            self.flex_col()
         } else {
-            (vec2(width, 34.0), Layout::left_to_right(Align::Center))
-        };
-        ui.allocate_ui_with_layout(size, layout, |ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-            if pill_button(
-                ui,
-                &aulos_core::fl!("home-shuffle-everything"),
-                Some(regular::SHUFFLE),
-                PillKind::Accent,
-                34.0,
-                0.0,
-            )
-            .clicked()
-            {
-                cx.out.act = Some(Act::ShuffleAll);
-            }
-            if pill_button(
-                ui,
-                &aulos_core::fl!("home-browse-albums"),
-                None,
-                PillKind::Secondary,
-                34.0,
-                0.0,
-            )
-            .clicked()
-            {
-                cx.out.act = Some(Act::Goto(Route::Albums));
-            }
-        });
-        ui.add_space(24.0);
-    });
+            self.flex_row()
+        }
+    }
 }
 
 /// Pulsing placeholder shelves while the history is loading.
-fn loading_shelves(ui: &mut Ui) {
-    for _ in 0..2 {
-        let (head, _) = ui.allocate_exact_size(vec2(160.0, 20.0), Sense::hover());
-        skeleton(ui, head, 5);
-        ui.add_space(12.0);
-        let n = ((ui.available_width() + CARD_GAP) / (CARD + CARD_GAP))
-            .floor()
-            .max(1.0) as usize;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = CARD_GAP;
-            for _ in 0..n {
-                let (rect, _) =
-                    ui.allocate_exact_size(vec2(CARD, CARD + CARD_TEXT), Sense::hover());
-                skeleton(ui, Rect::from_min_size(rect.min, vec2(CARD, CARD)), 8);
-                skeleton(
-                    ui,
-                    Rect::from_min_size(rect.min + vec2(0.0, CARD + 8.0), vec2(CARD * 0.8, 14.0)),
-                    4,
-                );
-                skeleton(
-                    ui,
-                    Rect::from_min_size(rect.min + vec2(0.0, CARD + 28.0), vec2(CARD * 0.55, 12.0)),
-                    4,
-                );
-            }
-        });
-        ui.add_space(SECTION_GAP);
-    }
+fn loading_shelves(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
+    let n = (((content_width(app) + CARD_GAP) / (CARD + CARD_GAP)).floor() as usize).max(1);
+    div()
+        .flex()
+        .flex_col()
+        .gap(dp(SECTION_GAP))
+        .children((0..2).map(|s| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(dp(12.0))
+                .child(div().w(dp(160.0)).child(skeleton(
+                    eid("home-sk-head", s, 0),
+                    None,
+                    20.0,
+                    cx,
+                )))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(dp(CARD_GAP))
+                        .children((0..n).map(|i| {
+                            div()
+                                .w(dp(CARD))
+                                .flex_none()
+                                .flex()
+                                .flex_col()
+                                .gap(dp(8.0))
+                                .child(skeleton(eid("home-sk-cover", s, i), None, CARD, cx))
+                                .child(div().w(relative(0.8)).child(skeleton(
+                                    eid("home-sk-t", s, i),
+                                    None,
+                                    14.0,
+                                    cx,
+                                )))
+                                .child(div().w(relative(0.55)).child(skeleton(
+                                    eid("home-sk-s", s, i),
+                                    None,
+                                    12.0,
+                                    cx,
+                                )))
+                        })),
+                )
+        }))
+        .into_any_element()
 }
 
-// ---------------------------------------------------------------------------
-// Shelves
-// ---------------------------------------------------------------------------
-
-struct Head<'a> {
-    title: &'a str,
-    hint: Option<&'a str>,
-    /// An icon button at the right of the title: glyph and tooltip.
-    action: Option<(&'a str, &'a str)>,
-    /// Show a "See all" link before the scroll arrows.
-    see_all: bool,
-}
-
-/// What the header of a [`shelf`] reported.
-#[derive(Default)]
-struct Clicks {
-    action: bool,
-    see_all: bool,
-}
-
-/// A titled, horizontally scrolling row; `body` draws the cards. Returns
-/// which header controls were clicked.
-fn shelf(
-    ui: &mut Ui,
-    offsets: &mut HashMap<Id, f32>,
-    id: Id,
-    head: Head,
-    body: impl FnOnce(&mut Ui),
-) -> Clicks {
-    let pal = Theme::get(ui.ctx()).pal;
-    let mut clicks = Clicks::default();
-    let mut step = 0.0_f32;
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(head.title)
-                .font(theme::semibold(17.0))
-                .color(pal.text),
-        );
-        if let Some(h) = head.hint {
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(h)
-                    .font(theme::regular(12.5))
-                    .color(pal.text_3),
-            );
-        }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if IconBtn::new(regular::CARET_RIGHT)
-                .size(26.0)
-                .icon_size(14.0)
-                .show(ui)
-                .clicked()
-            {
-                step = 1.0;
-            }
-            if IconBtn::new(regular::CARET_LEFT)
-                .size(26.0)
-                .icon_size(14.0)
-                .show(ui)
-                .clicked()
-            {
-                step = -1.0;
-            }
-            if let Some((glyph, tip)) = head.action
-                && IconBtn::new(glyph)
-                    .size(26.0)
-                    .icon_size(15.0)
-                    .tip(tip)
-                    .show(ui)
-                    .clicked()
-            {
-                clicks.action = true;
-            }
-            if head.see_all {
-                ui.add_space(4.0);
-                clicks.see_all = see_all_link(ui, pal.text_2);
-            }
-        });
-    });
-    ui.add_space(8.0);
-    let off = offsets.entry(id).or_insert(0.0);
-    *off = (*off + step * ui.available_width() * 0.8).max(0.0);
-    let out = ScrollArea::horizontal()
-        .id_salt(id)
-        .auto_shrink([false, true])
-        .scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden)
-        .horizontal_scroll_offset(*off)
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = CARD_GAP;
-                body(ui);
-            });
-        });
-    *off = out.state.clamped_offset().x;
-    clicks
-}
-
-/// A text link ("See all", "Play all"); true when clicked.
-fn link(ui: &mut Ui, text: &str, color: Color32) -> bool {
-    ui.add(
-        egui::Label::new(RichText::new(text).font(theme::regular(13.0)).color(color))
-            .sense(Sense::click()),
-    )
-    .on_hover_cursor(egui::CursorIcon::PointingHand)
-    .clicked()
-}
-
-fn see_all_link(ui: &mut Ui, color: Color32) -> bool {
-    link(ui, &aulos_core::fl!("home-see-all"), color)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn album_shelf(
-    ui: &mut Ui,
-    cx: &mut Cx,
-    offsets: &mut HashMap<Id, f32>,
-    id: &str,
-    title: &str,
-    hint: Option<&str>,
-    see_all: Option<Act>,
-    albums: &[AlbumRef],
-) {
-    let head = Head {
-        title,
-        hint,
-        action: None,
-        see_all: see_all.is_some(),
-    };
-    let clicks = shelf(ui, offsets, Id::unique(("home-shelf", id)), head, |ui| {
-        for a in albums {
-            album_card(ui, cx, a);
-        }
-    });
-    if clicks.see_all {
-        cx.out.act = see_all;
-    }
-}
-
-/// A shelf album card (allocates its own slot).
-fn album_card(ui: &mut Ui, cx: &mut Cx, a: &AlbumRef) {
-    let (rect, _) = ui.allocate_exact_size(vec2(CARD, CARD + CARD_TEXT), Sense::hover());
-    album_card_at(ui, cx, rect, a);
-}
-
-/// An album card inside `rect` (width = cover size; text below).
-fn album_card_at(ui: &mut Ui, cx: &mut Cx, rect: Rect, a: &AlbumRef) {
-    if !ui.is_rect_visible(rect) {
-        return;
-    }
-    let pal = cx.app.pal;
-    let w = rect.width();
-    let resp = ui.interact(
-        rect,
-        ui.unique_id().with(("album", &a.artist, &a.name)),
-        Sense::click(),
-    );
-    let art = Rect::from_min_size(rect.min, vec2(w, w));
-    let key = CoverArt::album_key(&a.artist, &a.name);
-    cover_image(ui, &cx.app.covers, art, cx.app.covers.thumb(&key), &key, 8);
-
-    let play_rect = Rect::from_center_size(
-        pos2(art.right() - 30.0, art.bottom() - 30.0),
-        vec2(40.0, 40.0),
-    );
-    let play = ui.interact(play_rect, resp.id.with("play"), Sense::click());
-    let touch = theme::touch(ui.ctx());
-    if touch || resp.hovered() || play.hovered() {
-        if !touch {
-            ui.painter()
-                .rect_filled(art, CornerRadius::same(8), Color32::BLACK.alpha(0.28));
-        }
-        let bg = if play.hovered() {
-            pal.text
-        } else {
-            pal.text.alpha(0.92)
-        };
-        ui.painter().circle_filled(play_rect.center(), 20.0, bg);
-        paint_icon(
-            ui.painter(),
-            play_rect.center(),
-            fill::PLAY,
-            17.0,
-            pal.bg,
-            true,
-        );
-    }
-
-    let more =
-        crate::widgets::more_trigger(ui, resp.id, art, resp.hovered() || play.hovered(), 22.0);
-
-    let title_rect = Rect::from_min_size(pos2(rect.left(), art.bottom() + 8.0), vec2(w, 18.0));
-    if a.name.trim().is_empty() {
-        paint_text(
-            ui.painter(),
-            title_rect,
-            Align::Min,
-            &aulos_core::fl!("unknown-album"),
-            theme::semibold(13.5),
-            pal.text_2,
-        );
-    } else {
-        paint_text(
-            ui.painter(),
-            title_rect,
-            Align::Min,
-            &a.name,
-            theme::semibold(13.5),
-            pal.text,
-        );
-    }
-    let sub_rect = Rect::from_min_size(pos2(rect.left(), art.bottom() + 26.0), vec2(w, 16.0));
-    paint_text(
-        ui.painter(),
-        sub_rect,
-        Align::Min,
-        &a.artist,
-        theme::regular(12.5),
-        pal.text_2,
-    );
-
-    if play.clicked() {
-        cx.out.act = Some(Act::PlayAlbum(a.artist.clone(), a.name.clone()));
-    } else if resp.clicked() {
-        cx.out.act = Some(Act::OpenAlbum(a.artist.clone(), a.name.clone()));
-    }
-    if resp.secondary_clicked()
-        || resp.context_menu_opened()
-        || more.clicked()
-        || more.context_menu_opened()
-    {
-        let lib = &cx.app.session.library;
-        let playlists = &cx.app.session.playlists.playlists;
-        if let Some(idx) = lib.find_album_exact(&a.artist, &a.name)
-            && let Some(menu) = menus::album_menu(&resp, &lib.albums[idx], playlists)
-                .or_else(|| menus::album_menu_click(&more, &lib.albums[idx], playlists))
-        {
-            cx.out.menu = Some(menu);
-        }
-    }
-}
+// -- shelves --------------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
-enum ArtistKind<'a> {
-    /// An artist of the library: opens the artist page.
-    Library,
-    /// A suggestion not in the library: opens a web page.
-    Discover { url: &'a str, site: &'a str },
+enum SeeAll {
+    None,
+    /// The Albums page.
+    Albums,
+    /// The Albums page ordered by date added.
+    RecentlyAdded,
+    Artists,
 }
 
-/// A round artist card.
-fn artist_card(ui: &mut Ui, cx: &mut Cx, name: &str, sub: &str, kind: ArtistKind) {
-    let (rect, _) = ui.allocate_exact_size(vec2(CARD, CARD + CARD_TEXT), Sense::hover());
-    if !ui.is_rect_visible(rect) {
-        return;
-    }
-    let pal = cx.app.pal;
-    let resp = ui.interact(rect, ui.scope_id().with(("artist", name)), Sense::click());
-    let art = Rect::from_min_size(rect.min, vec2(CARD, CARD));
-    let library = matches!(kind, ArtistKind::Library);
-    if cx.app.covers.photo(name).is_none() && !cx.asked.contains(name) {
-        cx.asked.insert(name.to_owned());
-        if library {
-            cx.out.photos.push(name.to_owned());
-        } else {
-            cx.out.suggested_photos.push(name.to_owned());
+struct Head {
+    id: String,
+    title: String,
+    hint: Option<String>,
+    see_all: SeeAll,
+    /// The "shuffle picks" icon button.
+    reroll: bool,
+}
+
+impl Head {
+    fn new(id: impl Into<String>, title: String) -> Self {
+        Self {
+            id: id.into(),
+            title,
+            hint: None,
+            see_all: SeeAll::None,
+            reroll: false,
         }
     }
-    avatar_tile(
-        ui,
-        &cx.app.covers,
-        art,
-        name,
-        cx.app.covers.photo(name),
-        true,
-    );
+    fn hint(mut self, hint: String) -> Self {
+        self.hint = Some(hint);
+        self
+    }
+    fn see_all(mut self, see_all: SeeAll) -> Self {
+        self.see_all = see_all;
+        self
+    }
+    fn reroll(mut self) -> Self {
+        self.reroll = true;
+        self
+    }
+}
 
-    let play_rect = Rect::from_center_size(
-        pos2(art.right() - 22.0, art.bottom() - 22.0),
-        vec2(40.0, 40.0),
+/// A text link ("See all", "Play all").
+fn link(
+    app: &AulosApp,
+    id: impl Into<ElementId>,
+    text: String,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    let pal = app.pal;
+    div()
+        .id(id)
+        .flex_none()
+        .cursor_pointer()
+        .text_size(dp(13.0))
+        .text_color(pal.text_2)
+        .hover(move |s| s.text_color(pal.text))
+        .on_click(on_click)
+        .child(text)
+}
+
+/// A titled, horizontally scrolling row of cards.
+fn shelf(
+    app: &mut AulosApp,
+    cx: &mut Context<AulosApp>,
+    head: Head,
+    cards: Vec<AnyElement>,
+) -> AnyElement {
+    let pal = app.pal;
+    let handle = app
+        .views
+        .home
+        .shelves
+        .entry(head.id.clone())
+        .or_default()
+        .clone();
+    let scroll = |dir: f32, handle: ScrollHandle| {
+        move |_: &ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+            let offset = handle.offset();
+            let view = f32::from(handle.bounds().size.width);
+            let max = f32::from(handle.max_offset().x).abs();
+            let x = (f32::from(offset.x) - dir * view * 0.8).clamp(-max, 0.0);
+            handle.set_offset(point(px(x), offset.y));
+            cx.refresh_windows();
+        }
+    };
+    let mut header = div().flex().flex_row().items_center().gap(dp(4.0)).child(
+        div()
+            .truncate()
+            .text_size(dp(17.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(pal.text)
+            .child(head.title.clone()),
     );
-    let play = library.then(|| ui.interact(play_rect, resp.id.with("play"), Sense::click()));
-    let play_hovered = play.as_ref().is_some_and(|p| p.hovered());
-    let more = library.then(|| {
-        crate::widgets::more_trigger(ui, resp.id, art, resp.hovered() || play_hovered, 18.0)
-    });
-    if library && (theme::touch(ui.ctx()) || resp.hovered() || play_hovered) {
-        let bg = if play_hovered {
-            pal.text
-        } else {
-            pal.text.alpha(0.92)
-        };
-        ui.painter().circle_filled(play_rect.center(), 20.0, bg);
-        paint_icon(
-            ui.painter(),
-            play_rect.center(),
-            fill::PLAY,
-            17.0,
-            pal.bg,
-            true,
+    if let Some(hint) = head.hint.clone() {
+        header = header.child(
+            div()
+                .truncate()
+                .ml(dp(4.0))
+                .text_size(dp(12.5))
+                .text_color(pal.text_3)
+                .child(hint),
         );
     }
-    let name_rect = Rect::from_min_size(pos2(rect.left(), art.bottom() + 8.0), vec2(CARD, 18.0));
-    paint_text(
-        ui.painter(),
-        name_rect,
-        Align::Min,
-        name,
-        theme::semibold(13.5),
-        pal.text,
-    );
-    let sub_rect = Rect::from_min_size(pos2(rect.left(), art.bottom() + 26.0), vec2(CARD, 16.0));
-    paint_text(
-        ui.painter(),
-        sub_rect,
-        Align::Min,
-        sub,
-        theme::regular(12.5),
-        pal.text_2,
-    );
+    header = header.child(div().flex_1());
+    let see_all = match head.see_all {
+        SeeAll::None => None,
+        kind => Some(link(
+            app,
+            eid("see-all", 0, 0),
+            aulos_core::fl!("home-see-all"),
+            cx.listener(move |app, _, _, cx| match kind {
+                SeeAll::Artists => app.navigate(Route::Artists, cx),
+                SeeAll::Albums | SeeAll::RecentlyAdded => {
+                    if matches!(kind, SeeAll::RecentlyAdded) {
+                        app.session.set_albums_sort(AlbumSort::RecentlyAdded);
+                    }
+                    app.navigate(Route::Albums, cx);
+                }
+                SeeAll::None => {}
+            }),
+        )),
+    };
+    if head.reroll {
+        header = header.child(
+            IconButton::new("home-reroll", Icon::Shuffle, pal.text_2, pal.hover)
+                .size(26.0, 15.0)
+                .tip(aulos_core::fl!("home-shuffle-picks"))
+                .on_click(cx.listener(|app, _, _, cx| {
+                    let effect = app.session.reroll_random_picks();
+                    app.run(effect, cx);
+                })),
+        );
+    }
+    header = header
+        .children(see_all.map(|l| div().mx(dp(4.0)).child(l)))
+        .child(
+            IconButton::new("home-left", Icon::CaretLeft, pal.text_2, pal.hover)
+                .size(26.0, 14.0)
+                .on_click(scroll(-1.0, handle.clone())),
+        )
+        .child(
+            IconButton::new("home-right", Icon::CaretRight, pal.text_2, pal.hover)
+                .size(26.0, 14.0)
+                .on_click(scroll(1.0, handle.clone())),
+        );
+    let id: SharedString = format!("shelf-{}", head.id).into();
+    div()
+        .flex()
+        .flex_col()
+        .gap(dp(8.0))
+        .child(header)
+        .child(
+            div()
+                .id(id)
+                .flex()
+                .flex_row()
+                .gap(dp(CARD_GAP))
+                .overflow_x_scroll()
+                .track_scroll(&handle)
+                .children(cards),
+        )
+        .into_any_element()
+}
 
-    match kind {
-        ArtistKind::Library => {
-            if play.is_some_and(|p| p.clicked()) {
-                cx.out.act = Some(Act::PlayArtist(name.to_owned()));
-            } else if resp.clicked() {
-                cx.out.act = Some(Act::OpenArtist(name.to_owned()));
-            }
-            if let Some(menu) = menus::artist_menu(&resp, name).or_else(|| {
-                more.as_ref()
-                    .and_then(|m| menus::artist_menu_click(m, name))
-            }) {
-                cx.out.menu = Some(menu);
-            }
+fn album_cards(
+    app: &mut AulosApp,
+    cx: &mut Context<AulosApp>,
+    shelf: &str,
+    albums: &[AlbumRef],
+) -> Vec<AnyElement> {
+    let n = shelf.len();
+    albums
+        .iter()
+        .enumerate()
+        .map(|(i, a)| album_card(app, cx, eid(&format!("album-{shelf}"), n, i), a, CARD))
+        .collect()
+}
+
+/// The menu of library album `(artist, name)`; empty when it is not in the library.
+fn album_menu_of(app: &AulosApp, artist: &str, name: &str) -> Menu {
+    match app.session.library.find_album_exact(artist, name) {
+        Some(idx) => menus::album_menu(app, &app.session.library.albums[idx]),
+        None => Menu::default(),
+    }
+}
+
+/// A shelf album card: cover, play disc, "…" menu, title and artist.
+fn album_card(
+    app: &mut AulosApp,
+    cx: &mut Context<AulosApp>,
+    id: ElementId,
+    a: &AlbumRef,
+    width: f32,
+) -> AnyElement {
+    let pal = app.pal;
+    let key = CoverArt::album_key(&a.artist, &a.name);
+    let image = app.covers.thumb(&key, &app.session.library.covers, cx);
+    let (artist, name) = (a.artist.clone(), a.name.clone());
+    let play_key = key.clone();
+    let open_key = key.clone();
+    let art = cover(image, width, radius::MD, &key, pal)
+        .child(cover_scrim("card", radius::MD))
+        .child(
+            play_disc(
+                "play",
+                "card",
+                40.0,
+                app.compact(),
+                pal,
+                cx.listener(move |app, _: &ClickEvent, _, cx| app.play_album(&play_key, 0, cx)),
+            )
+            .right(dp(10.0))
+            .bottom(dp(10.0)),
+        )
+        .child({
+            let (artist, name) = (artist.clone(), name.clone());
+            more_trigger("more", "card", 22.0, cx, move |app| {
+                album_menu_of(app, &artist, &name)
+            })
+        });
+    let title = if a.name.trim().is_empty() {
+        div()
+            .text_color(pal.text_2)
+            .child(aulos_core::fl!("unknown-album"))
+    } else {
+        div().text_color(pal.text).child(a.name.clone())
+    };
+    let (m_artist, m_name) = (artist.clone(), name.clone());
+    div()
+        .id(id)
+        .group("card")
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w(dp(width))
+        .cursor_pointer()
+        .on_context_menu(cx.entity(), move |app, _| {
+            album_menu_of(app, &m_artist, &m_name)
+        })
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.navigate(Route::Album(open_key.clone()), cx);
+        }))
+        .child(art)
+        .child(
+            title
+                .mt(dp(8.0))
+                .h(dp(18.0))
+                .truncate()
+                .text_size(dp(13.5))
+                .font_weight(FontWeight::SEMIBOLD),
+        )
+        .child(
+            div()
+                .h(dp(16.0))
+                .truncate()
+                .text_size(dp(12.5))
+                .text_color(pal.text_2)
+                .child(artist),
+        )
+        .into_any_element()
+}
+
+/// A round artist card. `discover` is a suggestion outside the library: it opens a web page
+/// (`url`, site label) instead of the artist page and has no play or menu controls.
+fn artist_card(
+    app: &mut AulosApp,
+    cx: &mut Context<AulosApp>,
+    id: ElementId,
+    name: &str,
+    sub: &str,
+    discover: Option<(String, &'static str)>,
+    asks: &mut Vec<(String, bool)>,
+) -> AnyElement {
+    let pal = app.pal;
+    let library = discover.is_none();
+    if app.covers.photo(name).is_none() && app.views.home.asked.insert(name.to_owned()) {
+        asks.push((name.to_owned(), library));
+    }
+    let mut art = div()
+        .relative()
+        .flex_none()
+        .size(dp(CARD))
+        .child(avatar(app, name, CARD));
+    if library {
+        let play_name = name.to_owned();
+        let more_name = name.to_owned();
+        art = art
+            .child(cover_scrim("card", CARD / 2.0))
+            .child(
+                play_disc(
+                    "play",
+                    "card",
+                    40.0,
+                    app.compact(),
+                    pal,
+                    cx.listener(move |app, _: &ClickEvent, _, cx| {
+                        let tracks = artist_tracks(&app.session.library.albums, &play_name);
+                        if !tracks.is_empty() {
+                            let update = app.session.play_tracks(tracks, 0);
+                            app.run(update, cx);
+                        }
+                    }),
+                )
+                .right(dp(6.0))
+                .bottom(dp(6.0)),
+            )
+            .child(
+                more_trigger("more", "card", 18.0, cx, move |_| {
+                    menus::artist_menu(&more_name)
+                })
+                .top(dp(14.0))
+                .right(dp(14.0)),
+            );
+    }
+    let text = div()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .mt(dp(8.0))
+                .h(dp(18.0))
+                .truncate()
+                .text_size(dp(13.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(pal.text)
+                .child(name.to_owned()),
+        )
+        .child(
+            div()
+                .h(dp(16.0))
+                .truncate()
+                .text_size(dp(12.5))
+                .text_color(pal.text_2)
+                .child(sub.to_owned()),
+        );
+    let card = div()
+        .id(id)
+        .group("card")
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w(dp(CARD))
+        .cursor_pointer()
+        .child(art)
+        .child(text);
+    match discover {
+        None => {
+            let open = name.to_owned();
+            let menu = name.to_owned();
+            card.on_context_menu(cx.entity(), move |_, _| menus::artist_menu(&menu))
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.navigate(Route::Artist(open.clone()), cx);
+                }))
+                .into_any_element()
         }
-        ArtistKind::Discover { url, site } => {
-            let resp = resp.on_hover_text(aulos_core::fl!(
+        Some((url, site)) => card
+            .tooltip(tip(aulos_core::fl!(
                 "home-open-on-site",
                 name = name,
                 site = site
-            ));
-            if resp.clicked() {
-                cx.out.act = Some(Act::OpenUrl(url.to_owned()));
-            }
-        }
+            )))
+            .on_click(cx.listener(move |app, _, _, cx| {
+                if url.starts_with("https://")
+                    && let Err(error) = aulos_core::desktop::browser::open_in_browser(&url)
+                {
+                    app.toast_error(error, cx);
+                }
+            }))
+            .into_any_element(),
     }
 }
 
-// ---------------------------------------------------------------------------
-// Decades
-// ---------------------------------------------------------------------------
+// -- favourites and decades -----------------------------------------------------------------
 
-/// Favourites of the month and the decade tiles: side by side when there is
-/// room (each at least 300px wide), stacked otherwise.
-fn favourites_and_decades(ui: &mut Ui, cx: &mut Cx, data: &HomeData) {
+/// Favourites of the month and the decade tiles: side by side when there is room (each at least
+/// 300 dp wide), stacked otherwise.
+fn favourites_and_decades(
+    app: &mut AulosApp,
+    cx: &mut Context<AulosApp>,
+    data: &HomeData,
+) -> AnyElement {
+    const COLUMN_GAP: f32 = 32.0;
     let favourites = !data.favourites.is_empty();
     let decades = !data.decades.is_empty();
-    if !favourites && !decades {
-        return;
+    let width = content_width(app);
+    if favourites && decades && width >= 2.0 * 300.0 + COLUMN_GAP {
+        let col = (width - COLUMN_GAP) / 2.0;
+        return div()
+            .flex()
+            .flex_row()
+            .gap(dp(COLUMN_GAP))
+            .child(
+                div()
+                    .w(dp(col))
+                    .flex_none()
+                    .child(favourites_list(app, cx, data, col)),
+            )
+            .child(
+                div()
+                    .w(dp(col))
+                    .flex_none()
+                    .child(decade_tiles(app, cx, &data.decades, col)),
+            )
+            .into_any_element();
     }
-    const COLUMN_GAP: f32 = 32.0;
-    if favourites && decades && ui.available_width() >= 2.0 * 300.0 + COLUMN_GAP {
-        ui.spacing_mut().item_spacing.x = COLUMN_GAP;
-        ui.columns(2, |cols| {
-            favourites_list(&mut cols[0], cx, data);
-            decade_tiles(&mut cols[1], cx, &data.decades);
-        });
-    } else {
-        if favourites {
-            favourites_list(ui, cx, data);
-            if decades {
-                ui.add_space(SECTION_GAP);
-            }
-        }
-        if decades {
-            decade_tiles(ui, cx, &data.decades);
-        }
+    let mut column = div().flex().flex_col().gap(dp(SECTION_GAP));
+    if favourites {
+        column = column.child(favourites_list(app, cx, data, width));
     }
-    ui.add_space(SECTION_GAP);
+    if decades {
+        column = column.child(decade_tiles(app, cx, &data.decades, width));
+    }
+    column.into_any_element()
 }
 
-/// "Favourites of October · 12 songs · Play all" over a grid of 48px rows
-/// (36px cover, title, artist), as many 200px+ columns as fit.
-fn favourites_list(ui: &mut Ui, cx: &mut Cx, data: &HomeData) {
-    const ROW_H: f32 = 48.0;
-    const COL_GAP: f32 = 16.0;
-    let pal = cx.app.pal;
-    let title = if data.favourites_this_month {
-        aulos_core::fl!(
-            "home-favourites-of-month",
-            month = month_name(chrono::Datelike::month(&chrono::Local::now()))
-        )
-    } else {
-        aulos_core::fl!("home-favourites")
-    };
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(title)
-                .font(theme::semibold(17.0))
-                .color(pal.text),
-        );
-        ui.add_space(2.0);
-        let songs = data.favourites_total;
-        ui.label(
-            RichText::new(aulos_core::fl!("home-song-count", count = i64::from(songs)))
-                .font(theme::regular(13.0))
-                .color(pal.text_3),
-        );
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if link(ui, &aulos_core::fl!("play-all"), pal.text_2) {
-                cx.out.act = Some(Act::PlayFavourites(0));
-            }
-        });
-    });
-    ui.add_space(8.0);
-
-    let width = ui.available_width();
-    let cols = (((width + COL_GAP) / (200.0 + COL_GAP)).floor() as usize).max(1);
-    let col_w = (width - COL_GAP * (cols as f32 - 1.0)) / cols as f32;
-    let rows = data.favourites.len().div_ceil(cols);
-    let (area, _) = ui.allocate_exact_size(vec2(width, rows as f32 * ROW_H), Sense::hover());
-    for (i, track) in data.favourites.iter().enumerate() {
-        let (r, c) = (i / cols, i % cols);
-        let rect = Rect::from_min_size(
-            pos2(
-                area.left() + c as f32 * (col_w + COL_GAP),
-                area.top() + r as f32 * ROW_H,
-            ),
-            vec2(col_w, ROW_H),
-        );
-        if !ui.is_rect_visible(rect) {
-            continue;
-        }
-        let resp = ui.interact(
-            rect,
-            ui.scope_id().with(("favourite", track.id)),
-            Sense::click(),
-        );
-        if resp.hovered() {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(6), pal.text.alpha(0.06));
-        }
-        let cover = Rect::from_min_size(
-            pos2(rect.left() + 6.0, rect.center().y - 18.0),
-            vec2(36.0, 36.0),
-        );
-        let key = track.cover_key();
-        cover_image(
-            ui,
-            &cx.app.covers,
-            cover,
-            cx.app.covers.thumb(&key),
-            &key,
-            4,
-        );
-        let x = cover.right() + 10.0;
-        let text_w = (rect.right() - 6.0 - x).max(0.0);
-        paint_text(
-            ui.painter(),
-            Rect::from_min_size(pos2(x, rect.center().y - 17.0), vec2(text_w, 17.0)),
-            Align::Min,
-            &track.title,
-            theme::semibold(13.5),
-            pal.text,
-        );
-        paint_text(
-            ui.painter(),
-            Rect::from_min_size(pos2(x, rect.center().y + 1.0), vec2(text_w, 15.0)),
-            Align::Min,
-            &track.artist,
-            theme::regular(12.0),
-            pal.text_2,
-        );
-        if resp.clicked() {
-            cx.out.act = Some(Act::PlayFavourites(i));
-        }
-        if (resp.secondary_clicked() || resp.context_menu_opened())
-            && let Some(menu) = menus::track_menu(&resp, track, &cx.app.session.playlists.playlists)
-        {
-            cx.out.menu = Some(menu);
-        }
-    }
-}
-
-/// The "Decades" heading over a fixed three-column grid of 64px tiles.
-fn decade_tiles(ui: &mut Ui, cx: &mut Cx, decades: &[DecadeCount]) {
-    let pal = cx.app.pal;
-    ui.label(
-        RichText::new(aulos_core::fl!("home-decades"))
-            .font(theme::semibold(17.0))
-            .color(pal.text),
-    );
-    ui.add_space(10.0);
-    let gap = 8.0;
-    let width = ui.available_width();
-    let tile_w = ((width - gap * 2.0) / 3.0).floor();
-    for row in decades.chunks(3) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            for d in row {
-                let (rect, resp) = ui.allocate_exact_size(vec2(tile_w, 64.0), Sense::click());
-                let label = decade_label(d.decade);
-                let (from, to) = seed_colors(&label);
-                gradient_fill(&cx.app.covers, ui, rect, 8, from, to);
-                if resp.hovered() {
-                    ui.painter().rect_filled(
-                        rect,
-                        CornerRadius::same(8),
-                        Color32::WHITE.alpha(0.1),
-                    );
-                }
-                let inner = rect.shrink2(vec2(12.0, 9.0));
-                let count = aulos_core::fl!("home-decade-albums", count = i64::from(d.albums));
-                let top = Rect::from_min_size(
-                    pos2(inner.left(), inner.bottom() - 34.0),
-                    vec2(inner.width(), 19.0),
-                );
-                let bottom = Rect::from_min_size(
-                    pos2(inner.left(), inner.bottom() - 15.0),
-                    vec2(inner.width(), 15.0),
-                );
-                paint_text(
-                    ui.painter(),
-                    top,
-                    Align::Min,
-                    &label,
-                    theme::semibold(15.0),
-                    Color32::WHITE,
-                );
-                paint_text(
-                    ui.painter(),
-                    bottom,
-                    Align::Min,
-                    &count,
-                    theme::regular(11.5),
-                    Color32::WHITE.alpha(0.88),
-                );
-                if resp.clicked() {
-                    cx.out.act = Some(Act::OpenDecade(d.decade));
-                }
-            }
-        });
-        ui.add_space(gap);
-    }
-}
-
-/// The album grid of the open decade, with Back and Shuffle play.
-fn decade_page(app: &App, ui: &mut Ui, out: &mut Out) {
-    let pal = app.pal;
-    let Some(view) = &app.session.home.decade else {
-        return;
-    };
-    let pad = app.page_pad();
-    let ipad = pad as i8;
-    Frame::NONE
-        .inner_margin(Margin {
-            left: ipad,
-            right: ipad,
-            top: 4,
-            bottom: 0,
-        })
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if IconBtn::new(regular::ARROW_LEFT)
-                    .size(30.0)
-                    .icon_size(16.0)
-                    .tip(aulos_core::fl!("home-back"))
-                    .show(ui)
-                    .clicked()
-                {
-                    out.act = Some(Act::CloseDecade);
-                }
-                ui.label(
-                    RichText::new(aulos_core::fl!("home-decade-title", decade = view.decade))
-                        .font(theme::semibold(26.0))
-                        .color(pal.text),
-                );
-                if let Some(albums) = &view.albums {
-                    ui.label(
-                        RichText::new(albums.len().to_string())
-                            .font(theme::mono(13.0))
-                            .color(pal.text_3),
-                    );
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let enabled = view.albums.as_ref().is_some_and(|a| !a.is_empty());
-                    let r = crate::widgets::pill_button_enabled(
-                        ui,
-                        &aulos_core::fl!("home-decade-play"),
-                        Some(regular::SHUFFLE),
-                        PillKind::Accent,
-                        32.0,
-                        0.0,
-                        enabled,
-                    );
-                    if r.clicked() {
-                        out.act = Some(Act::PlayDecade);
-                    }
-                });
-            });
-            ui.add_space(12.0);
-        });
-
-    let mut asked = HashSet::new();
-    let mut cx = Cx {
-        app,
-        out,
-        asked: &mut asked,
-    };
-    match &view.albums {
-        None => {
-            Frame::NONE
-                .inner_margin(Margin {
-                    left: ipad,
-                    right: ipad,
-                    top: 0,
-                    bottom: 0,
-                })
-                .show(ui, |ui| {
-                    let cols = (((ui.available_width() + CARD_GAP) / (CARD + CARD_GAP)).floor()
-                        as usize)
-                        .max(1);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = CARD_GAP;
-                        for _ in 0..cols {
-                            let (rect, _) =
-                                ui.allocate_exact_size(vec2(CARD, CARD), Sense::hover());
-                            skeleton(ui, rect, 8);
-                        }
-                    });
-                });
-        }
-        Some(albums) if albums.is_empty() => {
-            empty_state(
-                ui,
-                regular::VINYL_RECORD,
-                &aulos_core::fl!("home-decade-empty-title"),
-                &aulos_core::fl!("home-decade-empty-hint"),
-                None,
-            );
-        }
-        Some(albums) => {
-            ScrollArea::vertical()
-                .auto_shrink(false)
-                .show_viewport(ui, |ui, viewport| {
-                    let width = ui.available_width() - 2.0 * pad;
-                    let cols = (((width + CARD_GAP) / (CARD + CARD_GAP)).floor() as usize).max(1);
-                    let cw = ((width - CARD_GAP * (cols as f32 - 1.0)) / cols as f32)
-                        .floor()
-                        .max(80.0);
-                    let row_h = cw + CARD_TEXT + 24.0;
-                    let rows = albums.len().div_ceil(cols);
-                    let (full, _) = ui.allocate_exact_size(
-                        vec2(ui.available_width(), row_h * rows as f32 + 32.0),
-                        Sense::hover(),
-                    );
-                    let first = (viewport.min.y / row_h).floor().max(0.0) as usize;
-                    let last = ((viewport.max.y / row_h).ceil() as usize + 1).min(rows);
-                    for row in first..last {
-                        let top = full.top() + row as f32 * row_h;
-                        for (i, a) in albums.iter().skip(row * cols).take(cols).enumerate() {
-                            let x = full.left() + pad + i as f32 * (cw + CARD_GAP);
-                            let rect = Rect::from_min_size(pos2(x, top), vec2(cw, cw + CARD_TEXT));
-                            album_card_at(ui, &mut cx, rect, a);
-                        }
-                    }
-                });
-        }
-    }
-}
-
-/// The localized name of calendar month `month` (1–12).
 fn month_name(month: u32) -> String {
     match month {
         1 => aulos_core::fl!("home-month-1"),
@@ -1367,4 +974,351 @@ fn month_name(month: u32) -> String {
         11 => aulos_core::fl!("home-month-11"),
         _ => aulos_core::fl!("home-month-12"),
     }
+}
+
+/// "Favourites of October · 12 songs · Play all" over a grid of 48 dp rows (36 dp cover, title,
+/// artist), as many 200 dp+ columns as fit.
+fn favourites_list(
+    app: &mut AulosApp,
+    cx: &mut Context<AulosApp>,
+    data: &HomeData,
+    width: f32,
+) -> AnyElement {
+    const ROW_H: f32 = 48.0;
+    const COL_GAP: f32 = 16.0;
+    let pal = app.pal;
+    let title = if data.favourites_this_month {
+        aulos_core::fl!(
+            "home-favourites-of-month",
+            month = month_name(chrono::Local::now().month())
+        )
+    } else {
+        aulos_core::fl!("home-favourites")
+    };
+    let header = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(8.0))
+        .child(
+            div()
+                .text_size(dp(17.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(pal.text)
+                .child(title),
+        )
+        .child(
+            div()
+                .text_size(dp(13.0))
+                .text_color(pal.text_3)
+                .child(aulos_core::fl!(
+                    "home-song-count",
+                    count = i64::from(data.favourites_total)
+                )),
+        )
+        .child(div().flex_1())
+        .child(link(
+            app,
+            "fav-play-all",
+            aulos_core::fl!("play-all"),
+            cx.listener(|app, _, _, cx| play_favourites(app, 0, cx)),
+        ));
+    let cols = (((width + COL_GAP) / (200.0 + COL_GAP)).floor() as usize).max(1);
+    let col_w = (width - COL_GAP * (cols as f32 - 1.0)) / cols as f32;
+    let mut grid = div().flex().flex_row().flex_wrap().gap_x(dp(COL_GAP));
+    for (i, track) in data.favourites.iter().enumerate() {
+        let key = track.cover_key();
+        let image = app.covers.thumb(&key, &app.session.library.covers, cx);
+        let menu_track = std::sync::Arc::new(track.clone());
+        grid = grid.child(
+            div()
+                .id(eid("favourite", 0, i))
+                .flex()
+                .flex_row()
+                .items_center()
+                .flex_none()
+                .w(dp(col_w))
+                .h(dp(ROW_H))
+                .px(dp(6.0))
+                .gap(dp(10.0))
+                .rounded(dp(radius::SM))
+                .cursor_pointer()
+                .hover(move |s| s.bg(pal.text.opacity(0.06)))
+                .on_context_menu(cx.entity(), move |app, _| {
+                    menus::track_menu(app, &menu_track, None)
+                })
+                .on_click(cx.listener(move |app, _, _, cx| play_favourites(app, i, cx)))
+                .child(cover(image, 36.0, radius::XS, &key, pal))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .h(dp(17.0))
+                                .truncate()
+                                .text_size(dp(13.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(pal.text)
+                                .child(track.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .h(dp(15.0))
+                                .truncate()
+                                .text_size(dp(12.0))
+                                .text_color(pal.text_2)
+                                .child(track.artist.clone()),
+                        ),
+                ),
+        );
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap(dp(8.0))
+        .child(header)
+        .child(grid)
+        .into_any_element()
+}
+
+fn play_favourites(app: &mut AulosApp, start: usize, cx: &mut Context<AulosApp>) {
+    let tracks = app
+        .session
+        .home
+        .data
+        .as_ref()
+        .map(|d| d.favourites.clone())
+        .unwrap_or_default();
+    if start < tracks.len() {
+        let update = app.session.play_tracks(tracks, start);
+        app.run(update, cx);
+    }
+}
+
+/// The "Decades" heading over a three-column grid of 64 dp tiles.
+fn decade_tiles(
+    app: &AulosApp,
+    cx: &mut Context<AulosApp>,
+    decades: &[DecadeCount],
+    width: f32,
+) -> AnyElement {
+    let tile_w = ((width - 16.0) / 3.0).floor();
+    let pal = app.pal;
+    let white = gpui::rgb(0xFFFFFF);
+    let mut grid = div().flex().flex_col().gap(dp(8.0));
+    for (r, row) in decades.chunks(3).enumerate() {
+        let mut line = div().flex().flex_row().gap(dp(8.0));
+        for (c, d) in row.iter().enumerate() {
+            let label = decade_label(d.decade);
+            let (from, to) = seed_colors(&label);
+            let decade = d.decade;
+            line = line.child(
+                div()
+                    .id(eid("decade", r, c))
+                    .relative()
+                    .flex_none()
+                    .w(dp(tile_w))
+                    .h(dp(64.0))
+                    .rounded(dp(radius::MD))
+                    .overflow_hidden()
+                    .cursor_pointer()
+                    .bg(diagonal(from, to))
+                    .hover(|s| s.opacity(0.92))
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        let effect = app.session.open_decade(decade);
+                        app.run(effect, cx);
+                    }))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(dp(12.0))
+                            .bottom(dp(9.0))
+                            .right(dp(12.0))
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .h(dp(19.0))
+                                    .truncate()
+                                    .text_size(dp(15.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(white)
+                                    .child(label),
+                            )
+                            .child(
+                                div()
+                                    .h(dp(15.0))
+                                    .truncate()
+                                    .text_size(dp(11.5))
+                                    .text_color(white.opacity(0.88))
+                                    .child(aulos_core::fl!(
+                                        "home-decade-albums",
+                                        count = i64::from(d.albums)
+                                    )),
+                            ),
+                    ),
+            );
+        }
+        grid = grid.child(line);
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap(dp(10.0))
+        .child(
+            div()
+                .text_size(dp(17.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(pal.text)
+                .child(aulos_core::fl!("home-decades")),
+        )
+        .child(grid)
+        .into_any_element()
+}
+
+/// The album grid of the open decade, with Back and Shuffle play.
+fn decade_page(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pal = app.pal;
+    let pad = app.page_pad();
+    let Some(view) = &app.session.home.decade else {
+        return div().into_any_element();
+    };
+    let decade = view.decade;
+    let loaded = view.albums.as_ref().map(Vec::len);
+    let enabled = loaded.is_some_and(|n| n > 0);
+    let mut title = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(10.0))
+        .child(
+            IconButton::new("decade-back", Icon::ArrowLeft, pal.text, pal.hover)
+                .size(30.0, 16.0)
+                .tip(aulos_core::fl!("home-back"))
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.session.home.decade = None;
+                    cx.notify();
+                })),
+        )
+        .child(
+            div()
+                .text_size(dp(26.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(pal.text)
+                .child(aulos_core::fl!("home-decade-title", decade = decade)),
+        );
+    if let Some(n) = loaded {
+        title = title.child(
+            div()
+                .font_family(FONT_MONO)
+                .text_size(dp(13.0))
+                .text_color(pal.text_3)
+                .child(n.to_string()),
+        );
+    }
+    let head = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .flex_none()
+        .px(dp(pad))
+        .pt(dp(4.0))
+        .pb(dp(12.0))
+        .child(title)
+        .child(
+            Pill::new(
+                "decade-shuffle",
+                aulos_core::fl!("home-decade-play"),
+                PillKind::Accent,
+            )
+            .icon(Icon::Shuffle)
+            .height(32.0)
+            .enabled(enabled)
+            .on_click(cx.listener(|app, _, _, cx| {
+                let tracks = app.session.decade_tracks();
+                play_shuffled(app, tracks, cx);
+            })),
+        );
+    let width = content_width(app);
+    let body: AnyElement = match loaded {
+        None => {
+            let cols = (((width + CARD_GAP) / (CARD + CARD_GAP)).floor() as usize).max(1);
+            div()
+                .flex()
+                .flex_row()
+                .gap(dp(CARD_GAP))
+                .px(dp(pad))
+                .children((0..cols).map(|i| {
+                    div().w(dp(CARD)).flex_none().child(skeleton(
+                        eid("decade-sk", 0, i),
+                        None,
+                        CARD,
+                        cx,
+                    ))
+                }))
+                .into_any_element()
+        }
+        Some(0) => EmptyState::new(
+            Icon::VinylRecord,
+            aulos_core::fl!("home-decade-empty-title"),
+            aulos_core::fl!("home-decade-empty-hint"),
+        )
+        .into_any_element(),
+        Some(count) => {
+            let cols = (((width + CARD_GAP) / (CARD + CARD_GAP)).floor() as usize).max(1);
+            let cw = ((width - CARD_GAP * (cols as f32 - 1.0)) / cols as f32)
+                .floor()
+                .max(80.0);
+            let row_h = cw + CARD_TEXT + 24.0;
+            uniform_list(
+                "decade-grid",
+                count.div_ceil(cols),
+                cx.processor(move |app, range: Range<usize>, _window, cx| {
+                    range
+                        .map(|r| {
+                            let albums: Vec<AlbumRef> = app
+                                .session
+                                .home
+                                .decade
+                                .as_ref()
+                                .and_then(|v| v.albums.as_ref())
+                                .map(|a| a.iter().skip(r * cols).take(cols).cloned().collect())
+                                .unwrap_or_default();
+                            let mut line = div()
+                                .flex()
+                                .flex_row()
+                                .flex_none()
+                                .gap(dp(CARD_GAP))
+                                .h(dp(row_h));
+                            for (i, a) in albums.iter().enumerate() {
+                                line = line.child(album_card(
+                                    app,
+                                    cx,
+                                    eid("decade-album", r, i),
+                                    a,
+                                    cw,
+                                ));
+                            }
+                            line
+                        })
+                        .collect::<Vec<_>>()
+                }),
+            )
+            .track_scroll(&app.views.home.decade_scroll)
+            .size_full()
+            .px(dp(pad))
+            .into_any_element()
+        }
+    };
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(head)
+        .child(div().flex_1().min_h_0().child(body))
+        .into_any_element()
 }

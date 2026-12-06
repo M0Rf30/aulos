@@ -1,21 +1,21 @@
-# Porting a page to aulos-gpui
+# Aulos front end (gpui-ce)
 
-The shell, navigation, overlays and widget kit exist. A page agent owns **one** `src/views/<page>.rs`
-(plus new widget files of its own under `src/widgets/` if it needs a widget the kit lacks) and
-replaces the stub body of `render`. Everything else is shared: ask before touching it.
+The shell, navigation, overlays and widget kit are shared; each page lives in one
+`src/views/<page>.rs` and may add widgets of its own under `src/widgets/`. Fluent keys are used as
+`aulos_core::fl!("key")` (literals only; strings in `i18n/en/aulos.ftl`).
 
-The egui crate (`crates/aulos/src`) is the reference for look, behaviour, fluent keys
-(`aulos_core::fl!("key")`, literals only; strings in `i18n/en/aulos.ftl`) and persistence.
+Entry points: `src/main.rs` (desktop binary, calls `aulos_app::run`), `src/lib.rs` (the modules and
+`run`; Android's `android_main` in `src/android` and the browser entry are added there).
 
-## Build and check (laptop overheats)
+## Build and check
 
 ```
-cd <checkout> && nice cargo clippy -j4 -p aulos-gpui -- -D warnings
-cargo fmt -p aulos-gpui
-nice cargo test -j4 -p aulos-gpui
-nice cargo build -j4 -p aulos-gpui      # then ./target/debug/aulos-gpui
+nice cargo clippy -j4 -p aulos --all-targets -- -D warnings
+cargo fmt --all
+nice cargo test -j4 -p aulos
+nice cargo run -j4 -p aulos
 ```
-Never build the workspace. `#![allow(dead_code)]` is set at the crate root: unused kit items are fine.
+`#![allow(dead_code)]` is set at the crate root: unused kit items are fine.
 
 ## The page contract (`views/mod.rs`)
 
@@ -121,27 +121,3 @@ context if it should be scoped), and handle it in `install_actions` (`.on_action
 Bare-key bindings do not fire while a text field has focus. Page keys arrive through `on_key`.
 Defaults: `/` search, `Esc` back/close, `Alt+←/→` history, `1`..`8` routes, `Ctrl +/-/0` zoom,
 `Ctrl+B` sidebar, `Space` play/pause, visualizer keys in the "Visualizer" context.
-
-## Verifying visually (niri, Wayland)
-
-```
-export NIRI_SOCKET=$(ls /run/user/1000/niri*.sock)
-./target/debug/aulos-gpui &            # a window with app_id "aulos"; the user may have an egui one: leave it
-niri msg -j windows                     # find the id; niri msg action set-column-width 100% for the wide layout
-niri msg action focus-window --id ID    # restore the previous focus afterwards
-wtype 2; wtype /; wtype text; wtype -k Escape        # keyboard drives the app
-grim -o "$(niri msg -j focused-output | jq -r .name)" /tmp/aulos-gpui-shots/<you>/x.png
-```
-Do not drive the mouse with `ydotool mousemove --absolute` (it sweeps through niri's hot corner and
-opens the overview, and its coordinates are 0..65535). Kill the process when done.
-At a half-screen window with the user's `ui_scale` 1.25 the layout is `Compact` (< 640 dp): widen the
-column to see the desktop layout.
-
-## Known gaps in the shared layer
-
-Phone chrome (tab bar, mini/expanded players, `edit_bar`, sheet grab gestures), tray/MPRIS, sidebar
-collapse animation and slide animations of sheets, menu keyboard navigation, scrollbars, marquee text,
-toast fade-out, password masking in `TextField`, toggle animation, the full connect / re-authentication
-dialogs (`overlays::on_connect_failed` raises a toast; build the dialogs on `open_dialog`), the sidebar
-logo is a vinyl glyph rather than the two skewed bars. Albums is the milestone-1 grid + detail, adapted
-to the new API; its owner re-ports it fully.

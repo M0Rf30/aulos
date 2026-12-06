@@ -1,285 +1,92 @@
-//! The MilkDrop visualizer engine (feature `visualizer`).
+//! The lactea visualizer: engine, presets, audio feed and settings, on top of a [`Backend`] that
+//! gets the picture into the window.
 //!
-//! lactea 0.3 renders with a host-provided wgpu 31 device, which is the very
-//! one eframe draws with, so a frame never leaves the GPU: [`Loop`] drives a
-//! [`lactea::Engine`] into one `Rgba8Unorm` texture, and the UI shows that
-//! texture through a registered native egui texture (re-pointed in place
-//! when the render size changes, never reallocated per frame).
+//! gpui-ce renders with wgpu 29, lactea with wgpu 31, so they cannot share wgpu objects. Where
+//! gpui exposes its GPU device, lactea wraps it through raw native handles and draws straight
+//! into a texture gpui composites (no copy, no second device):
 //!
-//! What runs the loop depends on the platform (`viz/native.rs`, `viz/web.rs`):
-//! a render thread on the desktop, spawned by [`Viz::start`] and joined by
-//! [`Viz::stop`] (or drop); the page's one thread in the browser, which steps
-//! the loop from [`Viz::poll`], i.e. once per UI frame. Either way it exists
-//! only while the visualizer is on screen, and [`Viz::stop`] frees the egui
-//! texture. Audio comes from the session's [`PcmBuffer`] (the local output,
-//! or the MPD PipeWire capture which the session runs while
-//! `set_visualizer_capture` is on). Presets and textures come from
-//! [`aulos_core::visualizer::source`]: files on the desktop, the bundled and
-//! imported ones in the browser.
+//! * `vulkan` (Linux, FreeBSD): `VkInstance`/`VkDevice`/queue and the target's `VkImage`;
+//! * `metal` (macOS, with gpui's wgpu renderer): `MTLDevice`/`MTLCommandQueue` and the target's
+//!   `MTLTexture`.
+//!
+//! Everywhere else (Windows, whose gpui renders with Direct3D 11, and any platform whose device
+//! cannot be wrapped) `readback` runs lactea on a device of its own and hands each finished frame
+//! to gpui as an image. `AULOS_VIZ_READBACK=1` forces it on the other platforms.
+//!
+//! The engine setup, preset rotation and PCM feed follow the egui app's `viz.rs`, but the
+//! renderer runs on the UI thread, once per gpui frame.
+
+mod readback;
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
+mod shared;
+
+#[cfg(target_os = "macos")]
+mod metal;
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+mod vulkan;
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use aulos_core::player::pcm::PcmBuffer;
+use aulos_core::visualizer::PCM_FEED_SAMPLES;
 use aulos_core::visualizer::playlist::PresetPlaylist;
 use aulos_core::visualizer::presets::PresetEntry;
 use aulos_core::visualizer::source::{self, Textures};
-use aulos_core::visualizer::{PCM_FEED_SAMPLES, VizCommand};
-use eframe::egui_wgpu::RenderState;
-use eframe::wgpu;
-use host::Host;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
-use web_time::Instant;
+use gpui::{AnyElement, RenderImage, Window};
 
-// What runs the render loop: a thread, or the page's frame callback.
-#[cfg_attr(target_arch = "wasm32", path = "viz/web.rs")]
-#[cfg_attr(not(target_arch = "wasm32"), path = "viz/native.rs")]
-mod host;
-
-/// Frame period of the render loop (~60 fps).
-const FRAME_PERIOD: Duration = Duration::from_millis(16);
-/// Most frames the GPU may still be working on before the loop skips a tick.
-const MAX_IN_FLIGHT: u32 = 2;
-/// Render size limits, in physical pixels.
-const MIN_SIZE: [u32; 2] = [320, 180];
-const MAX_PIXELS: u64 = 1920 * 1080;
-/// A new size only takes effect once the request has been stable this long
-/// (resizing clears the feedback image).
-const RESIZE_SETTLE: Duration = Duration::from_millis(300);
-/// How many broken preset files in a row a switch skips before giving up.
-const MAX_SWITCH_ATTEMPTS: usize = 5;
-/// Length of a soft cut between two presets, in seconds.
+const SAMPLE_RATE: u32 = 44_100;
+const FPS: u32 = 60;
+const PRESET_SECONDS: f64 = 30.0;
 const SOFT_CUT_SECONDS: f64 = 3.0;
-/// Seconds a preset is shown before the rotation moves on.
-const PRESET_DURATION_SECONDS: f64 = 30.0;
-/// Frame rate reported to presets as `fps`.
-const RENDER_FPS: u32 = 60;
-/// Sample rate PCM is assumed to have for the analyser.
-const PCM_SAMPLE_RATE: u32 = 44_100;
-/// How long PCM may stay quiet before explicit silence is fed instead.
+const MAX_SWITCH_ATTEMPTS: usize = 5;
+const MIN_SIZE: [u32; 2] = [320, 180];
+/// A new window size must hold this long before the render target follows it.
+const RESIZE_SETTLE: Duration = Duration::from_millis(300);
+/// No fresh audio for this long means silence: zeros let the analyser decay to idle.
 const PCM_STALE_TIMEOUT: Duration = Duration::from_millis(100);
-/// One frame's worth of stereo silence.
-const SILENCE_SAMPLES: usize = (PCM_SAMPLE_RATE as usize / 60) * 2;
+const SILENCE_SAMPLES: usize = (SAMPLE_RATE as usize / 60) * 2;
+/// Set to anything but `0` to render on lactea's own device and read frames back, also where
+/// gpui's device could be shared.
+const READBACK_ENV: &str = "AULOS_VIZ_READBACK";
 
-/// What the visualizer remembers between openings (stored in the config via
-/// `Session::set_visualizer_prefs`).
+/// What the visualizer remembers between openings (kept in the config).
 #[derive(Clone)]
 pub struct Settings {
     pub locked: bool,
-    /// Beat sensitivity, `0.0..=2.0`: the gain applied to the audio the
-    /// analyser hears (projectM itself never reads its own setting).
+    /// Beat sensitivity `0.0..=2.0`: the gain applied to the audio the analyser hears.
     pub sensitivity: f32,
     /// The preset on screen when the visualizer was last closed.
     pub preset: Option<PathBuf>,
-    /// Scanned presets, kept so reopening does not rescan the disk.
-    pub entries: Option<Arc<Vec<PresetEntry>>>,
 }
 
 impl Settings {
-    /// The remembered settings of the config.
     pub fn from_config(config: &aulos_core::config::Config) -> Self {
         Self {
             locked: config.visualizer_locked,
             sensitivity: config.visualizer_sensitivity,
             preset: config.visualizer_preset.clone(),
-            entries: None,
         }
     }
 }
 
-/// What the render loop tells the UI.
-#[derive(Default)]
-struct Published {
-    /// Bumped whenever `view` is replaced.
-    generation: u64,
-    view: Option<wgpu::TextureView>,
-    size: [u32; 2],
-    preset: Option<PathBuf>,
-    entries: Option<Arc<Vec<PresetEntry>>>,
-    /// The engine could not start.
-    failure: Option<String>,
+/// What the user asked of the visualizer; applied at the next frame.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Command {
+    Next,
+    Previous,
+    ToggleLock,
+    /// Puts this preset on screen (a hard cut).
+    Load(PathBuf),
 }
 
-struct Shared {
-    published: Mutex<Published>,
-    /// Wanted render size, `width << 32 | height`.
-    want: AtomicU64,
-    /// Set while the window is minimized: the loop renders nothing.
-    paused: AtomicBool,
-}
-
-/// A snapshot for drawing, see [`Viz::poll`].
-pub struct Frame {
-    /// The egui texture holding the latest frame (None before the first one).
-    pub texture: Option<egui::TextureId>,
-    pub preset: Option<PathBuf>,
-    pub entries: Option<Arc<Vec<PresetEntry>>>,
-    pub failure: Option<String>,
-}
-
-/// What the render loop owns; handed to the [`Host`] that runs it.
-struct Inputs {
-    shared: Arc<Shared>,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    pcm: Arc<Mutex<PcmBuffer>>,
-    commands: mpsc::Receiver<VizCommand>,
-    ctx: egui::Context,
-    settings: Settings,
-}
-
-/// UI-side handle of a running visualizer.
-pub struct Viz {
-    shared: Arc<Shared>,
-    commands: mpsc::Sender<VizCommand>,
-    host: Host,
-    render_state: RenderState,
-    texture: Option<egui::TextureId>,
-    seen_generation: u64,
-}
-
-impl Viz {
-    /// Starts the render loop.
-    pub fn start(
-        render_state: RenderState,
-        ctx: egui::Context,
-        pcm: Arc<Mutex<PcmBuffer>>,
-        settings: Settings,
-        size: [u32; 2],
-    ) -> Self {
-        let shared = Arc::new(Shared {
-            published: Mutex::new(Published::default()),
-            want: AtomicU64::new(pack(fit(size))),
-            paused: AtomicBool::new(false),
-        });
-        let (commands, rx) = mpsc::channel();
-        let host = Host::start(Inputs {
-            shared: Arc::clone(&shared),
-            device: render_state.device.clone(),
-            queue: render_state.queue.clone(),
-            pcm,
-            commands: rx,
-            ctx,
-            settings,
-        });
-        Self {
-            shared,
-            commands,
-            host,
-            render_state,
-            texture: None,
-            seen_generation: 0,
-        }
-    }
-
-    /// Sends a command to the render loop.
-    pub fn send(&self, command: VizCommand) {
-        let _ = self.commands.send(command);
-    }
-
-    /// Stops rendering while the window is minimized.
-    pub fn set_paused(&self, paused: bool) {
-        self.shared.paused.store(paused, Ordering::Relaxed);
-    }
-
-    /// Tells the loop how many physical pixels the view covers.
-    pub fn want_size(&self, size: [u32; 2]) {
-        self.shared.want.store(pack(fit(size)), Ordering::Relaxed);
-    }
-
-    /// The latest published state; keeps the egui texture pointing at the
-    /// current render target. Where the loop has no thread of its own, this
-    /// is also what runs it.
-    pub fn poll(&mut self) -> Frame {
-        self.host.drive();
-        let (view, generation, preset, entries, failure) = {
-            let published = self
-                .shared
-                .published
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            (
-                (published.generation != self.seen_generation)
-                    .then(|| published.view.clone())
-                    .flatten(),
-                published.generation,
-                published.preset.clone(),
-                published.entries.clone(),
-                published.failure.clone(),
-            )
-        };
-        if let Some(view) = view {
-            let mut renderer = self.render_state.renderer.write();
-            match self.texture {
-                Some(id) => renderer.update_egui_texture_from_wgpu_texture(
-                    &self.render_state.device,
-                    &view,
-                    wgpu::FilterMode::Linear,
-                    id,
-                ),
-                None => {
-                    self.texture = Some(renderer.register_native_texture(
-                        &self.render_state.device,
-                        &view,
-                        wgpu::FilterMode::Linear,
-                    ));
-                }
-            }
-            self.seen_generation = generation;
-        }
-        Frame {
-            texture: self.texture,
-            preset,
-            entries,
-            failure,
-        }
-    }
-
-    /// What to remember about this run once it ends.
-    pub fn snapshot(&self, mut settings: Settings) -> Settings {
-        let published = self
-            .shared
-            .published
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if published.preset.is_some() {
-            settings.preset.clone_from(&published.preset);
-        }
-        if published.entries.is_some() {
-            settings.entries.clone_from(&published.entries);
-        }
-        settings
-    }
-
-    /// Stops the render loop and frees the egui texture.
-    pub fn stop(&mut self) {
-        self.host.stop();
-        if let Some(id) = self.texture.take() {
-            self.render_state.renderer.write().free_texture(&id);
-        }
-    }
-}
-
-impl Drop for Viz {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
-
-fn pack([w, h]: [u32; 2]) -> u64 {
-    u64::from(w) << 32 | u64::from(h)
-}
-
-fn unpack(v: u64) -> [u32; 2] {
-    [(v >> 32) as u32, v as u32]
-}
-
-/// `size` limited to the render budget, snapped to multiples of 16.
-fn fit([w, h]: [u32; 2]) -> [u32; 2] {
+/// `size` limited to `budget` pixels, snapped to multiples of 16.
+fn fit([w, h]: [u32; 2], budget: u64) -> [u32; 2] {
     let (mut w, mut h) = (w.max(MIN_SIZE[0]), h.max(MIN_SIZE[1]));
     let pixels = u64::from(w) * u64::from(h);
-    if pixels > MAX_PIXELS {
-        let k = (MAX_PIXELS as f64 / pixels as f64).sqrt();
+    if pixels > budget {
+        let k = (budget as f64 / pixels as f64).sqrt();
         w = (f64::from(w) * k) as u32;
         h = (f64::from(h) * k) as u32;
     }
@@ -289,142 +96,414 @@ fn fit([w, h]: [u32; 2]) -> [u32; 2] {
     ]
 }
 
-// -- render thread ---------------------------------------------------------------
-
-struct Target {
-    view: wgpu::TextureView,
-    size: [u32; 2],
+/// Whether a backend's GPU objects still belong to the window's.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Health {
+    Fine,
+    /// Another device took over: rebuild right away.
+    Replaced,
+    /// The device is gone: wait until gpui has a new one.
+    Lost,
 }
 
-impl Target {
-    fn new(device: &wgpu::Device, size: [u32; 2]) -> Self {
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("aulos visualizer target"),
-            size: wgpu::Extent3d {
-                width: size[0],
-                height: size[1],
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        Self {
-            view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
-            size,
-        }
+/// How lactea's frames reach the window. The engine is the caller's: a backend draws into it and
+/// shows the result.
+trait Backend {
+    /// Render target size in pixels.
+    fn size(&self) -> [u32; 2];
+
+    /// The most pixels this backend renders: bigger windows are drawn smaller and scaled up.
+    fn budget(&self) -> u64;
+
+    fn health(&self, _window: &Window) -> Health {
+        Health::Fine
+    }
+
+    /// Moves the engine and the target to `size`.
+    fn resize(
+        &mut self,
+        window: &mut Window,
+        engine: &mut lactea::Engine,
+        size: [u32; 2],
+    ) -> Result<(), String>;
+
+    /// Draws one frame of `engine` into the target.
+    fn render(
+        &mut self,
+        window: &mut Window,
+        engine: &mut lactea::Engine,
+        clock: lactea::FrameClock,
+    ) -> Result<(), String>;
+
+    /// The element showing the target; `None` while there is no picture yet.
+    ///
+    /// `size_full` is required: the element otherwise lays out at zero size.
+    fn surface(&self) -> Option<AnyElement>;
+
+    /// Gives up the images gpui still caches for this backend, to be dropped at a frame.
+    fn release(self: Box<Self>) -> Vec<Arc<RenderImage>> {
+        Vec::new()
     }
 }
 
-struct Renderer {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
+/// A backend with the engine drawing on its device.
+struct Opened {
     engine: lactea::Engine,
     control: lactea::PresetControl,
-    presets: PresetPlaylist,
-    entries: Arc<Vec<PresetEntry>>,
-    seed: u64,
-    current: Option<PathBuf>,
-    target: Target,
-    started: Instant,
-    frame: u32,
-    gain: f32,
-    /// The audio after `gain`, kept between frames so none allocates.
-    scaled: Vec<f32>,
-    in_flight: Arc<AtomicU32>,
+    backend: Box<dyn Backend>,
+    /// What lactea runs on, for the log.
+    what: String,
 }
 
-impl Renderer {
-    fn new(
-        device: wgpu::Device,
-        queue: wgpu::Queue,
-        settings: &Settings,
-        size: [u32; 2],
-    ) -> Result<Self, String> {
-        let seed = web_time::SystemTime::now()
-            .duration_since(web_time::UNIX_EPOCH)
+/// An engine of `size` on `device`, drawing into `output_format` targets, and the control that
+/// rotates its presets.
+fn engine_for(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    size: [u32; 2],
+    seed: u64,
+    settings: &Settings,
+    output_format: wgpu::TextureFormat,
+) -> Result<(lactea::Engine, lactea::PresetControl), String> {
+    let mut engine = lactea::Engine::new(
+        device,
+        queue,
+        lactea::EngineConfig {
+            width: size[0],
+            height: size[1],
+            seed,
+            output_format,
+            sample_rate: SAMPLE_RATE,
+            fps: FPS,
+            preset_duration: PRESET_SECONDS,
+            // `.milk2` double presets need MilkDrop 3 compatibility; chosen per preset.
+            auto_compat: true,
+            ..Default::default()
+        },
+    )
+    .map_err(|e| format!("lactea engine: {e}"))?;
+    engine.set_texture_provider(Box::new(CoreTextures(Textures::find())));
+    let mut control = lactea::PresetControl::new(seed);
+    control.set_preset_duration(PRESET_SECONDS);
+    control.set_soft_cut_duration(SOFT_CUT_SECONDS);
+    control.set_preset_locked(settings.locked);
+    control.set_beat_sensitivity(settings.sensitivity);
+    Ok((engine, control))
+}
+
+/// Opens the best backend for `window`: gpui's own device where it can be wrapped, else
+/// lactea's own with read-back. `Ok(None)`: gpui's device is lost, try again later.
+fn open(
+    window: &Window,
+    window_size: [u32; 2],
+    seed: u64,
+    settings: &Settings,
+) -> Result<Option<Opened>, String> {
+    #[cfg(target_os = "macos")]
+    use metal::open as open_shared;
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    use vulkan::open as open_shared;
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
+    if !std::env::var(READBACK_ENV).is_ok_and(|v| !v.is_empty() && v != "0") {
+        match open_shared(window, window_size, seed, settings) {
+            Ok(opened) => return Ok(opened),
+            Err(e) => log::warn!("lactea cannot use gpui's device ({e}); reading frames back"),
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "macos")))]
+    let _ = (window, READBACK_ENV);
+    readback::open(window_size, seed, settings).map(Some)
+}
+
+/// lactea's engine and preset rotation, with the backend it draws through.
+struct Gpu {
+    engine: lactea::Engine,
+    control: lactea::PresetControl,
+    backend: Box<dyn Backend>,
+}
+
+/// The visualizer: engine, presets and audio feed.
+pub struct Viz {
+    gpu: Option<Gpu>,
+    error: Option<String>,
+    settings: Settings,
+    entries: Arc<Vec<PresetEntry>>,
+    playlist: PresetPlaylist,
+    seed: u64,
+    /// The preset on screen, and those before it (for "previous").
+    current: Option<PathBuf>,
+    history: Vec<PathBuf>,
+    commands: Vec<Command>,
+    /// Read position in the session's PCM tap.
+    cursor: u64,
+    last_pcm: Instant,
+    scaled: Vec<f32>,
+    started: Instant,
+    frame: u32,
+    /// The window size in device pixels, and since when it has been that.
+    wanted: ([u32; 2], Instant),
+    /// Images of a torn-down backend that gpui still caches; dropped at the next frame.
+    stale: Vec<Arc<RenderImage>>,
+}
+
+impl Viz {
+    pub fn new(settings: Settings) -> Self {
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
             .map_or(0x9E37_79B9_7F4A_7C15, |d| d.as_nanos() as u64);
-        let mut engine = lactea::Engine::new(
-            &device,
-            &queue,
-            lactea::EngineConfig {
-                width: size[0],
-                height: size[1],
-                seed,
-                sample_rate: PCM_SAMPLE_RATE,
-                fps: RENDER_FPS,
-                preset_duration: PRESET_DURATION_SECONDS,
-                // `.milk2` double presets (and `.milk` files using MilkDrop 3
-                // features) need `Compat::MilkDrop3`; pick it per preset.
-                auto_compat: true,
-                ..Default::default()
-            },
-        )
-        .map_err(|e| format!("lactea engine: {e}"))?;
-        let mut control = lactea::PresetControl::new(seed);
-        control.set_preset_duration(PRESET_DURATION_SECONDS);
-        control.set_soft_cut_duration(SOFT_CUT_SECONDS);
-        control.set_preset_locked(settings.locked);
-        control.set_beat_sensitivity(settings.sensitivity);
-
-        let entries = settings
-            .entries
-            .clone()
-            .unwrap_or_else(|| Arc::new(source::find_presets()));
-        engine.set_texture_provider(Box::new(CoreTextures(Textures::find())));
-
-        Ok(Self {
-            presets: PresetPlaylist::new(paths(&entries), seed),
+        let entries = Arc::new(source::find_presets());
+        Self {
+            gpu: None,
+            error: None,
+            playlist: PresetPlaylist::new(paths(&entries), seed),
             entries,
             seed,
-            control,
-            target: Target::new(&device, size),
-            device,
-            queue,
-            engine,
+            settings,
             current: None,
+            history: Vec::new(),
+            commands: Vec::new(),
+            cursor: 0,
+            last_pcm: Instant::now(),
+            scaled: Vec::new(),
             started: Instant::now(),
             frame: 0,
-            gain: settings.sensitivity,
-            scaled: Vec::new(),
-            in_flight: Arc::new(AtomicU32::new(0)),
+            wanted: (MIN_SIZE, Instant::now()),
+            stale: Vec::new(),
+        }
+    }
+
+    pub fn command(&mut self, command: Command) {
+        self.commands.push(command);
+    }
+
+    pub fn locked(&self) -> bool {
+        self.settings.locked
+    }
+
+    /// Sets the beat sensitivity (clamped to `0.0..=2.0`); heard from the next frame.
+    pub fn set_sensitivity(&mut self, sensitivity: f32) {
+        self.settings.sensitivity = sensitivity.clamp(0.0, 2.0);
+    }
+
+    /// Every preset found, in browser order.
+    pub fn entries(&self) -> &Arc<Vec<PresetEntry>> {
+        &self.entries
+    }
+
+    /// The preset on screen.
+    pub fn current(&self) -> Option<&Path> {
+        self.current.as_deref()
+    }
+
+    /// The settings to remember (`preset` is what is on screen now).
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    pub fn preset_count(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Display name of the preset on screen: `category / name`.
+    pub fn preset_name(&self) -> Option<String> {
+        let path = self.current.as_ref()?;
+        let entry = self.entries.iter().find(|e| &e.path == path);
+        Some(match entry {
+            Some(e) if !e.category.is_empty() => format!("{} / {}", e.category, e.name),
+            Some(e) => e.name.clone(),
+            None => path.file_stem()?.to_string_lossy().into_owned(),
         })
     }
 
-    /// Puts the first preset on screen: the remembered one if it still loads,
-    /// else the next of the rotation, else lactea's idle preset.
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    /// The element showing the picture, once there is one.
+    pub fn surface(&self) -> Option<AnyElement> {
+        self.gpu.as_ref()?.backend.surface()
+    }
+
+    /// Tears the GPU side down (the view left the screen); the next frame builds it again.
+    pub fn suspend(&mut self) {
+        if let Some(gpu) = self.gpu.take() {
+            self.stale.extend(gpu.backend.release());
+        }
+        self.current = None;
+    }
+
+    /// Draws the next frame of the visualizer. Call once per gpui frame, from `render`, while
+    /// the view is on screen.
+    pub fn frame(&mut self, window: &mut Window, pcm: &Mutex<PcmBuffer>) {
+        if let Some(gpu) = &self.gpu {
+            match gpu.backend.health(window) {
+                Health::Fine => {}
+                Health::Replaced => self.suspend(),
+                Health::Lost => return self.suspend(),
+            }
+        }
+        for image in self.stale.drain(..) {
+            window.drop_image(image).ok();
+        }
+
+        let scale = window.scale_factor();
+        let viewport = window.viewport_size();
+        let window_size = [
+            (f32::from(viewport.width) * scale).round() as u32,
+            (f32::from(viewport.height) * scale).round() as u32,
+        ];
+        if window_size != self.wanted.0 {
+            self.wanted = (window_size, Instant::now());
+        }
+
+        if self.gpu.is_none() {
+            match open(window, window_size, self.seed, &self.settings) {
+                Ok(Some(opened)) => {
+                    log::info!("lactea on {}", opened.what);
+                    self.gpu = Some(Gpu {
+                        engine: opened.engine,
+                        control: opened.control,
+                        backend: opened.backend,
+                    });
+                    self.error = None;
+                    self.frame = 0;
+                    self.started = Instant::now();
+                    let remembered = self.settings.preset.clone();
+                    self.start_preset(remembered.as_deref());
+                }
+                Ok(None) => return,
+                Err(e) => {
+                    if self.error.as_deref() != Some(&e) {
+                        log::error!("lactea: {e}");
+                    }
+                    self.error = Some(e);
+                    return;
+                }
+            }
+        }
+        if let Some(gpu) = self.gpu.as_mut() {
+            let want = fit(self.wanted.0, gpu.backend.budget());
+            if gpu.backend.size() != want
+                && self.wanted.1.elapsed() >= RESIZE_SETTLE
+                && let Err(e) = gpu.backend.resize(window, &mut gpu.engine, want)
+            {
+                log::warn!("lactea: resize to {want:?} failed: {e}");
+                self.wanted.1 = Instant::now();
+            }
+        }
+
+        for command in std::mem::take(&mut self.commands) {
+            self.apply(command);
+        }
+
+        let samples = self.audio(pcm);
+        let Some(gpu) = self.gpu.as_mut() else {
+            return;
+        };
+        if !samples.is_empty() {
+            gpu.engine.push_pcm_f32(&samples, 2);
+        }
+        let time = self.started.elapsed().as_secs_f64();
+        let clock = lactea::FrameClock {
+            time,
+            frame: self.frame,
+        };
+        self.frame = self.frame.wrapping_add(1);
+        if let Err(e) = gpu.backend.render(window, &mut gpu.engine, clock) {
+            self.error = Some(e);
+            return;
+        }
+        let vol = gpu.engine.audio_frame().vol;
+        if let Some(request) = gpu.control.update(time, vol) {
+            self.advance(!request.hard_cut);
+        }
+    }
+
+    /// The audio that arrived since the last frame, scaled by the sensitivity; silence once
+    /// nothing was heard for a while.
+    fn audio(&mut self, pcm: &Mutex<PcmBuffer>) -> Vec<f32> {
+        let fresh = pcm
+            .lock()
+            .ok()
+            .map(|buf| buf.read_since(&mut self.cursor, PCM_FEED_SAMPLES))
+            .unwrap_or_default();
+        let samples = if !fresh.is_empty() {
+            self.last_pcm = Instant::now();
+            fresh
+        } else if self.last_pcm.elapsed() >= PCM_STALE_TIMEOUT {
+            vec![0.0; SILENCE_SAMPLES]
+        } else {
+            return Vec::new();
+        };
+        let gain = self.settings.sensitivity.clamp(0.0, 2.0);
+        if (gain - 1.0).abs() > f32::EPSILON {
+            self.scaled.clear();
+            self.scaled.extend(samples.iter().map(|s| s * gain));
+            return std::mem::take(&mut self.scaled);
+        }
+        samples
+    }
+
+    fn apply(&mut self, command: Command) {
+        match command {
+            Command::Next => self.advance(true),
+            Command::Previous => {
+                // The top of the history is the preset on screen.
+                if self.history.len() > 1 {
+                    self.history.pop();
+                    if let Some(path) = self.history.last().cloned() {
+                        self.try_load(&path, true, false);
+                    }
+                }
+            }
+            Command::Load(path) => {
+                self.try_load(&path, false, true);
+            }
+            Command::ToggleLock => {
+                self.settings.locked = !self.settings.locked;
+                if let Some(gpu) = self.gpu.as_mut() {
+                    gpu.control.set_preset_locked(self.settings.locked);
+                }
+            }
+        }
+    }
+
+    /// Puts the first preset on screen: the remembered one if it still loads, else the next of
+    /// the rotation, else lactea's idle preset.
     fn start_preset(&mut self, remembered: Option<&Path>) {
-        if remembered.is_some_and(|p| self.try_load(p, false)) {
+        if remembered.is_some_and(|p| self.try_load(p, false, true)) {
             return;
         }
         self.advance(false);
         if self.current.is_none()
-            && let Err(e) = self.engine.load_idle_preset()
+            && let Some(gpu) = self.gpu.as_mut()
+            && let Err(e) = gpu.engine.load_idle_preset()
         {
-            tracing::warn!("lactea: idle preset failed: {e}");
+            log::warn!("lactea: idle preset failed: {e}");
         }
     }
 
+    /// Loads the next preset of the rotation.
     fn advance(&mut self, smooth: bool) {
         for _ in 0..MAX_SWITCH_ATTEMPTS {
-            let Some(path) = self.presets.next_preset().map(Path::to_path_buf) else {
+            let Some(path) = self.playlist.next_preset().map(Path::to_path_buf) else {
                 return;
             };
-            if self.try_load(&path, smooth) {
+            if self.try_load(&path, smooth, true) {
                 return;
             }
         }
     }
 
-    fn try_load(&mut self, path: &Path, smooth: bool) -> bool {
+    fn try_load(&mut self, path: &Path, smooth: bool, remember: bool) -> bool {
+        let Some(gpu) = self.gpu.as_mut() else {
+            return false;
+        };
         let bytes = match source::read_preset(path) {
             Ok(b) => b,
             Err(e) => {
-                tracing::warn!("lactea: cannot read {}: {e}", path.display());
+                log::warn!("lactea: cannot read {}: {e}", path.display());
                 return false;
             }
         };
@@ -440,238 +519,26 @@ impl Renderer {
         } else {
             lactea::Transition::Cut
         };
-        if let Err(e) = self.engine.load_preset(&bytes, &name, transition) {
-            tracing::warn!("lactea: cannot load {}: {e}", path.display());
+        if let Err(e) = gpu.engine.load_preset(&bytes, &name, transition) {
+            log::warn!("lactea: cannot load {}: {e}", path.display());
             return false;
         }
-        let now = self.engine.last_frame_time();
+        let now = gpu.engine.last_frame_time();
         if soft {
-            self.control.start_smoothing(now);
+            gpu.control.start_smoothing(now);
         } else {
-            self.control.start_preset(now);
+            gpu.control.start_preset(now);
         }
         self.current = Some(path.to_path_buf());
+        self.settings.preset = self.current.clone();
+        if remember {
+            self.history.push(path.to_path_buf());
+            if self.history.len() > 64 {
+                self.history.remove(0);
+            }
+        }
         true
     }
-
-    fn command(&mut self, command: VizCommand) {
-        match command {
-            VizCommand::NextPreset => self.advance(true),
-            VizCommand::LoadPreset(path) => {
-                self.try_load(&path, true);
-            }
-            VizCommand::SetLocked(locked) => self.control.set_preset_locked(locked),
-            VizCommand::SetBeatSensitivity(s) => {
-                self.control.set_beat_sensitivity(s);
-                self.gain = s.clamp(0.0, 2.0);
-            }
-            VizCommand::RescanPresets => self.rescan(),
-        }
-    }
-
-    /// Takes stock of the presets and textures again; the preset on screen
-    /// stays, the rotation starts over on the new list.
-    fn rescan(&mut self) {
-        self.entries = Arc::new(source::find_presets());
-        self.presets = PresetPlaylist::new(paths(&self.entries), self.seed);
-        self.engine
-            .set_texture_provider(Box::new(CoreTextures(Textures::find())));
-    }
-
-    /// Moves to `size`; returns whether a new target was made.
-    fn resize(&mut self, size: [u32; 2]) -> bool {
-        if size == self.target.size {
-            return false;
-        }
-        if let Err(e) = self.engine.resize(size[0], size[1]) {
-            tracing::warn!("lactea: resize to {size:?} failed: {e}");
-            return false;
-        }
-        self.target = Target::new(&self.device, size);
-        true
-    }
-
-    fn render(&mut self, pcm: &[f32]) {
-        if !pcm.is_empty() {
-            if (self.gain - 1.0).abs() > f32::EPSILON {
-                self.scaled.clear();
-                self.scaled.extend(pcm.iter().map(|s| s * self.gain));
-                self.engine.push_pcm_f32(&self.scaled, 2);
-            } else {
-                self.engine.push_pcm_f32(pcm, 2);
-            }
-        }
-        let time = self.started.elapsed().as_secs_f64();
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        self.engine.render(
-            &mut encoder,
-            &self.target.view,
-            lactea::FrameClock {
-                time,
-                frame: self.frame,
-            },
-        );
-        self.frame = self.frame.wrapping_add(1);
-        self.queue.submit(Some(encoder.finish()));
-        self.in_flight.fetch_add(1, Ordering::AcqRel);
-        let in_flight = Arc::clone(&self.in_flight);
-        self.queue.on_submitted_work_done(move || {
-            in_flight.fetch_sub(1, Ordering::AcqRel);
-        });
-
-        if let Some(request) = self.control.update(time, self.engine.audio_frame().vol) {
-            self.advance(!request.hard_cut);
-        }
-    }
-}
-
-/// The render loop's state: what one thread's locals were when the loop had
-/// one. [`Loop::tick`] is one turn of it; the [`Host`] decides when.
-struct Loop {
-    shared: Arc<Shared>,
-    renderer: Renderer,
-    commands: mpsc::Receiver<VizCommand>,
-    pcm: Arc<Mutex<PcmBuffer>>,
-    ctx: egui::Context,
-    /// The render size in force.
-    size: [u32; 2],
-    /// How much of the PCM buffer has been read.
-    cursor: u64,
-    last_pcm: Instant,
-    /// The size the view asked for last, and since when.
-    wanted_since: ([u32; 2], Instant),
-    /// What the UI was last told about the preset and the list.
-    shown: Option<PathBuf>,
-    listed: Arc<Vec<PresetEntry>>,
-}
-
-impl Loop {
-    /// Starts the engine and puts the first preset on screen. When the
-    /// engine cannot start, the UI is told why and there is no loop.
-    fn new(inputs: Inputs) -> Option<Self> {
-        let Inputs {
-            shared,
-            device,
-            queue,
-            pcm,
-            commands,
-            ctx,
-            settings,
-        } = inputs;
-        let size = unpack(shared.want.load(Ordering::Relaxed));
-        let mut renderer = match Renderer::new(device, queue, &settings, size) {
-            Ok(r) => r,
-            Err(e) => {
-                tracing::error!("lactea: {e}");
-                publish(&shared, &ctx, |p| p.failure = Some(e.clone()));
-                return None;
-            }
-        };
-        renderer.start_preset(settings.preset.as_deref());
-        publish(&shared, &ctx, |p| {
-            p.view = Some(renderer.target.view.clone());
-            p.size = size;
-            p.generation += 1;
-            p.entries = Some(Arc::clone(&renderer.entries));
-            p.preset.clone_from(&renderer.current);
-        });
-        Some(Self {
-            shown: renderer.current.clone(),
-            listed: Arc::clone(&renderer.entries),
-            shared,
-            renderer,
-            commands,
-            pcm,
-            ctx,
-            size,
-            cursor: 0,
-            last_pcm: Instant::now(),
-            wanted_since: (size, Instant::now()),
-        })
-    }
-
-    /// One turn: commands, resize, then (unless the GPU is behind) the next
-    /// frame from the audio that arrived since the last one.
-    fn tick(&mut self) {
-        // Lets finished-work callbacks run.
-        let _ = self.renderer.device.poll(wgpu::PollType::Poll);
-        while let Ok(command) = self.commands.try_recv() {
-            self.renderer.command(command);
-        }
-        if self.shared.paused.load(Ordering::Relaxed) {
-            return;
-        }
-        let want = unpack(self.shared.want.load(Ordering::Relaxed));
-        if want != self.wanted_since.0 {
-            self.wanted_since = (want, Instant::now());
-        }
-        let mut resized = false;
-        if want != self.size && self.wanted_since.1.elapsed() >= RESIZE_SETTLE {
-            resized = self.renderer.resize(want);
-            if resized || self.renderer.target.size == want {
-                self.size = want;
-            } else {
-                // The old target stays; try again after another settle period.
-                self.wanted_since.1 = Instant::now();
-            }
-        }
-        if self.renderer.in_flight.load(Ordering::Acquire) >= MAX_IN_FLIGHT {
-            return;
-        }
-
-        let fresh = self
-            .pcm
-            .lock()
-            .ok()
-            .map(|buf| buf.read_since(&mut self.cursor, PCM_FEED_SAMPLES))
-            .unwrap_or_default();
-        let samples = if !fresh.is_empty() {
-            self.last_pcm = Instant::now();
-            fresh
-        } else if self.last_pcm.elapsed() >= PCM_STALE_TIMEOUT {
-            // Nothing is playing: explicit zeros let the analyser decay to idle.
-            vec![0.0; SILENCE_SAMPLES]
-        } else {
-            Vec::new()
-        };
-        self.renderer.render(&samples);
-
-        let preset_changed = self.shown != self.renderer.current;
-        if preset_changed {
-            self.shown.clone_from(&self.renderer.current);
-        }
-        let list_changed = !Arc::ptr_eq(&self.listed, &self.renderer.entries);
-        if list_changed {
-            self.listed = Arc::clone(&self.renderer.entries);
-        }
-        let (renderer, size) = (&self.renderer, self.size);
-        publish(&self.shared, &self.ctx, |p| {
-            if resized {
-                p.view = Some(renderer.target.view.clone());
-                p.size = size;
-                p.generation += 1;
-            }
-            if preset_changed {
-                p.preset.clone_from(&renderer.current);
-            }
-            if list_changed {
-                p.entries = Some(Arc::clone(&renderer.entries));
-            }
-        });
-    }
-}
-
-/// Changes what the UI sees and wakes it.
-fn publish(shared: &Shared, ctx: &egui::Context, change: impl FnOnce(&mut Published)) {
-    change(
-        &mut shared
-            .published
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-    );
-    ctx.request_repaint();
 }
 
 /// The paths of `entries`, in order: the rotation's items.
@@ -703,15 +570,13 @@ mod tests {
 
     #[test]
     fn fit_snaps_and_bounds_the_render_size() {
-        assert_eq!(fit([10, 10]), [320, 180]);
-        assert_eq!(fit([1000, 500]), [992, 496]);
-        let [w, h] = fit([3840, 2160]);
-        assert!(u64::from(w) * u64::from(h) <= MAX_PIXELS);
+        const BUDGET: u64 = 1920 * 1080;
+        assert_eq!(fit([10, 10], BUDGET), [320, 180]);
+        assert_eq!(fit([1000, 500], BUDGET), [992, 496]);
+        let [w, h] = fit([3840, 2160], BUDGET);
+        assert!(u64::from(w) * u64::from(h) <= BUDGET);
         assert_eq!([w % 16, h % 16], [0, 0]);
-    }
-
-    #[test]
-    fn size_packing_round_trips() {
-        assert_eq!(unpack(pack([1280, 720])), [1280, 720]);
+        let [w, h] = fit([1920, 1080], 1280 * 720);
+        assert!(u64::from(w) * u64::from(h) <= 1280 * 720);
     }
 }

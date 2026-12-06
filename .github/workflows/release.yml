@@ -30,14 +30,24 @@ on:
 env:
   CARGO_TERM_COLOR: always
   FEATURES: visualizer
-  # Native libraries needed by eframe/winit (xkbcommon, Wayland; X11/GL/Vulkan
-  # are dlopen()ed at runtime), cpal (ALSA) and the `visualizer` feature (MPD
-  # capture: PipeWire/SPA; the lactea engine is pure Rust on wgpu and needs no
-  # extra dev packages). Verified on Ubuntu 24.04.
+  # Native libraries needed by gpui-ce (xkbcommon incl. the X11 flavour, Wayland, XCB,
+  # fontconfig, EGL/GLES headers; Vulkan itself is dlopen()ed at runtime), cpal (ALSA)
+  # and the `visualizer` feature (MPD capture: PipeWire/SPA; the lactea engine is pure
+  # Rust on wgpu and needs no extra dev packages). Per gpui-ce's SETUP.md, Ubuntu 24.04.
   APT_DEPS: >-
     pkg-config
     libxkbcommon-dev
+    libxkbcommon-x11-dev
     libwayland-dev
+    libx11-dev
+    libxcb-shape0-dev
+    libxcb-xfixes0-dev
+    libxcb-randr0-dev
+    libxcb-xinput-dev
+    libegl1-mesa-dev
+    libgles2-mesa-dev
+    libglib2.0-dev
+    libfontconfig-dev
     libasound2-dev
     libpipewire-0.3-dev
     libspa-0.2-dev

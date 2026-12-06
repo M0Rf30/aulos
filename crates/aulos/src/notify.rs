@@ -1,4 +1,4 @@
-//! Turns the session's notices into toasts (and dialogs), as the egui app does.
+//! Turns the session's notices into toasts (and dialogs).
 
 use aulos_core::session::{
     ConvertNotice, PlaybackNotice, PodcastNotice, RadioNotice, SessionNotice,

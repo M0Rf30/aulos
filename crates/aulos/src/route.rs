@@ -1,6 +1,6 @@
 //! Where the user is: the routes of the app and the back/forward history over them.
 //!
-//! The visualizer is not a route: like in the egui app it is a full-window mode on top of
+//! The visualizer is not a route: it is a full-window mode on top of
 //! whatever page is open (`AulosApp::visualizer_open`), so leaving it lands where the user was.
 
 use crate::widgets::Icon;

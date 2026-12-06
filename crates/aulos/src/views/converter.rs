@@ -1,18 +1,17 @@
-//! The converter page: the job queue and the output settings.
+//! The converter page (port of `crates/aulos/src/views/converter.rs`): the job queue on the left
+//! and the output card on the right (one pane at a time, behind a switch, on phones).
 //!
-//! Everything the page decides lives in `aulos_core::session::ConvertState`
-//! (queue, start, pause, cancel, retry) and in the persisted `Config` (format,
-//! sample rate, channels, file name pattern, CUE/tag switches, output folder,
-//! encoder options); this module draws them and routes
-//! the user's clicks. Pickers are native dialogs run off the UI thread and
-//! report back through a channel drained every frame.
+//! Everything the page decides lives in `aulos_core::session::ConvertState` (queue, start, pause,
+//! cancel, retry) and in the persisted `Config` (format, sample rate, channels, file name pattern,
+//! CUE/tag switches, output folder, encoder options); this module draws them and routes the
+//! user's clicks as [`Intent`]s.
 
-use crate::app::App;
-use crate::dialogs::{self, Filter};
-use crate::theme::{self, ColorExt, Palette, lerp_color};
-use crate::widgets::{
-    PillKind, empty_state, paint_icon, paint_text, pill_button_enabled, tag_badge, toggle,
-};
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
 use aulos_core::config::Config;
 use aulos_core::convert::encoder::{FlacBitDepth, FlacOptions, LossyOptions, Mp3Mode};
 use aulos_core::convert::estimate::{self, Target};
@@ -26,20 +25,28 @@ use aulos_core::convert::{
     self, ChannelMode, ConvertJob, JobCounts, JobId, JobKind, JobState, OutputFormat, naming,
 };
 use aulos_core::session::ConvertState;
-use egui::epaint::TextShape;
-use egui::text::{LayoutJob, TextFormat, TextWrapping};
-use egui::{
-    Align, Align2, Color32, CornerRadius, Frame, Id, Label, Layout, Margin, Popup, Rect, RichText,
-    ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, pos2, vec2,
+use gpui::{
+    AnyElement, App, ClickEvent, ColorExt as _, Context, Div, Entity, ExternalPaths, FontWeight,
+    InteractiveElement, IntoElement, ParentElement, Rgba, StatefulInteractiveElement, Styled, Task,
+    UniformListScrollHandle, Window, div,
 };
-use egui_phosphor::{fill, regular};
-use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
-use std::sync::mpsc::{Receiver, Sender, channel};
 
-/// Height of one job row (10px padding, two text lines, 1px border).
+use super::PageKey;
+use crate::app::AulosApp;
+use crate::dialogs::Filter;
+use crate::overlay::{Menu, MenuAnchor, MenuItem};
+use crate::route::Route;
+use crate::theme::{FONT_MONO, Palette, dp, lerp_color, radius};
+use crate::widgets::{
+    AnchorProbe, ContextMenuExt, EmptyState, Icon, IconButton, InputField, Pill, PillKind, Seg,
+    Segmented, TextField, Toggle, icon, page_title, progress_bar, tag_badge,
+};
+
+/// Height of one job row (10 dp padding, two text lines, 1 dp border) and the gap under it.
 const ROW_H: f32 = 54.0;
+const ROW_GAP: f32 = 6.0;
+/// Width of the progress/status column of a job row.
+const STATUS_W: f32 = 150.0;
 /// Formats shown in the segmented control, in the design's order.
 const MAIN_FORMATS: [(OutputFormat, &str); 5] = [
     (OutputFormat::Flac, "FLAC"),
@@ -58,25 +65,22 @@ const OTHER_FORMATS: [OutputFormat; 6] = [
     OutputFormat::OggVorbis,
 ];
 
-/// What a picker brought back.
-enum Picked {
-    Files(Vec<PathBuf>),
-    OutDir(PathBuf),
-}
-
+/// UI-only state of the page.
+#[derive(Default)]
 pub struct State {
-    tx: Sender<Picked>,
-    rx: Receiver<Picked>,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        let (tx, rx) = channel();
-        Self { tx, rx }
-    }
+    /// The file name pattern field (created on first entry).
+    pattern: Option<InputField>,
+    /// Whether the field had focus last frame: losing it commits the draft.
+    pattern_focused: bool,
+    /// Phones: 0 shows the queue, 1 the output card.
+    pane: usize,
+    scroll: UniformListScrollHandle,
+    /// Repaints the page while jobs run (progress lives in atomics the jobs update).
+    _tick: Option<Task<()>>,
 }
 
 /// What the user asked for while the page was drawn.
+#[derive(Clone)]
 enum Intent {
     AddFiles,
     ChangeDir,
@@ -100,91 +104,136 @@ enum Intent {
     Cancel(JobId),
     Retry(JobId),
     Remove(JobId),
+    Pane(usize),
 }
 
-/// Called when the route is entered: probe for ffmpeg (a no-op once known).
-pub fn enter(app: &mut App) {
-    app.run(ConvertState::detect_ffmpeg());
+/// The route was entered: probe for ffmpeg (a no-op once known) and keep the progress moving.
+pub fn enter(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
+    let probe = ConvertState::detect_ffmpeg();
+    app.run(probe, cx);
+    pattern_field(app, cx);
+    app.views.converter._tick = Some(cx.spawn(async move |this, cx| {
+        loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(100))
+                .await;
+            let alive = this.update(cx, |app, cx| {
+                if !matches!(app.route, Route::Converter) {
+                    return false;
+                }
+                if app
+                    .session
+                    .convert
+                    .jobs
+                    .iter()
+                    .any(|j| j.state == JobState::Running)
+                {
+                    cx.notify();
+                }
+                true
+            });
+            if !matches!(alive, Ok(true)) {
+                break;
+            }
+        }
+    }));
 }
 
-pub fn show(app: &mut App, ui: &mut Ui) {
-    drain_picks(app);
-    let dropped: Vec<PathBuf> = ui.ctx().input(|i| {
-        i.raw
-            .dropped_files
-            .iter()
-            .map(|f| f.path().to_path_buf())
-            .filter(|p| p.is_file())
-            .collect()
-    });
-    if !dropped.is_empty() {
-        let probes = app.session.convert.enqueue(dropped);
-        app.run(probes);
+/// Up / Down / Enter: the page has no keyboard selection.
+pub fn on_key(_app: &mut AulosApp, _key: PageKey, _cx: &mut Context<AulosApp>) {}
+
+fn pattern_field(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> InputField {
+    if let Some(field) = &app.views.converter.pattern {
+        return field.clone();
     }
-    let mut intents = Vec::new();
-    page(app, ui, &mut intents);
-    for intent in intents {
-        apply(app, intent);
+    let field = InputField::new(cx);
+    field.set_text(&app.session.config.config.convert_name_pattern, cx);
+    app.views.converter.pattern = Some(field.clone());
+    field
+}
+
+/// What the page needs to draw and to act on the app.
+#[derive(Clone)]
+struct Env {
+    pal: Palette,
+    accent: crate::theme::Accent,
+    app: Entity<AulosApp>,
+}
+
+impl Env {
+    /// A click handler that applies `intent`.
+    fn click(&self, intent: Intent) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let app = self.app.clone();
+        move |_, _, cx| {
+            let intent = intent.clone();
+            app.update(cx, |app, cx| apply(app, intent, cx));
+        }
     }
 }
 
 // ---------------------------------------------------------------- page
 
-fn page(app: &App, ui: &mut Ui, out: &mut Vec<Intent>) {
-    let pal = app.pal;
+pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
+    // The pattern field commits when it loses focus and mirrors the saved setting otherwise.
+    let field = pattern_field(app, cx);
+    let focused = field.is_focused(window, cx);
+    if app.views.converter.pattern_focused && !focused {
+        let draft = field.text(cx);
+        if draft != app.session.config.config.convert_name_pattern {
+            apply(app, Intent::Pattern(draft), cx);
+        }
+    }
+    app.views.converter.pattern_focused = focused;
+    if !focused {
+        let saved = &app.session.config.config.convert_name_pattern;
+        if field.text(cx) != *saved {
+            field.set_text(saved, cx);
+        }
+    }
+
+    let env = Env {
+        pal: app.pal,
+        accent: app.accent,
+        app: cx.entity(),
+    };
+    let pal = env.pal;
     let pad = app.page_pad();
-    let full = ui.available_rect_before_wrap();
-    let inner = Rect::from_min_max(
-        pos2(full.left() + pad, full.top() + 4.0),
-        pos2(full.right() - pad, full.bottom() - 16.0),
-    );
-    let mut page_ui = ui.new_child(
-        UiBuilder::new()
-            .max_rect(inner)
-            .layout(Layout::top_down(Align::Min)),
-    );
-    let ui = &mut page_ui;
-    ui.spacing_mut().item_spacing = vec2(10.0, 14.0);
     let config = &app.session.config.config;
 
-    // Header.
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(aulos_core::fl!("converter-title"))
-                .font(theme::semibold(26.0))
-                .color(pal.text),
-        );
-        tag_badge(
-            ui,
-            &aulos_core::fl!("converter-lab-badge"),
-            pal.text_1,
-            Color32::TRANSPARENT,
-            pal.text_5,
-        );
-        let dir = convert::out_dir(config).display().to_string();
-        let experimental = format!("{} ", aulos_core::fl!("converter-experimental-note"));
-        crate::widgets::truncated_runs(
-            ui,
-            &[
-                (experimental.as_str(), theme::regular(14.0), pal.text_2),
-                (&dir, theme::mono(12.0), pal.text_1),
-            ],
-        );
-    });
+    let mut page = div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .gap(dp(14.0))
+        .px(dp(pad))
+        .pt(dp(4.0))
+        .pb(dp(16.0))
+        .on_drop(cx.listener(|app, paths: &ExternalPaths, _, cx| {
+            let files: Vec<PathBuf> = paths
+                .paths()
+                .iter()
+                .filter(|p| p.is_file())
+                .cloned()
+                .collect();
+            if !files.is_empty() {
+                let probes = app.session.convert.enqueue(files);
+                app.run(probes, cx);
+            }
+        }))
+        .child(header(&env, config, app.compact()));
 
-    // Banners.
     if let Some(error) = &app.session.convert.dir_error {
         let text = aulos_core::fl!("converter-dir-error", error = error.to_string());
-        if banner(
-            ui,
-            &pal,
+        page = page.child(banner(
+            &env,
             pal.danger,
-            regular::WARNING_CIRCLE,
-            &text,
-            Some(aulos_core::fl!("converter-change-folder").as_str()),
-        ) {
-            out.push(Intent::ChangeDir);
-        }
+            Icon::WarningCircle,
+            text,
+            Some((
+                aulos_core::fl!("converter-change-folder"),
+                Intent::ChangeDir,
+            )),
+        ));
     }
     if config.convert_format.requires_ffmpeg() {
         match convert::ffmpeg::cached() {
@@ -194,336 +243,223 @@ fn page(app: &App, ui: &mut Ui, out: &mut Vec<Intent>) {
                     "converter-ffmpeg-missing",
                     format = format_short_label(config.convert_format)
                 );
-                banner(ui, &pal, pal.warn, regular::WARNING, &text, None);
+                page = page.child(banner(&env, pal.warn, Icon::Warning, text, None));
             }
             None => {
-                banner(
-                    ui,
-                    &pal,
+                page = page.child(banner(
+                    &env,
                     pal.text_2,
-                    regular::INFO,
-                    &aulos_core::fl!("converter-checking-ffmpeg"),
+                    Icon::Info,
+                    aulos_core::fl!("converter-checking-ffmpeg"),
                     None,
-                );
+                ));
             }
         }
     }
 
-    // Queue | Output card.
-    let body = ui.available_rect_before_wrap();
-    if app.compact() {
-        // Phones: one pane at a time behind a Queue | Output switch.
-        let id = Id::unique("converter-pane");
-        let mut pane: usize = ui.data(|d| d.get_temp(id)).unwrap_or(0);
-        ui.add_space(4.0);
-        if crate::widgets::segmented(
-            ui,
-            &mut pane,
-            &[
-                aulos_core::fl!("converter-queue-title").as_str(),
-                aulos_core::fl!("converter-pane-output").as_str(),
+    let body = div().flex_1().min_h_0().w_full().flex().min_w_0();
+    let body = if app.compact() {
+        let pane = app.views.converter.pane;
+        let switch = Segmented::new(
+            "converter-pane",
+            [
+                Seg::from(aulos_core::fl!("converter-queue-title")),
+                Seg::from(aulos_core::fl!("converter-pane-output")),
             ],
-            34.0,
-        ) {
-            ui.data_mut(|d| d.insert_temp(id, pane));
-        }
-        ui.add_space(10.0);
-        let body = ui.available_rect_before_wrap();
-        let mut pane_ui = ui.new_child(
-            UiBuilder::new()
-                .max_rect(body)
-                .layout(Layout::top_down(Align::Min)),
-        );
+            pane,
+        )
+        .height(34.0)
+        .on_change({
+            let app = env.app.clone();
+            move |i, _, cx| {
+                app.update(cx, |app, cx| apply(app, Intent::Pane(i), cx));
+            }
+        });
+        page = page.child(div().flex().child(switch));
         if pane == 0 {
-            queue(app, &mut pane_ui, out);
+            body.child(queue(app, &env))
         } else {
-            output_card(app, &mut pane_ui, out);
+            body.child(output_card(app, &env, &field, true))
         }
-        return;
-    }
-    // The card gives up width before the queue is squeezed under ~half.
-    let right_w = (if app.narrow() { 300.0_f32 } else { 340.0 }).min(body.width() * 0.48);
-    let left = Rect::from_min_max(body.min, pos2(body.right() - right_w - 20.0, body.bottom()));
-    let right = Rect::from_min_max(pos2(left.right() + 20.0, body.top()), body.max);
-    let mut queue_ui = ui.new_child(
-        UiBuilder::new()
-            .max_rect(left)
-            .layout(Layout::top_down(Align::Min)),
-    );
-    queue(app, &mut queue_ui, out);
-    let mut card_ui = ui.new_child(
-        UiBuilder::new()
-            .max_rect(right)
-            .layout(Layout::top_down(Align::Min)),
-    );
-    output_card(app, &mut card_ui, out);
+    } else {
+        // The card gives up width before the queue is squeezed under ~half.
+        let content = app.width - super::sidebar::width(app) - 2.0 * pad;
+        let card_w = (if app.narrow() { 300.0_f32 } else { 340.0 }).min(content * 0.48);
+        body.gap(dp(20.0))
+            .child(queue(app, &env))
+            .child(output_card(app, &env, &field, false).w(dp(card_w)))
+    };
+    page.child(body).into_any_element()
 }
 
-/// A tinted notice bar; returns true when its action link was clicked.
+fn header(env: &Env, config: &Config, compact: bool) -> Div {
+    let pal = env.pal;
+    let dir = convert::out_dir(config).display().to_string();
+    let mut row = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(12.0))
+        .min_w_0()
+        .child(page_title(aulos_core::fl!("converter-title"), pal.text))
+        .child(tag_badge(
+            aulos_core::fl!("converter-lab-badge"),
+            pal.text_1,
+            gpui::rgba(0),
+            pal.text_5,
+        ));
+    if !compact {
+        row = row
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(dp(14.0))
+                    .text_color(pal.text_2)
+                    .child(aulos_core::fl!("converter-experimental-note")),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_family(FONT_MONO)
+                    .text_size(dp(12.0))
+                    .text_color(pal.text_1)
+                    .child(dir),
+            );
+    }
+    row
+}
+
+/// A tinted notice bar with an optional underlined action link.
 fn banner(
-    ui: &mut Ui,
-    pal: &Palette,
-    tone: Color32,
-    icon: &str,
-    text: &str,
-    action: Option<&str>,
-) -> bool {
-    let mut clicked = false;
-    Frame::new()
-        .fill(tone.alpha(0.08))
-        .stroke(Stroke::new(1.0, tone.alpha(0.28)))
-        .corner_radius(CornerRadius::same(theme::radius::MD))
-        .inner_margin(Margin::symmetric(12, 8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                ui.label(RichText::new(icon).font(theme::icon(15.0)).color(tone));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if let Some(label) = action
-                        && ui
-                            .add(
-                                Label::new(RichText::new(label).color(pal.text_1).underline())
-                                    .sense(Sense::click()),
-                            )
-                            .clicked()
-                    {
-                        clicked = true;
-                    }
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        ui.add(
-                            Label::new(
-                                RichText::new(text)
-                                    .font(theme::regular(12.5))
-                                    .color(pal.text),
-                            )
-                            .wrap(),
-                        );
-                    });
-                });
-            });
-        });
-    clicked
+    env: &Env,
+    tone: Rgba,
+    glyph: Icon,
+    text: String,
+    action: Option<(String, Intent)>,
+) -> Div {
+    let pal = env.pal;
+    let mut bar = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(10.0))
+        .w_full()
+        .px(dp(12.0))
+        .py(dp(8.0))
+        .rounded(dp(radius::MD))
+        .bg(tone.opacity(0.08))
+        .border_1()
+        .border_color(tone.opacity(0.28))
+        .child(icon(glyph, 15.0, false, tone))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(dp(12.5))
+                .text_color(pal.text)
+                .child(text),
+        );
+    if let Some((label, intent)) = action {
+        bar = bar.child(
+            div()
+                .id("converter-banner-action")
+                .flex_none()
+                .text_size(dp(13.0))
+                .text_color(pal.text_1)
+                .underline()
+                .cursor_pointer()
+                .hover(move |s| s.text_color(pal.text))
+                .child(label)
+                .on_click(env.click(intent)),
+        );
+    }
+    bar
 }
 
 // ---------------------------------------------------------------- queue
 
-fn queue(app: &App, ui: &mut Ui, out: &mut Vec<Intent>) {
-    let pal = app.pal;
-    let accent = app.accent;
-    let jobs = &app.session.convert.jobs;
-    let counts = JobCounts::compute(jobs);
-    ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-
-    // Drag-over highlight.
-    if ui.ctx().input(|i| !i.raw.hovered_files.is_empty()) {
-        ui.painter().rect_stroke(
-            ui.max_rect().expand(4.0),
-            CornerRadius::same(theme::radius::XL),
-            Stroke::new(1.5, accent.fill.alpha(0.7)),
-            StrokeKind::Inside,
-        );
-    }
-
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(aulos_core::fl!("converter-queue-title"))
-                .font(theme::semibold(15.0))
-                .color(pal.text),
-        );
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let active = counts.queued + counts.running > 0;
-            if active {
-                // While work is queued the header action is Pause/Resume;
-                // adding more files stays one click away as an icon.
-                let paused = app.session.convert.is_paused();
-                if pause_pill(ui, &pal, paused).clicked() {
-                    out.push(if paused {
-                        Intent::Resume
-                    } else {
-                        Intent::Pause
-                    });
-                }
-                if icon_button(
-                    ui,
-                    &pal,
-                    regular::PLUS,
-                    &aulos_core::fl!("convert-add-files"),
-                )
-                .clicked()
-                {
-                    out.push(Intent::AddFiles);
-                }
-            } else if pill_button_enabled(
-                ui,
-                &aulos_core::fl!("convert-add-files"),
-                Some(regular::PLUS),
-                PillKind::Secondary,
-                28.0,
-                0.0,
-                true,
-            )
-            .clicked()
-            {
-                out.push(Intent::AddFiles);
-            }
-            if active
-                && pill_button_enabled(
-                    ui,
-                    &aulos_core::fl!("convert-cancel-all"),
-                    None,
-                    PillKind::Danger,
-                    28.0,
-                    0.0,
-                    true,
-                )
-                .clicked()
-            {
-                out.push(Intent::CancelAll);
-            }
-            if counts.done + counts.failed > 0
-                && ghost_button(ui, &pal, &aulos_core::fl!("convert-clear-finished")).clicked()
-            {
-                out.push(Intent::ClearFinished);
-            }
-            let mut summary =
-                aulos_core::fl!("converter-summary", jobs = jobs.len(), done = counts.done);
-            if counts.failed > 0 {
-                summary.push_str(" · ");
-                summary.push_str(&aulos_core::fl!(
-                    "converter-summary-failed",
-                    failed = counts.failed
-                ));
-            }
-            ui.add(Label::new(RichText::new(summary).color(pal.text_2)).truncate());
-        });
-    });
-
-    if jobs.is_empty() {
-        if empty_state(
-            ui,
-            regular::ARROWS_LEFT_RIGHT,
-            &aulos_core::fl!("converter-empty-title"),
-            &aulos_core::fl!("converter-empty-body"),
-            Some(aulos_core::fl!("convert-add-files").as_str()),
-        ) {
-            out.push(Intent::AddFiles);
-        }
-        return;
-    }
-
-    if counts.running > 0 {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 3.0), Sense::hover());
-        paint_bar(
-            ui,
-            rect,
-            convert::overall_progress(jobs),
-            accent.fill,
-            pal.track,
-        );
-        // Progress is read from atomics the jobs update; keep the bars moving.
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(100));
-    }
-
-    ScrollArea::vertical()
-        .id_salt("convert-queue")
-        .auto_shrink([false, false])
-        .show_rows(ui, ROW_H, jobs.len(), |ui, range| {
-            for job in &jobs[range] {
-                job_row(ui, &pal, &app.session.config.config, job, out);
-            }
-        });
+/// A text-only 28 dp button (the design's "Clear finished").
+fn ghost_button(env: &Env, id: &'static str, label: String, intent: Intent) -> impl IntoElement {
+    let pal = env.pal;
+    div()
+        .id(id)
+        .flex_none()
+        .flex()
+        .items_center()
+        .h(dp(28.0))
+        .px(dp(10.0))
+        .rounded(dp(radius::SM))
+        .text_size(dp(13.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(pal.text_1)
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .hover(move |s| s.bg(pal.text.opacity(0.07)))
+        .child(label)
+        .on_click(env.click(intent))
 }
 
-/// A text-only 28px button with a 6px radius (the design's "Clear finished").
-fn ghost_button(ui: &mut Ui, pal: &Palette, label: &str) -> egui::Response {
-    let font = theme::medium(13.0);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font, pal.text_1);
-    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 20.0, 28.0), Sense::click());
-    if resp.hovered() {
-        ui.painter().rect_filled(
-            rect,
-            CornerRadius::same(theme::radius::SM),
-            pal.text.alpha(0.07),
-        );
-    }
-    ui.painter()
-        .galley(rect.center() - galley.size() / 2.0, galley, pal.text_1);
-    resp
-}
-
-/// The design's 28px "Pause" pill (filled pause glyph); reads "Resume" with a
-/// play glyph while the queue is paused.
-fn pause_pill(ui: &mut Ui, pal: &Palette, paused: bool) -> egui::Response {
-    let (label, glyph) = if paused {
-        (aulos_core::fl!("converter-resume"), fill::PLAY)
+/// The design's 28 dp "Pause" pill; reads "Resume" with a play glyph while the queue is paused.
+fn pause_pill(env: &Env, paused: bool) -> impl IntoElement {
+    let pal = env.pal;
+    let (label, glyph, tip) = if paused {
+        (
+            aulos_core::fl!("converter-resume"),
+            Icon::Play,
+            aulos_core::fl!("converter-resume-tooltip"),
+        )
     } else {
-        (aulos_core::fl!("pause"), fill::PAUSE)
+        (
+            aulos_core::fl!("pause"),
+            Icon::Pause,
+            aulos_core::fl!("converter-pause-tooltip"),
+        )
     };
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label, theme::semibold(13.0), pal.text);
-    let (rect, resp) = ui.allocate_exact_size(
-        vec2(galley.size().x + 12.0 + 6.0 + 20.0, 28.0),
-        Sense::click(),
-    );
-    let bg = if resp.hovered() {
-        pal.stroke_strong
-    } else {
-        pal.surface_hi
-    };
-    ui.painter().rect_filled(rect, CornerRadius::same(14), bg);
-    paint_icon(
-        ui.painter(),
-        pos2(rect.left() + 10.0 + 6.0, rect.center().y),
-        glyph,
-        12.0,
-        pal.text,
-        true,
-    );
-    ui.painter().galley(
-        pos2(
-            rect.left() + 10.0 + 12.0 + 6.0,
-            rect.center().y - galley.size().y / 2.0,
-        ),
-        galley,
-        pal.text,
-    );
-    resp.on_hover_text(if paused {
-        aulos_core::fl!("converter-resume-tooltip")
-    } else {
-        aulos_core::fl!("converter-pause-tooltip")
-    })
+    div()
+        .id("converter-pause")
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(dp(6.0))
+        .h(dp(28.0))
+        .px(dp(10.0))
+        .rounded(dp(14.0))
+        .bg(pal.surface_hi)
+        .text_size(dp(13.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(pal.text)
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .hover(move |s| s.bg(pal.stroke_strong))
+        .tooltip(crate::widgets::tip(tip))
+        .child(icon(glyph, 12.0, true, pal.text))
+        .child(label)
+        .on_click(env.click(if paused {
+            Intent::Resume
+        } else {
+            Intent::Pause
+        }))
 }
 
-/// A 28px square ghost button with just a glyph.
-fn icon_button(ui: &mut Ui, pal: &Palette, glyph: &str, tip: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
-    if resp.hovered() {
-        ui.painter().rect_filled(
-            rect,
-            CornerRadius::same(theme::radius::SM),
-            pal.text.alpha(0.07),
-        );
-    }
-    paint_icon(ui.painter(), rect.center(), glyph, 16.0, pal.text_1, false);
-    resp.on_hover_text(tip)
-}
-
-fn paint_bar(ui: &Ui, rect: Rect, frac: f32, fill: Color32, track: Color32) {
-    let r = CornerRadius::same((rect.height() / 2.0).ceil() as u8);
-    ui.painter().rect_filled(rect, r, track);
-    let w = rect.width() * frac.clamp(0.0, 1.0);
-    if w > 0.5 {
-        ui.painter().rect_filled(
-            Rect::from_min_size(rect.min, vec2(w, rect.height())),
-            r,
-            fill,
-        );
-    }
+/// Everything a job row draws, copied out of the job so the list closure can own it.
+struct RowModel {
+    id: JobId,
+    glyph: Icon,
+    glyph_filled: bool,
+    glyph_color: Rgba,
+    status_color: Rgba,
+    bar_fill: Rgba,
+    bg: Rgba,
+    border: Rgba,
+    frac: f32,
+    name: String,
+    meta: String,
+    status: String,
+    action: Icon,
+    tip: String,
+    intent: Intent,
+    menu: Vec<(Icon, String, Intent)>,
 }
 
 /// The "FLAC 24/96 → Opus 160" tag of a format with its quality option.
@@ -556,286 +492,8 @@ fn extension_upper(path: &Path) -> String {
     )
 }
 
-fn job_row(ui: &mut Ui, pal: &Palette, config: &Config, job: &ConvertJob, out: &mut Vec<Intent>) {
-    let fail_ink = if pal.dark {
-        lerp_color(pal.danger, Color32::WHITE, 0.37)
-    } else {
-        pal.danger
-    };
-    let (icon, icon_fill, icon_color, status_color, bar_fill, action) = match &job.state {
-        JobState::Done => (
-            fill::CHECK_CIRCLE,
-            true,
-            pal.ok,
-            pal.text_2,
-            pal.ok,
-            regular::FOLDER_OPEN,
-        ),
-        JobState::Running if job.is_paused() => (
-            regular::PAUSE_CIRCLE,
-            false,
-            pal.text_2,
-            pal.text_2,
-            pal.text_3,
-            regular::X,
-        ),
-        JobState::Running => (
-            regular::CIRCLE_NOTCH,
-            false,
-            pal.text_1,
-            pal.text_1,
-            pal.text_1,
-            regular::X,
-        ),
-        JobState::Queued => (
-            regular::CLOCK,
-            false,
-            pal.text_4,
-            pal.text_2,
-            Color32::TRANSPARENT,
-            regular::X,
-        ),
-        JobState::Failed(_) => (
-            fill::WARNING_CIRCLE,
-            true,
-            fail_ink,
-            fail_ink,
-            pal.danger,
-            regular::ARROW_CLOCKWISE,
-        ),
-        JobState::Cancelled => (
-            regular::PROHIBIT,
-            false,
-            pal.text_3,
-            pal.text_3,
-            Color32::TRANSPARENT,
-            regular::ARROW_CLOCKWISE,
-        ),
-    };
-    let (bg, border) = match &job.state {
-        JobState::Running => (pal.surface_1, pal.stroke),
-        JobState::Failed(_) => (Color32::TRANSPARENT, pal.danger.alpha(0.3)),
-        _ => (Color32::TRANSPARENT, Color32::TRANSPARENT),
-    };
-    let frac = match &job.state {
-        JobState::Running => job.progress_permille() as f32 / 1000.0,
-        JobState::Done | JobState::Failed(_) => 1.0,
-        JobState::Queued | JobState::Cancelled => 0.0,
-    };
-    let status = match &job.state {
-        JobState::Running => running_status(job),
-        JobState::Done => job.output_bytes.map_or_else(
-            || aulos_core::fl!("convert-state-done"),
-            |bytes| aulos_core::fl!("converter-done-size", size = estimate::format_bytes(bytes)),
-        ),
-        JobState::Queued => aulos_core::fl!("convert-state-queued"),
-        JobState::Failed(reason) => reason.clone(),
-        JobState::Cancelled => aulos_core::fl!("convert-state-cancelled"),
-    };
-
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
-    let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(theme::radius::MD), bg);
-    painter.rect_stroke(
-        rect,
-        CornerRadius::same(theme::radius::MD),
-        Stroke::new(1.0, border),
-        StrokeKind::Inside,
-    );
-
-    let inner = rect.shrink(11.0);
-    let icon_c = pos2(inner.left() + 14.0, rect.center().y);
-    if matches!(job.state, JobState::Running) && !job.is_paused() {
-        let time = ui.input(|i| i.time) as f32;
-        let galley = painter.layout_no_wrap(icon.to_owned(), theme::icon(17.0), icon_color);
-        let pos = icon_c - galley.size() / 2.0;
-        painter.add(
-            TextShape::new(pos, galley, icon_color)
-                .with_angle_and_anchor(time * 6.0, Align2::CENTER_CENTER),
-        );
-    } else {
-        paint_icon(painter, icon_c, icon, 17.0, icon_color, icon_fill);
-    }
-
-    let action_rect = Rect::from_center_size(
-        pos2(inner.right() - 14.0, rect.center().y),
-        vec2(28.0, 28.0),
-    );
-    let status_left = (action_rect.left() - 12.0 - 150.0).max(inner.left() + 100.0);
-    let name_left = inner.left() + 28.0 + 12.0;
-    let name_right = (status_left - 12.0).max(name_left + 40.0);
-
-    let name = job.source.file_name().map_or_else(
-        || job.source.display().to_string(),
-        |n| n.to_string_lossy().into_owned(),
-    );
-    let settings = job.settings.as_ref();
-    let format = settings.map_or(config.convert_format, |s| s.format);
-    let flac = settings.map_or(config.flac_options, |s| s.flac_options);
-    let lossy = settings.map_or(config.lossy_options, |s| s.lossy_options);
-    let rate = settings.map_or(config.convert_sample_rate, |s| s.target_rate);
-    let channels = settings.map_or(config.convert_channels, |s| s.channels);
-    let split_cue = settings.map_or(config.convert_split_cue, |s| s.split_cue);
-    let target = format_tag(format, flac, lossy);
-    let mut meta = match job.kind {
-        JobKind::Convert => aulos_core::fl!(
-            "converter-meta-convert",
-            source = source_label(job),
-            target = target.as_str()
-        ),
-        JobKind::CueSplit if !split_cue => {
-            aulos_core::fl!("converter-meta-cue-one-file", target = target.as_str())
-        }
-        JobKind::CueSplit => {
-            let total = job.cue_total.load(Ordering::Relaxed);
-            let current = job.cue_track.load(Ordering::Relaxed);
-            let known = job.source_info.as_ref().and_then(|i| i.cue_tracks);
-            match (
-                matches!(job.state, JobState::Running),
-                total.max(known.unwrap_or(0)),
-            ) {
-                (true, total) if total > 0 && current > 0 => {
-                    aulos_core::fl!(
-                        "converter-meta-cue-track",
-                        current = current,
-                        total = total,
-                        target = target.as_str()
-                    )
-                }
-                (_, total) if total > 0 => aulos_core::fl!(
-                    "converter-meta-cue-tracks",
-                    total = total,
-                    target = target.as_str()
-                ),
-                _ => aulos_core::fl!("converter-meta-cue-split", target = target.as_str()),
-            }
-        }
-    };
-    if let Some(hz) = rate {
-        meta.push_str(" · ");
-        meta.push_str(&aulos_core::fl!("converter-meta-khz", khz = khz(hz)));
-    }
-    match channels {
-        ChannelMode::Source => {}
-        ChannelMode::Mono => {
-            meta.push_str(" · ");
-            meta.push_str(&aulos_core::fl!("converter-meta-mono"));
-        }
-        ChannelMode::Stereo => {
-            meta.push_str(" · ");
-            meta.push_str(&aulos_core::fl!("converter-meta-stereo"));
-        }
-    }
-    let cy = rect.center().y;
-    paint_text(
-        painter,
-        Rect::from_min_max(pos2(name_left, cy - 17.0), pos2(name_right, cy)),
-        Align::Min,
-        &name,
-        theme::semibold(13.0),
-        pal.text,
-    );
-    paint_text(
-        painter,
-        Rect::from_min_max(pos2(name_left, cy + 1.0), pos2(name_right, cy + 16.0)),
-        Align::Min,
-        &meta,
-        theme::mono(11.0),
-        pal.text_2,
-    );
-
-    let top = cy - 11.5;
-    paint_text(
-        painter,
-        Rect::from_min_max(
-            pos2(status_left, top),
-            pos2(status_left + 150.0, top + 15.0),
-        ),
-        Align::Min,
-        &status,
-        theme::mono(11.5),
-        status_color,
-    );
-    let bar = Rect::from_min_size(pos2(status_left, top + 20.0), vec2(150.0, 3.0));
-    paint_bar(ui, bar, frac, bar_fill, pal.track);
-
-    let action_resp = ui.interact(
-        action_rect,
-        Id::unique(("convert-job-action", job.id)),
-        Sense::click(),
-    );
-    if action_resp.hovered() {
-        ui.painter().rect_filled(
-            action_rect,
-            CornerRadius::same(theme::radius::SM),
-            pal.text.alpha(0.07),
-        );
-    }
-    paint_icon(
-        ui.painter(),
-        action_rect.center(),
-        action,
-        15.0,
-        pal.text_2,
-        false,
-    );
-    let job_dir = || settings.map_or_else(|| convert::out_dir(config), |s| s.out_dir.clone());
-    let (tip, intent) = match &job.state {
-        JobState::Done => (
-            aulos_core::fl!("converter-show-in-folder"),
-            Intent::OpenDir(job_dir()),
-        ),
-        JobState::Running => (
-            aulos_core::fl!("convert-cancel-tooltip"),
-            Intent::Cancel(job.id),
-        ),
-        JobState::Queued => (
-            aulos_core::fl!("converter-remove-from-queue"),
-            Intent::Remove(job.id),
-        ),
-        JobState::Failed(_) | JobState::Cancelled => (
-            aulos_core::fl!("convert-retry-tooltip"),
-            Intent::Retry(job.id),
-        ),
-    };
-    if action_resp.on_hover_text(tip).clicked() {
-        out.push(intent);
-    }
-
-    resp.context_menu(|ui| {
-        if matches!(job.state, JobState::Done)
-            && ui
-                .button(aulos_core::fl!("converter-show-in-folder"))
-                .clicked()
-        {
-            out.push(Intent::OpenDir(job_dir()));
-        }
-        if matches!(job.state, JobState::Running)
-            && ui
-                .button(aulos_core::fl!("convert-cancel-tooltip"))
-                .clicked()
-        {
-            out.push(Intent::Cancel(job.id));
-        }
-        if matches!(job.state, JobState::Failed(_) | JobState::Cancelled)
-            && ui
-                .button(aulos_core::fl!("convert-retry-tooltip"))
-                .clicked()
-        {
-            out.push(Intent::Retry(job.id));
-        }
-        if !matches!(job.state, JobState::Running)
-            && ui
-                .button(aulos_core::fl!("converter-remove-from-list"))
-                .clicked()
-        {
-            out.push(Intent::Remove(job.id));
-        }
-    });
-}
-
-/// The source's `FLAC 24/96` label, or its upper-cased extension until the
-/// probe has reported (or when it failed).
+/// The source's `FLAC 24/96` label, or its upper-cased extension until the probe has reported
+/// (or when it failed).
 fn source_label(job: &ConvertJob) -> String {
     job.source_info
         .as_ref()
@@ -868,65 +526,1002 @@ fn running_status(job: &ConvertJob) -> String {
     }
 }
 
+fn row_model(pal: &Palette, config: &Config, job: &ConvertJob) -> RowModel {
+    let transparent = gpui::rgba(0);
+    let fail_ink = if pal.dark {
+        lerp_color(pal.danger, gpui::rgb(0xFFFFFF), 0.37)
+    } else {
+        pal.danger
+    };
+    let (glyph, glyph_filled, glyph_color, status_color, bar_fill, action) = match &job.state {
+        JobState::Done => (
+            Icon::CheckCircle,
+            true,
+            pal.ok,
+            pal.text_2,
+            pal.ok,
+            Icon::FolderOpen,
+        ),
+        JobState::Running if job.is_paused() => (
+            Icon::PauseCircle,
+            false,
+            pal.text_2,
+            pal.text_2,
+            pal.text_3,
+            Icon::X,
+        ),
+        JobState::Running => (
+            Icon::CircleNotch,
+            false,
+            pal.text_1,
+            pal.text_1,
+            pal.text_1,
+            Icon::X,
+        ),
+        JobState::Queued => (
+            Icon::Clock,
+            false,
+            pal.text_4,
+            pal.text_2,
+            transparent,
+            Icon::X,
+        ),
+        JobState::Failed(_) => (
+            Icon::WarningCircle,
+            true,
+            fail_ink,
+            fail_ink,
+            pal.danger,
+            Icon::ArrowClockwise,
+        ),
+        JobState::Cancelled => (
+            Icon::Prohibit,
+            false,
+            pal.text_3,
+            pal.text_3,
+            transparent,
+            Icon::ArrowClockwise,
+        ),
+    };
+    let (bg, border) = match &job.state {
+        JobState::Running => (pal.surface_1, pal.stroke),
+        JobState::Failed(_) => (transparent, pal.danger.opacity(0.3)),
+        _ => (transparent, transparent),
+    };
+    let frac = match &job.state {
+        JobState::Running => job.progress_permille() as f32 / 1000.0,
+        JobState::Done | JobState::Failed(_) => 1.0,
+        JobState::Queued | JobState::Cancelled => 0.0,
+    };
+    let status = match &job.state {
+        JobState::Running => running_status(job),
+        JobState::Done => job.output_bytes.map_or_else(
+            || aulos_core::fl!("convert-state-done"),
+            |bytes| aulos_core::fl!("converter-done-size", size = estimate::format_bytes(bytes)),
+        ),
+        JobState::Queued => aulos_core::fl!("convert-state-queued"),
+        JobState::Failed(reason) => reason.clone(),
+        JobState::Cancelled => aulos_core::fl!("convert-state-cancelled"),
+    };
+
+    let name = job.source.file_name().map_or_else(
+        || job.source.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    let settings = job.settings.as_ref();
+    let format = settings.map_or(config.convert_format, |s| s.format);
+    let flac = settings.map_or(config.flac_options, |s| s.flac_options);
+    let lossy = settings.map_or(config.lossy_options, |s| s.lossy_options);
+    let rate = settings.map_or(config.convert_sample_rate, |s| s.target_rate);
+    let channels = settings.map_or(config.convert_channels, |s| s.channels);
+    let split_cue = settings.map_or(config.convert_split_cue, |s| s.split_cue);
+    let target = format_tag(format, flac, lossy);
+    let mut meta = match job.kind {
+        JobKind::Convert => aulos_core::fl!(
+            "converter-meta-convert",
+            source = source_label(job),
+            target = target.as_str()
+        ),
+        JobKind::CueSplit if !split_cue => {
+            aulos_core::fl!("converter-meta-cue-one-file", target = target.as_str())
+        }
+        JobKind::CueSplit => {
+            let total = job.cue_total.load(Ordering::Relaxed);
+            let current = job.cue_track.load(Ordering::Relaxed);
+            let known = job.source_info.as_ref().and_then(|i| i.cue_tracks);
+            match (
+                matches!(job.state, JobState::Running),
+                total.max(known.unwrap_or(0)),
+            ) {
+                (true, total) if total > 0 && current > 0 => aulos_core::fl!(
+                    "converter-meta-cue-track",
+                    current = current,
+                    total = total,
+                    target = target.as_str()
+                ),
+                (_, total) if total > 0 => aulos_core::fl!(
+                    "converter-meta-cue-tracks",
+                    total = total,
+                    target = target.as_str()
+                ),
+                _ => aulos_core::fl!("converter-meta-cue-split", target = target.as_str()),
+            }
+        }
+    };
+    if let Some(hz) = rate {
+        meta.push_str(" · ");
+        meta.push_str(&aulos_core::fl!("converter-meta-khz", khz = khz(hz)));
+    }
+    match channels {
+        ChannelMode::Source => {}
+        ChannelMode::Mono => {
+            meta.push_str(" · ");
+            meta.push_str(&aulos_core::fl!("converter-meta-mono"));
+        }
+        ChannelMode::Stereo => {
+            meta.push_str(" · ");
+            meta.push_str(&aulos_core::fl!("converter-meta-stereo"));
+        }
+    }
+
+    let job_dir = settings.map_or_else(|| convert::out_dir(config), |s| s.out_dir.clone());
+    let (tip, intent) = match &job.state {
+        JobState::Done => (
+            aulos_core::fl!("converter-show-in-folder"),
+            Intent::OpenDir(job_dir),
+        ),
+        JobState::Running => (
+            aulos_core::fl!("convert-cancel-tooltip"),
+            Intent::Cancel(job.id),
+        ),
+        JobState::Queued => (
+            aulos_core::fl!("converter-remove-from-queue"),
+            Intent::Remove(job.id),
+        ),
+        JobState::Failed(_) | JobState::Cancelled => (
+            aulos_core::fl!("convert-retry-tooltip"),
+            Intent::Retry(job.id),
+        ),
+    };
+    let mut menu = Vec::new();
+    match &job.state {
+        JobState::Done => menu.push((Icon::FolderOpen, tip.clone(), intent.clone())),
+        JobState::Running => menu.push((Icon::X, tip.clone(), intent.clone())),
+        JobState::Failed(_) | JobState::Cancelled => {
+            menu.push((Icon::ArrowClockwise, tip.clone(), intent.clone()));
+        }
+        JobState::Queued => {}
+    }
+    if !matches!(job.state, JobState::Running) {
+        menu.push((
+            Icon::Trash,
+            aulos_core::fl!("converter-remove-from-list"),
+            Intent::Remove(job.id),
+        ));
+    }
+
+    RowModel {
+        id: job.id,
+        glyph,
+        glyph_filled,
+        glyph_color,
+        status_color,
+        bar_fill,
+        bg,
+        border,
+        frac,
+        name,
+        meta,
+        status,
+        action,
+        tip,
+        intent,
+        menu,
+    }
+}
+
+fn job_row(env: &Env, row: &RowModel) -> AnyElement {
+    let pal = env.pal;
+    let app = env.app.clone();
+    let menu_rows: Vec<(Icon, String, Intent)> = row.menu.clone();
+    let intent = row.intent.clone();
+    let body = div()
+        .id(("converter-job", row.id))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(12.0))
+        .w_full()
+        .h(dp(ROW_H))
+        .px(dp(11.0))
+        .rounded(dp(radius::MD))
+        .bg(row.bg)
+        .border_1()
+        .border_color(row.border)
+        .child(icon(row.glyph, 17.0, row.glyph_filled, row.glyph_color))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(dp(2.0))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(dp(13.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(pal.text)
+                        .child(row.name.clone()),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .font_family(FONT_MONO)
+                        .text_size(dp(11.0))
+                        .text_color(pal.text_2)
+                        .child(row.meta.clone()),
+                ),
+        )
+        .child(
+            div()
+                .flex_none()
+                .w(dp(STATUS_W))
+                .flex()
+                .flex_col()
+                .gap(dp(5.0))
+                .child(
+                    div()
+                        .truncate()
+                        .font_family(FONT_MONO)
+                        .text_size(dp(11.5))
+                        .text_color(row.status_color)
+                        .child(row.status.clone()),
+                )
+                .child(progress_bar(row.frac, 3.0, row.bar_fill, pal.track)),
+        )
+        .child(
+            IconButton::new(
+                ("converter-job-action", row.id),
+                row.action,
+                pal.text_2,
+                pal.text.opacity(0.07),
+            )
+            .size(28.0, 15.0)
+            .tip(row.tip.clone())
+            .on_click({
+                let app = app.clone();
+                move |_, _, cx| {
+                    let intent = intent.clone();
+                    app.update(cx, |app, cx| apply(app, intent, cx));
+                }
+            }),
+        );
+    if menu_rows.is_empty() {
+        return div().h(dp(ROW_H + ROW_GAP)).child(body).into_any_element();
+    }
+    let menu_rows = Rc::new(menu_rows);
+    div()
+        .h(dp(ROW_H + ROW_GAP))
+        .child(body.on_context_menu(app, move |_, _| {
+            let mut menu = Menu::new();
+            for (glyph, label, intent) in menu_rows.iter() {
+                let intent = intent.clone();
+                menu = menu.action(*glyph, label.clone(), move |app, _, cx| {
+                    apply(app, intent, cx)
+                });
+            }
+            menu
+        }))
+        .into_any_element()
+}
+
+fn queue(app: &AulosApp, env: &Env) -> Div {
+    let pal = env.pal;
+    let accent = env.accent;
+    let jobs = &app.session.convert.jobs;
+    let counts = JobCounts::compute(jobs);
+    let active = counts.queued + counts.running > 0;
+
+    let mut summary = aulos_core::fl!("converter-summary", jobs = jobs.len(), done = counts.done);
+    if counts.failed > 0 {
+        summary.push_str(" · ");
+        summary.push_str(&aulos_core::fl!(
+            "converter-summary-failed",
+            failed = counts.failed
+        ));
+    }
+
+    let mut head = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(8.0))
+        .w_full()
+        .child(
+            div()
+                .flex_none()
+                .text_size(dp(15.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(pal.text)
+                .child(aulos_core::fl!("converter-queue-title")),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(dp(13.0))
+                .text_color(pal.text_2)
+                .child(summary),
+        );
+    if counts.done + counts.failed > 0 {
+        head = head.child(ghost_button(
+            env,
+            "converter-clear",
+            aulos_core::fl!("convert-clear-finished"),
+            Intent::ClearFinished,
+        ));
+    }
+    if active {
+        head = head.child(
+            Pill::new(
+                "converter-cancel-all",
+                aulos_core::fl!("convert-cancel-all"),
+                PillKind::Danger,
+            )
+            .height(28.0)
+            .on_click(env.click(Intent::CancelAll)),
+        );
+        // While work is queued the header action is Pause/Resume; adding more files stays one
+        // click away as an icon.
+        head = head
+            .child(
+                IconButton::new(
+                    "converter-add-icon",
+                    Icon::Plus,
+                    pal.text_1,
+                    pal.text.opacity(0.07),
+                )
+                .size(28.0, 16.0)
+                .tip(aulos_core::fl!("convert-add-files"))
+                .on_click(env.click(Intent::AddFiles)),
+            )
+            .child(pause_pill(env, app.session.convert.is_paused()));
+    } else {
+        head = head.child(
+            Pill::new(
+                "converter-add",
+                aulos_core::fl!("convert-add-files"),
+                PillKind::Secondary,
+            )
+            .icon(Icon::Plus)
+            .height(28.0)
+            .on_click(env.click(Intent::AddFiles)),
+        );
+    }
+
+    let mut col = div()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .gap(dp(ROW_GAP))
+        .p(dp(4.0))
+        .rounded(dp(radius::XL))
+        .border_1()
+        .border_color(gpui::rgba(0))
+        .drag_over::<ExternalPaths>(move |s, _, _, _| {
+            s.border_color(accent.fill.opacity(0.7))
+                .bg(accent.fill.opacity(0.05))
+        })
+        .child(head);
+
+    if jobs.is_empty() {
+        return col.child(
+            div().flex_1().min_h_0().child(
+                EmptyState::new(
+                    Icon::ArrowsLeftRight,
+                    aulos_core::fl!("converter-empty-title"),
+                    aulos_core::fl!("converter-empty-body"),
+                )
+                .action(
+                    Pill::new(
+                        "converter-empty-add",
+                        aulos_core::fl!("convert-add-files"),
+                        PillKind::Primary,
+                    )
+                    .on_click(env.click(Intent::AddFiles)),
+                ),
+            ),
+        );
+    }
+
+    if counts.running > 0 {
+        col = col.child(progress_bar(
+            convert::overall_progress(jobs),
+            3.0,
+            accent.fill,
+            pal.track,
+        ));
+    }
+
+    let config = app.session.config.config.clone();
+    let rows: Rc<Vec<RowModel>> = Rc::new(
+        jobs.iter()
+            .map(|job| row_model(&pal, &config, job))
+            .collect(),
+    );
+    let env = env.clone();
+    let list = crate::widgets::uniform_rows(
+        "converter-queue",
+        rows.len(),
+        &app.views.converter.scroll,
+        move |range, _, _| range.map(|i| job_row(&env, &rows[i])).collect::<Vec<_>>(),
+    );
+    col.child(div().flex_1().min_h_0().child(list))
+}
+
 // ---------------------------------------------------------------- output card
 
-fn output_card(app: &App, ui: &mut Ui, out: &mut Vec<Intent>) {
-    let pal = app.pal;
-    let config = &app.session.config.config;
-    let rect = ui.max_rect();
-    ui.painter()
-        .rect_filled(rect, CornerRadius::same(theme::radius::XL), pal.surface_1);
-    ui.painter().rect_stroke(
-        rect,
-        CornerRadius::same(theme::radius::XL),
-        Stroke::new(1.0, pal.stroke),
-        StrokeKind::Inside,
-    );
-    let inner = rect.shrink(16.0);
-    let footer = Rect::from_min_max(pos2(inner.left(), inner.bottom() - 34.0), inner.max);
-    let content = Rect::from_min_max(inner.min, pos2(inner.right(), footer.top() - 14.0));
+fn field_label(pal: &Palette, text: String, dim: bool) -> Div {
+    div()
+        .text_size(dp(12.0))
+        .text_color(if dim {
+            pal.text_2.opacity(0.38)
+        } else {
+            pal.text_2
+        })
+        .child(text)
+}
 
-    let mut content_ui = ui.new_child(
-        UiBuilder::new()
-            .max_rect(content)
-            .layout(Layout::top_down(Align::Min)),
-    );
-    ScrollArea::vertical()
-        .id_salt("convert-output")
-        .auto_shrink([false, false])
-        .show(&mut content_ui, |ui| {
-            ui.spacing_mut().item_spacing = vec2(10.0, 14.0);
-            ui.label(
-                RichText::new(aulos_core::fl!("convert-output-section"))
-                    .font(theme::semibold(15.0))
-                    .color(pal.text),
-            );
-            format_section(ui, &pal, config.convert_format, out);
-            settings_grid(ui, &pal, config, out);
-            pattern_section(ui, &pal, &config.convert_name_pattern, out);
-            let cue = cue_summary(&app.session.convert.jobs);
-            switch_row(
-                ui,
-                &pal,
-                &aulos_core::fl!("converter-split-cue"),
-                &cue,
-                config.convert_split_cue,
-                Intent::SplitCue,
-                out,
-            );
-            switch_row(
-                ui,
-                &pal,
-                &aulos_core::fl!("converter-copy-tags"),
-                &aulos_core::fl!("converter-copy-tags-hint"),
-                config.convert_copy_tags,
-                Intent::CopyTags,
-                out,
-            );
-            folder_section(ui, &pal, config, out);
+/// A labelled column of the settings grid.
+fn labelled(pal: &Palette, label: String, dim: bool, control: impl IntoElement) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(dp(6.0))
+        .child(field_label(pal, label, dim))
+        .child(control)
+}
+
+/// One option of a [`dropdown`]: its label, whether it is current and what picking it does.
+type Choice = (String, bool, Intent);
+
+/// A 32 dp dropdown field showing `value`; a click opens a menu under it.
+fn dropdown(
+    env: &Env,
+    id: &'static str,
+    value: String,
+    enabled: bool,
+    choices: Vec<Choice>,
+) -> impl IntoElement {
+    let pal = env.pal;
+    let probe = AnchorProbe::new();
+    let app = env.app.clone();
+    let opacity = if enabled { 1.0 } else { 0.38 };
+    let has_menu = enabled && !choices.is_empty();
+    let field = div()
+        .id(id)
+        .relative()
+        .flex()
+        .flex_row()
+        .items_center()
+        .w_full()
+        .h(dp(32.0))
+        .pl(dp(10.0))
+        .pr(dp(8.0))
+        .gap(dp(6.0))
+        .rounded(dp(radius::SM))
+        .bg(pal.bg)
+        .border_1()
+        .border_color(pal.input_bd.opacity(opacity))
+        .text_size(dp(13.0))
+        .text_color(pal.text.opacity(opacity))
+        .child(probe.element())
+        .child(div().flex_1().min_w_0().truncate().child(value))
+        .children(has_menu.then(|| icon(Icon::CaretDown, 11.0, false, pal.text_3)));
+    if !has_menu {
+        return field;
+    }
+    field
+        .cursor_pointer()
+        .hover(move |s| s.border_color(pal.stroke_strong))
+        .on_click(move |_, window, cx| {
+            let bounds = probe.bounds();
+            let width = (bounds.size.width / window.rem_size()) * 16.0;
+            let choices: Vec<Choice> = choices.clone();
+            app.update(cx, |app, cx| {
+                let mut menu = Menu::new().width(width);
+                for (label, current, intent) in choices {
+                    menu = menu.item(
+                        MenuItem::new(None, label)
+                            .checked(current)
+                            .on_select(move |app, _, cx| apply(app, intent, cx)),
+                    );
+                }
+                app.open_menu(menu, MenuAnchor::Below(bounds), window, cx);
+            });
+        })
+}
+
+/// A title + description on the left and an on/off switch on the right.
+fn switch_row(
+    env: &Env,
+    id: &'static str,
+    title: String,
+    desc: String,
+    value: bool,
+    intent: fn(bool) -> Intent,
+) -> Div {
+    let pal = env.pal;
+    let app = env.app.clone();
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(10.0))
+        .min_h(dp(36.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(dp(1.0))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(dp(13.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(pal.text)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(dp(12.0))
+                        .text_color(pal.text_2)
+                        .child(desc),
+                ),
+        )
+        .child(Toggle::new(id, value).on_change(move |on, _, cx| {
+            app.update(cx, |app, cx| apply(app, intent(on), cx));
+        }))
+}
+
+/// "Live at Harbour Hall.cue · 14 tracks found" for the first CUE sheet in the queue, or a hint
+/// when there is none.
+fn cue_summary(jobs: &[ConvertJob]) -> String {
+    let Some(job) = jobs
+        .iter()
+        .find(|j| j.kind == JobKind::CueSplit && j.state.is_active())
+    else {
+        return aulos_core::fl!("converter-cue-hint");
+    };
+    let name = job
+        .source
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    match job.source_info.as_ref().and_then(|i| i.cue_tracks) {
+        Some(n) => aulos_core::fl!("converter-cue-found", name = name.as_str(), count = n),
+        None => name,
+    }
+}
+
+fn channels_label(mode: ChannelMode) -> String {
+    match mode {
+        ChannelMode::Source => aulos_core::fl!("converter-channels-keep"),
+        ChannelMode::Mono => aulos_core::fl!("converter-channels-mono"),
+        ChannelMode::Stereo => aulos_core::fl!("converter-channels-stereo"),
+    }
+}
+
+fn format_section(env: &Env, current: OutputFormat) -> Div {
+    let pal = env.pal;
+    let mut track = div()
+        .flex()
+        .flex_row()
+        .gap(dp(2.0))
+        .w_full()
+        .h(dp(34.0))
+        .p(dp(4.0))
+        .rounded(dp(radius::MD))
+        .bg(pal.bg)
+        .border_1()
+        .border_color(pal.stroke);
+    for (i, (format, label)) in MAIN_FORMATS.iter().enumerate() {
+        let selected = *format == current;
+        let cell = div()
+            .id(("converter-format", i))
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(dp(5.0))
+            .text_size(dp(13.0))
+            .cursor_pointer()
+            .child(*label)
+            .on_click(env.click(Intent::Format(*format)));
+        track = track.child(if selected {
+            cell.bg(pal.text)
+                .text_color(pal.bg)
+                .font_weight(FontWeight::SEMIBOLD)
+        } else {
+            cell.text_color(pal.text_1)
+                .font_weight(FontWeight::MEDIUM)
+                .hover(move |s| s.bg(pal.hover))
         });
+    }
 
-    let counts = JobCounts::compute(&app.session.convert.jobs);
+    let other = OTHER_FORMATS.iter().position(|f| *f == current);
+    let value = other.map_or_else(
+        || aulos_core::fl!("converter-more-formats"),
+        |i| format_short_label(OTHER_FORMATS[i]),
+    );
+    let choices: Vec<Choice> = OTHER_FORMATS
+        .iter()
+        .map(|f| (format_short_label(*f), *f == current, Intent::Format(*f)))
+        .collect();
+    div()
+        .flex()
+        .flex_col()
+        .gap(dp(6.0))
+        .child(field_label(&pal, aulos_core::fl!("convert-format"), false))
+        .child(track)
+        .child(dropdown(
+            env,
+            "converter-more-formats",
+            value,
+            true,
+            choices,
+        ))
+}
+
+/// The format-specific quality control: FLAC compression, MP3 mode, AAC/Opus bitrate, Vorbis
+/// quality; lossless PCM-style formats have none.
+fn quality_cell(env: &Env, config: &Config) -> Div {
+    let pal = env.pal;
+    let (flac, lossy) = (config.flac_options, config.lossy_options);
+    match config.convert_format {
+        OutputFormat::Flac => {
+            let value = aulos_core::fl!(
+                "converter-compression-level",
+                level = flac.compression_level
+            );
+            let choices: Vec<Choice> = FLAC_COMPRESSION_OPTIONS
+                .iter()
+                .map(|&level| {
+                    (
+                        aulos_core::fl!("converter-compression-level", level = level),
+                        level == flac.compression_level,
+                        Intent::FlacCompression(level),
+                    )
+                })
+                .collect();
+            labelled(
+                &pal,
+                aulos_core::fl!("converter-compression"),
+                false,
+                dropdown(env, "converter-quality", value, true, choices),
+            )
+        }
+        OutputFormat::Mp3 => {
+            let choices: Vec<Choice> = MP3_MODE_OPTIONS
+                .iter()
+                .map(|m| {
+                    (
+                        mp3_mode_label(*m),
+                        *m == lossy.mp3_mode,
+                        Intent::Mp3Mode(*m),
+                    )
+                })
+                .collect();
+            labelled(
+                &pal,
+                aulos_core::fl!("convert-mp3-mode"),
+                false,
+                dropdown(
+                    env,
+                    "converter-quality",
+                    mp3_mode_label(lossy.mp3_mode),
+                    true,
+                    choices,
+                ),
+            )
+        }
+        format @ (OutputFormat::Aac | OutputFormat::Opus) => {
+            let current = if format == OutputFormat::Aac {
+                lossy.aac_bitrate_kbps
+            } else {
+                lossy.opus_bitrate_kbps
+            };
+            let choices: Vec<Choice> = BITRATE_KBPS_OPTIONS
+                .iter()
+                .map(|b| (bitrate_kbps_label(*b), *b == current, Intent::Bitrate(*b)))
+                .collect();
+            labelled(
+                &pal,
+                aulos_core::fl!("convert-bitrate"),
+                false,
+                dropdown(
+                    env,
+                    "converter-quality",
+                    bitrate_kbps_label(current),
+                    true,
+                    choices,
+                ),
+            )
+        }
+        OutputFormat::OggVorbis => {
+            let value = aulos_core::fl!(
+                "converter-quality-value",
+                q = quality_text(lossy.vorbis_quality)
+            );
+            let choices: Vec<Choice> = VORBIS_QUALITY_OPTIONS
+                .iter()
+                .map(|q| {
+                    (
+                        aulos_core::fl!("converter-quality-value", q = quality_text(*q)),
+                        (*q - lossy.vorbis_quality).abs() < 0.01,
+                        Intent::VorbisQuality(*q),
+                    )
+                })
+                .collect();
+            labelled(
+                &pal,
+                aulos_core::fl!("convert-vorbis-quality"),
+                false,
+                dropdown(env, "converter-quality", value, true, choices),
+            )
+        }
+        OutputFormat::Wav16
+        | OutputFormat::Wav24
+        | OutputFormat::Wav32Float
+        | OutputFormat::Aiff16
+        | OutputFormat::Aiff24
+        | OutputFormat::Alac => labelled(
+            &pal,
+            aulos_core::fl!("convert-mp3-mode"),
+            true,
+            dropdown(
+                env,
+                "converter-quality",
+                aulos_core::fl!("converter-lossless"),
+                false,
+                Vec::new(),
+            ),
+        ),
+    }
+}
+
+fn settings_grid(env: &Env, config: &Config) -> Div {
+    let pal = env.pal;
+    let format = config.convert_format;
+    let flac = config.flac_options;
+
+    let rate_choices: Vec<Choice> = SAMPLE_RATE_OPTIONS
+        .iter()
+        .map(|r| {
+            (
+                rate_label(*r),
+                *r == config.convert_sample_rate,
+                Intent::Rate(*r),
+            )
+        })
+        .collect();
+    let rate = labelled(
+        &pal,
+        aulos_core::fl!("convert-sample-rate"),
+        false,
+        dropdown(
+            env,
+            "converter-rate",
+            rate_label(config.convert_sample_rate),
+            true,
+            rate_choices,
+        ),
+    );
+
+    let depth_enabled = format == OutputFormat::Flac;
+    let depth_value = if depth_enabled {
+        flac_bit_depth_label(flac.bit_depth)
+    } else {
+        aulos_core::fl!("converter-depth-na", format = format_short_label(format))
+    };
+    let depth_choices: Vec<Choice> = FLAC_BIT_DEPTH_OPTIONS
+        .iter()
+        .map(|d| {
+            (
+                flac_bit_depth_label(*d),
+                *d == flac.bit_depth,
+                Intent::FlacDepth(*d),
+            )
+        })
+        .collect();
+    let depth = labelled(
+        &pal,
+        aulos_core::fl!("convert-flac-bitdepth"),
+        !depth_enabled,
+        dropdown(
+            env,
+            "converter-depth",
+            depth_value,
+            depth_enabled,
+            depth_choices,
+        ),
+    );
+
+    let channel_choices: Vec<Choice> = ChannelMode::ALL
+        .iter()
+        .map(|c| {
+            (
+                channels_label(*c),
+                *c == config.convert_channels,
+                Intent::Channels(*c),
+            )
+        })
+        .collect();
+    let channels = labelled(
+        &pal,
+        aulos_core::fl!("converter-channels"),
+        false,
+        dropdown(
+            env,
+            "converter-channels",
+            channels_label(config.convert_channels),
+            true,
+            channel_choices,
+        ),
+    );
+
+    let line = || div().flex().flex_row().gap(dp(10.0)).w_full();
+    div()
+        .flex()
+        .flex_col()
+        .gap(dp(14.0))
+        .child(line().child(quality_cell(env, config)).child(rate))
+        .child(line().child(depth).child(channels))
+}
+
+/// The file name pattern field (committed on Enter / focus loss) with a token reminder.
+fn pattern_section(env: &Env, field: &InputField) -> Div {
+    let pal = env.pal;
+    div()
+        .flex()
+        .flex_col()
+        .gap(dp(6.0))
+        .child(field_label(
+            &pal,
+            aulos_core::fl!("converter-pattern-label"),
+            false,
+        ))
+        .child(
+            TextField::new(field)
+                .placeholder(naming::DEFAULT_PATTERN)
+                .on_submit(|window, cx| window.blur(cx)),
+        )
+        .child(
+            div()
+                .text_size(dp(11.0))
+                .text_color(pal.text_3)
+                .child(aulos_core::fl!(
+                    "converter-pattern-hint",
+                    tokens = "{artist} {album_artist} {album} {title} {track:02} {disc} {year} {genre} {filename}"
+                )),
+        )
+}
+
+fn folder_section(env: &Env, config: &Config) -> Div {
+    let pal = env.pal;
+    let dir = convert::out_dir(config);
+    // A zero-width space after each separator lets a long path wrap.
+    let shown = dir.display().to_string().replace('/', "/\u{200B}");
+    div()
+        .flex()
+        .flex_col()
+        .gap(dp(6.0))
+        .child(field_label(
+            &pal,
+            aulos_core::fl!("converter-output-folder"),
+            false,
+        ))
+        .child(
+            div()
+                .w_full()
+                .min_h(dp(32.0))
+                .flex()
+                .items_center()
+                .px(dp(10.0))
+                .py(dp(6.0))
+                .rounded(dp(radius::SM))
+                .bg(pal.bg)
+                .border_1()
+                .border_color(pal.input_bd)
+                .child(
+                    div()
+                        .min_w_0()
+                        .w_full()
+                        .font_family(FONT_MONO)
+                        .text_size(dp(11.5))
+                        .text_color(pal.text)
+                        .child(shown),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .gap(dp(8.0))
+                .child(
+                    Pill::new(
+                        "converter-change-dir",
+                        aulos_core::fl!("convert-dir-change"),
+                        PillKind::Secondary,
+                    )
+                    .icon(Icon::PencilSimple)
+                    .height(28.0)
+                    .on_click(env.click(Intent::ChangeDir)),
+                )
+                .child(
+                    Pill::new(
+                        "converter-open-dir",
+                        aulos_core::fl!("converter-open"),
+                        PillKind::Ghost,
+                    )
+                    .icon(Icon::FolderOpen)
+                    .height(28.0)
+                    .on_click(env.click(Intent::OpenDir(dir))),
+                ),
+        )
+}
+
+fn output_card(app: &AulosApp, env: &Env, field: &InputField, full: bool) -> Div {
+    let pal = env.pal;
+    let config = &app.session.config.config;
+    let jobs = &app.session.convert.jobs;
+
+    let content = div()
+        .id("converter-output")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap(dp(14.0))
+        .child(
+            div()
+                .text_size(dp(15.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(pal.text)
+                .child(aulos_core::fl!("convert-output-section")),
+        )
+        .child(format_section(env, config.convert_format))
+        .child(settings_grid(env, config))
+        .child(pattern_section(env, field))
+        .child(switch_row(
+            env,
+            "converter-split-cue",
+            aulos_core::fl!("converter-split-cue"),
+            cue_summary(jobs),
+            config.convert_split_cue,
+            Intent::SplitCue,
+        ))
+        .child(switch_row(
+            env,
+            "converter-copy-tags",
+            aulos_core::fl!("converter-copy-tags"),
+            aulos_core::fl!("converter-copy-tags-hint"),
+            config.convert_copy_tags,
+            Intent::CopyTags,
+        ))
+        .child(folder_section(env, config));
+
+    let counts = JobCounts::compute(jobs);
     let ffmpeg_blocked =
         config.convert_format.requires_ffmpeg() && convert::ffmpeg::cached() != Some(true);
     let ready = counts.queued > 0 && !ffmpeg_blocked;
@@ -941,10 +1536,7 @@ fn output_card(app: &App, ui: &mut Ui, out: &mut Vec<Intent>) {
             flac: config.flac_options,
             lossy: config.lossy_options,
         };
-        let queued = app
-            .session
-            .convert
-            .jobs
+        let queued = jobs
             .iter()
             .filter(|j| j.state == JobState::Queued)
             .filter_map(|j| j.source_info.as_ref());
@@ -966,678 +1558,168 @@ fn output_card(app: &App, ui: &mut Ui, out: &mut Vec<Intent>) {
             ),
         }
     };
-    let mut footer_ui = ui.new_child(
-        UiBuilder::new()
-            .max_rect(footer)
-            .layout(Layout::right_to_left(Align::Center)),
-    );
-    if pill_button_enabled(
-        &mut footer_ui,
-        &aulos_core::fl!("convert"),
-        Some(regular::ARROWS_LEFT_RIGHT),
-        PillKind::Primary,
-        34.0,
-        0.0,
-        ready,
-    )
-    .clicked()
-    {
-        out.push(Intent::Start);
-    }
-    footer_ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-        ui.add(
-            Label::new(
-                RichText::new(summary)
-                    .font(theme::regular(12.0))
-                    .color(pal.text_2),
+    let footer = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(10.0))
+        .h(dp(34.0))
+        .flex_none()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(dp(12.0))
+                .text_color(pal.text_2)
+                .child(summary),
+        )
+        .child(
+            Pill::new(
+                "converter-start",
+                aulos_core::fl!("convert"),
+                PillKind::Primary,
             )
-            .truncate(),
+            .icon(Icon::ArrowsLeftRight)
+            .enabled(ready)
+            .on_click(env.click(Intent::Start)),
         );
-    });
-}
 
-fn field_label(ui: &mut Ui, pal: &Palette, text: &str, opacity: f32) {
-    ui.label(
-        RichText::new(text)
-            .font(theme::regular(12.0))
-            .color(pal.text_2.gamma_multiply(opacity)),
-    );
-}
-
-fn format_section(ui: &mut Ui, pal: &Palette, current: OutputFormat, out: &mut Vec<Intent>) {
-    ui.spacing_mut().item_spacing.y = 6.0;
-    field_label(ui, pal, &aulos_core::fl!("convert-format"), 1.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
-    ui.painter()
-        .rect_filled(rect, CornerRadius::same(theme::radius::MD), pal.bg);
-    ui.painter().rect_stroke(
-        rect,
-        CornerRadius::same(theme::radius::MD),
-        Stroke::new(1.0, pal.stroke),
-        StrokeKind::Inside,
-    );
-    let cells = rect.shrink(4.0);
-    let n = MAIN_FORMATS.len() as f32;
-    let cell_w = (cells.width() - 2.0 * (n - 1.0)) / n;
-    for (i, (format, label)) in MAIN_FORMATS.iter().enumerate() {
-        let cell = Rect::from_min_size(
-            pos2(cells.left() + i as f32 * (cell_w + 2.0), cells.top()),
-            vec2(cell_w, 26.0),
-        );
-        let resp = ui.interact(cell, Id::unique(("convert-format", i)), Sense::click());
-        let selected = *format == current;
-        let r = CornerRadius::same(5);
-        if selected {
-            ui.painter().rect_filled(cell, r, pal.text);
-        } else if resp.hovered() {
-            ui.painter().rect_filled(cell, r, pal.hover);
-        }
-        let (font, fg) = if selected {
-            (theme::semibold(13.0), pal.bg)
-        } else {
-            (theme::medium(13.0), pal.text_1)
-        };
-        paint_text(ui.painter(), cell, Align::Center, label, font, fg);
-        if resp.clicked() {
-            out.push(Intent::Format(*format));
-        }
-    }
-
-    let other = OTHER_FORMATS.iter().position(|f| *f == current);
-    let value = other.map_or_else(
-        || aulos_core::fl!("converter-more-formats"),
-        |i| format_short_label(OTHER_FORMATS[i]),
-    );
-    let dd = Dropdown {
-        salt: "convert-more-formats",
-        value: &value,
-        count: OTHER_FORMATS.len(),
-        selected: other,
-        enabled: true,
-    };
-    if let Some(i) = dropdown(ui, pal, &dd, |i| format_short_label(OTHER_FORMATS[i])) {
-        out.push(Intent::Format(OTHER_FORMATS[i]));
-    }
-}
-
-fn settings_grid(ui: &mut Ui, pal: &Palette, config: &Config, out: &mut Vec<Intent>) {
-    let format = config.convert_format;
-    let flac = config.flac_options;
-    let lossy = config.lossy_options;
-    ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        ui.columns(2, |cols| {
-            quality_cell(&mut cols[0], pal, format, flac, lossy, out);
-            let ui = &mut cols[1];
-            ui.spacing_mut().item_spacing.y = 6.0;
-            field_label(ui, pal, &aulos_core::fl!("convert-sample-rate"), 1.0);
-            let selected = SAMPLE_RATE_OPTIONS
-                .iter()
-                .position(|r| *r == config.convert_sample_rate);
-            let value = rate_label(config.convert_sample_rate);
-            let dd = Dropdown {
-                salt: "convert-rate",
-                value: &value,
-                count: SAMPLE_RATE_OPTIONS.len(),
-                selected,
-                enabled: true,
-            };
-            if let Some(i) = dropdown(ui, pal, &dd, |i| rate_label(SAMPLE_RATE_OPTIONS[i])) {
-                out.push(Intent::Rate(SAMPLE_RATE_OPTIONS[i]));
-            }
-        });
-        ui.columns(2, |cols| {
-            let ui = &mut cols[0];
-            ui.spacing_mut().item_spacing.y = 6.0;
-            let enabled = format == OutputFormat::Flac;
-            let opacity = if enabled { 1.0 } else { 0.38 };
-            field_label(ui, pal, &aulos_core::fl!("convert-flac-bitdepth"), opacity);
-            let value = if enabled {
-                flac_bit_depth_label(flac.bit_depth)
-            } else {
-                aulos_core::fl!("converter-depth-na", format = format_short_label(format))
-            };
-            let selected = FLAC_BIT_DEPTH_OPTIONS
-                .iter()
-                .position(|d| *d == flac.bit_depth);
-            let dd = Dropdown {
-                salt: "convert-depth",
-                value: &value,
-                count: FLAC_BIT_DEPTH_OPTIONS.len(),
-                selected,
-                enabled,
-            };
-            if let Some(i) = dropdown(ui, pal, &dd, |i| {
-                flac_bit_depth_label(FLAC_BIT_DEPTH_OPTIONS[i])
-            }) {
-                out.push(Intent::FlacDepth(FLAC_BIT_DEPTH_OPTIONS[i]));
-            }
-
-            let ui = &mut cols[1];
-            ui.spacing_mut().item_spacing.y = 6.0;
-            field_label(ui, pal, &aulos_core::fl!("converter-channels"), 1.0);
-            let selected = ChannelMode::ALL
-                .iter()
-                .position(|c| *c == config.convert_channels);
-            let channels_value = channels_label(config.convert_channels);
-            let dd = Dropdown {
-                salt: "convert-channels",
-                value: &channels_value,
-                count: ChannelMode::ALL.len(),
-                selected,
-                enabled: true,
-            };
-            if let Some(i) = dropdown(ui, pal, &dd, |i| channels_label(ChannelMode::ALL[i])) {
-                out.push(Intent::Channels(ChannelMode::ALL[i]));
-            }
-        });
-    });
-}
-
-/// The format-specific quality control: FLAC compression, MP3 mode, AAC/Opus
-/// bitrate, Vorbis quality; lossless PCM-style formats have none.
-fn quality_cell(
-    ui: &mut Ui,
-    pal: &Palette,
-    format: OutputFormat,
-    flac: FlacOptions,
-    lossy: LossyOptions,
-    out: &mut Vec<Intent>,
-) {
-    ui.spacing_mut().item_spacing.y = 6.0;
-    match format {
-        OutputFormat::Flac => {
-            field_label(ui, pal, &aulos_core::fl!("converter-compression"), 1.0);
-            let selected = FLAC_COMPRESSION_OPTIONS
-                .iter()
-                .position(|l| *l == flac.compression_level);
-            let value = aulos_core::fl!(
-                "converter-compression-level",
-                level = flac.compression_level
-            );
-            let dd = Dropdown {
-                salt: "convert-quality",
-                value: &value,
-                count: FLAC_COMPRESSION_OPTIONS.len(),
-                selected,
-                enabled: true,
-            };
-            if let Some(i) = dropdown(ui, pal, &dd, |i| {
-                aulos_core::fl!(
-                    "converter-compression-level",
-                    level = FLAC_COMPRESSION_OPTIONS[i]
-                )
-            }) {
-                out.push(Intent::FlacCompression(FLAC_COMPRESSION_OPTIONS[i]));
-            }
-        }
-        OutputFormat::Mp3 => {
-            field_label(ui, pal, &aulos_core::fl!("convert-mp3-mode"), 1.0);
-            let selected = MP3_MODE_OPTIONS.iter().position(|m| *m == lossy.mp3_mode);
-            let value = mp3_mode_label(lossy.mp3_mode);
-            let dd = Dropdown {
-                salt: "convert-quality",
-                value: &value,
-                count: MP3_MODE_OPTIONS.len(),
-                selected,
-                enabled: true,
-            };
-            if let Some(i) = dropdown(ui, pal, &dd, |i| mp3_mode_label(MP3_MODE_OPTIONS[i])) {
-                out.push(Intent::Mp3Mode(MP3_MODE_OPTIONS[i]));
-            }
-        }
-        OutputFormat::Aac | OutputFormat::Opus => {
-            field_label(ui, pal, &aulos_core::fl!("convert-bitrate"), 1.0);
-            let current = if format == OutputFormat::Aac {
-                lossy.aac_bitrate_kbps
-            } else {
-                lossy.opus_bitrate_kbps
-            };
-            let selected = BITRATE_KBPS_OPTIONS.iter().position(|b| *b == current);
-            let value = bitrate_kbps_label(current);
-            let dd = Dropdown {
-                salt: "convert-quality",
-                value: &value,
-                count: BITRATE_KBPS_OPTIONS.len(),
-                selected,
-                enabled: true,
-            };
-            if let Some(i) = dropdown(ui, pal, &dd, |i| {
-                bitrate_kbps_label(BITRATE_KBPS_OPTIONS[i])
-            }) {
-                out.push(Intent::Bitrate(BITRATE_KBPS_OPTIONS[i]));
-            }
-        }
-        OutputFormat::OggVorbis => {
-            field_label(ui, pal, &aulos_core::fl!("convert-vorbis-quality"), 1.0);
-            let selected = VORBIS_QUALITY_OPTIONS
-                .iter()
-                .position(|q| (*q - lossy.vorbis_quality).abs() < 0.01);
-            let value = aulos_core::fl!(
-                "converter-quality-value",
-                q = quality_text(lossy.vorbis_quality)
-            );
-            let dd = Dropdown {
-                salt: "convert-quality",
-                value: &value,
-                count: VORBIS_QUALITY_OPTIONS.len(),
-                selected,
-                enabled: true,
-            };
-            if let Some(i) = dropdown(ui, pal, &dd, |i| {
-                aulos_core::fl!(
-                    "converter-quality-value",
-                    q = quality_text(VORBIS_QUALITY_OPTIONS[i])
-                )
-            }) {
-                out.push(Intent::VorbisQuality(VORBIS_QUALITY_OPTIONS[i]));
-            }
-        }
-        OutputFormat::Wav16
-        | OutputFormat::Wav24
-        | OutputFormat::Wav32Float
-        | OutputFormat::Aiff16
-        | OutputFormat::Aiff24
-        | OutputFormat::Alac => {
-            field_label(ui, pal, &aulos_core::fl!("convert-mp3-mode"), 0.38);
-            let lossless = aulos_core::fl!("converter-lossless");
-            let dd = Dropdown {
-                salt: "convert-quality",
-                value: &lossless,
-                count: 0,
-                selected: None,
-                enabled: false,
-            };
-            dropdown(ui, pal, &dd, |_| String::new());
-        }
-    }
-}
-
-fn channels_label(mode: ChannelMode) -> String {
-    match mode {
-        ChannelMode::Source => aulos_core::fl!("converter-channels-keep"),
-        ChannelMode::Mono => aulos_core::fl!("converter-channels-mono"),
-        ChannelMode::Stereo => aulos_core::fl!("converter-channels-stereo"),
-    }
-}
-
-/// The file name pattern field (committed on Enter / focus loss) with a
-/// token reminder.
-fn pattern_section(ui: &mut Ui, pal: &Palette, pattern: &str, out: &mut Vec<Intent>) {
-    ui.spacing_mut().item_spacing.y = 6.0;
-    field_label(ui, pal, &aulos_core::fl!("converter-pattern-label"), 1.0);
-    let id = Id::unique("convert-pattern");
-    let focused = ui.memory(|m| m.has_focus(id));
-    // While editing, the draft lives in egui's temp storage; otherwise the
-    // field mirrors the saved setting.
-    let mut draft = if focused {
-        ui.data(|d| d.get_temp::<String>(id))
-            .unwrap_or_else(|| pattern.to_owned())
-    } else {
-        pattern.to_owned()
-    };
-    let resp = ui.add(
-        TextEdit::singleline(&mut draft)
-            .id(id)
-            .hint_text(RichText::new(naming::DEFAULT_PATTERN).color(pal.text_4))
-            .desired_width(ui.available_width())
-            .margin(vec2(10.0, 7.0))
-            .font(theme::mono(11.5))
-            .background_color(pal.bg),
-    );
-    crate::widgets::reveal_focused(ui, &resp);
-    ui.painter().rect_stroke(
-        resp.rect,
-        CornerRadius::same(theme::radius::SM),
-        Stroke::new(
-            1.0,
-            if resp.has_focus() {
-                pal.text
-            } else {
-                pal.input_bd
-            },
-        ),
-        StrokeKind::Inside,
-    );
-    if resp.has_focus() || resp.changed() {
-        ui.data_mut(|d| d.insert_temp(id, draft.clone()));
-    }
-    if resp.lost_focus() && draft != pattern {
-        out.push(Intent::Pattern(draft));
-    }
-    ui.label(
-        RichText::new(aulos_core::fl!(
-            "converter-pattern-hint",
-            tokens = "{artist} {album_artist} {album} {title} {track:02} {disc} {year} {genre} {filename}"
-        ))
-            .font(theme::regular(11.0))
-            .color(pal.text_3),
-    );
-}
-
-/// "Live at Harbour Hall.cue · 14 tracks found" for the first CUE sheet in
-/// the queue, or a hint when there is none.
-fn cue_summary(jobs: &[ConvertJob]) -> String {
-    let Some(job) = jobs
-        .iter()
-        .find(|j| j.kind == JobKind::CueSplit && j.state.is_active())
-    else {
-        return aulos_core::fl!("converter-cue-hint");
-    };
-    let name = job
-        .source
-        .file_name()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    match job.source_info.as_ref().and_then(|i| i.cue_tracks) {
-        Some(n) => aulos_core::fl!("converter-cue-found", name = name.as_str(), count = n),
-        None => name,
-    }
-}
-
-/// A title + description on the left and an on/off switch on the right.
-fn switch_row(
-    ui: &mut Ui,
-    pal: &Palette,
-    title: &str,
-    desc: &str,
-    value: bool,
-    intent: impl FnOnce(bool) -> Intent,
-    out: &mut Vec<Intent>,
-) {
-    let mut on = value;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        let switch_w = 34.0;
-        ui.allocate_ui_with_layout(
-            vec2((ui.available_width() - switch_w - 10.0).max(40.0), 36.0),
-            Layout::top_down(Align::Min),
-            |ui| {
-                ui.spacing_mut().item_spacing.y = 1.0;
-                ui.add(
-                    Label::new(
-                        RichText::new(title)
-                            .font(theme::semibold(13.0))
-                            .color(pal.text),
-                    )
-                    .truncate(),
-                );
-                ui.add(
-                    Label::new(
-                        RichText::new(desc)
-                            .font(theme::regular(12.0))
-                            .color(pal.text_2),
-                    )
-                    .truncate(),
-                );
-            },
-        );
-        if toggle(ui, &mut on).changed() {
-            out.push(intent(on));
-        }
-    });
-}
-
-fn folder_section(ui: &mut Ui, pal: &Palette, config: &Config, out: &mut Vec<Intent>) {
-    ui.spacing_mut().item_spacing.y = 6.0;
-    field_label(ui, pal, &aulos_core::fl!("converter-output-folder"), 1.0);
-    let dir = convert::out_dir(config);
-    let width = ui.available_width();
-    let mut job = LayoutJob::single_section(
-        dir.display().to_string(),
-        TextFormat {
-            font_id: theme::mono(11.5),
-            color: pal.text,
-            ..Default::default()
-        },
-    );
-    job.wrap = TextWrapping {
-        max_width: width - 20.0,
-        break_anywhere: true,
-        ..Default::default()
-    };
-    let galley = ui.painter().layout_job(job);
-    let (rect, _) = ui.allocate_exact_size(
-        vec2(width, (galley.size().y + 12.0).max(32.0)),
-        Sense::hover(),
-    );
-    ui.painter()
-        .rect_filled(rect, CornerRadius::same(theme::radius::SM), pal.bg);
-    ui.painter().rect_stroke(
-        rect,
-        CornerRadius::same(theme::radius::SM),
-        Stroke::new(1.0, pal.input_bd),
-        StrokeKind::Inside,
-    );
-    ui.painter().galley(
-        pos2(rect.left() + 10.0, rect.center().y - galley.size().y / 2.0),
-        galley,
-        pal.text,
-    );
-    ui.horizontal(|ui| {
-        if pill_button_enabled(
-            ui,
-            &aulos_core::fl!("convert-dir-change"),
-            Some(regular::PENCIL_SIMPLE),
-            PillKind::Secondary,
-            28.0,
-            0.0,
-            true,
-        )
-        .clicked()
-        {
-            out.push(Intent::ChangeDir);
-        }
-        if pill_button_enabled(
-            ui,
-            &aulos_core::fl!("converter-open"),
-            Some(regular::FOLDER_OPEN),
-            PillKind::Ghost,
-            28.0,
-            0.0,
-            true,
-        )
-        .clicked()
-        {
-            out.push(Intent::OpenDir(dir.clone()));
-        }
-    });
-}
-
-/// A dropdown field: what it shows and which option is current.
-struct Dropdown<'a> {
-    salt: &'a str,
-    value: &'a str,
-    count: usize,
-    selected: Option<usize>,
-    enabled: bool,
-}
-
-/// A 32px dropdown field showing `dd.value`; `label_of(i)` names option `i`.
-/// Returns the option picked this frame.
-fn dropdown(
-    ui: &mut Ui,
-    pal: &Palette,
-    dd: &Dropdown<'_>,
-    label_of: impl Fn(usize) -> String,
-) -> Option<usize> {
-    let Dropdown {
-        salt,
-        value,
-        count,
-        selected,
-        enabled,
-    } = *dd;
-    let opacity = if enabled { 1.0 } else { 0.38 };
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
-    let resp = ui.interact(
-        rect,
-        Id::unique(salt),
-        if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    let radius = CornerRadius::same(theme::radius::SM);
-    ui.painter().rect_filled(rect, radius, pal.bg);
-    ui.painter().rect_stroke(
-        rect,
-        radius,
-        Stroke::new(1.0, pal.input_bd.gamma_multiply(opacity)),
-        StrokeKind::Inside,
-    );
-    let text_rect = Rect::from_min_max(
-        pos2(rect.left() + 10.0, rect.top()),
-        pos2(rect.right() - 28.0, rect.bottom()),
-    );
-    paint_text(
-        ui.painter(),
-        text_rect,
-        Align::Min,
-        value,
-        theme::regular(13.0),
-        pal.text.gamma_multiply(opacity),
-    );
-    if count > 0 {
-        paint_icon(
-            ui.painter(),
-            pos2(rect.right() - 16.0, rect.center().y),
-            regular::CARET_DOWN,
-            11.0,
-            pal.text_3,
-            false,
-        );
-    }
-    if !enabled || count == 0 {
-        return None;
-    }
-    let mut picked = None;
-    Popup::menu(&resp).width(rect.width()).show(|ui| {
-        for i in 0..count {
-            if ui
-                .selectable_label(selected == Some(i), label_of(i))
-                .clicked()
-            {
-                picked = Some(i);
-            }
-        }
-    });
-    picked
+    let card = div()
+        .flex_none()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .gap(dp(14.0))
+        .p(dp(16.0))
+        .rounded(dp(radius::XL))
+        .bg(pal.surface_1)
+        .border_1()
+        .border_color(pal.stroke)
+        .child(content)
+        .child(footer);
+    if full { card.flex_1().min_w_0() } else { card }
 }
 
 // ---------------------------------------------------------------- intents
 
-fn apply(app: &mut App, intent: Intent) {
+fn apply(app: &mut AulosApp, intent: Intent, cx: &mut Context<AulosApp>) {
     match intent {
         Intent::AddFiles => {
-            let tx = app.views.converter.tx.clone();
-            let ctx = app.wake.clone();
-            app.handle.spawn(async move {
-                let files = pick_files().await;
-                // Cancelled: nothing to add.
-                if !files.is_empty() {
-                    let _ = tx.send(Picked::Files(files));
-                    ctx.request_repaint();
-                }
-            });
+            let filter = Filter::new(
+                aulos_core::fl!("converter-filter-name"),
+                playcore::format::SUPPORTED_EXTENSIONS
+                    .iter()
+                    .chain(["cue", "mkv", "mov", "avi"].iter())
+                    .copied(),
+            );
+            app.pick_files(
+                aulos_core::fl!("converter-pick-files-title"),
+                Some(filter),
+                cx,
+                |app, files, cx| {
+                    let probes = app.session.convert.enqueue(files);
+                    app.run(probes, cx);
+                },
+            );
         }
         Intent::ChangeDir => {
-            let tx = app.views.converter.tx.clone();
-            let ctx = app.wake.clone();
-            app.handle.spawn(async move {
-                if let Some(dir) = pick_folder().await {
-                    let _ = tx.send(Picked::OutDir(dir));
-                    ctx.request_repaint();
-                }
-            });
+            app.pick_folder(
+                aulos_core::fl!("converter-pick-folder-title"),
+                cx,
+                |app, dir, cx| set_config(app, cx, |c| c.convert_out_dir = Some(dir)),
+            );
         }
         Intent::OpenDir(dir) => {
             if let Err(error) = aulos_core::desktop::browser::open_path(&dir) {
-                app.toast_error(error);
+                app.toast_error(error, cx);
             }
         }
-        Intent::Format(format) => set_config(app, |c| c.convert_format = format),
-        Intent::Rate(rate) => set_config(app, |c| c.convert_sample_rate = rate),
-        Intent::Channels(mode) => set_config(app, |c| c.convert_channels = mode),
+        Intent::Format(format) => set_config(app, cx, |c| c.convert_format = format),
+        Intent::Rate(rate) => set_config(app, cx, |c| c.convert_sample_rate = rate),
+        Intent::Channels(mode) => set_config(app, cx, |c| c.convert_channels = mode),
         Intent::Pattern(pattern) => {
-            // An emptied field goes back to the default instead of naming
-            // every file after its source.
+            // An emptied field goes back to the default instead of naming every file after its
+            // source.
             let pattern = pattern.trim();
             let pattern = if pattern.is_empty() {
                 naming::DEFAULT_PATTERN
             } else {
                 pattern
             };
-            set_config(app, |c| c.convert_name_pattern = pattern.to_owned());
+            set_config(app, cx, |c| c.convert_name_pattern = pattern.to_owned());
         }
-        Intent::SplitCue(on) => set_config(app, |c| c.convert_split_cue = on),
-        Intent::CopyTags(on) => set_config(app, |c| c.convert_copy_tags = on),
-        Intent::Pause => app.session.convert.pause(),
+        Intent::SplitCue(on) => set_config(app, cx, |c| c.convert_split_cue = on),
+        Intent::CopyTags(on) => set_config(app, cx, |c| c.convert_copy_tags = on),
+        Intent::Pause => {
+            app.session.convert.pause();
+            cx.notify();
+        }
         Intent::Resume => {
             let effect = app.session.convert.resume();
-            app.run(effect);
+            app.run(effect, cx);
         }
         Intent::FlacCompression(level) => {
-            set_config(app, |c| c.flac_options.compression_level = level)
+            set_config(app, cx, |c| c.flac_options.compression_level = level);
         }
-        Intent::FlacDepth(depth) => set_config(app, |c| c.flac_options.bit_depth = depth),
-        Intent::Mp3Mode(mode) => set_config(app, |c| c.lossy_options.mp3_mode = mode),
-        Intent::Bitrate(kbps) => set_config(app, |c| match c.convert_format {
+        Intent::FlacDepth(depth) => set_config(app, cx, |c| c.flac_options.bit_depth = depth),
+        Intent::Mp3Mode(mode) => set_config(app, cx, |c| c.lossy_options.mp3_mode = mode),
+        Intent::Bitrate(kbps) => set_config(app, cx, |c| match c.convert_format {
             OutputFormat::Aac => c.lossy_options.aac_bitrate_kbps = kbps,
             _ => c.lossy_options.opus_bitrate_kbps = kbps,
         }),
-        Intent::VorbisQuality(q) => set_config(app, |c| c.lossy_options.vorbis_quality = q),
+        Intent::VorbisQuality(q) => set_config(app, cx, |c| c.lossy_options.vorbis_quality = q),
         Intent::Start => {
             let effect = app.session.convert.start_queue(&app.session.config.config);
-            app.run(effect);
+            app.run(effect, cx);
         }
-        Intent::CancelAll => app.session.convert.cancel_all(),
-        Intent::ClearFinished => app.session.convert.clear_finished(),
-        Intent::Cancel(id) => app.session.convert.cancel(id),
-        Intent::Retry(id) => app.session.convert.retry(id),
-        Intent::Remove(id) => app.session.convert.remove(id),
+        Intent::CancelAll => {
+            app.session.convert.cancel_all();
+            cx.notify();
+        }
+        Intent::ClearFinished => {
+            app.session.convert.clear_finished();
+            cx.notify();
+        }
+        Intent::Cancel(id) => {
+            app.session.convert.cancel(id);
+            cx.notify();
+        }
+        Intent::Retry(id) => {
+            app.session.convert.retry(id);
+            cx.notify();
+        }
+        Intent::Remove(id) => {
+            app.session.convert.remove(id);
+            cx.notify();
+        }
+        Intent::Pane(pane) => {
+            app.views.converter.pane = pane;
+            cx.notify();
+        }
     }
 }
 
 /// Changes the persisted converter settings.
-fn set_config(app: &mut App, change: impl FnOnce(&mut Config)) {
+fn set_config(app: &mut AulosApp, cx: &mut Context<AulosApp>, change: impl FnOnce(&mut Config)) {
     change(&mut app.session.config.config);
     app.session.config.save();
+    cx.notify();
 }
 
-/// Applies what the pickers brought back since the last frame.
-fn drain_picks(app: &mut App) {
-    while let Ok(picked) = app.views.converter.rx.try_recv() {
-        match picked {
-            Picked::Files(files) => {
-                let probes = app.session.convert.enqueue(files);
-                app.run(probes);
-            }
-            Picked::OutDir(dir) => set_config(app, |c| c.convert_out_dir = Some(dir)),
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quality_text_drops_a_zero_fraction() {
+        assert_eq!(quality_text(4.0), "4");
+        assert_eq!(quality_text(-1.0), "-1");
+        assert_eq!(quality_text(2.5), "2.5");
     }
-}
 
-// ---------------------------------------------------------------- pickers
-
-/// The files the user picked; empty when the dialog was cancelled.
-async fn pick_files() -> Vec<PathBuf> {
-    let filter_name = aulos_core::fl!("converter-filter-name");
-    let filter = Filter::new(
-        &filter_name,
-        playcore::format::SUPPORTED_EXTENSIONS
-            .iter()
-            .chain(["cue", "mkv", "mov", "avi"].iter())
-            .copied(),
-    );
-    dialogs::pick_files(
-        &aulos_core::fl!("converter-pick-files-title"),
-        Some(&filter),
-    )
-    .await
-}
-
-/// The folder the user picked; `None` when the dialog was cancelled.
-async fn pick_folder() -> Option<PathBuf> {
-    dialogs::pick_folder(&aulos_core::fl!("converter-pick-folder-title")).await
+    #[test]
+    fn extension_label_is_upper_case() {
+        assert_eq!(extension_upper(Path::new("/a/b.flac")), "FLAC");
+    }
 }

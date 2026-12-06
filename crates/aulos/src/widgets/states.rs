@@ -1,223 +1,161 @@
-use super::button::{PillKind, pill_button};
-use super::text::paint_icon;
-use crate::theme::{self, ColorExt, Theme};
-use egui::{Align, CornerRadius, Layout, Sense, Ui, vec2};
+//! Empty, error and loading states.
 
-/// Top padding that centres an empty-state block of `content_h` in `avail_h`
-/// (never negative-looking: at least 8pt), so short windows still fit it.
-fn top_pad(avail_h: f32, content_h: f32) -> f32 {
-    ((avail_h - content_h) * 0.5 - 10.0).clamp(8.0, 140.0)
+use gpui::ColorExt as _;
+use std::time::Duration;
+
+use gpui::{
+    Animation, AnimationExt, AnyElement, App, ElementId, FontWeight, IntoElement, ParentElement,
+    RenderOnce, SharedString, Styled, Window, div, ease_in_out, relative,
+};
+
+use super::icon::{Icon, icon};
+use crate::theme::{FONT_MONO, ThemeExt, dp, radius};
+
+/// A centred empty/error block: an icon tile, a title, a body, an optional one-line technical
+/// `detail` and any number of action buttons (usually [`super::Pill`]s).
+#[derive(IntoElement)]
+pub struct EmptyState {
+    icon: Icon,
+    title: SharedString,
+    body: SharedString,
+    detail: Option<SharedString>,
+    error: bool,
+    actions: Vec<AnyElement>,
 }
 
-/// Height of `body` wrapped at `w` in `font`.
-fn body_height(ui: &Ui, body: &str, font: egui::FontId, w: f32) -> f32 {
-    ui.painter()
-        .layout(body.to_owned(), font, egui::Color32::WHITE, w)
-        .size()
-        .y
+impl EmptyState {
+    pub fn new(icon: Icon, title: impl Into<SharedString>, body: impl Into<SharedString>) -> Self {
+        Self {
+            icon,
+            title: title.into(),
+            body: body.into(),
+            detail: None,
+            error: false,
+            actions: Vec::new(),
+        }
+    }
+
+    /// A danger-tinted tile instead of the reed one.
+    pub fn error(mut self) -> Self {
+        self.error = true;
+        self
+    }
+
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    pub fn action(mut self, action: impl IntoElement) -> Self {
+        self.actions.push(action.into_any_element());
+        self
+    }
 }
 
-/// Centred empty/error block: an icon in a 56px disc, a title, a body and an
-/// optional pill button. Returns true when the button was clicked.
-pub fn empty_state(ui: &mut Ui, icon: &str, title: &str, body: &str, action: Option<&str>) -> bool {
-    empty_state_tinted(ui, icon, title, body, action, None)
+impl RenderOnce for EmptyState {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = cx.pal();
+        let (bg, fg) = if self.error {
+            (p.danger.opacity(0.14), gpui::rgb(0xEE8A7E))
+        } else {
+            (p.surface_1, p.reed)
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(dp(4.0))
+            .px(dp(16.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(dp(56.0))
+                    .mb(dp(10.0))
+                    .rounded(dp(14.0))
+                    .bg(bg)
+                    .child(icon(self.icon, 26.0, false, fg)),
+            )
+            .child(
+                div()
+                    .text_size(dp(20.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.text)
+                    .child(self.title),
+            )
+            .child(
+                div()
+                    .max_w(dp(360.0))
+                    .text_size(dp(14.0))
+                    .text_center()
+                    .text_color(p.text_2)
+                    .child(self.body),
+            )
+            .children(self.detail.map(|d| {
+                div()
+                    .max_w(dp(360.0))
+                    .truncate()
+                    .font_family(FONT_MONO)
+                    .text_size(dp(11.0))
+                    .text_color(p.text_3)
+                    .child(d)
+            }))
+            .when_some_actions(self.actions)
+    }
 }
 
-pub fn empty_state_tinted(
-    ui: &mut Ui,
-    icon: &str,
-    title: &str,
-    body: &str,
-    action: Option<&str>,
-    tint: Option<egui::Color32>,
-) -> bool {
-    let t = Theme::get(ui.ctx());
-    let tint = tint.unwrap_or(t.pal.text_2);
-    let mut clicked = false;
-    let avail = ui.available_rect_before_wrap();
-    let w = 360.0_f32.min(avail.width());
-    let body_h = body_height(ui, body, theme::regular(13.5), w);
-    let content_h = 56.0 + 14.0 + 26.0 + 2.0 + body_h + action.map_or(0.0, |_| 44.0);
-    // Too short for the icon disc as well: drop it so the text and the
-    // action stay in view.
-    let compact = avail.height() < content_h + 16.0;
-    let top = if compact {
-        4.0
-    } else {
-        top_pad(avail.height(), content_h)
-    };
-    ui.allocate_ui_with_layout(
-        vec2(avail.width(), avail.height().max(120.0)),
-        Layout::top_down(Align::Center),
-        |ui| {
-            // A window too short for the block scrolls it instead of clipping.
-            egui::ScrollArea::vertical()
-                .auto_shrink(false)
-                .id_salt("empty-state")
-                .show(ui, |ui| {
-                    ui.with_layout(Layout::top_down(Align::Center), |ui| {
-                        ui.add_space(top);
-                        if !compact {
-                            let (rect, _) =
-                                ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
-                            ui.painter().rect_filled(
-                                rect,
-                                CornerRadius::same(28),
-                                tint.alpha(0.12),
-                            );
-                            paint_icon(ui.painter(), rect.center(), icon, 26.0, tint, false);
-                            ui.add_space(14.0);
-                        }
-                        ui.label(egui::RichText::new(title).font(theme::semibold(19.0)));
-                        ui.add_space(2.0);
-                        ui.allocate_ui(vec2(w, body_h), |ui| {
-                            ui.with_layout(Layout::top_down(Align::Center), |ui| {
-                                ui.label(
-                                    egui::RichText::new(body)
-                                        .color(t.pal.text_2)
-                                        .font(theme::regular(13.5)),
-                                );
-                            });
-                        });
-                        if let Some(a) = action {
-                            ui.add_space(10.0);
-                            clicked =
-                                pill_button(ui, a, None, PillKind::Primary, 34.0, 0.0).clicked();
-                        }
-                    });
-                });
-        },
-    );
-    clicked
+trait ActionsRow: Sized {
+    fn when_some_actions(self, actions: Vec<AnyElement>) -> Self;
 }
 
-/// Height of an empty state's `detail` line with its gap above.
-const DETAIL_H: f32 = 22.0;
-
-/// What [`empty_state_actions`] says.
-pub struct EmptyState<'a> {
-    pub icon: &'a str,
-    pub title: &'a str,
-    pub body: &'a str,
-    /// A technical line (an error message) under the body, shown on one line
-    /// and elided, with the full text on hover.
-    pub detail: Option<&'a str>,
-    /// Danger-tinted tile instead of the reed one.
-    pub error: bool,
-}
-
-/// Design empty state: a 56px rounded-square tile (reed icon, or danger-tinted
-/// for an error), title, body and a primary + optional secondary pill.
-/// Returns `(primary_clicked, secondary_clicked)`.
-pub fn empty_state_actions(
-    ui: &mut Ui,
-    state: &EmptyState,
-    primary: &str,
-    secondary: Option<&str>,
-) -> (bool, bool) {
-    let EmptyState {
-        icon,
-        title,
-        body,
-        detail,
-        error,
-    } = *state;
-    let t = Theme::get(ui.ctx());
-    let (bg, fg) = if error {
-        (
-            t.pal.danger.alpha(0.14),
-            egui::Color32::from_rgb(0xEE, 0x8A, 0x7E),
+impl ActionsRow for gpui::Div {
+    fn when_some_actions(self, actions: Vec<AnyElement>) -> Self {
+        if actions.is_empty() {
+            return self;
+        }
+        self.child(
+            div()
+                .flex()
+                .flex_row()
+                .gap(dp(8.0))
+                .mt(dp(10.0))
+                .children(actions),
         )
-    } else {
-        (t.pal.surface_1, t.pal.reed)
-    };
-    let mut clicks = (false, false);
-    let avail = ui.available_rect_before_wrap();
-    let w = 360.0_f32.min(avail.width());
-    let body_h = body_height(ui, body, theme::regular(14.0), w);
-    let detail_h = detail.map_or(0.0, |_| DETAIL_H);
-    let content_h = 56.0 + 14.0 + 28.0 + 2.0 + body_h + detail_h + 44.0;
-    // Too short for the icon disc as well: drop it so the text and the
-    // action stay in view.
-    let compact = avail.height() < content_h + 16.0;
-    let top = if compact {
-        4.0
-    } else {
-        top_pad(avail.height(), content_h)
-    };
-    ui.allocate_ui_with_layout(
-        vec2(avail.width(), avail.height().max(120.0)),
-        Layout::top_down(Align::Center),
-        |ui| {
-            // A window too short for the block scrolls it instead of clipping.
-            egui::ScrollArea::vertical()
-                .auto_shrink(false)
-                .id_salt("empty-state")
-                .show(ui, |ui| {
-                    ui.with_layout(Layout::top_down(Align::Center), |ui| {
-                        ui.add_space(top);
-                        if !compact {
-                            let (rect, _) =
-                                ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
-                            ui.painter().rect_filled(rect, CornerRadius::same(14), bg);
-                            paint_icon(ui.painter(), rect.center(), icon, 26.0, fg, false);
-                            ui.add_space(14.0);
-                        }
-                        ui.label(egui::RichText::new(title).font(theme::semibold(20.0)));
-                        ui.add_space(2.0);
-                        ui.allocate_ui(vec2(w, body_h), |ui| {
-                            ui.with_layout(Layout::top_down(Align::Center), |ui| {
-                                ui.label(
-                                    egui::RichText::new(body)
-                                        .color(t.pal.text_2)
-                                        .font(theme::regular(14.0)),
-                                );
-                            });
-                        });
-                        if let Some(detail) = detail {
-                            ui.add_space(DETAIL_H - 14.0);
-                            ui.allocate_ui(vec2(w, 14.0), |ui| {
-                                ui.with_layout(Layout::top_down(Align::Center), |ui| {
-                                    ui.add(
-                                        egui::Label::new(
-                                            egui::RichText::new(detail)
-                                                .color(t.pal.text_3)
-                                                .font(theme::mono(11.0)),
-                                        )
-                                        .truncate(),
-                                    )
-                                    .on_hover_text(detail);
-                                });
-                            });
-                        }
-                        ui.add_space(10.0);
-                        ui.horizontal(|ui| {
-                            let pw = 140.0 + secondary.map_or(0.0, |_| 150.0);
-                            ui.add_space(((ui.available_width() - pw) * 0.5).max(0.0));
-                            clicks.0 = pill_button(ui, primary, None, PillKind::Primary, 34.0, 0.0)
-                                .clicked();
-                            if let Some(sec) = secondary {
-                                clicks.1 =
-                                    pill_button(ui, sec, None, PillKind::Secondary, 34.0, 0.0)
-                                        .clicked();
-                            }
-                        });
-                    });
-                });
-        },
-    );
-    clicks
+    }
 }
 
-/// A pulsing placeholder block (loading state).
-pub fn skeleton(ui: &mut Ui, rect: egui::Rect, radius: u8) {
-    let t = Theme::get(ui.ctx());
-    let phase = (ui.input(|i| i.time) * 2.4).sin() as f32 * 0.5 + 0.5;
-    ui.painter().rect_filled(
-        rect,
-        CornerRadius::same(radius),
-        t.pal.surface_hi.alpha(0.45 + 0.35 * phase),
-    );
-    ui.ctx()
-        .request_repaint_after(std::time::Duration::from_millis(50));
+/// A pulsing placeholder block (`width` is a fraction of the parent, or `None` for full).
+pub fn skeleton(id: impl Into<ElementId>, width: Option<f32>, height: f32, cx: &App) -> AnyElement {
+    let p = cx.pal();
+    div()
+        .h(dp(height))
+        .w(width.map_or_else(|| relative(1.0), relative))
+        .rounded(dp(radius::SM))
+        .bg(p.surface_2)
+        .with_animation(
+            id,
+            Animation::new(Duration::from_millis(1400))
+                .repeat()
+                .with_easing(ease_in_out),
+            |el, t| el.opacity(0.45 + 0.55 * (1.0 - (2.0 * t - 1.0).abs())),
+        )
+        .into_any_element()
+}
+
+/// A centred spinner-less "loading" line: icon + text.
+pub fn loading_state(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+    let p = cx.pal();
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(dp(8.0))
+        .text_size(dp(13.0))
+        .text_color(p.text_2)
+        .child(icon(Icon::CircleNotch, 16.0, false, p.text_2))
+        .child(text.into())
 }
