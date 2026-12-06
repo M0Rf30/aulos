@@ -43,9 +43,8 @@ const CHANNEL_ID: &str = "playback";
 const NOTIFICATION_ID: jint = 1;
 /// The longest side of the cover handed to the system, in pixels.
 const ART_SIZE: i32 = 512;
-/// The longest the wake lock may be held without being renewed: frames stop
-/// while the app is in the background, so a lock that nothing releases (the
-/// queue stalls there, see AGENTS.md) must still run out.
+/// The longest the wake lock may be held without being renewed: a lock that
+/// nothing releases (the queue stalls in the background) must still run out.
 const WAKE_CAP_MS: i64 = 4 * 3_600_000;
 /// Added to the time left in the track before the wake lock lapses.
 const WAKE_SLACK_MS: i64 = 60_000;
