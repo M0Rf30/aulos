@@ -125,7 +125,6 @@ pub enum Icon {
     PlugsConnected,
     LockKey,
     LockKeyOpen,
-    SlidersHorizontal,
 }
 
 impl Icon {
@@ -247,7 +246,6 @@ impl Icon {
             Self::PlugsConnected => "\u{EB5A}",
             Self::LockKey => "\u{E2FE}",
             Self::LockKeyOpen => "\u{E300}",
-            Self::SlidersHorizontal => "\u{E434}",
         }
     }
 }
