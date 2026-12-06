@@ -125,6 +125,8 @@ pub enum Icon {
     PlugsConnected,
     LockKey,
     LockKeyOpen,
+    PauseCircle,
+    Prohibit,
 }
 
 impl Icon {
@@ -246,6 +248,8 @@ impl Icon {
             Self::PlugsConnected => "\u{EB5A}",
             Self::LockKey => "\u{E2FE}",
             Self::LockKeyOpen => "\u{E300}",
+            Self::PauseCircle => "\u{E3A0}",
+            Self::Prohibit => "\u{E3DE}",
         }
     }
 }
