@@ -112,6 +112,8 @@ pub enum Icon {
     Key,
     SpinnerGap,
     DotsSixVertical,
+    SlidersHorizontal,
+    MinusCircle,
 }
 
 impl Icon {
@@ -220,6 +222,8 @@ impl Icon {
             Self::Key => "\u{E2D6}",
             Self::SpinnerGap => "\u{E66C}",
             Self::DotsSixVertical => "\u{EAE2}",
+            Self::SlidersHorizontal => "\u{E434}",
+            Self::MinusCircle => "\u{E32C}",
         }
     }
 }
