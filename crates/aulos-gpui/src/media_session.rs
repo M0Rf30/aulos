@@ -16,8 +16,10 @@ use crate::app::Incoming;
 fn native_window(window: &Window) -> Option<NativeWindow> {
     #[cfg(windows)]
     {
-        use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
-        if let Ok(handle) = window.window_handle()
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        // `Window` has an inherent `window_handle` returning gpui's own handle; the raw
+        // one comes from the trait.
+        if let Ok(handle) = HasWindowHandle::window_handle(window)
             && let RawWindowHandle::Win32(handle) = handle.as_raw()
         {
             return Some(NativeWindow(handle.hwnd.get() as usize));
