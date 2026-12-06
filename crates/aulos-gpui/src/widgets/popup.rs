@@ -195,6 +195,14 @@ fn panel(
         }
         top += height;
     }
+    // Long menus (a list of tag fields) scroll instead of running off the window.
+    if path.is_empty() && entries.len() > 12 {
+        return column
+            .id("menu-scroll")
+            .max_h(dp(340.0))
+            .overflow_y_scroll()
+            .into_any_element();
+    }
     column.into_any_element()
 }
 

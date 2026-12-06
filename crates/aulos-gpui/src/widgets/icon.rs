@@ -114,6 +114,10 @@ pub enum Icon {
     DotsSixVertical,
     SlidersHorizontal,
     MinusCircle,
+    Circle,
+    FunnelSimple,
+    Broom,
+    Image,
 }
 
 impl Icon {
@@ -224,6 +228,10 @@ impl Icon {
             Self::DotsSixVertical => "\u{EAE2}",
             Self::SlidersHorizontal => "\u{E434}",
             Self::MinusCircle => "\u{E32C}",
+            Self::Circle => "\u{E18A}",
+            Self::FunnelSimple => "\u{E268}",
+            Self::Broom => "\u{EC54}",
+            Self::Image => "\u{E2CA}",
         }
     }
 }

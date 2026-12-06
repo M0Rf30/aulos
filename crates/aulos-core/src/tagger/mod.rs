@@ -29,6 +29,7 @@ pub mod work;
 pub use cluster::{Cluster, ClusterKey};
 pub use edit::{FieldRow, FieldValue, PictureRow};
 pub use facts::Facts;
+pub use tagcore::keys;
 pub use file::{AcoustIdHit, FileId, FileStatus, SubmissionState, TagFile, TrackAssignment};
 pub use message::{TaggerEvent, TaggerMessage};
 pub use state::{
@@ -58,6 +59,14 @@ pub enum TagAction {
     LookUp,
     /// "Scan with AcoustID": load, then fingerprint and identify the files.
     AcoustId,
+}
+
+/// The file extensions the tag editor's file picker offers: audio only.
+pub fn audio_extensions() -> impl Iterator<Item = &'static str> {
+    playcore::format::SCAN_EXTENSIONS
+        .iter()
+        .copied()
+        .filter(|e| !playcore::format::VIDEO_CONTAINER_EXTENSIONS.contains(e))
 }
 
 /// Whether `track` is a file Aulos can edit tags of: a file of the local

@@ -48,8 +48,10 @@ actions!(
 pub fn bind(cx: &mut App) {
     let app = Some("AulosApp");
     let viz = Some("Visualizer");
+    // Printable keys must reach a focused text field instead.
+    let typing = Some("AulosApp && !EditableText");
     cx.bind_keys([
-        KeyBinding::new("space", TogglePlay, app),
+        KeyBinding::new("space", TogglePlay, typing),
         KeyBinding::new("escape", Back, app),
         KeyBinding::new("enter", Confirm, app),
         KeyBinding::new("up", SelectPrevious, app),
@@ -57,7 +59,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("left", PreviousPreset, viz),
         KeyBinding::new("right", NextPreset, viz),
         KeyBinding::new("l", ToggleLock, viz),
-        KeyBinding::new("/", FocusSearch, app),
+        KeyBinding::new("/", FocusSearch, typing),
         KeyBinding::new("ctrl-f", FocusSearch, app),
         KeyBinding::new("alt-left", HistoryBack, app),
         KeyBinding::new("alt-right", HistoryForward, app),
