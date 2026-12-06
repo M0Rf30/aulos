@@ -179,7 +179,7 @@ jobs:
           name="aulos-${VERSION}-${TARGET}"
           mkdir -p "dist/${name}"
           cp target/release/aulos LICENSE README.md justfile "dist/${name}/"
-          cp -r resources "dist/${name}/resources"
+          cp -R resources "dist/${name}/resources"
           tar -C dist -czf "dist/${name}.tar.gz" "${name}"
           (cd dist && sha256sum "${name}.tar.gz" > "${name}.tar.gz.sha256")
           ls -l dist
