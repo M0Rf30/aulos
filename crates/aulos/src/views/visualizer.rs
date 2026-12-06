@@ -35,6 +35,8 @@ const BROWSER_TOP: f32 = 56.0;
 
 pub enum VisualizerEvent {
     Close,
+    /// The renderer found no GPU to draw on.
+    NoGpu,
     /// Lock, sensitivity or the preset on screen changed: persist them.
     Prefs(Settings),
 }
@@ -58,6 +60,8 @@ pub struct VisualizerView {
     focus: FocusHandle,
     /// Move focus to the search field (browser open) or the view (closed) at the next frame.
     refocus: bool,
+    /// `NoGpu` was emitted for the current opening.
+    gpu_reported: bool,
     browser: bool,
     field: InputField,
     /// What `rows` was built from: the query and the number of presets.
@@ -133,6 +137,7 @@ impl VisualizerView {
             now: None,
             focus: cx.focus_handle(),
             refocus: false,
+            gpu_reported: false,
             browser: false,
             field,
             rows_for: None,
@@ -153,6 +158,7 @@ impl VisualizerView {
         self.last_input = Instant::now();
         self.browser = false;
         self.refocus = true;
+        self.gpu_reported = false;
         self.rows_for = None;
     }
 
@@ -619,6 +625,9 @@ impl Render for VisualizerView {
         window.request_animation_frame();
         if let Some(pcm) = &self.pcm {
             self.viz.frame(window, pcm);
+            if self.viz.no_gpu() && !std::mem::replace(&mut self.gpu_reported, true) {
+                cx.emit(VisualizerEvent::NoGpu);
+            }
         }
         if std::mem::take(&mut self.refocus) {
             if self.browser {

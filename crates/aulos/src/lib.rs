@@ -38,6 +38,8 @@ mod theme;
 #[cfg(ui)]
 mod toast;
 #[cfg(ui)]
+mod topmost;
+#[cfg(ui)]
 mod tray;
 #[cfg(ui)]
 mod views;

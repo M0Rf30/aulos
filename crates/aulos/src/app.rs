@@ -156,6 +156,10 @@ impl AulosApp {
                 &visualizer,
                 |app, _, event: &VisualizerEvent, cx| match event {
                     VisualizerEvent::Close => app.set_visualizer(false, cx),
+                    VisualizerEvent::NoGpu => {
+                        app.set_visualizer(false, cx);
+                        app.toast_error(aulos_core::fl!("app-toast-visualizer-needs-gpu"), cx);
+                    }
                     VisualizerEvent::Prefs(settings) => app.session.set_visualizer_prefs(
                         settings.locked,
                         settings.sensitivity,

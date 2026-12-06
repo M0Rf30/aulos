@@ -267,6 +267,7 @@ pub struct Pill {
     height: f32,
     min_width: f32,
     enabled: bool,
+    tip: Option<SharedString>,
     on_click: Option<ClickHandler>,
 }
 
@@ -280,6 +281,7 @@ impl Pill {
             height: 34.0,
             min_width: 0.0,
             enabled: true,
+            tip: None,
             on_click: None,
         }
     }
@@ -301,6 +303,12 @@ impl Pill {
 
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// A hover tooltip.
+    pub fn tip(mut self, text: impl Into<SharedString>) -> Self {
+        self.tip = Some(text.into());
         self
     }
 
@@ -362,6 +370,10 @@ impl RenderOnce for Pill {
             .child(self.label);
         let base = match border {
             Some(color) => base.border_1().border_color(color),
+            None => base,
+        };
+        let base = match self.tip {
+            Some(text) => base.tooltip(tip(text)),
             None => base,
         };
         if !self.enabled {

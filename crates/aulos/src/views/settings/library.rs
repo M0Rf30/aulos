@@ -64,7 +64,14 @@ pub fn pick_folder(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
         this.update(cx, |app, cx| {
             app.views.settings.picking_folder = false;
             if let Some(path) = picked {
-                add_folder(app, path, cx);
+                // A folder the portal handed back but that cannot be read is no library folder.
+                match std::fs::read_dir(&path) {
+                    Ok(_) => add_folder(app, path, cx),
+                    Err(e) => app.toast_error(
+                        aulos_core::fl!("settings-add-folder-failed", reason = e.to_string()),
+                        cx,
+                    ),
+                }
             }
             cx.notify();
         })

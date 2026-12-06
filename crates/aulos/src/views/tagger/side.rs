@@ -174,6 +174,7 @@ fn picture_cell(
         } else {
             gpui::rgba(0)
         });
+    let decoding = thumb.is_none();
     image = image.child(cover(
         thumb,
         size - 6.0,
@@ -181,6 +182,17 @@ fn picture_cell(
         &format!("picture-{hash}"),
         pal,
     ));
+    if decoding {
+        image = image.child(
+            div()
+                .id(("tag-pic-thumb", ix))
+                .absolute()
+                .inset_0()
+                .tooltip(crate::widgets::tip(aulos_core::fl!(
+                    "tagger-cover-placeholder"
+                ))),
+        );
+    }
     if !picture.changed && any_changed {
         image = image.child(
             div()
@@ -694,6 +706,7 @@ fn acoustid_card(app: &AulosApp, cx: &mut Context<AulosApp>) -> Option<AnyElemen
                 Pill::new("tagger-open-acoustid", "AcoustID", PillKind::Ghost)
                     .icon(Icon::ArrowSquareOut)
                     .height(26.0)
+                    .tip(aulos_core::fl!("tagger-acoustid-open"))
                     .on_click(act(
                         cx,
                         TaggerMessage::OpenAcoustIdPage(hit.acoustid.clone()),
@@ -709,6 +722,7 @@ fn acoustid_card(app: &AulosApp, cx: &mut Context<AulosApp>) -> Option<AnyElemen
                 )
                 .icon(Icon::ArrowSquareOut)
                 .height(26.0)
+                .tip(aulos_core::fl!("tagger-recording-open"))
                 .on_click(act(cx, TaggerMessage::OpenRecordingPage(recording))),
             );
         }

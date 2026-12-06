@@ -162,6 +162,8 @@ impl RenderOnce for RatingStars {
                 );
             }
             root = root.child(row);
+        } else {
+            root = root.tooltip(super::tooltip::tip(aulos_core::fl!("rate-track")));
         }
         root
     }

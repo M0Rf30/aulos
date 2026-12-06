@@ -3,8 +3,8 @@
 //! empty spot. `AulosApp::set_mini` switches it on and off; `chrome::render` draws it instead of
 //! the window layout while it is on.
 //!
-//! "Keep on top" is not offered: gpui has no always-on-top request (egui hides it on Wayland
-//! too).
+//! "Keep on top" goes through `crate::topmost` (gpui has no setter); the pin is hidden where the
+//! platform has no such request (Wayland).
 
 use std::time::Duration;
 
@@ -28,6 +28,8 @@ const SUB: u32 = 0xC9D2D6;
 #[derive(Default)]
 pub struct State {
     pub on: bool,
+    /// Always on top.
+    pinned: bool,
     /// The window size to go back to.
     saved: Option<Size<Pixels>>,
     seek: Option<gpui::Entity<Slider>>,
@@ -50,6 +52,9 @@ impl AulosApp {
             window.resize(size(dp(WIDTH).to_pixels(rem), dp(HEIGHT).to_pixels(rem)));
         } else {
             self.views.mini.on = false;
+            if std::mem::take(&mut self.views.mini.pinned) {
+                crate::topmost::set(window, false);
+            }
             window.request_decorations(WindowDecorations::Server);
             if let Some(saved) = self.views.mini.saved.take() {
                 window.resize(saved);
@@ -164,6 +169,32 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
     .tip(aulos_core::fl!("mini-expand"))
     .on_click(cx.listener(|app, _, window, cx| app.set_mini(false, window, cx)));
 
+    let mut buttons = div().self_start().flex().flex_col().gap(dp(2.0));
+    if crate::topmost::supported(window) {
+        let pinned = app.views.mini.pinned;
+        let mut pin = IconButton::new(
+            "mini-pin",
+            Icon::PushPin,
+            if pinned { app.accent.fill } else { sub },
+            gpui::rgb(0xffffff).opacity(0.12),
+        )
+        .size(28.0, 16.0)
+        .tip(if pinned {
+            aulos_core::fl!("mini-unpin")
+        } else {
+            aulos_core::fl!("mini-keep-on-top")
+        })
+        .on_click(cx.listener(|app, _, window, cx| {
+            let pinned = !app.views.mini.pinned;
+            app.views.mini.pinned = pinned;
+            crate::topmost::set(window, pinned);
+            cx.notify();
+        }));
+        if pinned {
+            pin = pin.filled();
+        }
+        buttons = buttons.child(pin);
+    }
     let top = div()
         .flex()
         .flex_row()
@@ -171,7 +202,7 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
         .gap(dp(12.0))
         .child(art)
         .child(info)
-        .child(div().self_start().child(expand));
+        .child(buttons.child(expand));
 
     let mono = |text: String, right: bool| {
         let d = div()

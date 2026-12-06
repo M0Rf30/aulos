@@ -46,7 +46,7 @@ pub(super) fn open(
     settings: &Settings,
 ) -> Result<Opened, String> {
     let size = fit(window_size, BUDGET);
-    let gpu = lactea_host::gpu::init_gpu()?;
+    let gpu = lactea_host::gpu::init_gpu().map_err(|e| format!("{}{e}", super::NO_GPU))?;
     // The default handler panics; a failed frame is only a lost frame.
     gpu.device
         .on_uncaptured_error(Arc::new(|e| log::error!("lactea (wgpu): {e}")));

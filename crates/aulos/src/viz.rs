@@ -191,6 +191,9 @@ fn engine_for(
     Ok((engine, control))
 }
 
+/// Starts the error text when no GPU device could be opened at all.
+const NO_GPU: &str = "no GPU: ";
+
 /// Opens the best backend for `window`: gpui's own device where it can be wrapped, else
 /// lactea's own with read-back. `Ok(None)`: gpui's device is lost, try again later.
 fn open(
@@ -318,6 +321,11 @@ impl Viz {
 
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
+    }
+
+    /// Whether starting failed because no GPU could be opened.
+    pub fn no_gpu(&self) -> bool {
+        self.error().is_some_and(|e| e.starts_with(NO_GPU))
     }
 
     /// The element showing the picture, once there is one.

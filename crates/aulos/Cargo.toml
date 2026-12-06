@@ -27,6 +27,7 @@ chrono = "0.4"
 gpui = { package = "gpui-ce", version = "0.3.0", features = ["custom-gpu"] }
 gpui_platform = { package = "gpui_ce_platform", version = "0.3.0" }
 lactea = "0.3.3"
+raw-window-handle = "0.6"
 lactea-host = "0.3.3"
 # lactea's wgpu (31), whose backends are chosen per target below; gpui-ce's own (29) comes
 # through `gpui_ce_wgpu::wgpu` where gpui exposes its device.
@@ -62,15 +63,19 @@ wgpu = { version = "31", default-features = false, features = ["vulkan"] }
 # (`WgpuContextHandle`), so the visualizer draws into a texture of gpui's own Metal device.
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui_platform = { package = "gpui_ce_platform", version = "0.3.0", features = ["macos-wgpu"] }
+objc2 = "0.6"
 wgpu = { version = "31", default-features = false, features = ["metal"] }
 
+# The mini player's always-on-top request: `_NET_WM_STATE` on X11, the window level on macOS.
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.x11rb]
+version = "0.13"
 # Linux only: the system tray icon (StatusNotifierItem, pure Rust over D-Bus, no GTK).
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = { version = "0.3.7", default-features = false, features = ["tokio"] }
 
 # Windows: the media session (SMTC) binds to the native window handle.
 [target.'cfg(windows)'.dependencies]
-raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 wgpu = { version = "31", default-features = false, features = ["dx12"] }
 
 # Android: gpui-ce on its android-activity backend (`gpui_ce_mobile`, reached through
