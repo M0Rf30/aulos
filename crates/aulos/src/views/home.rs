@@ -113,8 +113,8 @@ pub fn play_shuffled(app: &mut AulosApp, tracks: Vec<Track>, cx: &mut Context<Au
     if !app.session.config.config.shuffle {
         app.toggle_shuffle(cx);
     }
-    let start = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let start = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos() as usize)
         % tracks.len();
     let update = app.session.play_tracks(tracks, start);

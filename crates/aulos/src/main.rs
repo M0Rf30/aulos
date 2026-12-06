@@ -6,6 +6,12 @@ fn main() {
     aulos_app::run();
 }
 
-// Android and the browser enter through the library.
-#[cfg(not(desktop))]
+// The browser: trunk runs this when the page loads.
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    aulos_app::run_web();
+}
+
+// Android enters through the library (`android_main`).
+#[cfg(target_os = "android")]
 fn main() {}

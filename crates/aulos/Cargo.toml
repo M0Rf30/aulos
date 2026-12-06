@@ -20,12 +20,11 @@ aulos-core.workspace = true
 i18n-embed-fl.workspace = true
 tracing.workspace = true
 
-# The gpui-ce desktop build: Linux, FreeBSD, macOS and Windows.
-[target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
+# The gpui-ce build: desktop (Linux, FreeBSD, macOS, Windows) and the browser.
+[target.'cfg(not(any(target_os = "android")))'.dependencies]
 aulos-core = { workspace = true, features = ["visualizer"] }
 chrono = "0.4"
 gpui = { package = "gpui-ce", version = "0.3.0", features = ["custom-gpu"] }
-gpui_platform = { package = "gpui_ce_platform", version = "0.3.0" }
 lactea = "0.3.3"
 raw-window-handle = "0.6"
 lactea-host = "0.3.3"
@@ -35,13 +34,18 @@ wgpu = { version = "31", default-features = false }
 log = "0.4"
 # The fade length limit the playback settings slider spans.
 playcore.workspace = true
-tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 futures = "0.3"
-tokio = { workspace = true, features = ["rt-multi-thread"] }
 # Text input element (selection, clipboard, IME, caret) for the search box and forms.
 gpui_ce_elements = "0.3.0"
 # Decoded cover/backdrop pixels become gpui `RenderImage` frames.
 image.workspace = true
+web-time = "1"
+
+# Desktop only: the tokio runtime behind the session's effects, the log, the native dialogs.
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+gpui_platform = { package = "gpui_ce_platform", version = "0.3.0" }
 # Native file and folder pickers (XDG desktop portal).
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 
@@ -104,8 +108,14 @@ tagcore.workspace = true
 playcore.workspace = true
 urlencoding.workspace = true
 
-# The browser: `tracing` to the console. The web entry is added next.
+# The browser: the entry (`run_web`), `tracing` to the console, the lactea visualizer on
+# WebGPU (its own device; gpui's wgpu 29 shares nothing with lactea's 31 on the web either).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { version = "31", default-features = false, features = ["webgpu"] }
+tokio = { workspace = true, features = ["sync"] }
+# No `multithreaded` (Web Workers): it needs shared-memory wasm and the COOP/COEP headers
+# GitHub Pages cannot send, so the page runs everything on its one thread.
+gpui_platform = { package = "gpui_ce_platform", version = "0.3.0", default-features = false }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"

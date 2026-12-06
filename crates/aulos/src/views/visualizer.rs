@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use aulos_core::player::pcm::PcmBuffer;
 use aulos_core::visualizer::browser::{Row, build_rows, current_row};

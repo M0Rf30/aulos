@@ -5,7 +5,7 @@
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use aulos_core::online::UrlError;
 use aulos_core::online::radio::{

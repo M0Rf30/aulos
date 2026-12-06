@@ -4,7 +4,7 @@
 //! they draw). Time is `std::time::Instant`; a toast raised through the app also schedules a
 //! timer that expires it, so no frame loop is needed to retire toasts.
 
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use aulos_core::online::store::RadioStation;
 

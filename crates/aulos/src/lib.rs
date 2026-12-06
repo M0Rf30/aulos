@@ -108,3 +108,83 @@ pub fn run() {
     drop(guard);
     runtime.shutdown_timeout(Duration::from_millis(500));
 }
+
+/// The browser entry: logs to the console, restores what the page keeps (the library database,
+/// the music folders, the imported visualizer presets), then opens the one window on the page's
+/// canvas. gpui-ce appends its own `<canvas>` to the body and drives it from the browser's
+/// event loop, so this returns while the app runs.
+///
+/// The page's loading text is replaced by the reason when the browser has neither WebGPU nor
+/// WebGL2 (gpui-ce would draw its own message under it and never start the app).
+#[cfg(target_arch = "wasm32")]
+pub fn run_web() {
+    use aulos_core::task::Spawner;
+    use gpui::{App, AppContext, WindowOptions};
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+
+    // `try_init`: the subscriber also takes over `log` records (gpui's), and gpui's own console
+    // logger then simply does not get installed.
+    let _ = tracing_subscriber::registry()
+        .with(tracing_subscriber::filter::LevelFilter::INFO)
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_ansi(false)
+                .without_time()
+                .with_writer(tracing_web::MakeWebConsoleWriter::new()),
+        )
+        .try_init();
+    gpui_platform::web_init();
+    aulos_core::i18n::init_from_system();
+
+    wasm_bindgen_futures::spawn_local(async {
+        let loading = web_sys::window()
+            .and_then(|window| window.document())
+            .and_then(|document| document.get_element_by_id("loading"));
+        if !web::has_graphics() {
+            tracing::error!("Aulos failed to start: no WebGPU and no WebGL2");
+            if let Some(loading) = loading {
+                loading.set_inner_html(&aulos_core::fl!("app-web-start-failed"));
+            }
+            return;
+        }
+        // The saved library and music folders come back before the session opens its database,
+        // and so do the presets the user imported for the visualizer.
+        aulos_core::web_fs::init().await;
+        aulos_core::visualizer::source::restore().await;
+
+        gpui_platform::application().run(move |cx: &mut App| {
+            app::setup(cx);
+            cx.open_window(WindowOptions::default(), |window, cx| {
+                cx.new(|cx| app::AulosApp::new(Spawner::browser(), window, cx))
+            })
+            .expect("open the window");
+            cx.activate(true);
+            if let Some(loading) = loading {
+                loading.remove();
+            }
+        });
+    });
+}
+
+/// Browser-only helpers of the entry.
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use wasm_bindgen::JsCast;
+
+    /// Whether the browser can draw at all: WebGPU, or a WebGL2 context on a scratch canvas.
+    pub(super) fn has_graphics() -> bool {
+        let Some(window) = web_sys::window() else {
+            return false;
+        };
+        let webgpu = js_sys::Reflect::get(&window.navigator(), &"gpu".into())
+            .is_ok_and(|gpu| !gpu.is_undefined() && !gpu.is_null());
+        webgpu
+            || window
+                .document()
+                .and_then(|document| document.create_element("canvas").ok())
+                .and_then(|canvas| canvas.dyn_into::<web_sys::HtmlCanvasElement>().ok())
+                .and_then(|canvas| canvas.get_context("webgl2").ok().flatten())
+                .is_some()
+    }
+}

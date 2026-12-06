@@ -5,7 +5,7 @@
 //! `views/toasts.rs` and `views/chrome.rs` (sheets). See `PORTING.md` for recipes.
 
 use std::rc::Rc;
-use std::time::Instant;
+use web_time::Instant;
 
 use gpui::{AnyElement, Bounds, Context, Pixels, Point, Subscription, Window};
 

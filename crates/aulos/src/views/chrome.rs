@@ -1,6 +1,6 @@
 //! The window layout: sidebar, toolbar, page, now bar, and the side sheet frame.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use gpui::{
     Animation, AnimationExt, AnyElement, Context, FontWeight, InteractiveElement, IntoElement,

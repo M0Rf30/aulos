@@ -3,7 +3,7 @@
 //! interface zoom and the language.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use aulos_core::config::{Config, ThemeMode};
 use aulos_core::library::{CoverArt, palette};
