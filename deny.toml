@@ -72,7 +72,11 @@ highlight = "all"
 workspace-default-features = "allow"
 external-default-features = "allow"
 allow = []
-deny = []
+deny = [
+    # gpui_ce_linux asks for notify-rust "4"; 4.19 moved to zbus 6 while accesskit and ashpd are
+    # on zbus 5, linking both (~2.5 MiB). Cargo.lock pins notify-rust 4.18.2 until they converge.
+    { crate = "zbus:>=6", reason = "duplicate D-Bus stack; keep notify-rust at 4.18.x" },
+]
 skip = []
 skip-tree = []
 
