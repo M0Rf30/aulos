@@ -34,8 +34,9 @@ pub use drag::{DragPreview, RowDrag, draggable};
 pub use icon::{Icon, icon};
 pub use input::{InputCancel, InputField, TextField, bind_keys as bind_input_keys, search_field};
 pub use libkit::{
-    brand_mark, cover_scrim, cover_track_row, current_key, diagonal, hero_gradient, more_trigger,
-    open_menu_at, play_disc, quality_of, scanning_banner, section_title, title_count, track_row,
+    avatar, brand_mark, cover_scrim, cover_track_row, current_key, diagonal, hero_gradient,
+    more_trigger, open_menu_at, play_disc, quality_of, scanning_banner, section_title, title_count,
+    track_row,
 };
 pub use list::uniform_rows;
 pub use list_row::ListRow;

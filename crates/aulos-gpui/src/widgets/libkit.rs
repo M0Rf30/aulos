@@ -554,3 +554,11 @@ pub fn cover_track_row(
         cx.stop_propagation();
     })
 }
+
+/// A round artist picture: the photo when one is loaded, else the initial over its gradient.
+pub fn avatar(app: &AulosApp, name: &str, size: f32) -> Div {
+    match app.covers.photo(name) {
+        Some(photo) => super::cover::cover(Some(photo), size, size / 2.0, name, app.pal),
+        None => super::cover::avatar_tile(name, size, app.pal),
+    }
+}
