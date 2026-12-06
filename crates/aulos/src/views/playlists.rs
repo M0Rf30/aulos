@@ -15,6 +15,7 @@ use aulos_core::library::smart_playlist::{
 };
 use aulos_core::library::{Playlist, Track};
 use aulos_core::session::PlaylistEditing;
+use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Context, DragMoveEvent, FontWeight, HighlightStyle, InteractiveElement,
     IntoElement, ListAlignment, ListState, MouseButton, ParentElement, StatefulInteractiveElement,
@@ -28,10 +29,11 @@ use crate::dialogs::Filter;
 use crate::overlay::{CustomDialog, Menu};
 use crate::route::Route;
 use crate::theme::{FONT_MONO, Quality, dp, radius};
+use crate::widgets::gesture;
 use crate::widgets::{
     BackRow, ContextMenuExt, Dropdown, EmptyState, Icon, IconButton, InputField, Pill, PillKind,
-    RowDrag, Seg, Segmented, TextField, Toggle, caps_label, cover, draggable, icon, placeholder,
-    quality_badge, skeleton, tip,
+    RowDrag, Seg, Segmented, TextField, Toggle, TouchReorder, caps_label, cover, draggable, icon,
+    placeholder, quality_badge, skeleton, tip,
 };
 
 const ROW_H: f32 = 40.0;
@@ -135,6 +137,8 @@ pub struct State {
     /// The right column's virtualised rows and the shape they were laid out for.
     list: ListState,
     list_sig: u64,
+    /// Touch reordering through the rows' grips.
+    reorder: TouchReorder,
     fields: Option<EditorFields>,
     create: Option<CreateForm>,
 }
@@ -152,6 +156,7 @@ impl Default for State {
             mosaic_sig: 0,
             list: ListState::new(0, ListAlignment::Top, px(400.0)),
             list_sig: 0,
+            reorder: TouchReorder::default(),
             fields: None,
             create: None,
         }
@@ -594,6 +599,7 @@ fn left_column(app: &mut AulosApp, new_editor: bool, cx: &mut Context<AulosApp>)
         .gap(dp(8.0))
         .mb(dp(8.0))
         .child(
+            // On a phone the toolbar carries the title.
             div()
                 .flex_1()
                 .min_w_0()
@@ -601,7 +607,7 @@ fn left_column(app: &mut AulosApp, new_editor: bool, cx: &mut Context<AulosApp>)
                 .text_size(dp(26.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(pal.text)
-                .child(aulos_core::fl!("playlists")),
+                .children((!app.compact()).then(|| aulos_core::fl!("playlists"))),
         )
         .child(square_button(
             app,
@@ -679,6 +685,7 @@ fn left_column(app: &mut AulosApp, new_editor: bool, cx: &mut Context<AulosApp>)
             .collect()
     };
     let no_match = !query.is_empty() && plain.is_empty() && smart.is_empty();
+    let column_is_empty = plain.is_empty() && smart.is_empty();
 
     if !plain.is_empty() {
         column = column.child(section_label(
@@ -723,6 +730,28 @@ fn left_column(app: &mut AulosApp, new_editor: bool, cx: &mut Context<AulosApp>)
                 cx,
             ));
         }
+    }
+    if app.compact() && !no_match && column_is_empty && query.is_empty() {
+        // Desktop shows this in the right pane; a phone has only the list.
+        column = column.child(
+            div().h(dp(360.0)).child(
+                EmptyState::new(
+                    Icon::Playlist,
+                    aulos_core::fl!("playlists-empty-title"),
+                    aulos_core::fl!("playlists-empty-body"),
+                )
+                .action(
+                    Pill::new(
+                        "playlists-empty-new",
+                        aulos_core::fl!("playlists-new"),
+                        PillKind::Primary,
+                    )
+                    .icon(Icon::Plus)
+                    .height(40.0)
+                    .on_click(cx.listener(|app, _, window, cx| begin_create(app, window, cx))),
+                ),
+            ),
+        );
     }
     if no_match {
         column = column.child(
@@ -785,7 +814,7 @@ fn list_item(
         .flex_none()
         .items_center()
         .gap(dp(10.0))
-        .h(dp(ITEM_H))
+        .h(dp(if app.compact() { 64.0 } else { ITEM_H }))
         .px(dp(8.0))
         .rounded(dp(8.0))
         .cursor_pointer()
@@ -935,11 +964,7 @@ fn editor_signature(app: &AulosApp) -> u64 {
     h.finish()
 }
 
-fn right_column(
-    app: &mut AulosApp,
-    _window: &mut Window,
-    cx: &mut Context<AulosApp>,
-) -> AnyElement {
+fn right_column(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
     let pal = app.pal;
     let pad = app.page_pad();
     let new_editor = editor_is_new(app);
@@ -1030,9 +1055,15 @@ fn right_column(
         .size_full()
     };
     let scroller = st.list.clone();
+    let reorder = st.reorder.clone();
+    reorder.begin_frame();
+    reorder.tick(window, |distance| scroller.scroll_by(distance));
+    let scroller = st.list.clone();
     div()
         .id("playlists-right")
+        .relative()
         .size_full()
+        .child(reorder.viewport_probe())
         .pr(dp(pad))
         .pb(dp(24.0))
         .on_drag_move::<RowDrag>(cx.listener(
@@ -1379,6 +1410,10 @@ fn track_row(app: &mut AulosApp, i: usize, cx: &mut Context<AulosApp>) -> AnyEle
     let key = track.cover_key();
     let image = app.covers.thumb(&key, &app.session.library.covers, cx);
     let this = cx.entity();
+    let touch = app.compact() || gesture::touch_ui();
+    let reorder = app.views.playlists.reorder.clone();
+    let lifted = reorder.from() == Some(i);
+    let target = reorder.over().filter(|_| !lifted);
 
     // Number, play glyph on hover, or the playing note.
     let num = div()
@@ -1468,7 +1503,7 @@ fn track_row(app: &mut AulosApp, i: usize, cx: &mut Context<AulosApp>) -> AnyEle
             .flex_none()
             .items_center()
             .justify_center()
-            .size(dp(24.0))
+            .size(dp(if touch { 36.0 } else { 24.0 }))
             .rounded(dp(radius::SM))
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1480,9 +1515,41 @@ fn track_row(app: &mut AulosApp, i: usize, cx: &mut Context<AulosApp>) -> AnyEle
             }))
             .child(
                 div()
-                    .invisible()
-                    .group_hover("playlist-row", |s| s.visible())
+                    .when(!touch, |d| {
+                        d.invisible().group_hover("playlist-row", |s| s.visible())
+                    })
                     .child(icon(Icon::X, 13.0, false, pal.text_3)),
+            )
+    });
+    // Touch has no mouse drag: the grip is the handle of a reorder.
+    let grip = editing.reorder.then(|| {
+        let (id, this) = (plain_id.clone().unwrap_or_default(), this.clone());
+        div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .h_full()
+            .w(dp(if touch { 28.0 } else { 14.0 }))
+            .child(
+                div()
+                    .when(!touch, |d| {
+                        d.invisible().group_hover("playlist-row", |s| s.visible())
+                    })
+                    .child(icon(Icon::DotsSixVertical, 14.0, false, pal.text_3)),
+            )
+            .child(
+                reorder.handle("playlist-grip", i, move |from, slot, _, cx| {
+                    if let Some(to) = super::drop_target(from, slot) {
+                        this.update(cx, |app, cx| {
+                            if let Some(idx) = playlist_index(app, &id) {
+                                let effect = app.session.move_playlist_track(idx, from, to);
+                                app.run(effect, cx);
+                            }
+                        });
+                    }
+                }),
             )
     });
 
@@ -1492,6 +1559,7 @@ fn track_row(app: &mut AulosApp, i: usize, cx: &mut Context<AulosApp>) -> AnyEle
     let mut row = div()
         .id(("playlist-row", i))
         .group("playlist-row")
+        .relative()
         .flex()
         .flex_row()
         .items_center()
@@ -1508,6 +1576,8 @@ fn track_row(app: &mut AulosApp, i: usize, cx: &mut Context<AulosApp>) -> AnyEle
             app.views.playlists.row_sel = Some(i);
             play(app, &click_sel, false, Some(i), cx);
         }))
+        .children(grip)
+        .child(reorder.row_probe(i))
         .child(num)
         .child(cover(image, 32.0, 4.0, &key, pal))
         .child(
@@ -1550,6 +1620,16 @@ fn track_row(app: &mut AulosApp, i: usize, cx: &mut Context<AulosApp>) -> AnyEle
         return row.into_any_element();
     }
     let row = row
+        .when(lifted, |d| d.opacity(0.45))
+        .when_some(target.filter(|over| *over == i), |d, _| {
+            // The finger is over this row: a line on the side the lifted row would land.
+            let d = d.border_color(accent.fill);
+            if reorder.from().is_some_and(|from| from > i) {
+                d.border_t_2()
+            } else {
+                d.border_b_2()
+            }
+        })
         .drag_over::<RowDrag>(move |s, drag, _, _| {
             if drag.list != DRAG_LIST || drag.from == i {
                 return s;

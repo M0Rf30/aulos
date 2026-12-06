@@ -21,8 +21,8 @@ use crate::route::Route;
 use crate::theme::{FONT_MONO, dp, lerp_color, radius};
 use crate::widgets::{
     Chip, ContextMenuExt, EmptyState, Icon, IconButton, Pill, PillKind, avatar, cover, cover_scrim,
-    cover_track_row, current_key, hero_gradient, icon, more_trigger, play_disc, scanning_banner,
-    section_title, seed_colors, skeleton, title_count,
+    cover_track_row, current_key, hero_gradient, icon, more_trigger, phone_more, play_disc,
+    scanning_banner, section_title, seed_colors, skeleton, title_count,
 };
 
 /// Height of the tinted hero gradient on detail pages.
@@ -200,11 +200,14 @@ fn browse(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
         .pt(dp(4.0))
         .pb(dp(16.0))
         .gap(dp(16.0))
-        .child(title_count(
-            aulos_core::fl!("artists"),
-            Some(count.to_string()),
-            pal,
-        ))
+        .children((!app.compact()).then(|| {
+            title_count(
+                aulos_core::fl!("artists"),
+                Some(count.to_string()),
+                pal,
+                false,
+            )
+        }))
         .child(chips);
 
     let body: AnyElement = if scanning_empty {
@@ -227,8 +230,9 @@ fn browse(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
         div()
             .flex_none()
             .py(dp(10.0))
-            .flex()
-            .justify_center()
+            .px(dp(pad))
+            .w_full()
+            .text_center()
             .text_size(dp(12.0))
             .text_color(pal.text_3)
             .child(aulos_core::fl!("artists-photos-hint"))
@@ -510,6 +514,7 @@ fn list_body(
         .child(cell(64.0).child(caps(aulos_core::fl!("songs"))))
         .child(cell(64.0).child(caps(aulos_core::fl!("artists-column-length"))))
         .child(div().flex_none().w(dp(16.0)));
+    let compact = app.compact();
     let list = uniform_list(
         "artists-list",
         count,
@@ -529,8 +534,72 @@ fn list_body(
         .size_full()
         .flex()
         .flex_col()
-        .child(header)
+        .children((!compact).then_some(header))
         .child(list)
+        .into_any_element()
+}
+
+/// The phone row: avatar, name over "1 album · 5 songs · 11m", and a 48 dp "⋮".
+pub(crate) fn artist_row_phone(
+    app: &AulosApp,
+    cx: &mut Context<AulosApp>,
+    i: usize,
+    artist: &aulos_core::library::Artist,
+) -> AnyElement {
+    let pal = app.pal;
+    let open = artist.name.clone();
+    let menu_name = artist.name.clone();
+    let more_name = artist.name.clone();
+    let summary = aulos_core::fl!(
+        "artists-summary",
+        albums = artist.albums_label(),
+        songs = aulos_core::fl!("artists-song-count", count = artist.track_count()),
+        duration = format_duration_coarse(artist.total_secs)
+    );
+    div()
+        .id(("artist-row", i))
+        .flex()
+        .flex_row()
+        .items_center()
+        .flex_none()
+        .w_full()
+        .h(dp(64.0))
+        .pl(dp(10.0))
+        .pr(dp(2.0))
+        .gap(dp(14.0))
+        .rounded(dp(radius::SM))
+        .cursor_pointer()
+        .on_context_menu(cx.entity(), move |_, _| menus::artist_menu(&menu_name))
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.navigate(Route::Artist(open.clone()), cx);
+        }))
+        .child(avatar(app, &artist.name, 44.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(dp(2.0))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(dp(16.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(pal.text)
+                        .child(artist.name.clone()),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(dp(13.0))
+                        .text_color(pal.text_2)
+                        .child(summary),
+                ),
+        )
+        .child(phone_more(("artist-more", i), pal, cx, move |_| {
+            menus::artist_menu(&more_name)
+        }))
         .into_any_element()
 }
 
@@ -540,6 +609,9 @@ fn artist_row(
     i: usize,
     artist: &aulos_core::library::Artist,
 ) -> AnyElement {
+    if app.compact() {
+        return artist_row_phone(app, cx, i, artist);
+    }
     let pal = app.pal;
     let open = artist.name.clone();
     let menu_name = artist.name.clone();

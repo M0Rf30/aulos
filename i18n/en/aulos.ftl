@@ -1709,3 +1709,15 @@ tray-quit = Quit
 tagger-submission-incomplete = Submission incomplete: some AcoustID requests failed
 tagger-submission-batch-size-zero = Submission failed: AcoustID rejected the request as too large
 tagger-submission-too-many-retries = Submission failed: gave up after too many attempts
+
+# Phone layout
+sidebar-library = Library
+toolbar-sort = Sort
+toolbar-view-grid = Grid view
+toolbar-view-list = List view
+sort-duration = Length
+search-empty-title = Search your music
+search-empty-body = Find albums, artists and songs in your library.
+search-no-results-title = No results
+search-no-results-body = Nothing matches “{ $query }”.
+notification-permission-context = Allow notifications to control playback from the lock screen and notification shade.

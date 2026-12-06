@@ -17,6 +17,7 @@ use gpui::{
 use crate::app::AulosApp;
 use crate::overlay::Sheet;
 use crate::theme::{FONT_MONO, Quality, dp, radius, size};
+use crate::widgets::gesture::{self, PanPhase, Swipe};
 use crate::widgets::{
     ContextMenuExt, Icon, IconButton, Marquee, RatingStars, cover, icon, quality_badge,
 };
@@ -32,7 +33,7 @@ const LABEL_W: f32 = 56.0;
 
 /// Syncs the shared seek and volume sliders with the player.
 fn sync_sliders(app: &mut AulosApp, duration: Duration, live: bool, cx: &mut Context<AulosApp>) {
-    let position = app.session.playback.position;
+    let position = app.shown_position();
     let fraction = if duration.is_zero() {
         0.0
     } else {
@@ -319,7 +320,7 @@ fn transport(
         let seek = app.seek.read(cx);
         (seek.dragging(), seek.value())
     };
-    let position = app.session.playback.position;
+    let position = app.shown_position();
     let shown = if dragging {
         duration.mul_f32(held)
     } else {
@@ -480,7 +481,7 @@ fn side_controls(app: &mut AulosApp, width: f32, cx: &mut Context<AulosApp>) -> 
                 .bg(pal.surface_3)
                 .border_1()
                 .border_color(pal.stroke_strong)
-                .shadow_lg()
+                .shadow_md()
                 .flex()
                 .flex_row()
                 .items_center()
@@ -566,7 +567,7 @@ pub fn render_compact(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElem
     let fraction = if live || duration.is_zero() {
         0.0
     } else {
-        (app.session.playback.position.as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0)
+        (app.shown_position().as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0)
     };
 
     let info = match &track {
@@ -631,9 +632,40 @@ pub fn render_compact(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElem
                     .child(aulos_core::fl!("nowbar-nothing-playing")),
             ),
     };
-    let info = info.id("mini-open").cursor_pointer().when(has_track, |d| {
-        d.on_click(cx.listener(|app, _, _, cx| app.set_expanded(true, cx)))
-    });
+    // A tap opens the expanded view; on touch a swipe up does too, a swipe sideways skips, and
+    // a long press opens the track's menu.
+    let info =
+        info.id("mini-open")
+            .relative()
+            .cursor_pointer()
+            .when_some(track.clone(), |d, track| {
+                let this = cx.entity();
+                d.on_click(cx.listener(|app, _, _, cx| app.set_expanded(true, cx)))
+                    .on_context_menu(this.clone(), move |app, _| {
+                        menus::track_menu(
+                            app,
+                            &track,
+                            Some(aulos_core::player::party::stop_after_flag()),
+                        )
+                    })
+                    .child(gesture::pan_zone(
+                        "bar-swipe",
+                        None,
+                        |_| true,
+                        move |update, _, cx| {
+                            if let PanPhase::Ended(release) = update.phase {
+                                let swipe = release.swipe();
+                                log::debug!(target: "aulos::touch", "now bar released: {swipe:?}");
+                                this.update(cx, |app, cx| match swipe {
+                                    Some(Swipe::Up) => app.set_expanded(true, cx),
+                                    Some(Swipe::Left) => app.next_track(cx),
+                                    Some(Swipe::Right) => app.previous_track(cx),
+                                    _ => {}
+                                });
+                            }
+                        },
+                    ))
+            });
 
     let play = IconButton::new(
         "mini-play",

@@ -17,7 +17,7 @@ use super::{Session, mpd};
 use crate::config::{RepeatMode, ReplayGainMode};
 use crate::desktop::{inhibit, notify};
 use crate::library::queue_source::QueueSource;
-use crate::library::{LibraryScanner, Track, owned_tracks};
+use crate::library::{LibraryScanner, Track};
 use crate::mpris::{LoopMode, MprisCommand, MprisSnapshot, MprisStatus};
 use crate::player::extras::{InhibitStep, toggle_party_genre, toggle_stop_after, wants_inhibit};
 use crate::player::{
@@ -27,7 +27,6 @@ use crate::provider::MusicProvider;
 use crate::provider::mpd_events::MpdStatusUpdate;
 use crate::task::Effect;
 use std::path::PathBuf;
-#[cfg(feature = "visualizer")]
 use std::sync::Arc;
 use std::time::Duration;
 use web_time::Instant;
@@ -134,7 +133,11 @@ impl Session {
     /// Replaces the queue with `tracks` and starts playing at
     /// `start_index`. Leaving a podcast episode persists its last position
     /// first.
-    pub fn play_tracks(&mut self, tracks: Vec<Track>, start_index: usize) -> PlaybackUpdate {
+    pub fn play_tracks(
+        &mut self,
+        tracks: Vec<impl Into<Arc<Track>>>,
+        start_index: usize,
+    ) -> PlaybackUpdate {
         let podcast_save = self.leave_podcast_episode(false);
         let Some(player) = &mut self.playback.player else {
             return PlaybackUpdate::effect(podcast_save);
@@ -169,7 +172,7 @@ impl Session {
     pub fn play_album(&mut self, album: usize, start: usize) -> PlaybackUpdate {
         match self.library.albums.get(album) {
             Some(album) => {
-                let tracks = owned_tracks(&album.tracks);
+                let tracks = album.tracks.clone();
                 self.play_tracks(tracks, start)
             }
             None => PlaybackUpdate::none(),
@@ -188,7 +191,7 @@ impl Session {
             .artists
             .get(artist)
             .and_then(|a| a.albums.get(album))
-            .map(|a| owned_tracks(&a.tracks));
+            .map(|a| a.tracks.clone());
         match tracks {
             Some(tracks) => self.play_tracks(tracks, start),
             None => PlaybackUpdate::none(),
@@ -197,7 +200,7 @@ impl Session {
 
     /// Plays the whole library starting at `index`.
     pub fn play_library_track(&mut self, index: usize) -> PlaybackUpdate {
-        let tracks = owned_tracks(&self.library.tracks);
+        let tracks = self.library.tracks.clone();
         self.play_tracks(tracks, index)
     }
 
@@ -272,7 +275,7 @@ impl Session {
                 let result = if !player.queue_is_empty() {
                     player.resume_queue()
                 } else if !self.library.tracks.is_empty() {
-                    player.set_queue(owned_tracks(&self.library.tracks), 0)
+                    player.set_queue(self.library.tracks.clone(), 0)
                 } else {
                     Ok(None)
                 };
@@ -526,7 +529,7 @@ impl Session {
     /// carries [`PlaybackNotice::Queued`].
     pub fn queue_tracks(
         &mut self,
-        tracks: Vec<Track>,
+        tracks: Vec<impl Into<Arc<Track>>>,
         placement: QueuePlacement,
     ) -> PlaybackUpdate {
         if tracks.is_empty() {

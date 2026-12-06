@@ -128,6 +128,24 @@ public class GpuiInputActivity extends NativeActivity {
         }
     }
 
+    /**
+     * Reports the window insets to the native side again; called over JNI by gpui_ce_mobile when
+     * a window gets its surface and on resume. Android dispatches insets once, usually before the
+     * native library has a session to take them, and does not repeat an unchanged dispatch, so
+     * without this the first layout would run with no system-bar insets.
+     */
+    public void requestInsets() {
+        runOnUiThread(() -> {
+            View decor = getWindow().getDecorView();
+            WindowInsets current = decor.getRootWindowInsets();
+            if (current != null) {
+                reportInsets(current);
+            } else {
+                decor.requestApplyInsets();
+            }
+        });
+    }
+
     @SuppressWarnings("deprecation")
     private void reportInsets(WindowInsets insets) {
         int safeTop, safeRight, safeBottom, safeLeft, imeBottom;

@@ -1709,3 +1709,15 @@ tray-quit = Έξοδος
 tagger-submission-incomplete = Η υποβολή είναι ελλιπής: ορισμένα αιτήματα AcoustID απέτυχαν
 tagger-submission-batch-size-zero = Η υποβολή απέτυχε: το AcoustID απέρριψε το αίτημα ως υπερβολικά μεγάλο
 tagger-submission-too-many-retries = Η υποβολή απέτυχε: εγκαταλείφθηκε μετά από πάρα πολλές προσπάθειες
+
+# Phone layout
+sidebar-library = Βιβλιοθήκη
+toolbar-sort = Ταξινόμηση
+toolbar-view-grid = Προβολή πλέγματος
+toolbar-view-list = Προβολή λίστας
+sort-duration = Διάρκεια
+search-empty-title = Αναζήτηση στη μουσική σας
+search-empty-body = Βρείτε άλμπουμ, καλλιτέχνες και τραγούδια στη βιβλιοθήκη σας.
+search-no-results-title = Κανένα αποτέλεσμα
+search-no-results-body = Τίποτα δεν ταιριάζει με «{ $query }».
+notification-permission-context = Επιτρέψτε τις ειδοποιήσεις για να ελέγχετε την αναπαραγωγή από την οθόνη κλειδώματος και την περιοχή ειδοποιήσεων.

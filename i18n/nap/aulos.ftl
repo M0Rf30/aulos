@@ -1709,3 +1709,15 @@ tray-quit = Esce
 tagger-submission-incomplete = Mannata nun cumpleta: quacche richiesta AcoustID è fallita
 tagger-submission-batch-size-zero = Mannata fallita: AcoustID ha rifiutato 'a richiesta pecché troppo grossa
 tagger-submission-too-many-retries = Mannata fallita: lassata doppo troppe tentative
+
+# Phone layout
+sidebar-library = Libreria
+toolbar-sort = Ordina
+toolbar-view-grid = Vista a griglia
+toolbar-view-list = Vista a lista
+sort-duration = Durata
+search-empty-title = Cerca dint’â musica toja
+search-empty-body = Truova album, artiste e canzone dint’â libreria toja.
+search-no-results-title = Nisciuna risposta
+search-no-results-body = Nun ce sta niente pe “{ $query }”.
+notification-permission-context = Permette ’e notifiche pe cuntrullà ’a riproduzione ’a ’o schermo bloccato e d’’o pannello ’e notifiche.

@@ -189,7 +189,6 @@ impl ReleaseKind {
     /// Localized "N albums" / "N EPs" / … count of this kind.
     #[must_use]
     pub fn count_label(self, count: usize) -> String {
-        let count = count.to_string();
         match self {
             Self::Album => fl!("release-count-album", count = count),
             Self::Ep => fl!("release-count-ep", count = count),

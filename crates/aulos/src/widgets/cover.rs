@@ -85,11 +85,15 @@ impl CoverCache {
 
     /// The encoded thumbnail of `key` when its tilted version should be made now (it is neither
     /// cached nor already being made).
-    pub fn begin_tilt(&mut self, key: &str, store: &CoverStore) -> Option<Vec<u8>> {
+    pub fn begin_tilt(
+        &mut self,
+        key: &str,
+        store: &CoverStore,
+    ) -> Option<impl std::ops::Deref<Target = [u8]> + Send + 'static> {
         if self.tilted.contains_key(key) || self.tilting.contains(key) {
             return None;
         }
-        let encoded = store.get(key)?.encoded.to_vec();
+        let encoded = store.get(key)?.encoded.clone();
         self.tilting.insert(key.to_owned());
         Some(encoded)
     }
@@ -243,7 +247,12 @@ pub fn render_image(width: u32, height: u32, mut rgba: Vec<u8>) -> Option<Arc<Re
     for px in rgba.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }
-    let buffer = image::ImageBuffer::from_raw(width, height, rgba)?;
+    bgra_image(width, height, rgba)
+}
+
+/// Pixels already in BGRA order as a gpui `RenderImage`; no per-pixel work.
+pub fn bgra_image(width: u32, height: u32, bgra: Vec<u8>) -> Option<Arc<RenderImage>> {
+    let buffer = image::ImageBuffer::from_raw(width, height, bgra)?;
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])))
 }
 

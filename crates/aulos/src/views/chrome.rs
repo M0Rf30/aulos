@@ -10,7 +10,11 @@ use gpui::{
 use crate::app::AulosApp;
 use crate::overlay::Sheet;
 use crate::theme::{Palette, dp, motion, radius};
+use crate::widgets::sheet::{BottomSheet, SheetHeight};
 use crate::widgets::{Icon, IconButton};
+
+/// How much of the page a modal bottom sheet (the queue, properties) covers on compact widths.
+const SHEET_SHARE: f32 = 0.88;
 
 /// A value easing towards a target over a fixed time .
 pub struct Tween {
@@ -99,7 +103,13 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
         window.request_animation_frame();
     }
     let covered = app.views.expanded.open && slide >= 1.0 && !app.views.expanded.sliding();
-    let mut root = div().relative().flex().flex_col().size_full();
+    // One guard for the whole window: hover does not stick on what a finger touched.
+    let mut root = div()
+        .relative()
+        .flex()
+        .flex_col()
+        .size_full()
+        .child(crate::widgets::gesture::hover_guard());
     if !covered {
         let toolbar = super::toolbar::render(app, window, cx);
         let page = super::render_page(app, window, cx);
@@ -121,9 +131,16 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
             .children(sidebar)
             .child(content);
         root = root.child(main);
+        // The soft keyboard takes the lower part of the screen: the mini player and the tab bar
+        // step aside while it is up.
+        let keyboard = window.insets().ime.bottom > gpui::px(0.0);
         root = if app.compact() {
-            root.child(super::now_bar::render_compact(app, cx))
-                .child(super::tabbar::render(app, cx))
+            if keyboard {
+                root
+            } else {
+                root.child(super::now_bar::render_compact(app, cx))
+                    .child(super::tabbar::render(app, cx))
+            }
         } else {
             root.child(super::now_bar::render(app, window, cx))
         };
@@ -164,12 +181,29 @@ fn sheet(
     }
     let opens = state.sheet_opens;
     let kind = kind?;
-    let (width, top, bottom) = super::sheet_extent(app, kind);
     let body = match kind {
         Sheet::Queue => super::queue::render(app, window, cx),
         Sheet::Properties => super::properties::render(app, window, cx),
     };
     let reduce = app.session.config.config.reduce_motion;
+    if app.compact() {
+        // A modal bottom sheet over the page: scrim, grab handle, drag down to close.
+        let this = cx.entity();
+        return Some(
+            BottomSheet {
+                id: "side-sheet",
+                serial: opens,
+                height: SheetHeight::Fixed(window_height(window) * SHEET_SHARE),
+                inset_bottom: 0.0,
+                reduce_motion: reduce,
+                body,
+            }
+            .render(&pal, window, cx, move |_, cx| {
+                this.update(cx, |app, cx| app.close_sheet(cx));
+            }),
+        );
+    }
+    let (width, top, bottom) = super::sheet_extent(app, kind);
     let panel = div()
         .id("sheet")
         .absolute()

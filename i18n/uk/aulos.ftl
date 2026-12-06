@@ -1865,3 +1865,15 @@ tray-quit = Вийти
 tagger-submission-incomplete = Надсилання неповне: деякі запити до AcoustID не вдалися
 tagger-submission-batch-size-zero = Не вдалося надіслати: AcoustID відхилив запит як завеликий
 tagger-submission-too-many-retries = Не вдалося надіслати: припинено після забагатьох спроб
+
+# Phone layout
+sidebar-library = Медіатека
+toolbar-sort = Сортування
+toolbar-view-grid = Сітка
+toolbar-view-list = Список
+sort-duration = Тривалість
+search-empty-title = Пошук музики
+search-empty-body = Знаходьте альбоми, виконавців і треки у своїй медіатеці.
+search-no-results-title = Нічого не знайдено
+search-no-results-body = Немає збігів із «{ $query }».
+notification-permission-context = Дозвольте сповіщення, щоб керувати відтворенням з екрана блокування та шторки сповіщень.

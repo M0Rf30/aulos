@@ -63,7 +63,8 @@ urlencoding = "2"
 # visualizer draws into gpui's own device (`crates/aulos/src/viz/surface.rs`). Drop it once gpui-ce
 # releases on wgpu 31.
 [patch.crates-io]
-gpui_ce_wgpu = { git = "https://github.com/M0Rf30/gpui-ce", rev = "76bf96d0caab46b6ea944d718b50d3bbe8b04265" }
+gpui_ce_wgpu = { git = "https://github.com/M0Rf30/gpui-ce", rev = "95c4afa554ed8f0d071a19b88fd3affc04af5a03" }
+gpui_ce_mobile = { git = "https://github.com/M0Rf30/gpui-ce", rev = "95c4afa554ed8f0d071a19b88fd3affc04af5a03" }
 
 [profile.release]
 lto = "fat"
@@ -85,6 +86,120 @@ opt-level = 3
 [profile.release.package.lactea-eel]
 opt-level = 3
 [profile.release.package.lactea-render]
+opt-level = 3
+
+# The UI frame path: every frame the app builds its element tree, gpui lays it out with taffy,
+# shapes the text, tessellates and batches the quads, and wgpu records and submits the commands.
+# On a phone that runs at 8 ms per frame (120 Hz), so these keep opt-level 3 (sizes are in
+# `Cargo.lock`; only crates that are really linked on Android are listed).
+# The app's own view code: builds the tree each frame (uniform_list rows, cards, shelves).
+[profile.release.package.aulos]
+opt-level = 3
+# The retained-view engine: element tree, layout requests, prepaint, hit-testing, scene batching.
+[profile.release.package.gpui-ce]
+opt-level = 3
+[profile.release.package.gpui_ce_collections]
+opt-level = 3
+[profile.release.package.gpui_ce_elements]
+opt-level = 3
+[profile.release.package.gpui_ce_refineable]
+opt-level = 3
+[profile.release.package.gpui_ce_sum_tree]
+opt-level = 3
+[profile.release.package.gpui_ce_util]
+opt-level = 3
+# The renderer and its atlas (etagere), and the Android platform glue that drives the frame loop.
+[profile.release.package.gpui_ce_render]
+opt-level = 3
+[profile.release.package.gpui_ce_wgpu]
+opt-level = 3
+[profile.release.package.gpui_ce_mobile]
+opt-level = 3
+[profile.release.package.etagere]
+opt-level = 3
+# Flexbox/grid layout, run on every frame for every node that changed.
+[profile.release.package.taffy]
+opt-level = 3
+# Text: itemizing and shaping (gpui_ce_parley, parley, harfrust), font tables (skrifa,
+# read-fonts, font-types, fontique) and glyph rasterisation into the atlas (swash, zeno).
+[profile.release.package.gpui_ce_parley]
+opt-level = 3
+[profile.release.package.parley]
+opt-level = 3
+[profile.release.package.harfrust]
+opt-level = 3
+[profile.release.package.skrifa]
+opt-level = 3
+[profile.release.package.read-fonts]
+opt-level = 3
+[profile.release.package.font-types]
+opt-level = 3
+[profile.release.package.swash]
+opt-level = 3
+[profile.release.package.zeno]
+opt-level = 3
+[profile.release.package.fontique]
+opt-level = 3
+[profile.release.package.unicode-segmentation]
+opt-level = 3
+[profile.release.package.icu_segmenter]
+opt-level = 3
+# GPU command recording and submission, and the shader compiler it runs on pipeline creation.
+[profile.release.package.wgpu]
+opt-level = 3
+[profile.release.package.wgpu-core]
+opt-level = 3
+[profile.release.package.wgpu-hal]
+opt-level = 3
+[profile.release.package.wgpu-types]
+opt-level = 3
+[profile.release.package.naga]
+opt-level = 3
+# Cover decode: the JPEG/PNG/WebP decoders and their inflate/colour helpers run on the
+# background pool, but a grid of fresh covers is bounded by their speed (and by the CPU they
+# take from the UI thread on big.LITTLE).
+[profile.release.package.image]
+opt-level = 3
+[profile.release.package.zune-jpeg]
+opt-level = 3
+[profile.release.package.zune-core]
+opt-level = 3
+[profile.release.package.png]
+opt-level = 3
+[profile.release.package.fdeflate]
+opt-level = 3
+[profile.release.package.miniz_oxide]
+opt-level = 3
+[profile.release.package.image-webp]
+opt-level = 3
+[profile.release.package.moxcms]
+opt-level = 3
+# SVG icons: usvg parses, resvg/tiny-skia rasterise once per size into the atlas.
+[profile.release.package.resvg]
+opt-level = 3
+[profile.release.package.tiny-skia]
+opt-level = 3
+[profile.release.package.tiny-skia-path]
+opt-level = 3
+# Path fills (rounded clips, shapes) are tessellated per frame by lyon.
+[profile.release.package.lyon_tessellation]
+opt-level = 3
+[profile.release.package.lyon_path]
+opt-level = 3
+[profile.release.package.lyon_geom]
+opt-level = 3
+[profile.release.package.lyon_algorithms]
+opt-level = 3
+# Hash maps and small vectors every one of the above leans on.
+[profile.release.package.hashbrown]
+opt-level = 3
+[profile.release.package.rustc-hash]
+opt-level = 3
+[profile.release.package.smallvec]
+opt-level = 3
+[profile.release.package.slotmap]
+opt-level = 3
+[profile.release.package.bytemuck]
 opt-level = 3
 
 [profile.release-with-debug]

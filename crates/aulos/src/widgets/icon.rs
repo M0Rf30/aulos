@@ -113,6 +113,8 @@ pub enum Icon {
     CellSignalX,
     PictureInPicture,
     ArrowsInSimple,
+    DotsThreeVertical,
+    SortAscending,
 }
 
 impl Icon {
@@ -222,6 +224,8 @@ impl Icon {
             Self::CellSignalX => "\u{E14E}",
             Self::PictureInPicture => "\u{E64C}",
             Self::ArrowsInSimple => "\u{E09E}",
+            Self::DotsThreeVertical => "\u{E208}",
+            Self::SortAscending => "\u{E444}",
         }
     }
 }

@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::sync::Arc;
 
 use aulos_core::library::album_sort::AlbumSort;
 use aulos_core::library::history::{AlbumRef, DecadeCount, HomeData};
@@ -26,7 +27,7 @@ use super::{PageKey, menus, sources};
 use crate::app::AulosApp;
 use crate::overlay::Menu;
 use crate::route::Route;
-use crate::theme::{FONT_MONO, dp, radius};
+use crate::theme::{FiguresExt, dp, radius};
 use crate::widgets::{
     ContextMenuExt, EmptyState, Icon, IconButton, Pill, PillKind, avatar, brand_mark, cover,
     cover_scrim, diagonal, more_trigger, play_disc, seed_colors, skeleton, tip,
@@ -107,7 +108,11 @@ pub fn render(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosAp
 }
 
 /// Turns shuffle on and starts `tracks` at a random position.
-pub fn play_shuffled(app: &mut AulosApp, tracks: Vec<Track>, cx: &mut Context<AulosApp>) {
+pub fn play_shuffled(
+    app: &mut AulosApp,
+    tracks: Vec<impl Into<Arc<Track>>>,
+    cx: &mut Context<AulosApp>,
+) {
     if tracks.is_empty() {
         return;
     }
@@ -306,10 +311,12 @@ fn greeting(app: &AulosApp, library_albums: usize) -> AnyElement {
             } else {
                 format!(" · {}", track.artist)
             };
-            sub.child(regular(format!(
-                "{} ",
-                aulos_core::fl!("queue-now-playing-label")
-            )))
+            sub.child(
+                div()
+                    .flex_none()
+                    .mr(dp(5.0))
+                    .child(regular(aulos_core::fl!("queue-now-playing-label"))),
+            )
             .child(strong(track.title.clone()))
             .child(regular(artist))
         }
@@ -461,7 +468,7 @@ fn no_history(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
                     .icon(Icon::Shuffle)
                     .height(34.0)
                     .on_click(cx.listener(|app, _, _, cx| {
-                        let tracks = aulos_core::library::owned_tracks(&app.session.library.tracks);
+                        let tracks = app.session.library.tracks.clone();
                         play_shuffled(app, tracks, cx);
                     })),
                 )
@@ -680,16 +687,22 @@ fn shelf(
     }
     header = header
         .children(see_all.map(|l| div().mx(dp(4.0)).child(l)))
-        .child(
-            IconButton::new("home-left", Icon::CaretLeft, pal.text_2, pal.hover)
-                .size(26.0, 14.0)
-                .on_click(scroll(-1.0, handle.clone())),
-        )
-        .child(
-            IconButton::new("home-right", Icon::CaretRight, pal.text_2, pal.hover)
-                .size(26.0, 14.0)
-                .on_click(scroll(1.0, handle.clone())),
-        );
+        // Touch scrolls the shelf by dragging it; the arrows are for a pointer.
+        .children((!app.compact()).then(|| {
+            div()
+                .flex()
+                .flex_row()
+                .child(
+                    IconButton::new("home-left", Icon::CaretLeft, pal.text_2, pal.hover)
+                        .size(26.0, 14.0)
+                        .on_click(scroll(-1.0, handle.clone())),
+                )
+                .child(
+                    IconButton::new("home-right", Icon::CaretRight, pal.text_2, pal.hover)
+                        .size(26.0, 14.0)
+                        .on_click(scroll(1.0, handle.clone())),
+                )
+        }));
     let id: SharedString = format!("shelf-{}", head.id).into();
     let wheel_scrolls = app.session.config.config.wheel_scrolls_home_rows;
     div()
@@ -1224,7 +1237,7 @@ fn decade_page(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
     if let Some(n) = loaded {
         title = title.child(
             div()
-                .font_family(FONT_MONO)
+                .figures(app.compact())
                 .text_size(dp(13.0))
                 .text_color(pal.text_3)
                 .child(n.to_string()),

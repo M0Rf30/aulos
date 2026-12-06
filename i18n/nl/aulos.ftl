@@ -1709,3 +1709,15 @@ tray-quit = Afsluiten
 tagger-submission-incomplete = Indienen onvolledig: sommige AcoustID-verzoeken zijn mislukt
 tagger-submission-batch-size-zero = Indienen mislukt: AcoustID heeft het verzoek als te groot geweigerd
 tagger-submission-too-many-retries = Indienen mislukt: opgegeven na te veel pogingen
+
+# Phone layout
+sidebar-library = Bibliotheek
+toolbar-sort = Sorteren
+toolbar-view-grid = Rasterweergave
+toolbar-view-list = Lijstweergave
+sort-duration = Duur
+search-empty-title = Doorzoek je muziek
+search-empty-body = Vind albums, artiesten en nummers in je bibliotheek.
+search-no-results-title = Geen resultaten
+search-no-results-body = Niets komt overeen met “{ $query }”.
+notification-permission-context = Sta meldingen toe om het afspelen te bedienen vanaf het vergrendelscherm en het meldingenpaneel.

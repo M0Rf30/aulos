@@ -196,12 +196,15 @@ fn browse(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
         .flex_none()
         .px(dp(pad))
         .pt(dp(4.0))
-        .pb(dp(18.0))
-        .child(title_count(
-            aulos_core::fl!("genres"),
-            Some(count.to_string()),
-            pal,
-        ));
+        .pb(dp(if app.compact() { 4.0 } else { 18.0 }))
+        .children((!app.compact()).then(|| {
+            title_count(
+                aulos_core::fl!("genres"),
+                Some(count.to_string()),
+                pal,
+                false,
+            )
+        }));
     let body: AnyElement = if loading {
         let mut column = div().flex().flex_col().px(dp(pad)).gap(dp(14.0));
         if scanning {
@@ -246,9 +249,18 @@ fn browse(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
         .into_any_element()
 }
 
+/// Two columns on a phone (three from 600 dp), as many as fit elsewhere.
+fn grid_cols(app: &AulosApp, w: f32) -> usize {
+    if app.compact() {
+        if app.width >= 600.0 { 3 } else { 2 }
+    } else {
+        (((w + GRID_GAP) / (GRID_MIN + GRID_GAP)).floor() as usize).max(1)
+    }
+}
+
 fn skeleton_grid(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
     let w = content_width(app);
-    let cols = (((w + GRID_GAP) / (GRID_MIN + GRID_GAP)).floor() as usize).max(1);
+    let cols = grid_cols(app, w);
     let cw = (w - GRID_GAP * (cols as f32 - 1.0)) / cols as f32;
     let mut grid = div().flex().flex_col().gap(dp(GRID_GAP));
     for r in 0..3 {
@@ -272,7 +284,7 @@ fn skeleton_grid(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
 fn grid_body(app: &mut AulosApp, count: usize, cx: &mut Context<AulosApp>) -> AnyElement {
     let pad = app.page_pad();
     let w = content_width(app);
-    let cols = (((w + GRID_GAP) / (GRID_MIN + GRID_GAP)).floor() as usize).max(1);
+    let cols = grid_cols(app, w);
     let cw = (w - GRID_GAP * (cols as f32 - 1.0)) / cols as f32;
     let rows = count.div_ceil(cols);
     uniform_list(
@@ -361,7 +373,9 @@ fn genre_card(
         .overflow_hidden()
         .cursor_pointer()
         .bg(diagonal(from, to))
-        .on_context_menu(cx.entity(), move |_, _| menus::genre_menu(&menu_name))
+        .on_context_menu_rounded(cx.entity(), radius::LG, move |_, _| {
+            menus::genre_menu(&menu_name)
+        })
         .on_click(cx.listener(move |app, _, _, cx| {
             app.navigate(Route::Genre(open.clone()), cx);
         }));
@@ -841,7 +855,9 @@ fn top_artists(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
                 .cursor_pointer()
                 .text_size(dp(13.0))
                 .text_color(pal.text)
-                .on_context_menu(cx.entity(), move |_, _| menus::artist_menu(&menu_name))
+                .on_context_menu_rounded(cx.entity(), 15.0, move |_, _| {
+                    menus::artist_menu(&menu_name)
+                })
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.navigate(Route::Artist(open.clone()), cx);
                 }))

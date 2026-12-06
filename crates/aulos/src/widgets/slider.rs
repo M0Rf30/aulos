@@ -6,15 +6,18 @@ use std::rc::Rc;
 
 use gpui::{
     Bounds, Context, DispatchPhase, ElementId, EventEmitter, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, ParentElement, Pixels, Render, Rgba, Styled, Window, canvas, div,
-    relative,
+    MouseButton, MouseDownEvent, ParentElement, Pixels, Render, Rgba, Styled, TouchPhase, Window,
+    canvas, div, relative,
 };
 
+use super::gesture;
 use crate::theme::dp;
 
 /// Height of the hit area, in px; the rail is thinner.
 const HIT_HEIGHT: f32 = 16.0;
 const KNOB: f32 = 10.0;
+/// How far (dp) the touch target reaches above and below the hit area, so a finger can hit it.
+const TOUCH_REACH: f32 = 8.0;
 
 /// What a slider tells its owner.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -79,9 +82,13 @@ impl Slider {
     }
 
     pub fn set_colors(&mut self, fill: Rgba, track: Rgba, cx: &mut Context<Self>) {
-        self.fill = fill;
-        self.track = track;
-        cx.notify();
+        // Callers set the colours from their render: a notify every time would invalidate the
+        // view that is rendering, and so ask for another frame forever.
+        if self.fill != fill || self.track != track {
+            self.fill = fill;
+            self.track = track;
+            cx.notify();
+        }
     }
 
     /// Follows the pointer at window x `x`.
@@ -102,7 +109,7 @@ impl Render for Slider {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let bounds = Rc::clone(&self.bounds);
         let this = cx.entity();
-        let (moved, released) = (this.clone(), this);
+        let (moved, released, touched) = (this.clone(), this.clone(), this);
         let mut root = div()
             .id(self.id.clone())
             .relative()
@@ -150,6 +157,42 @@ impl Render for Slider {
                     this.dragging = true;
                     this.follow(event.position.x, cx);
                 }),
+            )
+            // Touch: the finger is claimed where it lands, so the press seeks (a tap included)
+            // and the drag follows it, without scrolling or pulling whatever is behind.
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .w_full()
+                    .top(dp(-TOUCH_REACH))
+                    .h(dp(HIT_HEIGHT + 2.0 * TOUCH_REACH))
+                    .child(gesture::touch_drag_zone(
+                        "slider-touch",
+                        move |update, _, cx| {
+                            touched.update(cx, |this, cx| match update.phase {
+                                TouchPhase::Started => {
+                                    this.dragging = true;
+                                    this.follow(update.position.x, cx);
+                                }
+                                TouchPhase::Moved if this.dragging => {
+                                    this.follow(update.position.x, cx);
+                                }
+                                TouchPhase::Ended if this.dragging => {
+                                    this.follow(update.position.x, cx);
+                                    this.dragging = false;
+                                    cx.emit(SliderEvent::Commit(this.value));
+                                    cx.notify();
+                                }
+                                TouchPhase::Cancelled if this.dragging => {
+                                    this.dragging = false;
+                                    cx.emit(SliderEvent::Commit(this.value));
+                                    cx.notify();
+                                }
+                                _ => {}
+                            });
+                        },
+                    )),
             )
             .on_mouse_move_all(move |event, phase, _, _, cx| {
                 if phase == DispatchPhase::Capture {

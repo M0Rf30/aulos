@@ -5,7 +5,7 @@ use std::sync::Arc;
 use gpui::{Context, Window};
 
 use crate::app::AulosApp;
-use crate::route::Route;
+use crate::route::{Route, Tab};
 use crate::views;
 
 impl AulosApp {
@@ -16,7 +16,33 @@ impl AulosApp {
         }
     }
 
+    /// Phone tab bar: opens a destination (Library opens the chip used last).
+    pub fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        let route = match tab {
+            Tab::Home => Route::Home,
+            Tab::Library => self.views.library.chip(self),
+            Tab::Search => Route::Search,
+            Tab::Playlists => Route::Playlists,
+        };
+        if self.route.tab() == Some(tab) && !self.route.is_detail() {
+            return;
+        }
+        self.navigate(route, cx);
+    }
+
+    /// Library hub: switches the chip without adding a history step.
+    pub fn select_library_chip(&mut self, route: Route, cx: &mut Context<Self>) {
+        if self.route == route {
+            return;
+        }
+        self.history.replace(route.clone());
+        self.enter(route, cx);
+    }
+
     pub fn can_go_back(&self) -> bool {
+        if self.settings_section_open() || self.podcast_detail_open() {
+            return true;
+        }
         self.history.can_go_back()
     }
 
@@ -24,7 +50,26 @@ impl AulosApp {
         self.history.can_go_forward()
     }
 
+    /// A phone's open settings section: back returns to the section list first.
+    fn settings_section_open(&self) -> bool {
+        self.compact() && self.route == Route::Settings && self.views.settings.open
+    }
+
+    /// A phone's open podcast show: back returns to the list of shows first.
+    fn podcast_detail_open(&self) -> bool {
+        self.compact() && self.route == Route::Podcasts && views::podcasts::detail_open(self)
+    }
+
     pub fn go_back(&mut self, cx: &mut Context<Self>) {
+        if self.podcast_detail_open() {
+            views::podcasts::close_detail(self, cx);
+            return;
+        }
+        if self.settings_section_open() {
+            self.views.settings.open = false;
+            cx.notify();
+            return;
+        }
         if let Some(route) = self.history.back().cloned() {
             self.enter(route, cx);
         }
@@ -41,6 +86,9 @@ impl AulosApp {
         self.close_menu(cx);
         if self.visualizer_open {
             self.set_visualizer(false, cx);
+        }
+        if route.tab() == Some(Tab::Library) && !route.is_detail() {
+            self.views.library.last = Some(route.clone());
         }
         self.route = route.clone();
         let key = route.key();
@@ -63,7 +111,10 @@ impl AulosApp {
         }
         let effect = self.session.set_search_query(query.clone());
         self.run(effect, cx);
-        if !query.trim().is_empty() && matches!(self.route, Route::Home | Route::Folders) {
+        if !query.trim().is_empty()
+            && !self.compact()
+            && matches!(self.route, Route::Home | Route::Folders)
+        {
             self.navigate(Route::Songs, cx);
         }
     }

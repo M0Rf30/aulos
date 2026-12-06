@@ -77,8 +77,19 @@ pub fn columns_for(width: f32) -> usize {
     (((width + GRID_GAP_X) / (MIN_CARD + GRID_GAP_X)).floor() as usize).max(1)
 }
 
-pub fn card_width(width: f32, cols: usize) -> f32 {
-    ((width - GRID_GAP_X * (cols as f32 - 1.0)) / cols as f32).max(40.0)
+pub fn card_width(width: f32, cols: usize, gap: f32) -> f32 {
+    ((width - gap * (cols as f32 - 1.0)) / cols as f32).max(40.0)
+}
+
+/// The grid's `(columns, card width, gap)`: two columns on a phone (three from 600 dp), as many
+/// as fit elsewhere.
+pub fn grid_layout(app: &AulosApp, width: f32) -> (usize, f32, f32) {
+    let (cols, gap) = if app.compact() {
+        (if app.width >= 600.0 { 3 } else { 2 }, 12.0)
+    } else {
+        (columns_for(width), GRID_GAP_X)
+    };
+    (cols, card_width(width, cols, gap), gap)
 }
 
 /// Width of the page's content column in dp.
@@ -233,6 +244,7 @@ fn list_page(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosApp
             aulos_core::fl!("albums"),
             Some(count),
             pal,
+            app.compact(),
         ))
     };
 
@@ -273,12 +285,15 @@ fn list_page(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosApp
         .px(dp(pad))
         .pt(dp(4.0))
         .pb(dp(9.0))
-        .child(title_count(
-            aulos_core::fl!("albums"),
-            Some(visible.len().to_string()),
-            pal,
-        ))
-        .child(div().h(dp(17.0)))
+        .children((!app.compact()).then(|| {
+            title_count(
+                aulos_core::fl!("albums"),
+                Some(visible.len().to_string()),
+                pal,
+                false,
+            )
+        }))
+        .child(div().h(dp(if app.compact() { 4.0 } else { 17.0 })))
         .child(filter_chips(app, &decades, &genres, cx));
     if searching {
         head = head.child(div().h(dp(10.0))).child(search_banner(
@@ -363,12 +378,18 @@ fn filter_chips(
             Some(ReleaseKind::Live),
         ),
     ];
-    let mut row = div()
+    let row = div()
+        .id("album-filters")
         .flex()
         .flex_row()
-        .flex_wrap()
         .items_center()
         .gap(dp(6.0));
+    // A phone keeps the chips on one swipeable line; wider windows wrap them.
+    let mut row = if app.compact() {
+        row.w_full().overflow_x_scroll()
+    } else {
+        row.flex_wrap()
+    };
     for (i, (label, kind)) in kinds.into_iter().enumerate() {
         row = row.child(
             Chip::new(("kind", i), label, filter.kind == kind).on_click(cx.listener(
@@ -599,19 +620,18 @@ fn search_banner(
                 .gap(dp(8.0))
                 .text_color(pal.text_2)
                 .child(aulos_core::fl!("albums-search-clears"))
-                .child(keycap("Esc", pal)),
+                .children((!app.compact()).then(|| keycap("Esc", pal))),
         )
         .into_any_element()
 }
 
 fn loading_state(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
     let width = content_width(app);
-    let cols = columns_for(width);
-    let card = card_width(width, cols);
+    let (cols, card, gap) = grid_layout(app, width);
     let rows = 3;
     let mut grid = div().flex().flex_col().gap(dp(GRID_GAP_Y));
     for r in 0..rows {
-        let mut line = div().flex().flex_row().gap(dp(GRID_GAP_X));
+        let mut line = div().flex().flex_row().gap(dp(gap));
         for c in 0..cols {
             let n = r * cols + c;
             line = line.child(
@@ -719,8 +739,7 @@ fn library_empty_state(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement
 fn grid(app: &mut AulosApp, visible: Arc<Vec<usize>>, cx: &mut Context<AulosApp>) -> AnyElement {
     let pad = app.page_pad();
     let width = content_width(app);
-    let cols = columns_for(width);
-    let card = card_width(width, cols);
+    let (cols, card, gap) = grid_layout(app, width);
     let row_height = card + CARD_TEXT_H + GRID_GAP_Y;
     let total = visible.len();
     let rows = total.div_ceil(cols);
@@ -733,7 +752,7 @@ fn grid(app: &mut AulosApp, visible: Arc<Vec<usize>>, cx: &mut Context<AulosApp>
                     let mut line = div()
                         .flex()
                         .flex_row()
-                        .gap(dp(GRID_GAP_X))
+                        .gap(dp(gap))
                         .h(dp(row_height))
                         .flex_none();
                     for slot in row * cols..((row + 1) * cols).min(total) {
@@ -1070,7 +1089,7 @@ fn detail(app: &mut AulosApp, key: &str, cx: &mut Context<AulosApp>) -> AnyEleme
     let mut table = div()
         .flex()
         .flex_col()
-        .child(TrackHeader::new(cols, "#", pal));
+        .children((!app.compact()).then(|| TrackHeader::new(cols, "#", pal)));
     let multi_disc = album.tracks.iter().any(|t| t.disc_number > 1);
     let mut last_disc = None;
     for (i, track) in album.tracks.iter().enumerate() {

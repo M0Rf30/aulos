@@ -5,15 +5,17 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Bounds, Context, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, Point, StatefulInteractiveElement, Styled, Window, anchored, canvas,
-    deferred, div, point, px, relative,
+    AnyElement, Bounds, Context, Edges, Entity, FontWeight, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Pixels, Point, StatefulInteractiveElement, Styled, Window,
+    anchored, canvas, deferred, div, point, px, relative,
 };
 
+use super::gesture;
 use super::icon::{Icon, icon};
+use super::sheet::{BottomSheet, SheetHeight};
 use crate::app::AulosApp;
 use crate::overlay::{Menu, MenuAnchor, MenuEntry, MenuItem, Trailing};
-use crate::theme::{FONT, ThemeExt, dp, radius};
+use crate::theme::{FONT, Palette, ThemeExt, dp, radius};
 
 const ROW_H: f32 = 30.0;
 const SEPARATOR_H: f32 = 9.0;
@@ -49,25 +51,51 @@ impl AnchorProbe {
     }
 }
 
-/// `element.on_context_menu(app, |app, cx| menu)`: a right click opens the menu at the pointer.
-pub trait ContextMenuExt: InteractiveElement + Sized {
+/// `element.on_context_menu(app, |app, cx| menu)`: a right click opens the menu at the pointer;
+/// on touch a long press does, at the press point (the element is tinted while the finger is
+/// down, and the press is claimed so it neither taps nor scrolls).
+pub trait ContextMenuExt: InteractiveElement + ParentElement + Sized {
     fn on_context_menu(
         self,
         app: Entity<AulosApp>,
         build: impl Fn(&mut AulosApp, &mut Context<AulosApp>) -> Menu + 'static,
     ) -> Self {
+        self.on_context_menu_rounded(app, radius::MD, build)
+    }
+
+    /// [`on_context_menu`](Self::on_context_menu) for an element whose corners are rounded by
+    /// `radius` dp (the long-press tint follows them).
+    fn on_context_menu_rounded(
+        self,
+        app: Entity<AulosApp>,
+        radius: f32,
+        build: impl Fn(&mut AulosApp, &mut Context<AulosApp>) -> Menu + 'static,
+    ) -> Self {
+        let build = Rc::new(build);
+        let open = {
+            let (app, build) = (app, build);
+            move |position: Point<Pixels>, window: &mut Window, cx: &mut gpui::App| {
+                app.update(cx, |app, cx| {
+                    let menu = build(app, cx);
+                    app.open_menu(menu, MenuAnchor::At(position), window, cx);
+                });
+            }
+        };
+        let open = Rc::new(open);
+        let long_open = open.clone();
         self.on_mouse_down(MouseButton::Right, move |event, window, cx| {
-            let position = event.position;
-            app.update(cx, |app, cx| {
-                let menu = build(app, cx);
-                app.open_menu(menu, MenuAnchor::At(position), window, cx);
-            });
+            open(event.position, window, cx);
             cx.stop_propagation();
         })
+        .child(gesture::long_press_zone(
+            "context-menu-press",
+            radius,
+            move |position, window, cx| long_open(position, window, cx),
+        ))
     }
 }
 
-impl<E: InteractiveElement + Sized> ContextMenuExt for E {}
+impl<E: InteractiveElement + ParentElement + Sized> ContextMenuExt for E {}
 
 fn entry_height(entry: &MenuEntry) -> f32 {
     match entry {
@@ -83,8 +111,20 @@ pub fn render(
     window: &mut Window,
     cx: &mut Context<AulosApp>,
 ) -> Option<AnyElement> {
+    if app.compact() {
+        return render_sheet(app, window, cx);
+    }
     let open = app.overlays.menu.as_ref()?;
     let pal = cx.pal();
+    // gpui keeps the panel inside the window, not inside the system bars: leave their insets
+    // (a notch, the status bar) and 8 dp clear on every side.
+    let insets = window.insets().effective();
+    let margin = Edges {
+        top: insets.top.max(px(0.0)) + px(8.0),
+        right: insets.right.max(px(0.0)) + px(8.0),
+        bottom: insets.bottom.max(px(0.0)) + px(8.0),
+        left: insets.left.max(px(0.0)) + px(8.0),
+    };
     let position: Point<Pixels> = match open.anchor {
         MenuAnchor::At(p) => p,
         MenuAnchor::Below(b) => point(b.left(), b.bottom() + dp(4.0).to_pixels(window.rem_size())),
@@ -119,7 +159,7 @@ pub fn render(
                 .child(
                     anchored()
                         .position(position)
-                        .snap_to_window_with_margin(px(8.0))
+                        .snap_to_window_with_margin(margin)
                         .child(
                             div()
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -289,4 +329,180 @@ fn row(item: &MenuItem, path: &[usize], cx: &mut Context<AulosApp>) -> AnyElemen
         }));
     }
     el.into_any_element()
+}
+
+// -- the bottom-sheet form (compact widths) -----------------------------------------------------
+
+/// Height of a sheet row: a comfortable touch target.
+const SHEET_ROW_H: f32 = 56.0;
+/// The tallest a menu sheet grows, as a share of the window.
+const SHEET_MAX_SHARE: f32 = 0.7;
+
+/// The open menu as a bottom sheet: grab handle, 56 dp rows and no key hints, over a scrim. A
+/// row with a submenu replaces the list by the submenu (with a way back) instead of flying out
+/// sideways.
+fn render_sheet(
+    app: &mut AulosApp,
+    window: &mut Window,
+    cx: &mut Context<AulosApp>,
+) -> Option<AnyElement> {
+    let open = app.overlays.menu.as_ref()?;
+    let pal = cx.pal();
+    let (entries, path, parent): (&[MenuEntry], Vec<usize>, Option<&MenuItem>) =
+        match open.sub.and_then(|ix| match open.menu.entries.get(ix) {
+            Some(MenuEntry::Item(item)) => item.submenu_entries().map(|e| (ix, e, item)),
+            _ => None,
+        }) {
+            Some((ix, entries, item)) => (entries, vec![ix], Some(item)),
+            None => (&open.menu.entries, Vec::new(), None),
+        };
+    let mut body = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .pb(dp(8.0))
+        .font_family(FONT)
+        .text_color(pal.text);
+    if let Some(item) = parent {
+        body = body.child(back_row(&item.label, &pal, cx));
+    }
+    for (ix, entry) in entries.iter().enumerate() {
+        body = match entry {
+            MenuEntry::Item(item) => {
+                let mut row_path = path.clone();
+                row_path.push(ix);
+                body.child(sheet_row(item, ix, &row_path, parent.is_none(), &pal, cx))
+            }
+            MenuEntry::Separator => {
+                body.child(div().h(dp(1.0)).my(dp(4.0)).mx(dp(16.0)).bg(pal.line()))
+            }
+            MenuEntry::Heading(text) => body.child(
+                div()
+                    .h(dp(40.0))
+                    .px(dp(20.0))
+                    .flex()
+                    .items_end()
+                    .pb(dp(6.0))
+                    .text_size(dp(12.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(pal.text_3)
+                    .child(text.to_uppercase()),
+            ),
+        };
+    }
+    let rem = f32::from(window.rem_size());
+    let window_h = f32::from(window.viewport_size().height) / rem * 16.0;
+    let inset_bottom = f32::from(window.insets().effective().bottom.max(px(0.0))) / rem * 16.0;
+    let this = cx.entity();
+    let sheet = BottomSheet {
+        id: "menu-sheet",
+        serial: open.serial,
+        height: SheetHeight::Fit(window_h * SHEET_MAX_SHARE),
+        inset_bottom,
+        reduce_motion: app.session.config.config.reduce_motion,
+        body: body.into_any_element(),
+    }
+    .render(&pal, window, cx, move |_, cx| {
+        this.update(cx, |app, cx| app.close_menu(cx));
+    });
+    Some(deferred(sheet).priority(10).into_any_element())
+}
+
+fn back_row(label: &str, pal: &Palette, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pal = *pal;
+    div()
+        .id("menu-sheet-back")
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(16.0))
+        .h(dp(SHEET_ROW_H))
+        .px(dp(20.0))
+        .text_size(dp(16.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(pal.text)
+        .active(move |s| s.bg(pal.hover))
+        .child(icon(Icon::CaretLeft, 20.0, false, pal.text_2))
+        .child(div().flex_1().min_w_0().truncate().child(label.to_owned()))
+        .on_click(cx.listener(|app, _, _, cx| {
+            if let Some(open) = app.overlays.menu.as_mut() {
+                open.sub = None;
+                cx.notify();
+            }
+        }))
+        .into_any_element()
+}
+
+fn sheet_row(
+    item: &MenuItem,
+    ix: usize,
+    path: &[usize],
+    top_level: bool,
+    pal: &Palette,
+    cx: &mut Context<AulosApp>,
+) -> AnyElement {
+    let pal = *pal;
+    let color = if item.danger { pal.danger } else { pal.text };
+    let path_owned = path.to_vec();
+    let has_sub = item.has_submenu();
+    let mut el = div()
+        .id((
+            "menu-sheet-row",
+            path.iter().fold(0usize, |a, p| a * 64 + p + 1),
+        ))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(16.0))
+        .h(dp(SHEET_ROW_H))
+        .px(dp(20.0))
+        .text_size(dp(16.0))
+        .text_color(color)
+        .child(
+            div()
+                .w(dp(24.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .children(item.icon.map(|i| {
+                    icon(
+                        i,
+                        22.0,
+                        false,
+                        if item.danger { pal.danger } else { pal.text_2 },
+                    )
+                })),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(item.label.clone()),
+        );
+    if matches!(item.trailing, Trailing::Check) {
+        el = el.child(icon(Icon::Check, 20.0, false, pal.text));
+    }
+    if has_sub {
+        el = el.child(icon(Icon::CaretRight, 18.0, false, pal.text_3));
+    }
+    if !item.enabled {
+        return el.opacity(0.45).into_any_element();
+    }
+    el = el.active(move |s| s.bg(pal.hover));
+    if has_sub && top_level {
+        el.on_click(cx.listener(move |app, _, _, cx| {
+            if let Some(open) = app.overlays.menu.as_mut() {
+                open.sub = Some(ix);
+                cx.notify();
+            }
+        }))
+        .into_any_element()
+    } else {
+        el.on_click(cx.listener(move |app, _, window, cx| {
+            app.pick_menu_item(&path_owned, window, cx);
+        }))
+        .into_any_element()
+    }
 }

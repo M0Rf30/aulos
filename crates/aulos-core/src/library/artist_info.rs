@@ -238,12 +238,14 @@ impl ArtistInfoStore {
         }
     }
 
-    /// Loads and decodes the cached image for `key`, downscaled to a
-    /// size generous enough to stay sharp in the largest place an artist
-    /// photo is shown (the circular detail-view avatar).
+    /// Loads and decodes (to BGRA) the cached image for `key`, downscaled to
+    /// [`CoverThumb::photo_max_dim`](crate::library::covers::CoverThumb::photo_max_dim).
     pub fn read_image(&self, key: &str) -> Option<(u32, u32, Vec<u8>)> {
         let bytes = std::fs::read(self.image_path(key)).ok()?;
-        crate::library::CoverArt::decode_thumbnail(&bytes, 640)
+        crate::library::CoverArt::decode_thumbnail_bgra(
+            &bytes,
+            crate::library::covers::CoverThumb::photo_max_dim(),
+        )
     }
 }
 
@@ -436,7 +438,10 @@ pub fn resolve_via_agents(
         if wanted == ArtistInfoWanted::ALL {
             store.save_image(&key, bytes);
         }
-        crate::library::CoverArt::decode_thumbnail(bytes, 640)
+        crate::library::CoverArt::decode_thumbnail_bgra(
+            bytes,
+            crate::library::covers::CoverThumb::photo_max_dim(),
+        )
     });
 
     if wanted == ArtistInfoWanted::ALL {
@@ -491,7 +496,10 @@ pub async fn resolve_via_provider(
     crate::task::spawn_blocking(move || {
         let image = raw_image.as_deref().and_then(|bytes| {
             store.save_image(&key, bytes);
-            crate::library::CoverArt::decode_thumbnail(bytes, 640)
+            crate::library::CoverArt::decode_thumbnail_bgra(
+                bytes,
+                crate::library::covers::CoverThumb::photo_max_dim(),
+            )
         });
 
         let negative = bio.is_none() && image.is_none();

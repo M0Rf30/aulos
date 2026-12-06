@@ -38,15 +38,27 @@ pub struct CoverThumb {
 
 impl CoverThumb {
     /// Sets the side length (px) future thumbnails are downscaled to, e.g.
-    /// from the UI's pixel density. Already decoded thumbnails keep theirs.
+    /// from the UI's pixel density, at most [`CoverArt::ARTIST_PHOTO_CAP_DIM`] (a card is never
+    /// drawn larger, and bigger images take a whole 1024 px GPU atlas texture each). Already
+    /// decoded thumbnails keep theirs.
     pub fn set_max_dim(px: u32) {
-        THUMB_MAX_DIM.store(px.max(1), Ordering::Relaxed);
+        THUMB_MAX_DIM.store(
+            px.clamp(1, CoverArt::ARTIST_PHOTO_CAP_DIM),
+            Ordering::Relaxed,
+        );
     }
 
     /// The side length (px) new thumbnails are downscaled to.
     #[must_use]
     pub fn max_dim() -> u32 {
         THUMB_MAX_DIM.load(Ordering::Relaxed)
+    }
+
+    /// The side length (px) artist photos are downscaled to: a grid card's, at most
+    /// [`CoverArt::ARTIST_PHOTO_CAP_DIM`].
+    #[must_use]
+    pub fn photo_max_dim() -> u32 {
+        Self::max_dim().min(CoverArt::ARTIST_PHOTO_CAP_DIM)
     }
 
     /// Decodes and downscales `bytes`; `None` when they are not a

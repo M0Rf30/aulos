@@ -133,50 +133,82 @@ fn request_permission(
     Ok(())
 }
 
-/// Asks, once per install, for the notification permission (Android 13+; before
-/// that notifications need none), so the playback notification shows. Called
-/// when playback first starts, so the dialog explains itself. Never waits: the
-/// service plays either way, only its notification stays hidden when denied.
-fn ask_notification_permission() {
-    let asked = BASE
+/// Whether the notification permission still has to be asked for, once per
+/// install (Android 13+; before that notifications need none, and an answer
+/// already given is never asked again).
+fn notification_permission_needed(env: &mut Env, activity: &JObject) -> jni::errors::Result<bool> {
+    if BASE
         .get()
-        .map(|base| base.join("notification_permission_asked"));
-    if asked.as_ref().is_none_or(|file| file.exists()) {
-        return;
+        .is_none_or(|base| base.join("notification_permission_asked").exists())
+    {
+        return Ok(false);
     }
+    let sdk = env
+        .get_static_field(
+            jni_str!("android/os/Build$VERSION"),
+            jni_str!("SDK_INT"),
+            jni_sig!("I"),
+        )?
+        .i()?;
+    if sdk < 33 {
+        return Ok(false);
+    }
+    let permission = env.new_string("android.permission.POST_NOTIFICATIONS")?;
+    Ok(env
+        .call_method(
+            activity,
+            jni_str!("checkSelfPermission"),
+            jni_sig!("(Ljava/lang/String;)I"),
+            &[JValue::Object(&permission)],
+        )?
+        .i()?
+        != 0)
+}
+
+/// Shows the system's notification permission dialog and records that it was
+/// asked, so it never comes back. Never waits for the answer: the service
+/// plays either way, only its notification stays hidden when denied. The app
+/// calls this a moment after explaining why (see [`media::sync`]).
+pub fn request_notification_permission() {
     let result = with_activity(|env, activity| {
-        let sdk = env
-            .get_static_field(
-                jni_str!("android/os/Build$VERSION"),
-                jni_str!("SDK_INT"),
-                jni_sig!("I"),
-            )?
-            .i()?;
-        if sdk < 33 {
-            return Ok(());
-        }
         let permission = env.new_string("android.permission.POST_NOTIFICATIONS")?;
-        let granted = env
-            .call_method(
-                activity,
-                jni_str!("checkSelfPermission"),
-                jni_sig!("(Ljava/lang/String;)I"),
-                &[JValue::Object(&permission)],
-            )?
-            .i()?
-            == 0;
-        if granted {
-            return Ok(());
-        }
         request_permission(env, activity, &permission, 2)
     });
     let Some(result) = result else { return };
     if let Err(error) = result {
         tracing::warn!("notification permission request failed: {error}");
     }
-    if let Some(file) = asked {
-        let _ = std::fs::write(file, b"");
+    if let Some(base) = BASE.get() {
+        let _ = std::fs::write(base.join("notification_permission_asked"), b"");
     }
+}
+
+/// The user's font scale (`Configuration.fontScale`), 1.0 when it cannot be
+/// read. Cheap enough to poll about once a second.
+pub fn font_scale() -> f32 {
+    with_activity(|env, activity| {
+        let resources = env
+            .call_method(
+                activity,
+                jni_str!("getResources"),
+                jni_sig!("()Landroid/content/res/Resources;"),
+                &[],
+            )?
+            .l()?;
+        let config = env
+            .call_method(
+                &resources,
+                jni_str!("getConfiguration"),
+                jni_sig!("()Landroid/content/res/Configuration;"),
+                &[],
+            )?
+            .l()?;
+        env.get_field(&config, jni_str!("fontScale"), jni_sig!("F"))?
+            .f()
+    })
+    .and_then(Result::ok)
+    .filter(|scale| scale.is_finite() && *scale > 0.0)
+    .unwrap_or(1.0)
 }
 
 /// The text on the system clipboard. winit's Android backend has no system

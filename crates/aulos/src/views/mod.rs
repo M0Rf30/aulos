@@ -37,6 +37,7 @@ pub mod expanded;
 pub mod folders;
 pub mod genres;
 pub mod home;
+pub mod library;
 pub mod menus;
 pub mod mini;
 pub mod now_bar;
@@ -46,6 +47,7 @@ pub mod podcasts;
 pub mod properties;
 pub mod queue;
 pub mod radio;
+pub mod search;
 pub mod settings;
 pub mod sidebar;
 pub mod songs;
@@ -76,6 +78,8 @@ pub enum PageKey {
 #[derive(Default)]
 pub struct State {
     pub home: home::State,
+    pub library: library::State,
+    pub search: search::State,
     pub albums: albums::State,
     pub artists: artists::State,
     pub songs: songs::State,
@@ -96,23 +100,20 @@ pub struct State {
     pub menus: menus::State,
 }
 
-/// Where a side sheet (queue, properties) sits: `(width, top, bottom)` in dp from the window's
-/// edges. Desktop sheets float at the right edge between the toolbar and the now bar (the
-/// properties sheet leaves a small gap under the toolbar); phone sheets span the width.
+/// Where a desktop side sheet (queue, properties) sits: `(width, top, bottom)` in dp from the
+/// window's edges. It floats at the right edge between the toolbar and the now bar (the
+/// properties sheet leaves a small gap under the toolbar). Compact widths use a modal bottom
+/// sheet instead (`widgets::sheet`).
 pub fn sheet_extent(app: &AulosApp, sheet: Sheet) -> (f32, f32, f32) {
-    if app.compact() {
-        (app.width - 16.0, 8.0, size::MINI_BAR + size::TAB_BAR + 8.0)
-    } else {
-        let gap = match sheet {
-            Sheet::Queue => 0.0,
-            Sheet::Properties => 8.0,
-        };
-        (
-            if app.narrow() { 340.0 } else { 360.0 },
-            size::TOOLBAR + gap,
-            size::NOW_BAR + 8.0,
-        )
-    }
+    let gap = match sheet {
+        Sheet::Queue => 0.0,
+        Sheet::Properties => 8.0,
+    };
+    (
+        if app.narrow() { 340.0 } else { 360.0 },
+        size::TOOLBAR + gap,
+        size::NOW_BAR + 8.0,
+    )
 }
 
 /// The index a dragged row ends up at when it is dropped into insert `slot`
@@ -136,6 +137,7 @@ pub fn enter(app: &mut AulosApp, route: &Route, cx: &mut Context<AulosApp>) {
         Route::Playlists => playlists::enter(app, cx),
         Route::Podcasts => podcasts::enter(app, cx),
         Route::Radio => radio::enter(app, cx),
+        Route::Search => search::enter(app, cx),
         Route::Tagger => tagger::enter(app, cx),
         Route::Converter => converter::enter(app, cx),
         Route::Settings => settings::enter(app, cx),
@@ -154,6 +156,7 @@ pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {
         Route::Playlists => playlists::on_key(app, key, cx),
         Route::Podcasts => podcasts::on_key(app, key, cx),
         Route::Radio => radio::on_key(app, key, cx),
+        Route::Search => {}
         Route::Tagger => tagger::on_key(app, key, cx),
         Route::Converter => converter::on_key(app, key, cx),
         Route::Settings => settings::on_key(app, key, cx),
@@ -201,6 +204,7 @@ pub fn render_page(
         Route::Playlists => playlists::render(app, window, cx),
         Route::Podcasts => podcasts::render(app, window, cx),
         Route::Radio => radio::render(app, window, cx),
+        Route::Search => search::render(app, window, cx),
         Route::Tagger => tagger::render(app, window, cx),
         Route::Converter => converter::render(app, window, cx),
         Route::Settings => settings::render(app, window, cx),

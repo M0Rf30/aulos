@@ -25,9 +25,9 @@ use gpui_ce_elements::editable_text::TextChanged;
 use super::PageKey;
 use crate::app::AulosApp;
 use crate::route::Route;
-use crate::theme::{FONT_MONO, dp};
+use crate::theme::{FiguresExt, dp};
 use crate::widgets::{
-    AxisEvent, AxisSlider, BackRow, EmptyState, Icon, InputField, SecretField, TextField, icon,
+    AxisEvent, AxisSlider, EmptyState, Icon, InputField, SecretField, TextField, icon,
 };
 use controls::Env;
 
@@ -228,7 +228,7 @@ pub struct State {
     hits: Vec<usize>,
     current: usize,
     /// Compact layout: the sections list is showing (`false`) or one section.
-    open: bool,
+    pub(crate) open: bool,
     scroll_to: Option<usize>,
     scroll: ScrollHandle,
     /// The section index of each scroll child of the last frame.
@@ -701,18 +701,9 @@ pub fn render(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosAp
         if !app.views.settings.open {
             return root.pr(dp(pad)).child(nav(app, &f, cx)).into_any_element();
         }
+        // The toolbar's back chevron closes the section: the page's only back.
         let content = content(app, &f, cx);
-        return root
-            .child(div().ml(dp(-8.0)).child(
-                BackRow::new("settings-back", aulos_core::fl!("settings")).on_click(cx.listener(
-                    |app, _, _, cx| {
-                        app.views.settings.open = false;
-                        cx.notify();
-                    },
-                )),
-            ))
-            .child(content)
-            .into_any_element();
+        return root.child(content).into_any_element();
     }
     let nav_w = nav_width(app);
     root.flex_row()
@@ -730,14 +721,22 @@ pub fn render(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosAp
         .into_any_element()
 }
 
+/// The heading a phone's grouped settings list starts a group with.
+fn group_heading(sec: Sec) -> Option<String> {
+    Some(match sec {
+        Sec::Library => aulos_core::fl!("sidebar-library"),
+        Sec::Playback => aulos_core::fl!("settings-playback"),
+        Sec::Online => aulos_core::fl!("settings-sec-online"),
+        Sec::Appearance => aulos_core::fl!("settings-appearance"),
+        Sec::Experimental => aulos_core::fl!("settings-about"),
+        _ => return None,
+    })
+}
+
 fn nav(app: &mut AulosApp, f: &Fields, cx: &mut Context<AulosApp>) -> impl IntoElement {
     let pal = app.pal;
     let compact = app.compact();
-    let row_h = if compact {
-        crate::theme::size::TOUCH
-    } else {
-        30.0
-    };
+    let row_h = if compact { 56.0 } else { 30.0 };
     let st = &app.views.settings;
     let searching = !st.parsed.is_empty();
     let mut list = div()
@@ -751,22 +750,50 @@ fn nav(app: &mut AulosApp, f: &Fields, cx: &mut Context<AulosApp>) -> impl IntoE
     for (i, sec) in SECTIONS.iter().enumerate() {
         let hit = st.hits.get(i).copied().unwrap_or(0);
         let miss = searching && hit == 0;
-        let on = i == st.current && !searching;
+        // A phone's list has nothing pre-selected: the page opens on tap.
+        let on = !compact && i == st.current && !searching;
         let fade = if miss { 0.38 } else { 1.0 };
         let fg = (if on { pal.text } else { pal.text_2 }).opacity(fade);
+        if compact && let Some(heading) = group_heading(*sec) {
+            list = list.child(
+                div()
+                    .flex_none()
+                    .px(dp(10.0))
+                    .pt(dp(if i == 0 { 4.0 } else { 18.0 }))
+                    .pb(dp(4.0))
+                    .text_size(dp(13.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(pal.text_2)
+                    .child(heading),
+            );
+        }
         let mut item = div()
             .id(("settings-nav-item", i))
             .flex()
             .flex_row()
+            .flex_none()
             .items_center()
-            .gap(dp(10.0))
+            .gap(dp(if compact { 14.0 } else { 10.0 }))
             .h(dp(row_h))
             .px(dp(10.0))
             .rounded(dp(6.0))
-            .text_size(dp(13.0))
+            .text_size(dp(if compact { 16.0 } else { 13.0 }))
             .text_color(fg)
-            .child(icon(sec.icon(), 15.0, false, fg))
+            .child(icon(
+                sec.icon(),
+                if compact { 20.0 } else { 15.0 },
+                false,
+                fg,
+            ))
             .child(div().flex_1().min_w_0().truncate().child(sec.label()));
+        if compact {
+            item = item.child(icon(
+                Icon::CaretRight,
+                14.0,
+                false,
+                pal.text_3.opacity(fade),
+            ));
+        }
         if on {
             item = item.bg(pal.surface_sel);
         }
@@ -774,7 +801,7 @@ fn nav(app: &mut AulosApp, f: &Fields, cx: &mut Context<AulosApp>) -> impl IntoE
             item = item.child(
                 div()
                     .flex_none()
-                    .font_family(FONT_MONO)
+                    .figures(compact)
                     .text_size(dp(10.5))
                     .text_color(pal.text_3)
                     .child(hit.to_string()),

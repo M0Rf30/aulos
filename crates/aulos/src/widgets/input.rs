@@ -142,6 +142,7 @@ pub struct TextField {
     leading: Option<Icon>,
     /// Show a `/` (idle) or `Esc` (focused) keycap on the right, as the search box does.
     key_hint: bool,
+    height: f32,
     trailing: Option<AnyElement>,
     on_submit: Option<Callback>,
     on_cancel: Option<Callback>,
@@ -154,6 +155,7 @@ impl TextField {
             placeholder: SharedString::default(),
             leading: None,
             key_hint: false,
+            height: 32.0,
             trailing: None,
             on_submit: None,
             on_cancel: None,
@@ -172,6 +174,12 @@ impl TextField {
 
     pub fn key_hint(mut self) -> Self {
         self.key_hint = true;
+        self
+    }
+
+    /// The box height in dp (48 for the phone search page).
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = height;
         self
     }
 
@@ -233,14 +241,18 @@ impl RenderOnce for TextField {
             .items_center()
             .gap(dp(8.0))
             .w_full()
-            .h(dp(32.0))
-            .px(dp(10.0))
-            .rounded(dp(8.0))
+            .h(dp(self.height))
+            .px(dp(if self.height > 32.0 { 14.0 } else { 10.0 }))
+            .rounded(dp(if self.height > 32.0 {
+                self.height / 2.0
+            } else {
+                8.0
+            }))
             .bg(pal.surface_2)
             .border_1()
             .border_color(if focused { pal.text } else { pal.input_bd })
             .font_family(FONT)
-            .text_size(dp(13.0))
+            .text_size(dp(if self.height > 32.0 { 16.0 } else { 13.0 }))
             .text_color(pal.text)
             .cursor_text()
             .relative()
@@ -287,10 +299,18 @@ impl RenderOnce for TextField {
                 .size_full(),
             );
         if let Some(leading) = self.leading {
-            root = root.child(icon(leading, 15.0, false, pal.text_2));
+            root = root.child(icon(
+                leading,
+                if self.height > 32.0 { 20.0 } else { 15.0 },
+                false,
+                pal.text_2,
+            ));
         }
         root = root.child(input);
-        if self.key_hint && (focused || empty) {
+        if self.key_hint
+            && (focused || empty)
+            && !(cfg!(target_os = "android") || super::gesture::touch_ui())
+        {
             root = root.child(keycap(if focused { "Esc" } else { "/" }, pal));
         }
         if let Some(trailing) = self.trailing {

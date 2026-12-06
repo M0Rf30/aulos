@@ -149,10 +149,13 @@ impl AulosApp {
                 let _ = cx;
             }),
             window.observe_window_visibility(move |visibility, window, cx| {
-                if visibility == WindowVisibility::Hidden {
-                    weak.update(cx, |app, cx| app.window_minimized(window, cx))
-                        .ok();
-                }
+                weak.update(cx, |app, cx| {
+                    app.clock_visibility(visibility, cx);
+                    if visibility == WindowVisibility::Hidden {
+                        app.window_minimized(window, cx);
+                    }
+                })
+                .ok();
             }),
         ];
     }

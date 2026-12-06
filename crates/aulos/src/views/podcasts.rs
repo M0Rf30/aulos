@@ -174,7 +174,7 @@ pub fn render(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosAp
         .gap(dp(16.0))
         .px(dp(pad))
         .mt(dp(4.0));
-    if detail {
+    if detail && !app.compact() {
         header = header.child(
             IconButton::ghost("pod-back", Icon::CaretLeft, cx)
                 .size(30.0, 17.0)
@@ -232,6 +232,13 @@ pub fn render(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosAp
             cx.notify();
         })),
     );
+
+    // Title, tabs and buttons wrap onto a second line on a phone instead of clipping.
+    let header = if app.compact() {
+        header.flex_wrap().gap_y(dp(8.0))
+    } else {
+        header
+    };
 
     let body = if tab == TAB_DISCOVER {
         discover(app, cx)
@@ -1450,6 +1457,15 @@ fn select(app: &mut AulosApp, id: i64, cx: &mut Context<AulosApp>) {
     app.views.podcasts.selected_at = Some(Instant::now());
     let effect = app.session.podcasts.select(id);
     app.run(effect, cx);
+}
+
+/// Whether a show's episode list is open (phone: the toolbar's back chevron closes it).
+pub fn detail_open(app: &AulosApp) -> bool {
+    app.views.podcasts.tab == TAB_SUBSCRIPTIONS && selected_show(&app.session.podcasts).is_some()
+}
+
+pub fn close_detail(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
+    back(app, cx);
 }
 
 fn back(app: &mut AulosApp, cx: &mut Context<AulosApp>) {

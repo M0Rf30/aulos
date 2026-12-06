@@ -19,15 +19,19 @@ use aulos_core::library::state::SortField;
 use gpui::ColorExt as _;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, ParentElement, RenderOnce, Rgba, SharedString,
+    MouseButton, ParentElement, Pixels, Point, RenderOnce, Rgba, SharedString,
     StatefulInteractiveElement, Styled, Window, div,
 };
 
 use super::badge::quality_badge;
+use super::gesture;
 use super::icon::{Icon, icon};
-use crate::theme::{Accent, FONT_MONO, Palette, Quality, WidthClass, dp, radius, size};
+use crate::theme::{Accent, FONT_MONO, FiguresExt, Palette, Quality, WidthClass, dp, radius, size};
 
 pub const ROW_HEIGHT: f32 = 36.0;
+/// The two-line phone row.
+pub const PHONE_ROW_HEIGHT: f32 = size::TRACK_ROW_COMPACT;
+pub const PHONE_THUMB: f32 = 44.0;
 pub const HEADER_HEIGHT: f32 = 32.0;
 const NUM_W: f32 = 28.0;
 const QUALITY_W: f32 = 54.0;
@@ -37,9 +41,18 @@ const TIME_W: f32 = 56.0;
 const GAP: f32 = 12.0;
 const PAD: f32 = 10.0;
 
-/// Height of a track row for a layout class (finger-sized on compact/touch layouts).
+/// Height of a track row for a layout class (two lines on compact/touch layouts).
 pub fn row_height(touch: bool) -> f32 {
-    if touch { size::TOUCH } else { ROW_HEIGHT }
+    if touch { PHONE_ROW_HEIGHT } else { ROW_HEIGHT }
+}
+
+/// What leads a phone track row and what its second line says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phone {
+    /// A cover thumbnail, then "Artist · Album" (library lists).
+    Cover,
+    /// The track number, then the artist (an album's own track list).
+    Numbered,
 }
 
 /// Which columns a list shows. The number is always the first (28 dp) column.
@@ -49,6 +62,8 @@ pub struct Columns {
     pub album: bool,
     pub quality: bool,
     pub rating: bool,
+    /// The phone layout's row shape.
+    pub phone: Phone,
 }
 
 impl Columns {
@@ -60,6 +75,7 @@ impl Columns {
             album: class != WidthClass::Compact,
             quality: class != WidthClass::Compact,
             rating: class == WidthClass::Expanded,
+            phone: Phone::Cover,
         }
     }
 
@@ -70,12 +86,13 @@ impl Columns {
             album: false,
             quality: class != WidthClass::Compact,
             rating: class == WidthClass::Expanded,
+            phone: Phone::Numbered,
         }
     }
 }
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
-type MouseHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
+type PressHandler = Box<dyn Fn(Point<Pixels>, &mut Window, &mut App) + 'static>;
 type RateHandler = Box<dyn Fn(u8, &mut Window, &mut App) + 'static>;
 type SortHandler = Box<dyn Fn(SortField, &mut Window, &mut App) + 'static>;
 
@@ -263,7 +280,14 @@ pub struct TrackRow {
     on_favorite: Option<ClickHandler>,
     on_rate: Option<RateHandler>,
     on_more: Option<ClickHandler>,
-    on_context_menu: Option<MouseHandler>,
+    on_context_menu: Option<PressHandler>,
+    phone: Option<PhoneRow>,
+}
+
+/// The phone layout's content of a row: the lead (cover) and the second line.
+struct PhoneRow {
+    thumb: Option<AnyElement>,
+    subtitle: SharedString,
 }
 
 impl TrackRow {
@@ -296,7 +320,18 @@ impl TrackRow {
             on_rate: None,
             on_more: None,
             on_context_menu: None,
+            phone: None,
         }
+    }
+
+    /// The two-line phone row: `thumb` (or the track number when `None`) leads, `subtitle`
+    /// is the second line, and a 48 dp "⋮" opens the track menu (`on_more`).
+    pub fn phone(mut self, thumb: Option<AnyElement>, subtitle: impl Into<SharedString>) -> Self {
+        self.phone = Some(PhoneRow {
+            thumb,
+            subtitle: subtitle.into(),
+        });
+        self
     }
 
     pub fn height(mut self, height: f32) -> Self {
@@ -336,10 +371,10 @@ impl TrackRow {
         self
     }
 
-    /// Right click on the row (open the track menu at the pointer).
+    /// Right click or long press on the row (open the track menu at that point).
     pub fn on_context_menu(
         mut self,
-        h: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+        h: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_context_menu = Some(Box::new(h));
         self
@@ -360,8 +395,141 @@ fn hit(id: impl Into<ElementId>, width: f32) -> gpui::Stateful<gpui::Div> {
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
+impl TrackRow {
+    /// The two-line phone row (no table columns, a visible "⋮").
+    fn render_phone(mut self, phone: PhoneRow) -> AnyElement {
+        let (pal, accent) = (self.pal, self.accent);
+        let current = self.current;
+        let rid = self.id.clone();
+        let lead = match phone.thumb {
+            Some(thumb) => thumb,
+            None => {
+                let color = if current { accent.text } else { pal.text_3 };
+                div()
+                    .flex_none()
+                    .w(dp(28.0))
+                    .flex()
+                    .justify_center()
+                    .text_size(dp(13.0))
+                    .text_color(color)
+                    .figures(true)
+                    .child(self.number.clone())
+                    .into_any_element()
+            }
+        };
+        let more = {
+            let el = hit((rid.clone(), "more"), size::TOUCH)
+                .h(dp(size::TOUCH))
+                .rounded(dp(size::TOUCH / 2.0))
+                .child(icon(Icon::DotsThreeVertical, 22.0, false, pal.text_2));
+            match self.on_more.take() {
+                Some(h) => el.on_click(h),
+                None => el,
+            }
+        };
+        let title_color: Rgba = if current { accent.text } else { pal.text };
+        let row = div()
+            .id(rid)
+            .flex()
+            .flex_row()
+            .items_center()
+            .flex_none()
+            .w_full()
+            .h(dp(self.height))
+            .pl(dp(PAD))
+            .pr(dp(2.0))
+            .gap(dp(12.0))
+            .rounded(dp(radius::SM))
+            .cursor_pointer()
+            .child(lead)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(dp(2.0))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(dp(15.0))
+                            .font_weight(if current {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .text_color(title_color)
+                            .child(self.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(dp(13.0))
+                            .text_color(pal.text_2)
+                            .child(phone.subtitle),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(dp(12.0))
+                    .text_color(pal.text_2)
+                    .figures(true)
+                    .child(self.duration.clone()),
+            )
+            .child(more);
+        Self::finish(
+            row,
+            (pal, accent),
+            current,
+            self.selected,
+            self.on_click,
+            self.on_context_menu,
+        )
+    }
+
+    /// The row's state tint and its click and context-menu handlers.
+    #[allow(clippy::too_many_arguments)]
+    fn finish(
+        mut row: gpui::Stateful<gpui::Div>,
+        (pal, accent): (Palette, Accent),
+        current: bool,
+        selected: bool,
+        on_click: Option<ClickHandler>,
+        on_context_menu: Option<PressHandler>,
+    ) -> AnyElement {
+        row = if current {
+            row.bg(accent.row_tint)
+        } else if selected {
+            row.bg(pal.row_sel)
+        } else {
+            row.hover(move |s| s.bg(pal.hover))
+        };
+        if let Some(h) = on_click {
+            row = row.on_click(h);
+        }
+        if let Some(h) = on_context_menu {
+            let h = std::rc::Rc::new(h);
+            let long = h.clone();
+            row = row
+                .on_mouse_down(MouseButton::Right, move |e, window, cx| {
+                    h(e.position, window, cx);
+                })
+                .child(gesture::long_press_zone(
+                    "row-press",
+                    radius::SM,
+                    move |at, window, cx| long(at, window, cx),
+                ));
+        }
+        row.into_any_element()
+    }
+}
+
 impl RenderOnce for TrackRow {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(mut self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        if let Some(phone) = self.phone.take() {
+            return self.render_phone(phone);
+        }
         let (pal, accent) = (self.pal, self.accent);
         let (g_title, g_artist, g_album) = column_grows(self.cols);
         let current = self.current;
@@ -450,7 +618,7 @@ impl RenderOnce for TrackRow {
         };
 
         let title_color: Rgba = if current { accent.text } else { pal.text };
-        let mut row = div()
+        let row = div()
             .id(rid.clone())
             .group("trk")
             .flex()
@@ -511,19 +679,13 @@ impl RenderOnce for TrackRow {
                             .child(self.duration),
                     ),
             );
-        row = if current {
-            row.bg(accent.row_tint)
-        } else if self.selected {
-            row.bg(pal.row_sel)
-        } else {
-            row.hover(move |s| s.bg(pal.hover))
-        };
-        if let Some(h) = self.on_click {
-            row = row.on_click(h);
-        }
-        if let Some(h) = self.on_context_menu {
-            row = row.on_mouse_down(MouseButton::Right, move |e, window, cx| h(e, window, cx));
-        }
-        row.into_any_element()
+        Self::finish(
+            row,
+            (pal, accent),
+            current,
+            self.selected,
+            self.on_click,
+            self.on_context_menu,
+        )
     }
 }

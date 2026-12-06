@@ -1655,3 +1655,15 @@ tray-quit = 退出
 tagger-submission-incomplete = 提交未完成：部分 AcoustID 请求失败
 tagger-submission-batch-size-zero = 提交失败：AcoustID 认为请求过大而拒绝
 tagger-submission-too-many-retries = 提交失败：多次尝试后已放弃
+
+# Phone layout
+sidebar-library = 音乐库
+toolbar-sort = 排序
+toolbar-view-grid = 网格视图
+toolbar-view-list = 列表视图
+sort-duration = 时长
+search-empty-title = 搜索你的音乐
+search-empty-body = 在音乐库中查找专辑、艺术家和歌曲。
+search-no-results-title = 无结果
+search-no-results-body = 没有与“{ $query }”匹配的内容。
+notification-permission-context = 允许通知，以便在锁屏和通知栏中控制播放。

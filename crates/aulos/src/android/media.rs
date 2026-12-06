@@ -20,6 +20,7 @@
 //! [`native_command`], registered here with `RegisterNatives`. Without the
 //! dex (a plain `cargo apk build`) the layer logs a warning and stays off.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use aulos_core::mpris::{
@@ -93,13 +94,19 @@ pub fn attach(sink: UnboundedSender<Incoming>) {
     *SINK.lock().unwrap_or_else(PoisonError::into_inner) = Some(sink);
 }
 
-/// Publishes the session's playback state to Android.
-pub fn sync(session: &mut Session) {
+/// Publishes the session's playback state to Android. Returns `true` once, when playback
+/// has just started and the notification permission is still to be asked for: the caller
+/// explains why, then calls [`super::request_notification_permission`].
+pub fn sync(session: &mut Session) -> bool {
     STATE
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .publish(session);
+    PERMISSION_PROMPT.swap(false, Ordering::Relaxed)
 }
+
+/// Set when the notification permission should be asked for, until [`sync`] reports it.
+static PERMISSION_PROMPT: AtomicBool = AtomicBool::new(false);
 
 /// Ends the media session: removes the notification, stops the service and
 /// releases the wake lock. Called once the app has left its event loop.
@@ -271,7 +278,9 @@ impl State {
             };
             if asks_permission {
                 *asked_permission = true;
-                super::ask_notification_permission();
+                if super::notification_permission_needed(env, activity)? {
+                    PERMISSION_PROMPT.store(true, Ordering::Relaxed);
+                }
             }
             env.with_local_frame(96, |env| {
                 handles.apply(env, activity, snapshot, art, change, service_up)

@@ -1709,3 +1709,15 @@ tray-quit = Beenden
 tagger-submission-incomplete = Übermittlung unvollständig: einige AcoustID-Anfragen sind fehlgeschlagen
 tagger-submission-batch-size-zero = Übermittlung fehlgeschlagen: AcoustID hat die Anfrage als zu groß abgelehnt
 tagger-submission-too-many-retries = Übermittlung fehlgeschlagen: nach zu vielen Versuchen aufgegeben
+
+# Phone layout
+sidebar-library = Mediathek
+toolbar-sort = Sortieren
+toolbar-view-grid = Rasteransicht
+toolbar-view-list = Listenansicht
+sort-duration = Länge
+search-empty-title = Musik durchsuchen
+search-empty-body = Finde Alben, Künstler und Titel in deiner Mediathek.
+search-no-results-title = Keine Ergebnisse
+search-no-results-body = Nichts passt zu „{ $query }“.
+notification-permission-context = Erlaube Benachrichtigungen, um die Wiedergabe über den Sperrbildschirm und die Benachrichtigungsleiste zu steuern.

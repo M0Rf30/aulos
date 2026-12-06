@@ -1505,3 +1505,15 @@ tray-quit = 終了
 tagger-submission-incomplete = 送信が完了しませんでした: 一部の AcoustID リクエストが失敗しました
 tagger-submission-batch-size-zero = 送信に失敗しました: AcoustID がリクエストを大きすぎるとして拒否しました
 tagger-submission-too-many-retries = 送信に失敗しました: 試行回数が多すぎたため中止しました
+
+# Phone layout
+sidebar-library = ライブラリ
+toolbar-sort = 並べ替え
+toolbar-view-grid = グリッド表示
+toolbar-view-list = リスト表示
+sort-duration = 長さ
+search-empty-title = 音楽を検索
+search-empty-body = ライブラリ内のアルバム、アーティスト、曲を探します。
+search-no-results-title = 結果なし
+search-no-results-body = 「{ $query }」に一致するものはありません。
+notification-permission-context = ロック画面や通知シェードから再生を操作するには、通知を許可してください。

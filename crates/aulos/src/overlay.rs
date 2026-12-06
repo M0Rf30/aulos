@@ -195,6 +195,8 @@ pub struct OpenMenu {
     pub anchor: MenuAnchor,
     /// The row of the main panel whose submenu is showing.
     pub sub: Option<usize>,
+    /// Which opening this is (a fresh bottom-sheet slide-in on compact layouts).
+    pub serial: u64,
 }
 
 impl OpenMenu {
@@ -262,6 +264,7 @@ pub struct Overlays {
     pub dialog: Option<Dialog>,
     pub toasts: Vec<Toast>,
     next_toast: u64,
+    menu_serial: u64,
 }
 
 impl AulosApp {
@@ -280,10 +283,12 @@ impl AulosApp {
         }
         // Esc and the arrows reach the app, not a text field that had focus.
         window.focus(&self.focus, cx);
+        self.overlays.menu_serial += 1;
         self.overlays.menu = Some(OpenMenu {
             menu,
             anchor,
             sub: None,
+            serial: self.overlays.menu_serial,
         });
         cx.notify();
     }
