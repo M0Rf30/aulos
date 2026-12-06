@@ -26,7 +26,8 @@ use crate::app::AulosApp;
 
 /// A named set of file extensions (no leading dot) the dialog offers.
 #[derive(Clone)]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))] // the browser picker takes no filters
+// The browser picker takes no filters; Android's only the extensions.
+#[cfg_attr(any(target_arch = "wasm32", target_os = "android"), allow(dead_code))]
 pub struct Filter {
     pub name: String,
     pub extensions: Vec<String>,

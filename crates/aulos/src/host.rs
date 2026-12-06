@@ -17,11 +17,11 @@ use crate::app::{AulosApp, Incoming};
 use crate::tray::{self, TrayCommand, TrayEvent, TrayIcon};
 
 /// Smallest window restored from the settings (the window's own minimum size).
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))] // the browser sizes the canvas
+#[cfg_attr(any(target_arch = "wasm32", target_os = "android"), allow(dead_code))] // the OS sizes it
 pub const MIN_WINDOW_SIZE: [f32; 2] = [480.0, 400.0];
 
 /// Window size of a first launch.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#[cfg_attr(any(target_arch = "wasm32", target_os = "android"), allow(dead_code))]
 const DEFAULT_SIZE: [f32; 2] = [1180.0, 760.0];
 
 /// How long the window geometry must stay unchanged before it is saved: a drag-resize costs
@@ -82,7 +82,7 @@ pub struct HostState {
 }
 
 /// Where and how big the first window opens: the saved geometry, else a centred default.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#[cfg_attr(any(target_arch = "wasm32", target_os = "android"), allow(dead_code))]
 pub fn initial_bounds(cx: &gpui::App) -> WindowBounds {
     let saved = Config::load()
         .window

@@ -60,7 +60,8 @@ fn audio_permission_name(env: &mut Env) -> jni::errors::Result<&'static str> {
 /// done about it, and the user can still grant it in the system settings.
 fn audio_permission_granted() -> bool {
     with_activity(|env, activity| {
-        let permission = env.new_string(audio_permission_name(env)?)?;
+        let name = audio_permission_name(env)?;
+        let permission = env.new_string(name)?;
         Ok(env
             .call_method(
                 activity,
@@ -82,7 +83,8 @@ fn request_audio_permission() -> bool {
         return true;
     }
     let result = with_activity(|env, activity| {
-        let permission = env.new_string(audio_permission_name(env)?)?;
+        let name = audio_permission_name(env)?;
+        let permission = env.new_string(name)?;
         request_permission(env, activity, &permission, 1)
     });
     if let Some(Err(error)) = result {

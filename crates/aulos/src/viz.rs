@@ -104,6 +104,7 @@ fn fit([w, h]: [u32; 2], budget: u64) -> [u32; 2] {
 
 /// Whether a backend's GPU objects still belong to the window's.
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(any(target_os = "windows", target_os = "android"), allow(dead_code))] // read-back only
 enum Health {
     Fine,
     /// Another device took over: rebuild right away.
