@@ -12,9 +12,12 @@ use crate::overlay::{CustomDialog, Dialog};
 use crate::theme::{Palette, dp, radius};
 use crate::widgets::{Icon, InputField, Pill, PillKind, TextField, icon};
 
-/// UI-only state of the overlays: nothing yet (the open dialog lives in `AulosApp::overlays`).
+/// UI-only state of the overlays (the open dialog lives in `AulosApp::overlays`): the source
+/// connect and sign-in dialogs' contents.
 #[derive(Default)]
-pub struct State {}
+pub struct State {
+    pub sources: super::source_dialogs::State,
+}
 
 pub fn enter(_app: &mut AulosApp, _cx: &mut Context<AulosApp>) {}
 
@@ -62,7 +65,7 @@ fn card(width: f32, pal: &Palette) -> gpui::Div {
 }
 
 /// A 40 dp tinted disc with a centred glyph: the dialog's header mark.
-fn mark(glyph: Icon, color: Rgba) -> gpui::Div {
+pub(super) fn mark(glyph: Icon, color: Rgba) -> gpui::Div {
     div()
         .flex()
         .flex_none()
@@ -74,18 +77,18 @@ fn mark(glyph: Icon, color: Rgba) -> gpui::Div {
         .child(icon(glyph, 20.0, false, color))
 }
 
-fn title(text: String) -> gpui::Div {
+pub(super) fn title(text: String) -> gpui::Div {
     div()
         .text_size(dp(16.0))
         .font_weight(FontWeight::SEMIBOLD)
         .child(text)
 }
 
-fn body_text(text: String, pal: &Palette) -> gpui::Div {
+pub(super) fn body_text(text: String, pal: &Palette) -> gpui::Div {
     div().text_size(dp(12.5)).text_color(pal.text_2).child(text)
 }
 
-fn footer() -> gpui::Div {
+pub(super) fn footer() -> gpui::Div {
     div()
         .flex()
         .flex_row()
@@ -94,7 +97,7 @@ fn footer() -> gpui::Div {
         .pt(dp(4.0))
 }
 
-fn cancel_button(cx: &mut Context<AulosApp>) -> Pill {
+pub(super) fn cancel_button(cx: &mut Context<AulosApp>) -> Pill {
     Pill::new(
         "dialog-cancel",
         aulos_core::fl!("overlays-cancel"),
@@ -214,10 +217,8 @@ pub fn render(
     Some(modal(body, &pal, cx))
 }
 
-/// A provider connection failed (`ProviderConnectFailed`): an error toast naming the provider and
-/// the reason. The egui app opens a retry / "edit server" dialog (and, for a Subsonic server that
-/// rejected the credentials, a sign-in dialog); the Settings page owner can build those on
-/// `AulosApp::open_dialog` and call them from here.
+/// A provider connection failed (`ProviderConnectFailed`): the retry / "edit server" dialog, or
+/// the sign-in dialog for a Subsonic server that rejected the credentials.
 pub fn on_connect_failed(
     app: &mut AulosApp,
     provider: &str,
@@ -225,13 +226,7 @@ pub fn on_connect_failed(
     unauthorized: bool,
     cx: &mut Context<AulosApp>,
 ) {
-    log::warn!("source {provider} unreachable: {reason}");
-    let heading = if unauthorized {
-        aulos_core::fl!("overlays-auth-title", name = provider.to_owned())
-    } else {
-        aulos_core::fl!("overlays-connect-title", provider = provider.to_owned())
-    };
-    app.toast_error(format!("{heading}: {reason}"), cx);
+    super::source_dialogs::on_connect_failed(app, provider, reason, unauthorized, cx);
 }
 
 /// Asks before switching to source `index` stops the playback.

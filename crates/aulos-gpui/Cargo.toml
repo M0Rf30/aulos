@@ -20,6 +20,8 @@ wgpu = { version = "31", default-features = false, features = ["vulkan"] }
 # Same ash as both wgpu-hal versions: turns gpui's Vulkan handles into raw values.
 ash = { version = "0.38", default-features = false }
 log = "0.4"
+# The fade length limit the playback settings slider spans.
+playcore.workspace = true
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 futures = "0.3"
 tokio = { workspace = true, features = ["rt-multi-thread"] }

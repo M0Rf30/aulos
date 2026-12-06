@@ -64,11 +64,16 @@ pub struct InputField {
 
 impl InputField {
     pub fn new(cx: &mut App) -> Self {
+        Self::from_state(cx.new(|cx| EditableTextState::new(StringStorage::default(), cx)))
+    }
+
+    /// A field over an existing editable-text entity (a masked one, see `SecretField`).
+    pub fn from_state(state: Entity<EditableTextState>) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         Self {
             id: ElementId::from(("aulos-input", n)),
-            state: cx.new(|cx| EditableTextState::new(StringStorage::default(), cx)),
+            state,
         }
     }
 

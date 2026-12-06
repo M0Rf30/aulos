@@ -21,6 +21,8 @@ const HEADING_H: f32 = 24.0;
 const PAD: f32 = 4.0;
 const SUB_WIDTH: f32 = 200.0;
 const SUB_GAP: f32 = 6.0;
+/// Tallest a submenu-free menu grows before it scrolls.
+const MAX_PANEL_H: f32 = 340.0;
 
 /// Measures where an element ended up: draw [`AnchorProbe::element`] as a child of the trigger
 /// (it is invisible and zero-size), and read [`AnchorProbe::bounds`] in the click handler to
@@ -195,11 +197,14 @@ fn panel(
         }
         top += height;
     }
-    // Long menus (a list of tag fields) scroll instead of running off the window.
-    if path.is_empty() && entries.len() > 12 {
+    // A long plain list (languages, presets, genres) scrolls instead of running off the window.
+    let plain = entries
+        .iter()
+        .all(|e| !matches!(e, MenuEntry::Item(i) if i.has_submenu()));
+    if path.is_empty() && plain && top > MAX_PANEL_H {
         return column
             .id("menu-scroll")
-            .max_h(dp(340.0))
+            .max_h(dp(MAX_PANEL_H))
             .overflow_y_scroll()
             .into_any_element();
     }

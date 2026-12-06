@@ -3,6 +3,7 @@
 
 #![allow(unused_imports)]
 
+mod axis_slider;
 mod badge;
 mod bar;
 mod button;
@@ -14,6 +15,7 @@ mod list;
 mod list_row;
 mod popup;
 mod rating;
+mod secret;
 mod select;
 mod slider;
 mod states;
@@ -22,6 +24,7 @@ mod toggle;
 mod tooltip;
 mod track_row;
 
+pub use axis_slider::{AxisEvent, AxisSlider};
 pub use badge::{keycap, quality_badge, tag_badge};
 pub use bar::progress_bar;
 pub use button::{BackRow, Button, Chip, ClickHandler, IconButton, Pill, PillKind};
@@ -33,6 +36,7 @@ pub use list::uniform_rows;
 pub use list_row::ListRow;
 pub use popup::{AnchorProbe, ContextMenuExt, render as render_menu};
 pub use rating::RatingStars;
+pub use secret::SecretField;
 pub use select::{Dropdown, OnPick, Seg, Segmented, Tabs};
 pub use slider::{Slider, SliderEvent};
 pub use states::{EmptyState, loading_state, skeleton};

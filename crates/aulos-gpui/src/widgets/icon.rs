@@ -118,6 +118,14 @@ pub enum Icon {
     FunnelSimple,
     Broom,
     Image,
+    Broadcast,
+    Moon,
+    Flask,
+    PaintBrush,
+    PlugsConnected,
+    LockKey,
+    LockKeyOpen,
+    SlidersHorizontal,
 }
 
 impl Icon {
@@ -232,6 +240,14 @@ impl Icon {
             Self::FunnelSimple => "\u{E268}",
             Self::Broom => "\u{EC54}",
             Self::Image => "\u{E2CA}",
+            Self::Broadcast => "\u{E0F2}",
+            Self::Moon => "\u{E330}",
+            Self::Flask => "\u{E79E}",
+            Self::PaintBrush => "\u{E6F0}",
+            Self::PlugsConnected => "\u{EB5A}",
+            Self::LockKey => "\u{E2FE}",
+            Self::LockKeyOpen => "\u{E300}",
+            Self::SlidersHorizontal => "\u{E434}",
         }
     }
 }
