@@ -66,8 +66,26 @@ urlencoding = "2"
 gpui_ce_wgpu = { git = "https://github.com/M0Rf30/gpui-ce", rev = "76bf96d0caab46b6ea944d718b50d3bbe8b04265" }
 
 [profile.release]
-lto = "thin"
+lto = "fat"
+codegen-units = 1
+opt-level = "s"
 strip = "symbols"
+
+# The per-sample and per-frame hot paths keep full optimisation; the rest is built for size.
+[profile.release.package.symphonia-core]
+opt-level = 3
+[profile.release.package.rustfft]
+opt-level = 3
+[profile.release.package.realfft]
+opt-level = 3
+[profile.release.package.rubato]
+opt-level = 3
+[profile.release.package.lactea-audio]
+opt-level = 3
+[profile.release.package.lactea-eel]
+opt-level = 3
+[profile.release.package.lactea-render]
+opt-level = 3
 
 [profile.release-with-debug]
 inherits = "release"
