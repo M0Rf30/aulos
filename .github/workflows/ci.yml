@@ -126,6 +126,10 @@ jobs:
 
       - name: Build web app
         working-directory: crates/aulos
+        # wasm-bindgen reads the `target_features` section that `strip` would drop; wasm-opt
+        # strips the bundle afterwards.
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: "false"
         run: trunk build --release
 
   # The app is also meant to build as an Android APK (NativeActivity, `cargo apk`).
