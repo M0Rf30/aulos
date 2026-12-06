@@ -30,7 +30,9 @@ pub use axis_slider::{AxisEvent, AxisSlider};
 pub use badge::{keycap, quality_badge, tag_badge};
 pub use bar::progress_bar;
 pub use button::{BackRow, Button, Chip, ClickHandler, IconButton, Pill, PillKind};
-pub use cover::{CoverCache, avatar_tile, cover, placeholder, render_image, seed_colors};
+pub use cover::{
+    CoverCache, avatar_tile, cover, placeholder, render_image, seed_colors, tilt, tilt_box_scale,
+};
 pub use drag::{DragPreview, RowDrag, draggable};
 pub use icon::{Icon, icon};
 pub use input::{

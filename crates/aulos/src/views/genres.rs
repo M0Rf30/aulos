@@ -2,16 +2,18 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::sync::Arc;
 use web_time::{Duration, Instant};
 
 use aulos_core::config::ViewMode;
 use aulos_core::format::format_duration_coarse;
 use aulos_core::library::genre;
+use gpui::AppContext as _;
 use gpui::ColorExt as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ListAlignment, ListState,
-    ParentElement, StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div, list,
-    px, relative, uniform_list,
+    ObjectFit, ParentElement, RenderImage, StatefulInteractiveElement, Styled, StyledImage,
+    UniformListScrollHandle, Window, div, img, list, px, relative, uniform_list,
 };
 
 use super::{PageKey, menus};
@@ -19,13 +21,16 @@ use crate::app::AulosApp;
 use crate::route::Route;
 use crate::theme::{FONT_MONO, dp, lerp_color, radius};
 use crate::widgets::{
-    ContextMenuExt, EmptyState, Icon, Pill, PillKind, avatar, cover, cover_track_row, current_key,
+    ContextMenuExt, EmptyState, Icon, Pill, PillKind, avatar, cover_track_row, current_key,
     diagonal, hero_gradient, icon, more_trigger, scanning_banner, skeleton, title_count,
 };
 
 /// How long an in-flight load shows the loading state before the page concludes there is
 /// nothing to show.
 const LOAD_GRACE: Duration = Duration::from_secs(3);
+
+/// Side (dp) of the cover tile on a genre card, before it is tilted.
+const TILE: f32 = 64.0;
 
 const GRID_MIN: f32 = 188.0;
 const GRID_GAP: f32 = 14.0;
@@ -273,7 +278,7 @@ fn grid_body(app: &mut AulosApp, count: usize, cx: &mut Context<AulosApp>) -> An
     uniform_list(
         "genres-grid",
         rows,
-        cx.processor(move |app, range: Range<usize>, _window, cx| {
+        cx.processor(move |app, range: Range<usize>, window, cx| {
             range
                 .map(|r| {
                     let mut line = div()
@@ -287,7 +292,7 @@ fn grid_body(app: &mut AulosApp, count: usize, cx: &mut Context<AulosApp>) -> An
                         else {
                             continue;
                         };
-                        line = line.child(genre_card(app, cx, i, &name, cw));
+                        line = line.child(genre_card(app, window, cx, i, &name, cw));
                     }
                     line
                 })
@@ -300,14 +305,42 @@ fn grid_body(app: &mut AulosApp, count: usize, cx: &mut Context<AulosApp>) -> An
     .into_any_element()
 }
 
+/// The tilted cover of album `key`; starts making it on a background thread when missing.
+fn tilted_cover(
+    app: &mut AulosApp,
+    key: &str,
+    window: &mut Window,
+    cx: &mut Context<AulosApp>,
+) -> Option<Arc<RenderImage>> {
+    for old in app.covers.take_stale() {
+        window.drop_image(old).ok();
+    }
+    if let Some(image) = app.covers.tilted(key) {
+        return Some(image);
+    }
+    let encoded = app.covers.begin_tilt(key, &app.session.library.covers)?;
+    let key = key.to_owned();
+    cx.spawn(async move |this, cx| {
+        let image = cx
+            .background_spawn(async move { crate::widgets::tilt(&encoded) })
+            .await;
+        let _ = this.update(cx, |app, cx| {
+            app.covers.finish_tilt(key, image);
+            cx.notify();
+        });
+    })
+    .detach();
+    None
+}
+
 fn genre_card(
     app: &mut AulosApp,
+    window: &mut Window,
     cx: &mut Context<AulosApp>,
     i: usize,
     name: &str,
     width: f32,
 ) -> AnyElement {
-    let pal = app.pal;
     let (from, to) = colors(name);
     let lower = name.to_lowercase();
     let (keys, count) = match app.views.genres.meta.as_ref() {
@@ -317,9 +350,7 @@ fn genre_card(
         ),
         None => (Vec::new(), None),
     };
-    let thumb = keys
-        .iter()
-        .find_map(|k| app.covers.thumb(k, &app.session.library.covers, cx));
+    let tilted = keys.iter().find_map(|k| tilted_cover(app, k, window, cx));
     let open = name.to_owned();
     let menu_name = name.to_owned();
     let more_name = name.to_owned();
@@ -339,13 +370,18 @@ fn genre_card(
         .on_click(cx.listener(move |app, _, _, cx| {
             app.navigate(Route::Genre(open.clone()), cx);
         }));
-    if let Some(image) = thumb {
+    if let Some(image) = tilted {
+        // egui tilted a 64 dp tile centred 18 dp in from the card's corner; the image is the
+        // tile's bounding square, so it overhangs the tile by half the difference.
+        let side = TILE * crate::widgets::tilt_box_scale();
+        let inset = -14.0 - (side - TILE) / 2.0;
         card = card.child(
-            div()
+            img(image)
                 .absolute()
-                .right(dp(-14.0))
-                .bottom(dp(-14.0))
-                .child(cover(Some(image), 64.0, 8.0, name, pal)),
+                .right(dp(inset))
+                .bottom(dp(inset))
+                .size(dp(side))
+                .object_fit(ObjectFit::Fill),
         );
     }
     card = card
