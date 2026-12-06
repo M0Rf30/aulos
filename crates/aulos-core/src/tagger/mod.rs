@@ -29,7 +29,6 @@ pub mod work;
 pub use cluster::{Cluster, ClusterKey};
 pub use edit::{FieldRow, FieldValue, PictureRow};
 pub use facts::Facts;
-pub use tagcore::keys;
 pub use file::{AcoustIdHit, FileId, FileStatus, SubmissionState, TagFile, TrackAssignment};
 pub use message::{TaggerEvent, TaggerMessage};
 pub use state::{
@@ -37,6 +36,7 @@ pub use state::{
     Notice, Remote, SaveJob, SaveSummary, ScanFileResult, ScanPhase, ScanStart, ScanState,
     ScanStep, SeedFile, SubmitJob, SubmitResult, SubmitStart, TaggerState,
 };
+pub use tagcore::keys;
 
 use crate::library::Track;
 
