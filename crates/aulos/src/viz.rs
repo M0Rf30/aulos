@@ -47,6 +47,8 @@ const SOFT_CUT_SECONDS: f64 = 3.0;
 const MAX_SWITCH_ATTEMPTS: usize = 5;
 const MIN_SIZE: [u32; 2] = [320, 180];
 /// A new window size must hold this long before the render target follows it.
+/// How long to wait before trying again after the visualizer failed to start.
+const OPEN_RETRY: Duration = Duration::from_secs(1);
 const RESIZE_SETTLE: Duration = Duration::from_millis(300);
 /// No fresh audio for this long means silence: zeros let the analyser decay to idle.
 const PCM_STALE_TIMEOUT: Duration = Duration::from_millis(100);
@@ -80,7 +82,6 @@ impl Settings {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Command {
     Next,
-    Previous,
     ToggleLock,
     /// Puts this preset on screen (a hard cut).
     Load(PathBuf),
@@ -103,6 +104,7 @@ fn fit([w, h]: [u32; 2], budget: u64) -> [u32; 2] {
 
 /// Whether a backend's GPU objects still belong to the window's.
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(any(target_os = "windows", target_os = "android"), allow(dead_code))] // read-back only
 enum Health {
     Fine,
     /// Another device took over: rebuild right away.
@@ -138,7 +140,7 @@ trait Backend {
         window: &mut Window,
         engine: &mut lactea::Engine,
         clock: lactea::FrameClock,
-    ) -> Result<(), String>;
+    );
 
     /// The element showing the target; `None` while there is no picture yet.
     ///
@@ -242,18 +244,18 @@ struct Gpu {
 pub struct Viz {
     gpu: Option<Gpu>,
     error: Option<String>,
+    /// When a failed open may be tried again.
+    retry_at: Option<Instant>,
     settings: Settings,
     entries: Arc<Vec<PresetEntry>>,
     playlist: PresetPlaylist,
     seed: u64,
-    /// The preset on screen, and those before it (for "previous").
+    /// The preset on screen.
     current: Option<PathBuf>,
-    history: Vec<PathBuf>,
     commands: Vec<Command>,
     /// Read position in the session's PCM tap.
     cursor: u64,
     last_pcm: Instant,
-    scaled: Vec<f32>,
     started: Instant,
     frame: u32,
     /// The window size in device pixels, and since when it has been that.
@@ -271,16 +273,15 @@ impl Viz {
         Self {
             gpu: None,
             error: None,
+            retry_at: None,
             playlist: PresetPlaylist::new(paths(&entries), seed),
             entries,
             seed,
             settings,
             current: None,
-            history: Vec::new(),
             commands: Vec::new(),
             cursor: 0,
             last_pcm: Instant::now(),
-            scaled: Vec::new(),
             started: Instant::now(),
             frame: 0,
             wanted: (MIN_SIZE, Instant::now()),
@@ -320,17 +321,6 @@ impl Viz {
         self.entries.len()
     }
 
-    /// Display name of the preset on screen: `category / name`.
-    pub fn preset_name(&self) -> Option<String> {
-        let path = self.current.as_ref()?;
-        let entry = self.entries.iter().find(|e| &e.path == path);
-        Some(match entry {
-            Some(e) if !e.category.is_empty() => format!("{} / {}", e.category, e.name),
-            Some(e) => e.name.clone(),
-            None => path.file_stem()?.to_string_lossy().into_owned(),
-        })
-    }
-
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }
@@ -343,6 +333,12 @@ impl Viz {
     /// The element showing the picture, once there is one.
     pub fn surface(&self) -> Option<AnyElement> {
         self.gpu.as_ref()?.backend.surface()
+    }
+
+    /// Frames released by [`Self::suspend`], for the caller to drop from the window's atlas
+    /// while the view is closed (and [`Self::frame`] does not run).
+    pub fn take_stale(&mut self) -> Vec<Arc<RenderImage>> {
+        std::mem::take(&mut self.stale)
     }
 
     /// Tears the GPU side down (the view left the screen); the next frame builds it again.
@@ -377,7 +373,7 @@ impl Viz {
             self.wanted = (window_size, Instant::now());
         }
 
-        if self.gpu.is_none() {
+        if self.gpu.is_none() && self.retry_at.is_none_or(|at| Instant::now() >= at) {
             match open(window, window_size, self.seed, &self.settings) {
                 Ok(Some(opened)) => {
                     log::info!("lactea on {}", opened.what);
@@ -387,6 +383,7 @@ impl Viz {
                         backend: opened.backend,
                     });
                     self.error = None;
+                    self.retry_at = None;
                     self.frame = 0;
                     self.started = Instant::now();
                     let remembered = self.settings.preset.clone();
@@ -398,9 +395,14 @@ impl Viz {
                         log::error!("lactea: {e}");
                     }
                     self.error = Some(e);
+                    // Opening builds the engine and compiles shaders: not every frame.
+                    self.retry_at = Some(Instant::now() + OPEN_RETRY);
                     return;
                 }
             }
+        }
+        if self.gpu.is_none() {
+            return;
         }
         if let Some(gpu) = self.gpu.as_mut() {
             let want = fit(self.wanted.0, gpu.backend.budget());
@@ -430,10 +432,7 @@ impl Viz {
             frame: self.frame,
         };
         self.frame = self.frame.wrapping_add(1);
-        if let Err(e) = gpu.backend.render(window, &mut gpu.engine, clock) {
-            self.error = Some(e);
-            return;
-        }
+        gpu.backend.render(window, &mut gpu.engine, clock);
         let vol = gpu.engine.audio_frame().vol;
         if let Some(request) = gpu.control.update(time, vol) {
             self.advance(!request.hard_cut);
@@ -448,7 +447,7 @@ impl Viz {
             .ok()
             .map(|buf| buf.read_since(&mut self.cursor, PCM_FEED_SAMPLES))
             .unwrap_or_default();
-        let samples = if !fresh.is_empty() {
+        let mut samples = if !fresh.is_empty() {
             self.last_pcm = Instant::now();
             fresh
         } else if self.last_pcm.elapsed() >= PCM_STALE_TIMEOUT {
@@ -458,9 +457,9 @@ impl Viz {
         };
         let gain = self.settings.sensitivity.clamp(0.0, 2.0);
         if (gain - 1.0).abs() > f32::EPSILON {
-            self.scaled.clear();
-            self.scaled.extend(samples.iter().map(|s| s * gain));
-            return std::mem::take(&mut self.scaled);
+            for s in &mut samples {
+                *s *= gain;
+            }
         }
         samples
     }
@@ -468,17 +467,8 @@ impl Viz {
     fn apply(&mut self, command: Command) {
         match command {
             Command::Next => self.advance(true),
-            Command::Previous => {
-                // The top of the history is the preset on screen.
-                if self.history.len() > 1 {
-                    self.history.pop();
-                    if let Some(path) = self.history.last().cloned() {
-                        self.try_load(&path, true, false);
-                    }
-                }
-            }
             Command::Load(path) => {
-                self.try_load(&path, false, true);
+                self.try_load(&path, false);
             }
             Command::ToggleLock => {
                 self.settings.locked = !self.settings.locked;
@@ -492,7 +482,7 @@ impl Viz {
     /// Puts the first preset on screen: the remembered one if it still loads, else the next of
     /// the rotation, else lactea's idle preset.
     fn start_preset(&mut self, remembered: Option<&Path>) {
-        if remembered.is_some_and(|p| self.try_load(p, false, true)) {
+        if remembered.is_some_and(|p| self.try_load(p, false)) {
             return;
         }
         self.advance(false);
@@ -510,13 +500,13 @@ impl Viz {
             let Some(path) = self.playlist.next_preset().map(Path::to_path_buf) else {
                 return;
             };
-            if self.try_load(&path, smooth, true) {
+            if self.try_load(&path, smooth) {
                 return;
             }
         }
     }
 
-    fn try_load(&mut self, path: &Path, smooth: bool, remember: bool) -> bool {
+    fn try_load(&mut self, path: &Path, smooth: bool) -> bool {
         let Some(gpu) = self.gpu.as_mut() else {
             return false;
         };
@@ -551,12 +541,6 @@ impl Viz {
         }
         self.current = Some(path.to_path_buf());
         self.settings.preset = self.current.clone();
-        if remember {
-            self.history.push(path.to_path_buf());
-            if self.history.len() > 64 {
-                self.history.remove(0);
-            }
-        }
         true
     }
 }

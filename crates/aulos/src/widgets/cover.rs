@@ -25,7 +25,7 @@ const MAX_THUMBS: usize = 640;
 /// Tilted genre-card covers kept at once (each is about 100 KB of pixels).
 const MAX_TILTED: usize = 192;
 
-/// How far the genre-card covers lean, as egui drew them.
+/// How far the genre-card covers lean.
 pub const TILT_DEGREES: f32 = 14.0;
 
 /// Side (px) of the square a cover is cropped and scaled to before it is rotated.
@@ -39,7 +39,8 @@ pub struct CoverCache {
     icons: HashMap<String, Arc<RenderImage>>,
     tilted: HashMap<String, (Arc<RenderImage>, u64)>,
     tilting: HashSet<String>,
-    /// Tilted images no longer cached; the window frees them from its atlas.
+    /// Images no longer cached (evicted tilted covers, replaced photos and icons); the window
+    /// frees them from its atlas.
     stale: Vec<Arc<RenderImage>>,
 }
 
@@ -152,17 +153,20 @@ impl CoverCache {
         self.icons.get(url).cloned()
     }
 
-    /// Stores a decoded artist photo; the one it replaces is freed from the window's atlas.
-    pub fn add_photo(&mut self, name: String, image: Arc<RenderImage>) -> Option<Arc<RenderImage>> {
-        self.photos.insert(name, image)
+    /// Stores a decoded artist photo; the one it replaces is queued for [`Self::take_stale`].
+    pub fn add_photo(&mut self, name: String, image: Arc<RenderImage>) {
+        self.stale.extend(self.photos.insert(name, image));
     }
 
-    pub fn add_icon(&mut self, url: String, image: Arc<RenderImage>) -> Option<Arc<RenderImage>> {
-        self.icons.insert(url, image)
+    /// Stores a decoded online-source icon; the one it replaces is queued for
+    /// [`Self::take_stale`].
+    pub fn add_icon(&mut self, url: String, image: Arc<RenderImage>) {
+        self.stale.extend(self.icons.insert(url, image));
     }
 
-    pub fn clear_photos(&mut self) -> Vec<Arc<RenderImage>> {
-        self.photos.drain().map(|(_, image)| image).collect()
+    pub fn clear_photos(&mut self) {
+        self.stale
+            .extend(self.photos.drain().map(|(_, image)| image));
     }
 }
 

@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement,
+    App, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement,
     ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div,
 };
 
@@ -408,8 +408,4 @@ pub fn note(env: &Env, text: impl Into<String>) -> Div {
 /// A section: the heading and then the rows.
 pub fn section(heading: Div) -> Div {
     div().w_full().flex().flex_col().child(heading)
-}
-
-pub fn boxed(el: impl IntoElement) -> AnyElement {
-    el.into_any_element()
 }

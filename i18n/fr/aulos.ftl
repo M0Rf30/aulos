@@ -868,6 +868,7 @@ home-shuffle-everything = Tout lire en aléatoire
 home-browse-albums = Parcourir les albums
 home-see-all = Tout voir
 home-open-on-site = Ouvrir { $name } sur { $site }
+home-link-not-https = Seuls les liens sécurisés https:// peuvent être ouverts d’ici.
 home-favourites = Favoris
 home-favourites-of-month = Favoris de { $month }
 home-song-count =
@@ -1155,6 +1156,7 @@ settings-import-done =
 settings-loved-synced = Titres aimés synchronisés : { $added } ajoutés ici, { $pushed } envoyés à Last.fm
 settings-pick-folder-title = Sélectionner le dossier de musique
 settings-add-folder-failed = Impossible d’ajouter le dossier : { $reason }
+settings-folder-access-denied = L’accès au dossier n’a pas été accordé
 settings-folders-need-access-subject = Les dossiers de musique
 settings-folders-need-access-suffix = nécessitent votre autorisation pour être lus à nouveau
 settings-folders-repick-notice = Sélectionnez à nouveau votre dossier de musique dans Réglages › Bibliothèque pour lire vos fichiers
@@ -1348,6 +1350,8 @@ settings-tint-title = Teinter l’interface avec la couleur de la pochette
 settings-tint-desc = La couleur d’accentuation suit la couleur dominante de l’album en cours.
 settings-reduce-motion-title = Réduire les animations
 settings-reduce-motion-desc = Désactive les fondus, glissements et autres animations de l’interface.
+settings-home-rows-wheel-title = Faire défiler les rangées de l’accueil avec la molette
+settings-home-rows-wheel-desc = Désactivé : la molette fait défiler la page, et les rangées se déplacent avec leurs flèches, un pavé tactile ou une molette horizontale.
 settings-ui-scale-title = Taille de l’interface
 settings-ui-scale-desc = Redimensionne toute la fenêtre. Ctrl + = / Ctrl + − / Ctrl + 0 la modifient partout.
 
@@ -1580,6 +1584,7 @@ widgets-column-rating = NOTE
 ## notices
 tagger-ui-add-files-failed = Impossible d’ajouter les fichiers : { $error }
 tagger-ui-add-image-failed = Impossible d’ajouter l’image : { $error }
+tagger-ui-job-failed = Une tâche en arrière-plan s’est arrêtée de façon inattendue. Réessayez.
 tagger-ui-scan-unrecognised = AcoustID n’a pas reconnu assez de ces fichiers pour choisir une sortie.
 tagger-ui-submitted =
     { $count ->

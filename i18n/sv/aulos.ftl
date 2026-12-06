@@ -868,6 +868,7 @@ home-shuffle-everything = Blanda allt
 home-browse-albums = Bläddra bland album
 home-see-all = Visa alla
 home-open-on-site = Öppna { $name } på { $site }
+home-link-not-https = Bara säkra https://-länkar kan öppnas härifrån.
 home-favourites = Favoriter
 home-favourites-of-month = Favoriter från { $month }
 home-song-count =
@@ -1155,6 +1156,7 @@ settings-import-done =
 settings-loved-synced = Synkroniserade älskade spår: { $added } tillagda här, { $pushed } skickade till Last.fm
 settings-pick-folder-title = Välj musikmapp
 settings-add-folder-failed = Kunde inte lägga till mappen: { $reason }
+settings-folder-access-denied = Åtkomst till mappen beviljades inte
 settings-folders-need-access-subject = Musikmappar
 settings-folders-need-access-suffix = behöver ditt tillstånd för att kunna läsas igen
 settings-folders-repick-notice = Välj din musikmapp igen under Inställningar › Bibliotek för att spela dina filer
@@ -1347,6 +1349,8 @@ settings-tint-title = Färga gränssnittet med omslagets färg
 settings-tint-desc = Accentfärgen följer den dominerande färgen på albumet som spelas.
 settings-reduce-motion-title = Minska rörelser
 settings-reduce-motion-desc = Stänger av toningar, glidningar och andra animationer i gränssnittet.
+settings-home-rows-wheel-title = Rulla raderna på startsidan med mushjulet
+settings-home-rows-wheel-desc = Av: hjulet rullar sidan, och raderna flyttas med sina pilar, en styrplatta eller ett horisontellt hjul.
 settings-ui-scale-title = Gränssnittsstorlek
 settings-ui-scale-desc = Skalar hela fönstret. Ctrl + = / Ctrl + − / Ctrl + 0 ändrar den överallt.
 
@@ -1578,6 +1582,7 @@ widgets-column-rating = BETYG
 ## notices
 tagger-ui-add-files-failed = Kunde inte lägga till filerna: { $error }
 tagger-ui-add-image-failed = Kunde inte lägga till bilden: { $error }
+tagger-ui-job-failed = En bakgrundsuppgift stoppades oväntat. Försök igen.
 tagger-ui-scan-unrecognised = AcoustID kände inte igen tillräckligt många av de här filerna för att välja en utgåva.
 tagger-ui-submitted =
     { $count ->

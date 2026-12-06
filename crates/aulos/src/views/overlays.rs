@@ -19,13 +19,6 @@ pub struct State {
     pub sources: super::source_dialogs::State,
 }
 
-pub fn enter(_app: &mut AulosApp, _cx: &mut Context<AulosApp>) {}
-
-/// Whether a dialog is open.
-pub fn active(app: &AulosApp) -> bool {
-    app.dialog_open()
-}
-
 /// A scrim over the window with `card` centred on it. A click on the scrim dismisses the dialog.
 fn modal(card: gpui::Div, pal: &Palette, cx: &mut Context<AulosApp>) -> AnyElement {
     div()

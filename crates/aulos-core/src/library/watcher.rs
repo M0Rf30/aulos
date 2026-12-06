@@ -19,8 +19,11 @@ mod native {
     use crate::task::channel_stream;
     use futures::stream::BoxStream;
     use futures::{SinkExt, StreamExt};
+    use std::collections::BTreeSet;
     use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
+    use tokio::sync::Notify;
 
     /// Quiet time after the last filesystem event before a batch is emitted.
     const DEBOUNCE: Duration = Duration::from_secs(2);
@@ -38,14 +41,20 @@ mod native {
         channel_stream(4, move |mut emitter| async move {
             use notify::{RecursiveMode, Watcher};
 
-            let (tx, mut rx) = tokio::sync::mpsc::channel::<PathBuf>(256);
+            // Changed paths are coalesced into a shared set and the consumer
+            // is woken through `wake`. The watcher callback never blocks, so
+            // the OS event queue cannot overflow while a slow consumer emits,
+            // and memory is bounded by the number of distinct paths.
+            let pending = Arc::new(Mutex::new(BTreeSet::<PathBuf>::new()));
+            let wake = Arc::new(Notify::new());
 
-            // Create watcher that sends changed paths through the channel.
+            // Create watcher that records changed paths into the set.
             // IMPORTANT: Only react to content changes (Create/Modify/Remove),
             // NOT Access events. Reading files during scanning triggers Access
             // events which would create an infinite scan loop.
             let _watcher = {
-                let tx = tx.clone();
+                let pending = Arc::clone(&pending);
+                let wake = Arc::clone(&wake);
                 let mut watcher = match notify::RecommendedWatcher::new(
                     move |result: Result<notify::Event, notify::Error>| {
                         if let Ok(event) = result {
@@ -54,9 +63,11 @@ mod native {
                                 EventKind::Create(_)
                                 | EventKind::Modify(_)
                                 | EventKind::Remove(_) => {
-                                    for path in event.paths {
-                                        let _ = tx.blocking_send(path);
-                                    }
+                                    pending
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .extend(event.paths);
+                                    wake.notify_one();
                                 }
                                 _ => {}
                             }
@@ -85,39 +96,34 @@ mod native {
             // Debounce loop: collect paths, wait for 2s of quiet, then emit.
             loop {
                 // Wait for the first event.
-                let first = match rx.recv().await {
-                    Some(path) => path,
-                    None => break, // channel closed
-                };
-
-                let mut changed_paths = vec![first];
+                wake.notified().await;
 
                 // Collect more events until 2 seconds of silence, or until
                 // the batch is MAX_BATCH_AGE old (a long copy never goes quiet).
                 let started = web_time::Instant::now();
-                loop {
-                    if started.elapsed() >= MAX_BATCH_AGE {
-                        break;
-                    }
-                    match crate::task::timeout(DEBOUNCE, rx.recv()).await {
-                        Ok(Some(path)) => {
-                            changed_paths.push(path);
-                        }
-                        Ok(None) => break, // channel closed
-                        Err(_) => break,   // timeout — debounce complete
-                    }
-                }
+                while started.elapsed() < MAX_BATCH_AGE
+                    && crate::task::timeout(DEBOUNCE, wake.notified())
+                        .await
+                        .is_ok()
+                {}
 
-                // Deduplicate paths.
-                changed_paths.sort();
-                changed_paths.dedup();
+                let changed_paths: Vec<PathBuf> =
+                    std::mem::take(&mut *pending.lock().unwrap_or_else(|e| e.into_inner()))
+                        .into_iter()
+                        .collect();
+                if changed_paths.is_empty() {
+                    continue;
+                }
 
                 tracing::debug!(
                     "Filesystem watcher: {} changed paths after debounce",
                     changed_paths.len()
                 );
 
-                _ = emitter.send(changed_paths).await;
+                // The stream consumer is gone.
+                if emitter.send(changed_paths).await.is_err() {
+                    break;
+                }
             }
         })
         .boxed()

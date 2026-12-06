@@ -26,6 +26,8 @@ use crate::app::AulosApp;
 
 /// A named set of file extensions (no leading dot) the dialog offers.
 #[derive(Clone)]
+// The browser picker takes no filters; Android's only the extensions.
+#[cfg_attr(any(target_arch = "wasm32", target_os = "android"), allow(dead_code))]
 pub struct Filter {
     pub name: String,
     pub extensions: Vec<String>,
@@ -223,7 +225,7 @@ pub async fn allow_music_folder(path: PathBuf) -> Result<(), String> {
     use aulos_core::web_fs::{RootStatus, request_access};
     match request_access(path).await? {
         RootStatus::Ready => Ok(()),
-        _ => Err("Folder access was not granted".to_owned()),
+        _ => Err(aulos_core::fl!("settings-folder-access-denied")),
     }
 }
 

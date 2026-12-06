@@ -1204,7 +1204,6 @@ fn episode_row(
 // -- discover ---------------------------------------------------------------------------------
 
 fn discover(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
-    let pal = app.pal;
     let pad = app.page_pad();
     let this = cx.entity();
     let search = div().px(dp(pad)).child(
@@ -1268,7 +1267,6 @@ fn discover(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
         .size_full()
         .into_any_element()
     };
-    let _ = pal;
     div()
         .size_full()
         .flex()
@@ -1476,7 +1474,7 @@ fn submit_search(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     if query.is_empty() {
         return;
     }
-    if query.starts_with("http://") || query.starts_with("https://") {
+    if super::home::url_has_scheme(&query, "http") || super::home::url_has_scheme(&query, "https") {
         subscribe(app, query, cx);
         return;
     }

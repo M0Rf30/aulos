@@ -48,9 +48,12 @@ pub enum Incoming {
 /// The app's own asynchronous results.
 pub enum AppEvent {
     /// Decoded art of the track whose cover key is `key`: blurred backdrop, accent colour and
-    /// the large cover, as `(width, height, rgba)`.
+    /// the large cover, as `(width, height, rgba)`. `generation` is the app's `art_gen` when the
+    /// decode started; a result of an older one (the cover or the density changed meanwhile) is
+    /// dropped.
     Art {
         key: String,
+        generation: u64,
         backdrop: Option<(u32, u32, Vec<u8>)>,
         accent: Option<palette::Accent>,
         large: Option<(u32, u32, Vec<u8>)>,
@@ -102,6 +105,8 @@ pub struct AulosApp {
     pub(crate) now_key: Option<String>,
     pub(crate) art_done: Option<String>,
     pub(crate) art_pending: Option<String>,
+    /// Bumped whenever art in flight or finished no longer matches the cover or the density.
+    pub(crate) art_gen: u64,
     pub(crate) art_dirty: bool,
     pub(crate) art_scale: f32,
 
@@ -207,6 +212,7 @@ impl AulosApp {
             now_key: None,
             art_done: None,
             art_pending: None,
+            art_gen: 0,
             art_dirty: true,
             art_scale: window.scale_factor(),
             focus: cx.focus_handle(),
@@ -273,7 +279,6 @@ impl AulosApp {
         self.sync_tray_icon(window, cx);
         views::menus::resolve_pending(self, cx);
         views::tagger::pump(self, cx);
-        views::settings::pump(self, cx);
         self.sync_streams();
         cx.notify();
     }
@@ -296,6 +301,9 @@ impl AulosApp {
         }
         for key in covers.removed.iter().chain(&covers.changed) {
             self.covers.remove_thumb(key, cx);
+            if self.now_key.as_deref() == Some(key) {
+                self.invalidate_art();
+            }
         }
         if changes.artist_photos_cleared {
             self.covers.clear_photos();
@@ -435,6 +443,14 @@ impl Focusable for AulosApp {
 
 impl Render for AulosApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        for old in self.covers.take_stale() {
+            window.drop_image(old).ok();
+        }
+        if !self.visualizer_open {
+            for old in self.visualizer.update(cx, |v, _| v.take_stale()) {
+                window.drop_image(old).ok();
+            }
+        }
         self.sync_window(window, cx);
         self.sync_tray_icon(window, cx);
         // The browser's media controls (the desktop backends are fed by the session itself).

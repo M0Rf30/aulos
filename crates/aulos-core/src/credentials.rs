@@ -115,6 +115,47 @@ pub fn init() {
     });
 }
 
+/// Keyring passwords of the configured servers, read ahead on a blocking
+/// thread so providers and edit cards are built without keyring I/O.
+/// An id that is absent could not be read (missing entry or keyring error).
+#[derive(Clone, Default)]
+pub struct KeyringPasswords(std::collections::HashMap<String, String>);
+
+impl std::fmt::Debug for KeyringPasswords {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeyringPasswords")
+            .field("len", &self.0.len())
+            .finish()
+    }
+}
+
+impl KeyringPasswords {
+    /// Blocking: reads the password of every id. Failures are logged and the
+    /// id left out.
+    pub fn load<'a>(ids: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut passwords = std::collections::HashMap::new();
+        for id in ids {
+            match retrieve_password(id) {
+                Ok(Some(password)) => {
+                    passwords.insert(id.to_owned(), password);
+                }
+                Ok(None) => tracing::error!(
+                    "Server '{id}': password marked as stored in keyring but not found. \
+                     Please re-enter the password in the server settings."
+                ),
+                Err(e) => tracing::error!("Server '{id}': failed to read keyring password: {e}"),
+            }
+        }
+        Self(passwords)
+    }
+
+    /// The password read for `id`.
+    #[must_use]
+    pub fn get(&self, id: &str) -> Option<&str> {
+        self.0.get(id).map(String::as_str)
+    }
+}
+
 /// Store a password in the system keyring for the given provider ID.
 pub fn store_password(provider_id: &str, password: &str) -> Result<(), String> {
     init();
@@ -169,12 +210,33 @@ pub fn delete_password(provider_id: &str) -> Result<(), String> {
     }
 }
 
+/// Whether the default credential store keeps passwords across reboots.
+/// The kernel keyutils fallback of a Linux box without a secret service does
+/// not: a password moved there would be gone after the next boot while the
+/// plaintext copy is already dropped from the config.
+pub fn is_store_persistent() -> bool {
+    init();
+    keyring_core::get_default_store().is_some_and(|store| {
+        !matches!(
+            store.persistence(),
+            keyring_core::api::CredentialPersistence::EntryOnly
+                | keyring_core::api::CredentialPersistence::ProcessOnly
+                | keyring_core::api::CredentialPersistence::UntilLogout
+                | keyring_core::api::CredentialPersistence::UntilReboot
+        )
+    })
+}
+
 /// Check whether the system keyring is available and functional.
 ///
-/// Performs a test store/delete cycle with a probe key. Returns `true` if the
-/// keyring is usable, `false` otherwise.
+/// Returns `false` when the store does not persist across reboots (see
+/// [`is_store_persistent`]); otherwise performs a test store/delete cycle
+/// with a probe key and returns `true` if the keyring is usable.
 pub fn is_keyring_available() -> bool {
     init();
+    if !is_store_persistent() {
+        return false;
+    }
     const PROBE_USER: &str = "__aulos_keyring_probe__";
     const PROBE_PASSWORD: &str = "probe";
 

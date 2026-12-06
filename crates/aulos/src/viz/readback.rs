@@ -147,11 +147,11 @@ impl Backend for Readback {
         window: &mut Window,
         engine: &mut lactea::Engine,
         clock: lactea::FrameClock,
-    ) -> Result<(), String> {
+    ) {
         // Reading polls the device, which also completes the finished frames' callbacks.
         self.collect(window);
         if self.in_flight.load(Ordering::Acquire) > 0 {
-            return Ok(());
+            return;
         }
         let mut enc = self.device.create_command_encoder(&Default::default());
         engine.render(&mut enc, &self.view, clock);
@@ -165,7 +165,6 @@ impl Backend for Readback {
         self.queue.on_submitted_work_done(move || {
             in_flight.fetch_sub(1, Ordering::AcqRel);
         });
-        Ok(())
     }
 
     fn surface(&self) -> Option<AnyElement> {

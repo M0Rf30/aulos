@@ -42,6 +42,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// `mpd_protocol::command::Command::argument` then applies the normal
 /// *argument-level* escaping. See the `filter_expr` tests for the exact wire
 /// bytes.
+/// Album name of songs that carry no Album tag.
+const UNKNOWN_ALBUM: &str = "Unknown Album";
+
 mod filter_expr {
     /// Filter-level escaping for a value embedded in a filter expression.
     /// Order matters: backslashes must be doubled before quotes are
@@ -217,29 +220,16 @@ impl Default for MpdConfig {
     }
 }
 
-impl From<crate::config::MpdConfigEntry> for MpdConfig {
-    fn from(entry: crate::config::MpdConfigEntry) -> Self {
-        // Task 85/86: Retrieve password from keyring when password_in_keyring is set.
+impl MpdConfig {
+    /// From a config entry; the password is `keyring` when the entry says it
+    /// lives in the keyring (`None` when it could not be read).
+    #[must_use]
+    pub fn from_entry(
+        entry: crate::config::MpdConfigEntry,
+        keyring: &crate::credentials::KeyringPasswords,
+    ) -> Self {
         let password = if entry.password_in_keyring {
-            match crate::credentials::retrieve_password(&entry.id) {
-                Ok(Some(pw)) => Some(pw),
-                Ok(None) => {
-                    // Task 86: password_in_keyring is true but no keyring entry found.
-                    tracing::error!(
-                        "MPD provider '{}': password marked as stored in keyring but not found. \
-                         Please re-enter the password in provider settings.",
-                        entry.id
-                    );
-                    None
-                }
-                Err(e) => {
-                    tracing::error!(
-                        "MPD provider '{}': failed to retrieve password from keyring: {e}",
-                        entry.id
-                    );
-                    None
-                }
-            }
+            keyring.get(&entry.id).map(str::to_owned)
         } else {
             entry.password
         };
@@ -429,7 +419,8 @@ impl MpdProvider {
         &self.config.host
     }
 
-    /// Get the full list of unique album names from MPD.
+    /// Get the full list of unique album names from MPD. An empty name
+    /// stands for the songs without an Album tag.
     ///
     /// This is a single fast command (`list album`). The returned names
     /// can then be chunked and passed to [`browse_albums_batch`] for
@@ -441,10 +432,10 @@ impl MpdProvider {
             .await
             .map_err(mpd_err("list album"))?;
 
-        Ok(album_list
-            .into_iter()
-            .filter(|name| !name.is_empty())
-            .collect())
+        // The empty name stands for the songs with no Album tag; it is kept so
+        // they are fetched too (`find (Album == "")`) and grouped under
+        // "Unknown Album" like `song_to_track` names them.
+        Ok(album_list.into_iter().collect())
     }
 
     /// Fetch full album details (with songs) for a batch of album names.
@@ -504,7 +495,12 @@ impl MpdProvider {
                 let cover_source = tracks
                     .first()
                     .map(|t| CoverSource::MpdAlbumArt(t.source_uri.clone()));
-                albums.push(Album::from_tracks(album_name.clone(), tracks, cover_source));
+                let name = if album_name.is_empty() {
+                    UNKNOWN_ALBUM.to_owned()
+                } else {
+                    album_name.clone()
+                };
+                albums.push(Album::from_tracks(name, tracks, cover_source));
             }
         }
 
@@ -618,7 +614,7 @@ pub fn song_to_track(provider_id: &Arc<str>, song: &responses::Song) -> Track {
         .first()
         .cloned()
         .unwrap_or_else(|| artist.clone());
-    let album = song.album().unwrap_or("Unknown Album").to_string();
+    let album = song.album().unwrap_or(UNKNOWN_ALBUM).to_string();
     let genre = song
         .tags
         .get(&Tag::Genre)

@@ -160,6 +160,7 @@ pub fn appearance(app: &mut AulosApp, env: &Env, _cx: &mut Context<AulosApp>) ->
         .position(|m| *m == cfg.theme_mode)
         .unwrap_or(0);
     let (tint, reduce, zoom) = (cfg.tint_ui_with_cover, cfg.reduce_motion, cfg.ui_scale);
+    let wheel_rows = cfg.wheel_scrolls_home_rows;
     let scale_at = UI_SCALE_STEPS
         .iter()
         .position(|s| (s - zoom).abs() < 0.01)
@@ -209,6 +210,19 @@ pub fn appearance(app: &mut AulosApp, env: &Env, _cx: &mut Context<AulosApp>) ->
             |app, on, _, _| {
                 app.session.config.config.reduce_motion = on;
                 app.session.config.save();
+            },
+        ))
+        .child(toggle_row(
+            env,
+            "set-home-rows-wheel",
+            aulos_core::fl!("settings-home-rows-wheel-title"),
+            aulos_core::fl!("settings-home-rows-wheel-desc"),
+            false,
+            wheel_rows,
+            |app, on, _, cx| {
+                app.session.config.config.wheel_scrolls_home_rows = on;
+                app.session.config.save();
+                cx.notify();
             },
         ))
         .child(seg_row(
@@ -375,7 +389,7 @@ pub fn desktop(app: &mut AulosApp, env: &Env, _cx: &mut Context<AulosApp>) -> Di
             app.session.config.save();
         },
     ));
-    // The tray follows the desktop builds (the egui app gates it on `tray::SUPPORTED`).
+    // The tray follows the desktop builds (gated on `tray::SUPPORTED`).
     if cfg!(not(any(target_os = "android", target_arch = "wasm32"))) {
         sec = sec
             .child(toggle_row(

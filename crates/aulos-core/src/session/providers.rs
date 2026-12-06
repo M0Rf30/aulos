@@ -4,7 +4,8 @@
 use super::library::Reload;
 use super::{Session, SessionUpdate};
 use crate::config::edit_state::{MpdEditState, SubsonicEditState};
-use crate::config::{self, Config};
+use crate::config::{self, Config, MpdConfigEntry, SubsonicConfigEntry};
+use crate::credentials::KeyringPasswords;
 use crate::fl;
 use crate::library::LibraryDb;
 use crate::player::PlaybackState;
@@ -154,6 +155,79 @@ fn source_health(
     }
 }
 
+/// The keyring to build a server from: `Some` of the passwords read, or of
+/// an empty set for a server whose password is not in the keyring; `None`
+/// when the server must wait for the keyring read.
+fn server_password(
+    in_keyring: bool,
+    keyring: Option<&KeyringPasswords>,
+) -> Option<&KeyringPasswords> {
+    static NONE: std::sync::LazyLock<KeyringPasswords> =
+        std::sync::LazyLock::new(KeyringPasswords::default);
+    if in_keyring { keyring } else { Some(&NONE) }
+}
+
+/// Runs `job` (keyring and database work) on the blocking pool over the new
+/// server list, then reads the keyring passwords of the servers that keep
+/// theirs there. A job lost to a panic hands back the list untouched.
+async fn run_server_job<E: KeyringServer + Clone + Send + 'static>(
+    servers: Vec<E>,
+    job: impl FnOnce(&mut Vec<E>) + Send + 'static,
+) -> (Vec<E>, KeyringPasswords) {
+    let fallback = servers.clone();
+    crate::task::spawn_blocking(move || {
+        let mut servers = servers;
+        job(&mut servers);
+        let passwords = KeyringPasswords::load(
+            servers
+                .iter()
+                .filter(|e| e.in_keyring())
+                .map(KeyringServer::id),
+        );
+        (servers, passwords)
+    })
+    .await
+    .unwrap_or_else(|_| (fallback, KeyringPasswords::default()))
+}
+
+/// Reads the keyring password of one card in the background.
+fn read_card_password(in_keyring: bool, id: &str) -> Effect<ProviderEvent> {
+    if !in_keyring {
+        return Effect::none();
+    }
+    let id = id.to_owned();
+    Effect::future(async move {
+        let passwords = crate::task::spawn_blocking(move || KeyringPasswords::load([id.as_str()]))
+            .await
+            .unwrap_or_default();
+        ProviderEvent::CardPasswordRead(passwords)
+    })
+}
+
+/// A configured server whose password may live in the keyring.
+trait KeyringServer {
+    fn id(&self) -> &str;
+    fn in_keyring(&self) -> bool;
+}
+
+impl KeyringServer for MpdConfigEntry {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn in_keyring(&self) -> bool {
+        self.password_in_keyring
+    }
+}
+
+impl KeyringServer for SubsonicConfigEntry {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn in_keyring(&self) -> bool {
+        self.password_in_keyring
+    }
+}
+
 /// Async results of the provider workflows; feed them to
 /// [`ProvidersState::apply_event`].
 #[derive(Debug, Clone)]
@@ -162,6 +236,23 @@ pub enum ProviderEvent {
     MpdTestResult(usize, Result<(), String>),
     /// Result of testing the connection of Subsonic card `0`.
     SubsonicTestResult(usize, Result<(), ProviderError>),
+    /// The keyring passwords of the servers configured at launch were read
+    /// (see [`Session::resolve_server_passwords`]).
+    PasswordsResolved(KeyringPasswords),
+    /// The keyring password of a card reset by
+    /// [`Session::reset_mpd_card`] / [`Session::reset_subsonic_card`] was read.
+    CardPasswordRead(KeyringPasswords),
+    /// An MPD server was saved or removed and its password handled in the
+    /// keyring: `servers` is the new list, to adopt and re-register.
+    MpdServersChanged {
+        servers: Vec<MpdConfigEntry>,
+        passwords: KeyringPasswords,
+    },
+    /// Same as [`Self::MpdServersChanged`] for the Subsonic servers.
+    SubsonicServersChanged {
+        servers: Vec<SubsonicConfigEntry>,
+        passwords: KeyringPasswords,
+    },
 }
 
 /// The outcome of re-registering Subsonic providers: servers that failed to
@@ -170,15 +261,6 @@ pub enum ProviderEvent {
 pub struct ProviderReinit {
     pub reload: Reload,
     pub errors: Vec<ProviderInitError>,
-}
-
-impl ProviderReinit {
-    fn none() -> Self {
-        Self {
-            reload: Reload::none(),
-            errors: Vec::new(),
-        }
-    }
 }
 
 /// What the UI must do after an MPD server connected.
@@ -235,9 +317,12 @@ impl ProvidersState {
             subsonic_connection_status: Vec::new(),
             provider_errors: HashMap::new(),
         };
-        state.register_mpd(config);
-        let init_errors = state.register_subsonic(config);
-        state.rebuild_edit_states(config);
+        // Servers whose password lives in the keyring are registered once
+        // it is read (see `Session::resolve_server_passwords`): reading it
+        // is a D-Bus round trip that must not delay the first frame.
+        state.register_mpd(config, None);
+        let init_errors = state.register_subsonic(config, None);
+        state.rebuild_edit_states(config, &KeyringPasswords::default());
 
         // Restore the provider that was active when the app last exited,
         // falling back to local if it's no longer registered (server removed
@@ -260,11 +345,17 @@ impl ProvidersState {
         (state, init_errors)
     }
 
-    /// Registers one MPD provider per configured server.
+    /// Registers one MPD provider per configured server. With `keyring`
+    /// `None` the servers whose password is in the keyring are skipped (not
+    /// read yet).
     #[cfg(not(target_arch = "wasm32"))]
-    fn register_mpd(&mut self, config: &Config) {
+    fn register_mpd(&mut self, config: &Config, keyring: Option<&KeyringPasswords>) {
         for entry in &config.mpd_servers {
-            let mpd_config: MpdConfig = entry.clone().into();
+            let Some(mpd_config) = server_password(entry.password_in_keyring, keyring)
+                .map(|keyring| MpdConfig::from_entry(entry.clone(), keyring))
+            else {
+                continue;
+            };
             let provider = Arc::new(MpdProvider::new(mpd_config));
             self.mpd_providers.push(Arc::clone(&provider));
             self.registry
@@ -275,14 +366,23 @@ impl ProvidersState {
     /// A browser page cannot open the TCP connection MPD speaks over: the
     /// configured servers (their cards stay editable) have no provider.
     #[cfg(target_arch = "wasm32")]
-    fn register_mpd(&mut self, _config: &Config) {}
+    fn register_mpd(&mut self, _config: &Config, _keyring: Option<&KeyringPasswords>) {}
 
-    /// Registers one Subsonic provider per configured server; returns the
-    /// ones that failed to construct.
-    fn register_subsonic(&mut self, config: &Config) -> Vec<ProviderInitError> {
+    /// Registers one Subsonic provider per configured server (those with a
+    /// keyring password wait for `keyring`, as in [`Self::register_mpd`]);
+    /// returns the ones that failed to construct.
+    fn register_subsonic(
+        &mut self,
+        config: &Config,
+        keyring: Option<&KeyringPasswords>,
+    ) -> Vec<ProviderInitError> {
         let mut errors = Vec::new();
         for entry in &config.subsonic_servers {
-            let subsonic_config: SubsonicConfig = entry.clone().into();
+            let Some(subsonic_config) = server_password(entry.password_in_keyring, keyring)
+                .map(|keyring| SubsonicConfig::from_entry(entry.clone(), keyring))
+            else {
+                continue;
+            };
             match SubsonicProvider::new(subsonic_config) {
                 Ok(provider) => {
                     let provider = Arc::new(provider);
@@ -302,25 +402,25 @@ impl ProvidersState {
 
     /// Rebuilds the settings cards' editing state (and clears their
     /// connection status) from the configured servers.
-    fn rebuild_edit_states(&mut self, config: &Config) {
-        self.rebuild_mpd_edit_states(config);
-        self.rebuild_subsonic_edit_states(config);
+    fn rebuild_edit_states(&mut self, config: &Config, keyring: &KeyringPasswords) {
+        self.rebuild_mpd_edit_states(config, keyring);
+        self.rebuild_subsonic_edit_states(config, keyring);
     }
 
-    fn rebuild_mpd_edit_states(&mut self, config: &Config) {
+    fn rebuild_mpd_edit_states(&mut self, config: &Config, keyring: &KeyringPasswords) {
         self.mpd_edit_states = config
             .mpd_servers
             .iter()
-            .map(MpdEditState::from_config)
+            .map(|entry| MpdEditState::from_config(entry, keyring))
             .collect();
         self.mpd_connection_status = vec![None; self.mpd_edit_states.len()];
     }
 
-    fn rebuild_subsonic_edit_states(&mut self, config: &Config) {
+    fn rebuild_subsonic_edit_states(&mut self, config: &Config, keyring: &KeyringPasswords) {
         self.subsonic_edit_states = config
             .subsonic_servers
             .iter()
-            .map(SubsonicEditState::from_config)
+            .map(|entry| SubsonicEditState::from_config(entry, keyring))
             .collect();
         self.subsonic_connection_status = vec![None; self.subsonic_edit_states.len()];
     }
@@ -367,21 +467,25 @@ impl ProvidersState {
 
     /// Re-registers the MPD providers from `config` (and rebuilds the MPD
     /// cards).
-    fn reinit_mpd(&mut self, config: &Config) {
+    fn reinit_mpd(&mut self, config: &Config, keyring: &KeyringPasswords) {
         self.registry.remove_by_type(ProviderType::Mpd);
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.mpd_providers.clear();
             self.mpd_generation += 1;
         }
-        self.register_mpd(config);
+        self.register_mpd(config, Some(keyring));
         self.rebuild_list();
-        self.rebuild_mpd_edit_states(config);
+        self.rebuild_mpd_edit_states(config, keyring);
     }
 
     /// Re-registers the Subsonic providers from `config` (and rebuilds the
     /// Subsonic cards); returns the servers that failed to construct.
-    fn reinit_subsonic(&mut self, config: &Config) -> Vec<ProviderInitError> {
+    fn reinit_subsonic(
+        &mut self,
+        config: &Config,
+        keyring: &KeyringPasswords,
+    ) -> Vec<ProviderInitError> {
         self.registry.remove_by_type(ProviderType::Subsonic);
         self.subsonic_providers.clear();
         for entry in self
@@ -392,9 +496,9 @@ impl ProvidersState {
         {
             self.provider_errors.remove(entry);
         }
-        let errors = self.register_subsonic(config);
+        let errors = self.register_subsonic(config, Some(keyring));
         self.rebuild_list();
-        self.rebuild_subsonic_edit_states(config);
+        self.rebuild_subsonic_edit_states(config, keyring);
         errors
     }
 
@@ -477,6 +581,12 @@ impl ProvidersState {
                     *s = Some(status(result));
                 }
                 None
+            }
+            ProviderEvent::PasswordsResolved(_)
+            | ProviderEvent::CardPasswordRead(_)
+            | ProviderEvent::MpdServersChanged { .. }
+            | ProviderEvent::SubsonicServersChanged { .. } => {
+                unreachable!("handled by Session::apply_provider_event")
             }
             ProviderEvent::SubsonicTestResult(i, result) => {
                 let server = self
@@ -659,12 +769,14 @@ impl Session {
         update
     }
 
-    /// Store the password of a settings card in the keyring right away, so
-    /// it is never left as plaintext in the config file. An empty password
-    /// deletes the keyring entry, unless the card says the entry is still
-    /// there (`in_keyring` without a password: the keyring could not be read
-    /// when the card was opened, so the user never saw it) — then the entry
-    /// and its reference are kept.
+    /// Store the password of a settings card in the keyring, so it is never
+    /// left as plaintext in the config file (blocking: the keyring is a
+    /// D-Bus round trip). An empty password deletes the keyring entry, unless
+    /// the card says the entry is still there (`in_keyring` without a
+    /// password: the keyring could not be read when the card was opened, so
+    /// the user never saw it) — then the entry and its reference are kept.
+    /// Without a keyring that survives a reboot the plaintext stays in the
+    /// config.
     fn store_entry_password(
         kind: &str,
         id: &str,
@@ -681,6 +793,13 @@ impl Session {
             }
             *in_keyring = false;
         } else if let Some(pw) = password.as_deref() {
+            if !crate::credentials::is_store_persistent() {
+                tracing::warn!(
+                    "The keyring does not persist across reboots, keeping the {kind} \
+                     password of '{id}' in the config"
+                );
+                return;
+            }
             match crate::credentials::store_password(id, pw) {
                 Ok(()) => {
                     *in_keyring = true;
@@ -696,97 +815,289 @@ impl Session {
         }
     }
 
-    /// Save MPD card `i` into the config (a new entry when `i` is past the
-    /// configured ones) and re-register the MPD providers.
-    pub fn save_mpd_server(&mut self, i: usize) -> Reload {
-        let Some(state) = self.providers.mpd_edit_states.get(i) else {
-            return Reload::none();
-        };
-        let mut entry = state.to_config();
-        Self::store_entry_password(
-            "MPD",
-            &entry.id.clone(),
-            &mut entry.password,
-            &mut entry.password_in_keyring,
-        );
-        tracing::info!("MPD server config saved: {}", state.name);
-        if i < self.config.config.mpd_servers.len() {
-            self.config.config.mpd_servers[i] = entry;
-        } else {
-            self.config.config.mpd_servers.push(entry);
+    /// Reads the keyring passwords of the servers configured at launch and
+    /// registers them (their providers wait for it, see
+    /// [`ProvidersState::new`]). `Effect::none` when no password is in the
+    /// keyring. Part of [`Self::start`].
+    pub(super) fn resolve_server_passwords(&self) -> Effect<ProviderEvent> {
+        let ids: Vec<String> = self
+            .config
+            .config
+            .mpd_servers
+            .iter()
+            .map(|e| (e.password_in_keyring, &e.id))
+            .chain(
+                self.config
+                    .config
+                    .subsonic_servers
+                    .iter()
+                    .map(|e| (e.password_in_keyring, &e.id)),
+            )
+            .filter(|(in_keyring, _)| *in_keyring)
+            .map(|(_, id)| id.clone())
+            .collect();
+        if ids.is_empty() {
+            return Effect::none();
         }
-        self.config.save();
-        self.reinit_mpd_providers()
+        Effect::future(async move {
+            let passwords = crate::task::spawn_blocking(move || {
+                KeyringPasswords::load(ids.iter().map(String::as_str))
+            })
+            .await
+            .unwrap_or_default();
+            ProviderEvent::PasswordsResolved(passwords)
+        })
     }
 
-    /// Remove MPD card `i` and its config entry, and re-register the MPD
-    /// providers.
-    pub fn remove_mpd_server(&mut self, i: usize) -> Reload {
-        if i >= self.providers.mpd_edit_states.len() {
-            return Reload::none();
+    /// Applies the result of a provider workflow that needed the session:
+    /// the launch password read and server saves/removals. Connection-test
+    /// results go to [`ProvidersState::apply_event`].
+    pub(super) fn apply_provider_event(&mut self, event: ProviderEvent) -> SessionUpdate {
+        match event {
+            ProviderEvent::PasswordsResolved(passwords) => self.passwords_resolved(&passwords),
+            ProviderEvent::CardPasswordRead(passwords) => {
+                let providers = &mut self.providers;
+                for card in &mut providers.mpd_edit_states {
+                    if card.keyring_unread
+                        && card.password.is_empty()
+                        && let Some(pw) = passwords.get(&card.id)
+                    {
+                        card.password = pw.to_owned();
+                        card.keyring_unread = false;
+                    }
+                }
+                for card in &mut providers.subsonic_edit_states {
+                    if card.keyring_unread
+                        && card.password.is_empty()
+                        && let Some(pw) = passwords.get(&card.id)
+                    {
+                        card.password = pw.to_owned();
+                        card.keyring_unread = false;
+                    }
+                }
+                SessionUpdate::none()
+            }
+            ProviderEvent::MpdServersChanged { servers, passwords } => {
+                self.config.config.mpd_servers = servers;
+                self.config.save();
+                self.reinit_mpd_providers(&passwords).into()
+            }
+            ProviderEvent::SubsonicServersChanged { servers, passwords } => {
+                self.config.config.subsonic_servers = servers;
+                self.config.save();
+                self.reinit_subsonic_providers(&passwords).into()
+            }
+            event @ (ProviderEvent::MpdTestResult(..) | ProviderEvent::SubsonicTestResult(..)) => {
+                match self.providers.apply_event(event) {
+                    Some((provider, reason)) => {
+                        SessionUpdate::notice(super::SessionNotice::ProviderConnectFailed {
+                            provider,
+                            reason,
+                            unauthorized: true,
+                        })
+                    }
+                    None => SessionUpdate::none(),
+                }
+            }
         }
-        let removed = self.providers.mpd_edit_states.remove(i);
-        self.providers.mpd_connection_status.remove(i);
-        if i < self.config.config.mpd_servers.len() {
-            self.config.config.mpd_servers.remove(i);
-        }
-        if let Err(e) = crate::credentials::delete_password(&removed.id) {
-            tracing::warn!("Failed to delete MPD password for '{}': {e}", removed.id);
-        }
-        tracing::info!("MPD server removed at index {i}");
-        self.config.save();
-        self.reinit_mpd_providers()
     }
 
-    /// Save Subsonic card `i` into the config (a new entry when `i` is past
-    /// the configured ones) and re-register the Subsonic providers.
-    pub fn save_subsonic_server(&mut self, i: usize) -> ProviderReinit {
-        let Some(state) = self.providers.subsonic_edit_states.get(i) else {
-            return ProviderReinit::none();
-        };
-        let mut entry = state.to_config();
-        Self::store_entry_password(
-            "Subsonic",
-            &entry.id.clone(),
-            &mut entry.password,
-            &mut entry.password_in_keyring,
-        );
-        tracing::info!("Subsonic server config saved: {}", state.name);
-        if i < self.config.config.subsonic_servers.len() {
-            self.config.config.subsonic_servers[i] = entry;
-        } else {
-            self.config.config.subsonic_servers.push(entry);
+    /// Registers the launch servers that were waiting for their keyring
+    /// password, and restores the saved active provider when it is one of
+    /// them (an MPD one is restored when it connects).
+    fn passwords_resolved(&mut self, passwords: &KeyringPasswords) -> SessionUpdate {
+        let mut update = SessionUpdate::none();
+        if self
+            .config
+            .config
+            .mpd_servers
+            .iter()
+            .any(|e| e.password_in_keyring)
+        {
+            update = update.also(self.reinit_mpd_providers(passwords));
         }
-        self.config.save();
-        self.reinit_subsonic_providers()
-    }
-
-    /// Remove Subsonic card `i` and its config entry, and re-register the
-    /// Subsonic providers.
-    pub fn remove_subsonic_server(&mut self, i: usize) -> ProviderReinit {
-        if i >= self.providers.subsonic_edit_states.len() {
-            return ProviderReinit::none();
-        }
-        self.providers.subsonic_edit_states.remove(i);
-        self.providers.subsonic_connection_status.remove(i);
-        let removed_id = self
+        if self
             .config
             .config
             .subsonic_servers
-            .get(i)
-            .map(|entry| entry.id.clone());
-        if i < self.config.config.subsonic_servers.len() {
-            self.config.config.subsonic_servers.remove(i);
-        }
-        tracing::info!("Subsonic server removed at index {i}");
-        self.config.save();
-        if let Some(id) = removed_id {
-            if let Err(e) = crate::credentials::delete_password(&id) {
-                tracing::warn!("Failed to delete Subsonic password for '{id}': {e}");
+            .iter()
+            .any(|e| e.password_in_keyring)
+        {
+            let restore = !self.providers.manually_switched
+                && self
+                    .config
+                    .config
+                    .startup_provider_choice()
+                    .is_some_and(|id| {
+                        self.config
+                            .config
+                            .subsonic_servers
+                            .iter()
+                            .any(|e| e.password_in_keyring && e.id == id)
+                    });
+            let errors = self
+                .providers
+                .reinit_subsonic(&self.config.config, passwords);
+            if restore
+                && let Some(id) = self
+                    .config
+                    .config
+                    .startup_provider_choice()
+                    .map(str::to_owned)
+                && self.providers.registry.active_id() != id
+                && self.providers.registry.set_active(&id)
+            {
+                self.providers.rebuild_list();
             }
-            Self::forget_provider_cache(&id);
+            let reload = if self.providers.active_is(ProviderType::Subsonic) {
+                self.reload_library()
+            } else {
+                Reload::none()
+            };
+            update = update.also(ProviderReinit { reload, errors });
         }
-        self.reinit_subsonic_providers()
+        update
+    }
+
+    /// Drops the unsaved edits of MPD card `i` by rebuilding it from the
+    /// config. The keyring password shows up when the effect's event
+    /// arrives.
+    pub fn reset_mpd_card(&mut self, i: usize) -> Effect<ProviderEvent> {
+        let Some(entry) = self.config.config.mpd_servers.get(i) else {
+            return Effect::none();
+        };
+        let Some(slot) = self.providers.mpd_edit_states.get_mut(i) else {
+            return Effect::none();
+        };
+        *slot = MpdEditState::from_config(entry, &KeyringPasswords::default());
+        read_card_password(entry.password_in_keyring, &entry.id)
+    }
+
+    /// Drops the unsaved edits of Subsonic card `i`, like
+    /// [`Self::reset_mpd_card`].
+    pub fn reset_subsonic_card(&mut self, i: usize) -> Effect<ProviderEvent> {
+        let Some(entry) = self.config.config.subsonic_servers.get(i) else {
+            return Effect::none();
+        };
+        let Some(slot) = self.providers.subsonic_edit_states.get_mut(i) else {
+            return Effect::none();
+        };
+        *slot = SubsonicEditState::from_config(entry, &KeyringPasswords::default());
+        read_card_password(entry.password_in_keyring, &entry.id)
+    }
+
+    /// Save MPD card `i` into the config (a new entry when `i` is past the
+    /// configured ones) and re-register the MPD providers. The keyring is
+    /// handled in the background; the effect's event finishes the job.
+    pub fn save_mpd_server(&mut self, i: usize) -> Effect<ProviderEvent> {
+        let Some(state) = self.providers.mpd_edit_states.get(i) else {
+            return Effect::none();
+        };
+        tracing::info!("MPD server config saved: {}", state.name);
+        let entry = state.to_config();
+        let mut servers = self.config.config.mpd_servers.clone();
+        let at = i.min(servers.len());
+        if at < servers.len() {
+            servers[at] = entry;
+        } else {
+            servers.push(entry);
+        }
+        Effect::future(async move {
+            let (servers, passwords) = run_server_job(servers, move |servers| {
+                let e = &mut servers[at];
+                Self::store_entry_password(
+                    "MPD",
+                    &e.id.clone(),
+                    &mut e.password,
+                    &mut e.password_in_keyring,
+                );
+            })
+            .await;
+            ProviderEvent::MpdServersChanged { servers, passwords }
+        })
+    }
+
+    /// Remove MPD card `i` and its config entry, and re-register the MPD
+    /// providers. The keyring is handled in the background; the effect's
+    /// event finishes the job.
+    pub fn remove_mpd_server(&mut self, i: usize) -> Effect<ProviderEvent> {
+        if i >= self.providers.mpd_edit_states.len() {
+            return Effect::none();
+        }
+        let removed = self.providers.mpd_edit_states.remove(i);
+        self.providers.mpd_connection_status.remove(i);
+        let mut servers = self.config.config.mpd_servers.clone();
+        if i < servers.len() {
+            servers.remove(i);
+        }
+        tracing::info!("MPD server removed at index {i}");
+        Effect::future(async move {
+            let (servers, passwords) = run_server_job(servers, move |_| {
+                if let Err(e) = crate::credentials::delete_password(&removed.id) {
+                    tracing::warn!("Failed to delete MPD password for '{}': {e}", removed.id);
+                }
+            })
+            .await;
+            ProviderEvent::MpdServersChanged { servers, passwords }
+        })
+    }
+
+    /// Save Subsonic card `i` into the config (a new entry when `i` is past
+    /// the configured ones) and re-register the Subsonic providers. The
+    /// keyring is handled in the background; the effect's event finishes the
+    /// job.
+    pub fn save_subsonic_server(&mut self, i: usize) -> Effect<ProviderEvent> {
+        let Some(state) = self.providers.subsonic_edit_states.get(i) else {
+            return Effect::none();
+        };
+        tracing::info!("Subsonic server config saved: {}", state.name);
+        let entry = state.to_config();
+        let mut servers = self.config.config.subsonic_servers.clone();
+        let at = i.min(servers.len());
+        if at < servers.len() {
+            servers[at] = entry;
+        } else {
+            servers.push(entry);
+        }
+        Effect::future(async move {
+            let (servers, passwords) = run_server_job(servers, move |servers| {
+                let e = &mut servers[at];
+                Self::store_entry_password(
+                    "Subsonic",
+                    &e.id.clone(),
+                    &mut e.password,
+                    &mut e.password_in_keyring,
+                );
+            })
+            .await;
+            ProviderEvent::SubsonicServersChanged { servers, passwords }
+        })
+    }
+
+    /// Remove Subsonic card `i` and its config entry, and re-register the
+    /// Subsonic providers. The keyring and the provider's cached data are
+    /// handled in the background; the effect's event finishes the job.
+    pub fn remove_subsonic_server(&mut self, i: usize) -> Effect<ProviderEvent> {
+        if i >= self.providers.subsonic_edit_states.len() {
+            return Effect::none();
+        }
+        self.providers.subsonic_edit_states.remove(i);
+        self.providers.subsonic_connection_status.remove(i);
+        let mut servers = self.config.config.subsonic_servers.clone();
+        let removed_id = (i < servers.len()).then(|| servers.remove(i).id);
+        tracing::info!("Subsonic server removed at index {i}");
+        Effect::future(async move {
+            let (servers, passwords) = run_server_job(servers, move |_| {
+                if let Some(id) = removed_id {
+                    if let Err(e) = crate::credentials::delete_password(&id) {
+                        tracing::warn!("Failed to delete Subsonic password for '{id}': {e}");
+                    }
+                    Self::forget_provider_cache(&id);
+                }
+            })
+            .await;
+            ProviderEvent::SubsonicServersChanged { servers, passwords }
+        })
     }
 
     /// Drops a removed provider's cached tracks and cover thumbnails from
@@ -808,8 +1119,8 @@ impl Session {
     /// reloaded when the local provider is active: an MPD provider's idle
     /// subscription fires [`Self::on_mpd_connected`] once connected, which
     /// reloads.
-    fn reinit_mpd_providers(&mut self) -> Reload {
-        self.providers.reinit_mpd(&self.config.config);
+    fn reinit_mpd_providers(&mut self, keyring: &KeyringPasswords) -> Reload {
+        self.providers.reinit_mpd(&self.config.config, keyring);
         if self.providers.active_is(ProviderType::Local) {
             self.reload_library()
         } else {
@@ -820,8 +1131,8 @@ impl Session {
     /// Re-register all Subsonic providers from the config. Subsonic
     /// providers connect on demand, so the library reloads immediately when
     /// one is active.
-    fn reinit_subsonic_providers(&mut self) -> ProviderReinit {
-        let errors = self.providers.reinit_subsonic(&self.config.config);
+    fn reinit_subsonic_providers(&mut self, keyring: &KeyringPasswords) -> ProviderReinit {
+        let errors = self.providers.reinit_subsonic(&self.config.config, keyring);
         let reload = if self.providers.active_is(ProviderType::Subsonic) {
             self.reload_library()
         } else {

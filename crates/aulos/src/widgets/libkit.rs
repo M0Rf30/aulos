@@ -309,17 +309,6 @@ pub fn scanning_banner(app: &AulosApp, idle_text: &str) -> AnyElement {
         .into_any_element()
 }
 
-/// Opens `menu` where `event` happened.
-pub fn open_menu_at(
-    app: &mut AulosApp,
-    menu: Menu,
-    event: &ClickEvent,
-    window: &mut Window,
-    cx: &mut Context<AulosApp>,
-) {
-    app.open_menu(menu, MenuAnchor::At(event.position()), window, cx);
-}
-
 /// The key of the playing track, for `Track::has_key` comparisons.
 pub fn current_key(app: &AulosApp) -> Option<String> {
     app.session.playback.current_track.as_ref().map(|t| t.key())

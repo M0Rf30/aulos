@@ -5,10 +5,6 @@
 //! Entry points: [`run`] for the desktop binary (`main.rs`). Android (a `cdylib` activity, see
 //! `android/`) and the browser (`wasm32`, built with Trunk) add theirs next to it.
 
-// The shared infrastructure is ahead of the pages that use it: the widget kit and the
-// `AulosApp` helpers are called as pages are ported.
-#![allow(dead_code)]
-
 #[cfg(target_os = "android")]
 mod android;
 #[cfg(ui)]

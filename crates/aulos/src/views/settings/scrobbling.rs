@@ -23,7 +23,6 @@ fn service_id(service: Service) -> usize {
 }
 
 pub fn view(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
-    let pal = env.pal;
     let mut sec = section(
         heading(
             env,
@@ -90,7 +89,6 @@ pub fn view(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
                 ),
             ));
     }
-    let _ = pal;
     sec.child(toggle_row(
         env,
         "set-import-on-connect",

@@ -1,6 +1,5 @@
 //! The Sources section: the MPD and Subsonic server cards and their editor.
 
-use aulos_core::config::edit_state::{MpdEditState, SubsonicEditState};
 use gpui::{
     ColorExt as _, Context, Div, FontWeight, IntoElement, ParentElement, Rgba, Styled, div, px,
 };
@@ -246,29 +245,12 @@ fn remove_server(app: &mut AulosApp, at: CardRef, cx: &mut Context<AulosApp>) {
 }
 
 /// Drops unsaved edits of a configured card by rebuilding it from the config.
-fn reset_editor_fields(app: &mut AulosApp, at: CardRef) {
-    match at.kind {
-        Kind::Mpd => {
-            if let Some(entry) = app.session.config.config.mpd_servers.get(at.index).cloned()
-                && let Some(slot) = app.session.providers.mpd_edit_states.get_mut(at.index)
-            {
-                *slot = MpdEditState::from_config(&entry);
-            }
-        }
-        Kind::Subsonic => {
-            if let Some(entry) = app
-                .session
-                .config
-                .config
-                .subsonic_servers
-                .get(at.index)
-                .cloned()
-                && let Some(slot) = app.session.providers.subsonic_edit_states.get_mut(at.index)
-            {
-                *slot = SubsonicEditState::from_config(&entry);
-            }
-        }
-    }
+fn reset_editor_fields(app: &mut AulosApp, at: CardRef, cx: &mut Context<AulosApp>) {
+    let effect = match at.kind {
+        Kind::Mpd => app.session.reset_mpd_card(at.index),
+        Kind::Subsonic => app.session.reset_subsonic_card(at.index),
+    };
+    app.run(effect, cx);
 }
 
 fn close_or_remove(app: &mut AulosApp, at: CardRef, remove: bool, cx: &mut Context<AulosApp>) {
@@ -281,7 +263,7 @@ fn close_or_remove(app: &mut AulosApp, at: CardRef, remove: bool, cx: &mut Conte
     if remove || !configured {
         remove_server(app, at, cx);
     } else {
-        reset_editor_fields(app, at);
+        reset_editor_fields(app, at, cx);
     }
     let st = &mut app.views.settings;
     st.edit = None;
@@ -529,8 +511,7 @@ fn server_card(
         .child(buttons.child(test).child(edit))
 }
 
-fn input(env: &Env, field: &crate::widgets::InputField, hint: &str) -> impl IntoElement {
-    let _ = env;
+fn input(field: &crate::widgets::InputField, hint: &str) -> impl IntoElement {
     div()
         .w_full()
         .max_w(dp(420.0))
@@ -578,23 +559,19 @@ fn editor(app: &mut AulosApp, env: &Env, at: CardRef, cx: &mut Context<AulosApp>
                 .child(field(
                     env,
                     aulos_core::fl!("settings-field-name"),
-                    input(
-                        env,
-                        &f.ed_name,
-                        &aulos_core::fl!("settings-field-mpd-name-hint"),
-                    ),
+                    input(&f.ed_name, &aulos_core::fl!("settings-field-mpd-name-hint")),
                 ))
                 .child(gap())
                 .child(field(
                     env,
                     aulos_core::fl!("settings-field-host"),
-                    input(env, &f.ed_a, "localhost"),
+                    input(&f.ed_a, "localhost"),
                 ))
                 .child(gap())
                 .child(field(
                     env,
                     aulos_core::fl!("settings-field-port"),
-                    input(env, &f.ed_b, "6600"),
+                    input(&f.ed_b, "6600"),
                 ))
                 .child(gap())
                 .child(field(
@@ -616,19 +593,19 @@ fn editor(app: &mut AulosApp, env: &Env, at: CardRef, cx: &mut Context<AulosApp>
                 .child(field(
                     env,
                     aulos_core::fl!("settings-field-name"),
-                    input(env, &f.ed_name, "Navidrome"),
+                    input(&f.ed_name, "Navidrome"),
                 ))
                 .child(gap())
                 .child(field(
                     env,
                     aulos_core::fl!("settings-field-server-url"),
-                    input(env, &f.ed_a, "https://music.example.com"),
+                    input(&f.ed_a, "https://music.example.com"),
                 ))
                 .child(gap())
                 .child(field(
                     env,
                     aulos_core::fl!("settings-field-username"),
-                    input(env, &f.ed_b, ""),
+                    input(&f.ed_b, ""),
                 ))
                 .child(gap())
                 .child(field(

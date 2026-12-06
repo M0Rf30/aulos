@@ -266,29 +266,16 @@ impl Default for SubsonicConfig {
     }
 }
 
-impl From<crate::config::SubsonicConfigEntry> for SubsonicConfig {
-    fn from(entry: crate::config::SubsonicConfigEntry) -> Self {
-        // Task 85/86: Retrieve password from keyring when password_in_keyring is set.
+impl SubsonicConfig {
+    /// From a config entry; the password is `keyring` when the entry says it
+    /// lives in the keyring (empty when it could not be read).
+    #[must_use]
+    pub fn from_entry(
+        entry: crate::config::SubsonicConfigEntry,
+        keyring: &crate::credentials::KeyringPasswords,
+    ) -> Self {
         let password = if entry.password_in_keyring {
-            match crate::credentials::retrieve_password(&entry.id) {
-                Ok(Some(pw)) => pw,
-                Ok(None) => {
-                    // Task 86: password_in_keyring is true but no keyring entry found.
-                    tracing::error!(
-                        "Subsonic provider '{}': password marked as stored in keyring but not found. \
-                         Please re-enter the password in provider settings.",
-                        entry.id
-                    );
-                    String::new()
-                }
-                Err(e) => {
-                    tracing::error!(
-                        "Subsonic provider '{}': failed to retrieve password from keyring: {e}",
-                        entry.id
-                    );
-                    String::new()
-                }
-            }
+            keyring.get(&entry.id).unwrap_or_default().to_owned()
         } else {
             entry.password.unwrap_or_default()
         };

@@ -261,7 +261,15 @@ fn refresh_library_blocking(written: &[PathBuf], album_keys: &[String]) -> usize
             tracing::warn!("could not drop cached cover {key}: {e}");
         }
     }
-    LibraryScanner::scan_paths(&db, written).unwrap_or_else(|e| {
+    // Only files the library already has: a file opened from elsewhere
+    // (Downloads, a USB stick) must not become a permanent library entry. A
+    // new file inside a music folder is picked up by the library rescan.
+    let known: Vec<PathBuf> = written
+        .iter()
+        .filter(|p| db.get_track_mtime(&p.to_string_lossy()).is_some())
+        .cloned()
+        .collect();
+    LibraryScanner::scan_paths(&db, &known).unwrap_or_else(|e| {
         tracing::error!("scan_paths after saving tags failed: {e}");
         0
     })

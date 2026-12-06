@@ -227,11 +227,6 @@ impl History {
             self.current()
         })
     }
-
-    /// Replaces the current page in place (the page it showed no longer exists).
-    pub fn replace(&mut self, route: Route) {
-        self.stack[self.at] = route;
-    }
 }
 
 #[cfg(test)]

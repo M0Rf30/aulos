@@ -21,12 +21,6 @@ use crate::widgets::{EmptyState, Icon, IconButton, Seg, Segmented, cover, qualit
 const HEADER_H: f32 = 52.0;
 const KEY_W: f32 = 112.0;
 
-/// UI-only state of the sheet.
-#[derive(Default)]
-pub struct State {}
-
-pub fn enter(_app: &mut AulosApp, _cx: &mut Context<AulosApp>) {}
-
 /// The whole sheet body, header included.
 pub fn render(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
     let pal = app.pal;

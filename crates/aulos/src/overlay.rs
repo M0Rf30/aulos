@@ -2,7 +2,7 @@
 //!
 //! This module holds the *state* and the `AulosApp` methods that pages call to open each of
 //! them; drawing lives in `widgets/popup.rs` (menus), `views/overlays.rs` (dialogs),
-//! `views/toasts.rs` and `views/chrome.rs` (sheets). See `PORTING.md` for recipes.
+//! `views/toasts.rs` and `views/chrome.rs` (sheets).
 
 use std::rc::Rc;
 use web_time::Instant;
@@ -173,11 +173,6 @@ impl Menu {
         if !matches!(self.entries.last(), None | Some(MenuEntry::Separator)) {
             self.entries.push(MenuEntry::Separator);
         }
-        self
-    }
-
-    pub fn heading(mut self, text: impl Into<String>) -> Self {
-        self.entries.push(MenuEntry::Heading(text.into()));
         self
     }
 
@@ -444,7 +439,10 @@ impl AulosApp {
             }
             other => self.overlays.dialog = other,
         }
-        window.focus(&self.focus, cx);
+        // The action may have opened the next dialog, which took the focus itself.
+        if self.overlays.dialog.is_none() {
+            window.focus(&self.focus, cx);
+        }
         cx.notify();
     }
 

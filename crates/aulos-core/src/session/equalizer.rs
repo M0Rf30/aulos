@@ -238,7 +238,7 @@ impl Session {
         }
         self.equalizer.autoeq_loading = true;
         Effect::future(async move {
-            let result = match autoeq_manager() {
+            let result = match autoeq_manager().await {
                 Ok(mut manager) => manager.fetch_index().await.map_err(|e| e.to_string()),
                 Err(e) => Err(e),
             };
@@ -257,7 +257,7 @@ impl Session {
             .unwrap_or_default();
         tracing::info!("Fetching AutoEQ profile: {} ({})", name, path);
         Effect::future(async move {
-            let result = match autoeq_manager() {
+            let result = match autoeq_manager().await {
                 Ok(mut manager) => manager
                     .fetch_profile(&path)
                     .await
@@ -296,7 +296,21 @@ impl Session {
     }
 }
 
-fn autoeq_manager() -> Result<AutoEQManager, String> {
-    AutoEQManager::new(crate::paths::cache_dir().join("autoeq"), AUTOEQ_TIMEOUT)
-        .map_err(|e| e.to_string())
+/// The one manager of the process, so its in-memory caches serve every
+/// request (a fresh one per request would only ever use the disk cache).
+static AUTOEQ: std::sync::LazyLock<futures::lock::Mutex<Option<AutoEQManager>>> =
+    std::sync::LazyLock::new(|| futures::lock::Mutex::new(None));
+
+async fn autoeq_manager()
+-> Result<futures::lock::MappedMutexGuard<'static, Option<AutoEQManager>, AutoEQManager>, String> {
+    let mut slot = AUTOEQ.lock().await;
+    if slot.is_none() {
+        *slot = Some(
+            AutoEQManager::new(crate::paths::cache_dir().join("autoeq"), AUTOEQ_TIMEOUT)
+                .map_err(|e| e.to_string())?,
+        );
+    }
+    Ok(futures::lock::MutexGuard::map(slot, |manager| {
+        manager.as_mut().expect("filled above")
+    }))
 }

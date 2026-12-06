@@ -22,6 +22,9 @@ use std::time::Duration;
 /// Quiet period before a burst of saves is written.
 const DEBOUNCE: Duration = Duration::from_millis(400);
 
+/// Wait before a failed write is tried again.
+const RETRY: Duration = Duration::from_secs(5);
+
 enum Command {
     Save(Box<Config>),
     Flush(SyncSender<()>),
@@ -67,40 +70,56 @@ impl ConfigWriter {
 
 fn run(path: &Path, mut written: Config, rx: &Receiver<Command>) {
     let mut pending: Option<Box<Config>> = None;
+    // The last write of `pending` failed: it is retried after `RETRY`.
+    let mut failed = false;
     loop {
         // Idle: block until something arrives. Pending: wait out the
-        // debounce window, collapsing newer saves into the latest one.
+        // debounce window (or the retry delay), collapsing newer saves into
+        // the latest one.
         let next = if pending.is_some() {
-            rx.recv_timeout(DEBOUNCE)
+            rx.recv_timeout(if failed { RETRY } else { DEBOUNCE })
         } else {
             rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
         };
         match next {
-            Ok(Command::Save(config)) => pending = Some(config),
+            Ok(Command::Save(config)) => {
+                pending = Some(config);
+                failed = false;
+            }
             Ok(Command::Flush(ack)) => {
-                if let Some(config) = pending.take() {
-                    write(path, &mut written, *config);
-                }
+                failed = flush_pending(path, &mut written, &mut pending);
                 let _ = ack.send(());
             }
             Err(RecvTimeoutError::Timeout) => {
-                if let Some(config) = pending.take() {
-                    write(path, &mut written, *config);
-                }
+                failed = flush_pending(path, &mut written, &mut pending);
             }
             Err(RecvTimeoutError::Disconnected) => {
-                if let Some(config) = pending.take() {
-                    write(path, &mut written, *config);
-                }
+                flush_pending(path, &mut written, &mut pending);
                 return;
             }
         }
     }
 }
 
-fn write(path: &Path, written: &mut Config, config: Config) {
-    if *written == config {
-        return;
+/// Writes the pending config; a failed write leaves it pending. Returns
+/// whether it failed.
+fn flush_pending(path: &Path, written: &mut Config, pending: &mut Option<Box<Config>>) -> bool {
+    let Some(config) = pending.take() else {
+        return false;
+    };
+    if write(path, written, &config) {
+        false
+    } else {
+        *pending = Some(config);
+        true
+    }
+}
+
+/// Writes `config` unless it is what is already on disk; `false` when the
+/// write failed.
+fn write(path: &Path, written: &mut Config, config: &Config) -> bool {
+    if *written == *config {
+        return true;
     }
     let start = web_time::Instant::now();
     match config.save_to(path) {
@@ -109,10 +128,13 @@ fn write(path: &Path, written: &mut Config, config: Config) {
                 "config saved in {:.1} ms",
                 start.elapsed().as_secs_f64() * 1000.0
             );
-            *written = config;
+            written.clone_from(config);
+            true
         }
-        // Keep the old baseline so the next save of this config retries.
-        Err(e) => tracing::error!("Failed to save config: {e}"),
+        Err(e) => {
+            tracing::error!("Failed to save config: {e}");
+            false
+        }
     }
 }
 

@@ -925,6 +925,7 @@ home-shuffle-everything = Amestecă tot
 home-browse-albums = Răsfoiește albumele
 home-see-all = Vezi tot
 home-open-on-site = Deschide { $name } pe { $site }
+home-link-not-https = De aici se pot deschide doar linkuri securizate https://.
 home-favourites = Favorite
 home-favourites-of-month = Favoritele din { $month }
 home-song-count =
@@ -1225,6 +1226,7 @@ settings-import-done =
 settings-loved-synced = Piese îndrăgite sincronizate: { $added } adăugate aici, { $pushed } trimise către Last.fm
 settings-pick-folder-title = Selectează directorul de muzică
 settings-add-folder-failed = Dosarul nu a putut fi adăugat: { $reason }
+settings-folder-access-denied = Accesul la dosar nu a fost acordat
 settings-folders-need-access-subject = Dosarele de muzică
 settings-folders-need-access-suffix = au nevoie de permisiunea ta pentru a fi citite din nou
 settings-folders-repick-notice = Alege din nou dosarul de muzică în Setări › Bibliotecă pentru a reda fișierele tale
@@ -1421,6 +1423,8 @@ settings-tint-title = Colorează interfața cu culoarea coperții
 settings-tint-desc = Accentul urmează culoarea dominantă a albumului redat.
 settings-reduce-motion-title = Reduce mișcarea
 settings-reduce-motion-desc = Dezactivează estompările, glisările și alte animații ale interfeței.
+settings-home-rows-wheel-title = Derulează rândurile din pagina principală cu rotița mouse-ului
+settings-home-rows-wheel-desc = Dezactivat: rotița derulează pagina, iar rândurile se mișcă cu săgețile lor, un trackpad sau o rotiță orizontală.
 settings-ui-scale-title = Dimensiunea interfeței
 settings-ui-scale-desc = Scalează întreaga fereastră. Ctrl + = / Ctrl + − / Ctrl + 0 o modifică oriunde.
 
@@ -1658,6 +1662,7 @@ widgets-column-rating = EVALUARE
 ## notices
 tagger-ui-add-files-failed = Fișierele nu au putut fi adăugate: { $error }
 tagger-ui-add-image-failed = Imaginea nu a putut fi adăugată: { $error }
+tagger-ui-job-failed = O sarcină din fundal s-a oprit neașteptat. Încearcă din nou.
 tagger-ui-scan-unrecognised = AcoustID nu a recunoscut destule dintre aceste fișiere pentru a alege o ediție.
 tagger-ui-submitted =
     { $count ->

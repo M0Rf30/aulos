@@ -37,7 +37,7 @@ clean:
 
 # Removes vendored dependencies
 clean-vendor:
-    rm -rf .cargo vendor vendor.tar
+    rm -rf vendor vendor.tar
 
 # `cargo clean` and removes vendored dependencies
 clean-dist: clean clean-vendor
@@ -50,7 +50,7 @@ build-debug *args:
 build-release *args: (build-debug '--release' args)
 
 # Compiles release profile with vendored dependencies
-build-vendored *args: vendor-extract (build-release '--frozen --offline' args)
+build-vendored *args: vendor-extract (build-release '--frozen --offline --config vendor/config.toml' args)
 
 # Runs a clippy check
 check *args:
@@ -77,9 +77,9 @@ uninstall:
 
 # Vendor dependencies locally
 vendor:
-    mkdir -p .cargo
-    cargo vendor | head -n -1 > .cargo/config.toml
-    echo 'directory = "vendor"' >> .cargo/config.toml
+    cargo vendor | head -n -1 > vendor-config.toml
+    echo 'directory = "vendor"' >> vendor-config.toml
+    mv vendor-config.toml vendor/config.toml
     tar pcf vendor.tar vendor
     rm -rf vendor
 

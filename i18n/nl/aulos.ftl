@@ -868,6 +868,7 @@ home-shuffle-everything = Alles willekeurig afspelen
 home-browse-albums = Albums bekijken
 home-see-all = Alles bekijken
 home-open-on-site = { $name } openen op { $site }
+home-link-not-https = Vanaf hier kunnen alleen beveiligde https://-links worden geopend.
 home-favourites = Favorieten
 home-favourites-of-month = Favorieten van { $month }
 home-song-count =
@@ -1155,6 +1156,7 @@ settings-import-done =
 settings-loved-synced = Favoriete nummers gesynchroniseerd: { $added } hier toegevoegd, { $pushed } naar Last.fm verzonden
 settings-pick-folder-title = Muziekmap selecteren
 settings-add-folder-failed = De map kon niet worden toegevoegd: { $reason }
+settings-folder-access-denied = Toegang tot de map is niet verleend
 settings-folders-need-access-subject = Muziekmappen
 settings-folders-need-access-suffix = hebben je toestemming nodig om opnieuw te worden gelezen
 settings-folders-repick-notice = Kies je muziekmap opnieuw in Instellingen › Bibliotheek om je bestanden af te spelen
@@ -1347,6 +1349,8 @@ settings-tint-title = De interface inkleuren met de hoeskleur
 settings-tint-desc = De accentkleur volgt de dominante kleur van het album dat speelt.
 settings-reduce-motion-title = Beweging beperken
 settings-reduce-motion-desc = Schakelt fades, schuifeffecten en andere interface-animaties uit.
+settings-home-rows-wheel-title = Rijen op de startpagina scrollen met het muiswiel
+settings-home-rows-wheel-desc = Uit: het wiel scrolt de pagina en de rijen bewegen met hun pijlen, een trackpad of een horizontaal wiel.
 settings-ui-scale-title = Interfacegrootte
 settings-ui-scale-desc = Schaalt het hele venster. Ctrl + = / Ctrl + − / Ctrl + 0 wijzigen dit overal.
 
@@ -1578,6 +1582,7 @@ widgets-column-rating = BEOORDELING
 ## notices
 tagger-ui-add-files-failed = De bestanden konden niet worden toegevoegd: { $error }
 tagger-ui-add-image-failed = De afbeelding kon niet worden toegevoegd: { $error }
+tagger-ui-job-failed = Een achtergrondtaak is onverwacht gestopt. Probeer het opnieuw.
 tagger-ui-scan-unrecognised = AcoustID herkende te weinig van deze bestanden om een release te kiezen.
 tagger-ui-submitted =
     { $count ->

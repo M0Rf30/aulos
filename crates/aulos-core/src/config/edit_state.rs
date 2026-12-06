@@ -8,6 +8,7 @@
 //! on save. Kept UI-free so any front end can reuse the round-trip rules.
 
 use super::{MpdConfigEntry, SubsonicConfigEntry};
+use crate::credentials::KeyringPasswords;
 
 /// Editing state for a single MPD server entry.
 ///
@@ -28,13 +29,13 @@ pub struct MpdEditState {
 impl MpdEditState {
     /// Create from a config entry.
     ///
-    /// When `password_in_keyring` is set the password is fetched from the
-    /// system keyring so the edit form can show (and round-trip) the real value.
-    pub fn from_config(entry: &MpdConfigEntry) -> Self {
+    /// When `password_in_keyring` is set the password is taken from
+    /// `keyring` so the edit form can show (and round-trip) the real value.
+    pub fn from_config(entry: &MpdConfigEntry, keyring: &KeyringPasswords) -> Self {
         let (password, keyring_unread) = load_password(
             entry.password_in_keyring,
             entry.password.as_deref(),
-            crate::credentials::retrieve_password(&entry.id),
+            keyring.get(&entry.id),
         );
 
         Self {
@@ -102,13 +103,13 @@ pub struct SubsonicEditState {
 impl SubsonicEditState {
     /// Create from a config entry.
     ///
-    /// When `password_in_keyring` is set the password is fetched from the
-    /// system keyring so the edit form can show (and round-trip) the real value.
-    pub fn from_config(entry: &SubsonicConfigEntry) -> Self {
+    /// When `password_in_keyring` is set the password is taken from
+    /// `keyring` so the edit form can show (and round-trip) the real value.
+    pub fn from_config(entry: &SubsonicConfigEntry, keyring: &KeyringPasswords) -> Self {
         let (password, keyring_unread) = load_password(
             entry.password_in_keyring,
             entry.password.as_deref(),
-            crate::credentials::retrieve_password(&entry.id),
+            keyring.get(&entry.id),
         );
 
         Self {
@@ -167,17 +168,13 @@ impl SubsonicEditState {
 }
 
 /// The edit-form password and whether it is an unreadable keyring entry.
-fn load_password(
-    in_keyring: bool,
-    plain: Option<&str>,
-    retrieved: Result<Option<String>, impl Sized>,
-) -> (String, bool) {
+fn load_password(in_keyring: bool, plain: Option<&str>, retrieved: Option<&str>) -> (String, bool) {
     if !in_keyring {
         return (plain.unwrap_or_default().to_owned(), false);
     }
     match retrieved {
-        Ok(Some(password)) => (password, false),
-        _ => (String::new(), true),
+        Some(password) => (password.to_owned(), false),
+        None => (String::new(), true),
     }
 }
 
@@ -196,7 +193,7 @@ mod tests {
 
     #[test]
     fn unreadable_keyring_password_keeps_its_reference() {
-        let (password, unread) = load_password(true, None, Err::<Option<String>, _>(()));
+        let (password, unread) = load_password(true, None, None);
         assert!(password.is_empty() && unread);
         let mut state = MpdEditState::new_default([]);
         state.keyring_unread = unread;
@@ -207,13 +204,7 @@ mod tests {
 
     #[test]
     fn readable_passwords_are_not_flagged() {
-        assert_eq!(
-            load_password(true, None, Ok::<_, ()>(Some("k".into()))),
-            ("k".into(), false)
-        );
-        assert_eq!(
-            load_password(false, Some("p"), Ok::<_, ()>(None)),
-            ("p".into(), false)
-        );
+        assert_eq!(load_password(true, None, Some("k")), ("k".into(), false));
+        assert_eq!(load_password(false, Some("p"), None), ("p".into(), false));
     }
 }

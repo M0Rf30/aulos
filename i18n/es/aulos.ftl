@@ -868,6 +868,7 @@ home-shuffle-everything = Reproducir todo en aleatorio
 home-browse-albums = Explorar álbumes
 home-see-all = Ver todo
 home-open-on-site = Abrir { $name } en { $site }
+home-link-not-https = Desde aquí solo se pueden abrir enlaces seguros https://.
 home-favourites = Favoritos
 home-favourites-of-month = Favoritos de { $month }
 home-song-count =
@@ -1155,6 +1156,7 @@ settings-import-done =
 settings-loved-synced = Canciones favoritas sincronizadas: { $added } añadidas aquí, { $pushed } enviadas a Last.fm
 settings-pick-folder-title = Seleccionar directorio de música
 settings-add-folder-failed = No se pudo añadir la carpeta: { $reason }
+settings-folder-access-denied = No se concedió el acceso a la carpeta
 settings-folders-need-access-subject = Las carpetas de música
 settings-folders-need-access-suffix = necesitan tu permiso para volver a leerse
 settings-folders-repick-notice = Elige de nuevo tu carpeta de música en Ajustes › Biblioteca para reproducir tus archivos
@@ -1347,6 +1349,8 @@ settings-tint-title = Teñir la interfaz con el color de la carátula
 settings-tint-desc = El color de énfasis sigue el color dominante del álbum en reproducción.
 settings-reduce-motion-title = Reducir movimiento
 settings-reduce-motion-desc = Desactiva los fundidos, deslizamientos y otras animaciones de la interfaz.
+settings-home-rows-wheel-title = Desplazar las filas de inicio con la rueda del ratón
+settings-home-rows-wheel-desc = Desactivado: la rueda desplaza la página y las filas se mueven con sus flechas, un trackpad o una rueda horizontal.
 settings-ui-scale-title = Tamaño de la interfaz
 settings-ui-scale-desc = Escala toda la ventana. Ctrl + = / Ctrl + − / Ctrl + 0 lo cambian en cualquier lugar.
 
@@ -1578,6 +1582,7 @@ widgets-column-rating = VALORACIÓN
 ## notices
 tagger-ui-add-files-failed = No se pudieron añadir los archivos: { $error }
 tagger-ui-add-image-failed = No se pudo añadir la imagen: { $error }
+tagger-ui-job-failed = Una tarea en segundo plano se detuvo de forma inesperada. Inténtalo de nuevo.
 tagger-ui-scan-unrecognised = AcoustID no reconoció suficientes archivos para elegir un lanzamiento.
 tagger-ui-submitted =
     { $count ->

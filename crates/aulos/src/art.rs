@@ -209,8 +209,7 @@ impl AulosApp {
         let scale = window.scale_factor() * zoom;
         if (scale - self.art_scale).abs() > 0.01 {
             self.art_scale = scale;
-            self.art_done = None;
-            self.art_dirty = true;
+            self.invalidate_art();
         }
         self.update_art(cx);
     }
@@ -230,6 +229,15 @@ impl AulosApp {
     }
 
     // -- cover-derived art -----------------------------------------------------------------
+
+    /// Forgets the art of the current track, finished or in flight, and makes the next
+    /// [`Self::update_art`] decode it again (the cover or the density it was decoded for changed).
+    pub(crate) fn invalidate_art(&mut self) {
+        self.art_done = None;
+        self.art_pending = None;
+        self.art_gen += 1;
+        self.art_dirty = true;
+    }
 
     /// Re-derives the cover key of the current track and starts decoding its large art when it
     /// changed. Cheap when nothing is dirty.
@@ -254,14 +262,13 @@ impl AulosApp {
         }
         let Some(bytes) = self.session.cover_bytes.get(&key) else {
             // Not cached: load the bytes if they can be; the arrival of `CoverBytes` marks art
-            // dirty again, so only a known-absent cover is final (`art_done`).
+            // dirty again. A known-absent cover is not final: a rescan or a new cover can
+            // supply it later.
             if self.session.cover_bytes.should_load(&key)
                 && let Some((provider, hint)) = self.session.cover_target(track)
             {
                 let effect = self.session.load_cover_bytes(key.clone(), provider, hint);
                 effect.spawn(&self.spawner, self.sink());
-            } else if self.session.cover_bytes.is_missing(&key) {
-                self.art_done = Some(key);
             }
             self.retarget_accent(None, cx);
             self.backdrop = None;
@@ -269,6 +276,7 @@ impl AulosApp {
             return;
         };
         self.art_pending = Some(key.clone());
+        let generation = self.art_gen;
         let tx = self.tx.clone();
         let large_dim = ((EXPANDED_COVER_DP * self.art_scale).ceil() as u32)
             .max(CoverArt::EXPANDED_COVER_MAX_DIM);
@@ -278,6 +286,7 @@ impl AulosApp {
             let large = CoverArt::decode_thumbnail(&bytes, large_dim);
             let _ = tx.unbounded_send(Incoming::App(AppEvent::Art {
                 key,
+                generation,
                 backdrop,
                 accent,
                 large,
@@ -289,10 +298,16 @@ impl AulosApp {
     pub fn apply_art(&mut self, event: AppEvent, window: &mut Window, cx: &mut Context<Self>) {
         let AppEvent::Art {
             key,
+            generation,
             backdrop,
             accent,
             large,
         } = event;
+        if generation != self.art_gen {
+            // Decoded for a cover or density that no longer applies; the newer decode (started
+            // by `invalidate_art`'s dirty pass) replaces it.
+            return;
+        }
         if self.art_pending.as_deref() == Some(&key) {
             self.art_pending = None;
         }

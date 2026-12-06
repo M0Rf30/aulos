@@ -10,6 +10,37 @@ use std::hash::{Hash, Hasher};
 use std::io::Cursor;
 use std::path::Path;
 
+/// Longest side accepted when decoding untrusted images (cover art from
+/// tags, servers and radio favicons).
+const MAX_DECODE_SIDE: u32 = 8192;
+/// Allocation budget of one untrusted decode.
+const MAX_DECODE_ALLOC: u64 = 128 * 1024 * 1024;
+/// Largest cover file read from a music folder.
+const MAX_COVER_FILE: u64 = 32 * 1024 * 1024;
+
+/// Decodes untrusted encoded image bytes, refusing pictures wider or taller
+/// than [`MAX_DECODE_SIDE`] or needing more than [`MAX_DECODE_ALLOC`]: a
+/// tiny, highly compressible file must not be able to allocate gigabytes.
+pub(super) fn decode_limited(bytes: &[u8]) -> Option<image::DynamicImage> {
+    let mut reader = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_DECODE_SIDE);
+    limits.max_image_height = Some(MAX_DECODE_SIDE);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC);
+    reader.limits(limits);
+    reader.decode().ok()
+}
+
+fn read_cover_file(path: &Path) -> Option<Vec<u8>> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_COVER_FILE {
+        return None;
+    }
+    std::fs::read(path).ok()
+}
+
 /// File names (without extension) of a folder's cover image, best first.
 const COVER_NAMES: [&str; 7] = [
     "cover", "folder", "front", "album", "artwork", "art", "thumb",
@@ -105,17 +136,19 @@ impl CoverArt {
         })
     }
 
+    /// The first readable cover file of `dir`: a directory, an unreadable
+    /// or an oversized candidate is skipped, not the end of the search.
     fn find_in_dir(dir: &Path) -> Option<Vec<u8>> {
         for name in &COVER_NAMES {
             for ext in &COVER_EXTENSIONS {
-                let candidate = dir.join(format!("{name}.{ext}"));
-                if candidate.exists() {
-                    return std::fs::read(&candidate).ok();
-                }
                 // Also check uppercase
-                let candidate_upper = dir.join(format!("{}.{ext}", name.to_uppercase()));
-                if candidate_upper.exists() {
-                    return std::fs::read(&candidate_upper).ok();
+                for file in [
+                    format!("{name}.{ext}"),
+                    format!("{}.{ext}", name.to_uppercase()),
+                ] {
+                    if let Some(bytes) = read_cover_file(&dir.join(file)) {
+                        return Some(bytes);
+                    }
                 }
             }
         }
@@ -156,15 +189,14 @@ impl CoverArt {
     /// upscales: an image already smaller than `max_dim` is returned at
     /// its original size.
     ///
-    /// Building `widget::icon::Handle`s from this pre-decoded pixel
-    /// buffer (via `widget::icon::from_raster_pixels`) instead of the
-    /// original encoded bytes (`from_raster_bytes`) means the full-size
-    /// JPEG/PNG is decoded here, once, off the UI thread, rather than
-    /// re-decoded on the UI thread every time the toolkit's GPU image cache
-    /// evicts and re-uploads the handle (e.g. on every page/drawer
-    /// switch that stops drawing it for one frame).
+    /// Handing the UI this pre-decoded pixel buffer instead of the
+    /// original encoded bytes means the full-size JPEG/PNG is decoded here,
+    /// once, off the UI thread, rather than re-decoded every time the GPU
+    /// image cache evicts and re-uploads it.
+    ///
+    /// Images beyond [`decode_limited`]'s limits yield `None`.
     pub fn decode_thumbnail(bytes: &[u8], max_dim: u32) -> Option<(u32, u32, Vec<u8>)> {
-        let img = image::load_from_memory(bytes).ok()?;
+        let img = decode_limited(bytes)?;
         let (w, h) = (img.width(), img.height());
         if w == 0 || h == 0 {
             return None;
@@ -196,8 +228,7 @@ impl CoverArt {
     ///
     /// Returns `None` if the input bytes cannot be decoded as an image.
     pub fn blurred_backdrop(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
-        // Load image from memory
-        let img = image::load_from_memory(bytes).ok()?;
+        let img = decode_limited(bytes)?;
 
         // Resize to 400px wide, maintaining aspect ratio
         let resized = resize_to_width(&img, 400);
@@ -214,9 +245,8 @@ impl CoverArt {
 
     /// Generate a colored circle avatar with initials for an artist name.
     /// Returns PNG bytes. Prefer `generate_artist_avatar_pixels` for new
-    /// call sites building a `widget::icon::Handle` directly — this
-    /// wraps it purely for callers that need an encoded, shareable byte
-    /// blob.
+    /// call sites that draw it directly — this wraps it purely for callers
+    /// that need an encoded, shareable byte blob.
     pub fn generate_artist_avatar(name: &str, size: u32) -> Vec<u8> {
         let (w, h, pixels) = Self::generate_artist_avatar_pixels(name, size);
         let img: RgbaImage =
@@ -230,9 +260,8 @@ impl CoverArt {
     /// Generate a colored circle avatar with initials for an artist name,
     /// as raw RGBA8 pixels (`(width, height, pixels)`) rather than
     /// encoded PNG bytes — this small procedural image never needs an
-    /// encode/decode round trip, so callers building a
-    /// `widget::icon::Handle` should use `widget::icon::from_raster_pixels`
-    /// directly on this output.
+    /// encode/decode round trip, so callers should use this output
+    /// directly.
     pub fn generate_artist_avatar_pixels(name: &str, size: u32) -> (u32, u32, Vec<u8>) {
         let initials = artist_initials(name);
         let color = deterministic_color(name);

@@ -330,8 +330,8 @@ pub struct Config {
     /// Last active view ("albums", "artists", "songs", "playlists").
     pub last_view: String,
     /// Section shown at startup: `"home"` (default), `"last"` (restore
-    /// `last_view`) or a page key such as `"albums"` — see
-    /// `crate::app::startup`. Unknown/unavailable values fall back to Home.
+    /// `last_view`) or a page key such as `"albums"`. Unknown/unavailable
+    /// values fall back to Home.
     pub startup_page: String,
     /// Provider active at startup: `"last"` (default — the provider that
     /// was active when the app last exited) or a provider id (`"local"`,
@@ -379,9 +379,7 @@ pub struct Config {
     pub convert_copy_tags: bool,
     /// Whether the (experimental) local file converter/transcoder/ripper
     /// is enabled. Off by default: shows/hides the Convert nav entry and
-    /// gates its progress-ticker subscription (see
-    /// `crate::app::init::insert_convert_nav_entry` and
-    /// `crate::app::subscriptions`).
+    /// gates its progress ticker.
     pub experimental_converter: bool,
     /// FLAC compression level / bit-depth choice for local file
     /// conversion jobs.
@@ -421,6 +419,9 @@ pub struct Config {
     pub tint_ui_with_cover: bool,
     /// Turn off interface animations.
     pub reduce_motion: bool,
+    /// The mouse wheel scrolls the home page's horizontal rows sideways. Off: the wheel scrolls
+    /// the page and the rows move with their arrows, the trackpad or a horizontal wheel.
+    pub wheel_scrolls_home_rows: bool,
     /// Interface zoom, [`Self::UI_SCALE_MIN`]–[`Self::UI_SCALE_MAX`]; 1.0
     /// follows the display's own scale factor unchanged. Loading clamps it.
     pub ui_scale: f32,
@@ -566,6 +567,7 @@ impl Default for Config {
             theme_mode: ThemeMode::System,
             tint_ui_with_cover: true,
             reduce_motion: false,
+            wheel_scrolls_home_rows: true,
             ui_scale: 1.0,
             language: String::new(),
             visualizer_locked: false,
@@ -948,6 +950,7 @@ mod persistence_tests {
             watch_for_changes: false,
             tint_ui_with_cover: false,
             reduce_motion: true,
+            wheel_scrolls_home_rows: false,
             close_to_tray: true,
             minimize_to_tray: true,
             fetch_artist_bio: true,

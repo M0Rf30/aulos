@@ -30,7 +30,7 @@ const HEADER_H: f32 = 64.0;
 const INFO_H: f32 = 203.0;
 const VOLUME_W: f32 = 96.0;
 
-/// Colours of the egui view.
+/// Colours of the text over the backdrop.
 const SUB: u32 = 0xC9D2D6;
 const CAPTION: u32 = 0xB9C4C8;
 const SOFT: u32 = 0xD5DCDF;
@@ -72,7 +72,6 @@ pub struct State {
     up_sig: (usize, usize),
     seek: Option<Entity<Slider>>,
     volume: Option<Entity<Slider>>,
-    mini_seek: Option<Entity<Slider>>,
     colors: Option<Rgba>,
     volume_open: bool,
     _subs: Vec<Subscription>,
@@ -96,7 +95,6 @@ impl Default for State {
             up_sig: (0, 0),
             seek: None,
             volume: None,
-            mini_seek: None,
             colors: None,
             volume_open: false,
             _subs: Vec::new(),
@@ -342,10 +340,8 @@ pub(super) fn transport_row(
 
 /// The elapsed / remaining labels and the seek fraction of the current track.
 pub(super) struct Progress {
-    pub frac: f32,
     pub elapsed: String,
     pub remaining: String,
-    pub enabled: bool,
 }
 
 pub(super) fn progress(app: &AulosApp, cx: &App, seek: &Entity<Slider>) -> Progress {
@@ -375,12 +371,7 @@ pub(super) fn progress(app: &AulosApp, cx: &App, seek: &Entity<Slider>) -> Progr
             format_duration(duration.saturating_sub(shown).as_secs())
         )
     };
-    Progress {
-        frac,
-        elapsed,
-        remaining,
-        enabled: !duration.is_zero() && !live,
-    }
+    Progress { elapsed, remaining }
 }
 
 /// Creates a seek slider wired to the session, as the now bar's.

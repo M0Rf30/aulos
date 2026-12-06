@@ -73,17 +73,21 @@ pub(super) async fn restore() {
 
 /// Saves the snapshot now when the database changed since the last save.
 pub async fn flush() {
-    if !DIRTY.load(Ordering::Relaxed) || SAVING.swap(true, Ordering::Relaxed) {
+    if SAVING.swap(true, Ordering::Relaxed) {
         return;
     }
-    DIRTY.store(false, Ordering::Relaxed);
-    let saved = match memvfs().export_db(&db_name()) {
-        Ok(bytes) => idb::put(KEY, &js_sys::Uint8Array::from(bytes.as_slice())).await,
-        Err(error) => Err(error.to_string()),
-    };
-    if let Err(error) = saved {
-        tracing::warn!("The library could not be saved: {error}");
-        mark_dirty();
+    // A change made during a save sets DIRTY again: save once more, so a page that is
+    // closing does not lose it.
+    while DIRTY.swap(false, Ordering::Relaxed) {
+        let saved = match memvfs().export_db(&db_name()) {
+            Ok(bytes) => idb::put(KEY, &js_sys::Uint8Array::from(bytes.as_slice())).await,
+            Err(error) => Err(error.to_string()),
+        };
+        if let Err(error) = saved {
+            tracing::warn!("The library could not be saved: {error}");
+            mark_dirty();
+            break;
+        }
     }
     SAVING.store(false, Ordering::Relaxed);
 }

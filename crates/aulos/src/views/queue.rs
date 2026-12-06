@@ -13,7 +13,7 @@ use gpui::{
     px,
 };
 
-use super::{PageKey, menus};
+use super::menus;
 use crate::app::AulosApp;
 use crate::theme::{FONT_MONO, dp, radius};
 use crate::widgets::{EmptyState, Icon, Pill, PillKind, RowDrag, cover, draggable, icon, tip};
@@ -40,10 +40,6 @@ impl Default for State {
         }
     }
 }
-
-pub fn enter(_app: &mut AulosApp, _cx: &mut Context<AulosApp>) {}
-
-pub fn on_key(_app: &mut AulosApp, _key: PageKey, _cx: &mut Context<AulosApp>) {}
 
 /// What the list shows, derived from the player once per frame.
 struct Plan {

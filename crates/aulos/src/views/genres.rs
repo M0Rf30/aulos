@@ -278,7 +278,7 @@ fn grid_body(app: &mut AulosApp, count: usize, cx: &mut Context<AulosApp>) -> An
     uniform_list(
         "genres-grid",
         rows,
-        cx.processor(move |app, range: Range<usize>, window, cx| {
+        cx.processor(move |app, range: Range<usize>, _window, cx| {
             range
                 .map(|r| {
                     let mut line = div()
@@ -292,7 +292,7 @@ fn grid_body(app: &mut AulosApp, count: usize, cx: &mut Context<AulosApp>) -> An
                         else {
                             continue;
                         };
-                        line = line.child(genre_card(app, window, cx, i, &name, cw));
+                        line = line.child(genre_card(app, cx, i, &name, cw));
                     }
                     line
                 })
@@ -309,12 +309,8 @@ fn grid_body(app: &mut AulosApp, count: usize, cx: &mut Context<AulosApp>) -> An
 fn tilted_cover(
     app: &mut AulosApp,
     key: &str,
-    window: &mut Window,
     cx: &mut Context<AulosApp>,
 ) -> Option<Arc<RenderImage>> {
-    for old in app.covers.take_stale() {
-        window.drop_image(old).ok();
-    }
     if let Some(image) = app.covers.tilted(key) {
         return Some(image);
     }
@@ -335,7 +331,6 @@ fn tilted_cover(
 
 fn genre_card(
     app: &mut AulosApp,
-    window: &mut Window,
     cx: &mut Context<AulosApp>,
     i: usize,
     name: &str,
@@ -350,7 +345,7 @@ fn genre_card(
         ),
         None => (Vec::new(), None),
     };
-    let tilted = keys.iter().find_map(|k| tilted_cover(app, k, window, cx));
+    let tilted = keys.iter().find_map(|k| tilted_cover(app, k, cx));
     let open = name.to_owned();
     let menu_name = name.to_owned();
     let more_name = name.to_owned();
@@ -371,7 +366,7 @@ fn genre_card(
             app.navigate(Route::Genre(open.clone()), cx);
         }));
     if let Some(image) = tilted {
-        // egui tilted a 64 dp tile centred 18 dp in from the card's corner; the image is the
+        // The tilted tile (64 dp) sits centred 18 dp in from the card's corner; the image is the
         // tile's bounding square, so it overhangs the tile by half the difference.
         let side = TILE * crate::widgets::tilt_box_scale();
         let inset = -14.0 - (side - TILE) / 2.0;

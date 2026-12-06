@@ -118,7 +118,7 @@ impl AutoEQManager {
 
         // Save to disk cache (ignore errors to not block on I/O issues)
         if let Err(e) = self.save_index_to_disk(&profiles) {
-            eprintln!("Warning: Failed to save index to disk cache: {}", e);
+            tracing::warn!("Failed to save AutoEQ index to disk cache: {e}");
         }
 
         Ok(profiles)
@@ -151,7 +151,7 @@ impl AutoEQManager {
 
         // Save to disk cache (ignore errors to not block on I/O issues)
         if let Err(e) = self.save_profile_to_disk(path, &profile) {
-            eprintln!("Warning: Failed to save profile to disk cache: {}", e);
+            tracing::warn!("Failed to save AutoEQ profile to disk cache: {e}");
         }
 
         Ok(profile)
@@ -247,10 +247,13 @@ impl AutoEQManager {
             return Ok(None);
         }
 
-        let content = std::fs::read_to_string(cache_path)?;
-        // A corrupt/truncated cache file (e.g. left behind by a crash or
-        // unclean shutdown mid-write) is a cache miss, not a fatal error:
-        // fall through to a fresh fetch instead of permanently failing.
+        // An unreadable or corrupt/truncated cache file (e.g. left behind by
+        // a crash or unclean shutdown mid-write) is a cache miss, not a
+        // fatal error: fall through to a fresh fetch instead of permanently
+        // failing.
+        let Ok(content) = std::fs::read_to_string(cache_path) else {
+            return Ok(None);
+        };
         let Ok(cache_data) = serde_json::from_str::<CachedIndex>(&content) else {
             return Ok(None);
         };
@@ -289,9 +292,11 @@ impl AutoEQManager {
             return Ok(None);
         }
 
-        let content = std::fs::read_to_string(cache_path)?;
-        // See `load_index_from_disk`: a corrupt cache file is a miss, not
-        // a fatal error.
+        // See `load_index_from_disk`: an unreadable or corrupt cache file is
+        // a miss, not a fatal error.
+        let Ok(content) = std::fs::read_to_string(cache_path) else {
+            return Ok(None);
+        };
         let Ok(cache_data) = serde_json::from_str::<CachedProfile>(&content) else {
             return Ok(None);
         };

@@ -93,18 +93,36 @@ fn map_loop_from_mpris(status: MprisLoopStatus) -> LoopMode {
     }
 }
 
-/// Builds a D-Bus object path identifying a track. Falls back to
-/// `TrackId::NO_TRACK` for the "nothing playing" (id `<= 0`) case.
-fn track_id_for(id: i64) -> TrackId {
-    if id <= 0 {
+/// Builds a D-Bus object path identifying a track. Library tracks use their
+/// id; remote and podcast tracks (id `<= 0`) get a stable hash of their
+/// metadata. `TrackId::NO_TRACK` is only for "nothing playing".
+fn track_id_for(snapshot: &MprisSnapshot) -> TrackId {
+    let id = if snapshot.track_id > 0 {
+        format!("{}", snapshot.track_id)
+    } else if snapshot.status == MprisStatus::Stopped
+        && snapshot.title.is_empty()
+        && snapshot.length_us <= 0
+    {
         return TrackId::NO_TRACK;
-    }
+    } else {
+        use std::hash::{Hash, Hasher};
+        // `DefaultHasher::new()` uses fixed keys, so the id is stable.
+        let mut hasher = std::hash::DefaultHasher::new();
+        (
+            &snapshot.title,
+            &snapshot.artist,
+            &snapshot.album,
+            snapshot.length_us,
+        )
+            .hash(&mut hasher);
+        format!("r{:016x}", hasher.finish())
+    };
     TrackId::try_from(format!("/io/github/m0rf30/Aulos/Track/{id}")).unwrap_or(TrackId::NO_TRACK)
 }
 
 fn build_metadata(snapshot: &MprisSnapshot) -> Metadata {
     let mut builder = Metadata::builder()
-        .trackid(track_id_for(snapshot.track_id))
+        .trackid(track_id_for(snapshot))
         .length(Time::from_micros(snapshot.length_us))
         .title(snapshot.title.clone())
         .album(snapshot.album.clone());
@@ -313,7 +331,7 @@ impl PlayerInterface for DbusPlayer {
 
     async fn set_position(&self, track_id: TrackId, position: Time) -> fdo::Result<()> {
         // Per spec: ignore stale calls that don't target the current track.
-        if track_id_for(self.snapshot().track_id) != track_id {
+        if track_id_for(&self.snapshot()) != track_id {
             return Ok(());
         }
         self.forward(MprisCommand::SetPosition(position.as_micros()))

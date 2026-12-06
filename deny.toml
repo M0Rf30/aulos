@@ -82,12 +82,15 @@ skip-tree = []
 
 [sources]
 unknown-registry = "warn"
-unknown-git = "warn"
+unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 allow-git = [
     "https://github.com/M0Rf30/Symphonia",
     "https://github.com/M0Rf30/opensubsonic-rs",
     "https://github.com/M0Rf30/mpd_client",
+    "https://github.com/M0Rf30/tagcore",
+    "https://github.com/M0Rf30/playcore",
+    "https://github.com/attilagyorffy/chromaprint-next",
     # gpui_ce_wgpu 0.3.0 on wgpu 31 (see the root manifest's [patch.crates-io])
     "https://github.com/M0Rf30/gpui-ce",
 ]

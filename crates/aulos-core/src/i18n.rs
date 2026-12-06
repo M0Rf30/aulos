@@ -14,7 +14,7 @@ use std::sync::LazyLock;
 /// Applies the requested language(s) to requested translations from the `fl!()` macro.
 pub fn init(requested_languages: &[LanguageIdentifier]) {
     if let Err(why) = localizer().select(requested_languages) {
-        eprintln!("error while loading fluent localizations: {why}");
+        tracing::error!("error while loading fluent localizations: {why}");
     }
     // Newly loaded bundles start with isolation marks; see `LANGUAGE_LOADER`.
     LANGUAGE_LOADER.set_use_isolating(false);

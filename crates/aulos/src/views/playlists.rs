@@ -243,13 +243,6 @@ impl Cur<'_> {
             Cur::Smart(p) => &p.name,
         }
     }
-
-    fn sel(&self) -> Sel {
-        match self {
-            Cur::Plain(p) => Sel::Plain(p.id.clone()),
-            Cur::Smart(p) => Sel::Smart(p.id),
-        }
-    }
 }
 
 fn resolve<'a>(app: &'a AulosApp, sel: &Sel) -> Option<Cur<'a>> {

@@ -85,10 +85,10 @@ impl<R: Read> IcyStrippingReader<R> {
         }
         let mut payload = vec![0u8; len];
         self.inner.read_exact(&mut payload)?;
-        let metadata = String::from_utf8(payload)
-            .ok()
-            .map(|s| s.trim_end_matches('\0').to_string())
-            .and_then(|s| s.parse::<IcyMetadata>().ok());
+        // Older Shoutcast streams send Latin-1: every byte is its code point.
+        let text = String::from_utf8(payload)
+            .unwrap_or_else(|e| e.into_bytes().into_iter().map(char::from).collect());
+        let metadata = text.trim_end_matches('\0').parse::<IcyMetadata>().ok();
         (self.on_metadata)(metadata);
         Ok(())
     }

@@ -529,13 +529,18 @@ public final class Storage {
         return "application/octet-stream";
     }
 
-    /** A new, empty directory below {@code kind} in the cache directory. */
+    /**
+     * A new, empty directory below {@code kind}. Picked files live in the app's files directory:
+     * the library and the queue keep referring to those copies, so they must outlast the cache
+     * sweeps.
+     */
     private static File scratch(Context context, String kind) throws IOException {
         int n;
         synchronized (LOCK) {
             n = ++counter;
         }
-        File dir = new File(new File(context.getCacheDir(), kind),
+        File root = "saf-picked".equals(kind) ? context.getFilesDir() : context.getCacheDir();
+        File dir = new File(new File(root, kind),
                 System.currentTimeMillis() + "-" + n);
         if (!dir.mkdirs()) {
             throw new IOException("cannot create " + dir);
@@ -543,18 +548,16 @@ public final class Storage {
         return dir;
     }
 
-    /** Deletes what earlier pickers left in the cache directory, once it is a day old. */
+    /** Deletes what earlier save dialogs left in the cache directory, once it is a day old. */
     private static void sweep(Context context) {
         long limit = System.currentTimeMillis() - KEEP_MS;
-        for (String kind : new String[] {"saf-picked", "saf-save"}) {
-            File[] old = new File(context.getCacheDir(), kind).listFiles();
-            if (old == null) {
-                continue;
-            }
-            for (File entry : old) {
-                if (entry.lastModified() < limit) {
-                    deleteTree(entry);
-                }
+        File[] old = new File(context.getCacheDir(), "saf-save").listFiles();
+        if (old == null) {
+            return;
+        }
+        for (File entry : old) {
+            if (entry.lastModified() < limit) {
+                deleteTree(entry);
             }
         }
     }
