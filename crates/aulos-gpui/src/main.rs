@@ -8,6 +8,8 @@ mod app;
 mod art;
 mod dialogs;
 mod fonts;
+mod host;
+mod media_session;
 mod nav;
 mod notify;
 mod overlay;
@@ -15,6 +17,7 @@ mod route;
 mod shortcuts;
 mod theme;
 mod toast;
+mod tray;
 mod views;
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod viz;
@@ -26,7 +29,7 @@ mod widgets;
 use std::time::Duration;
 
 use aulos_core::task::Spawner;
-use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
+use gpui::{App, AppContext, TitlebarOptions, WindowOptions, px, size};
 use gpui_platform::application;
 use tracing_subscriber::EnvFilter;
 
@@ -64,12 +67,11 @@ fn main() {
                 title: Some("Aulos".into()),
                 ..Default::default()
             }),
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                None,
-                size(px(1180.0), px(760.0)),
-                cx,
-            ))),
-            window_min_size: Some(size(px(480.0), px(400.0))),
+            window_bounds: Some(host::initial_bounds(cx)),
+            window_min_size: Some(size(
+                px(host::MIN_WINDOW_SIZE[0]),
+                px(host::MIN_WINDOW_SIZE[1]),
+            )),
             app_id: Some("aulos".into()),
             ..Default::default()
         };

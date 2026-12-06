@@ -32,3 +32,11 @@ gpui_ce_elements = "0.3.0"
 image.workspace = true
 # Native file and folder pickers (XDG desktop portal).
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+
+# Linux only: the system tray icon (StatusNotifierItem, pure Rust over D-Bus, no GTK).
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3.7", default-features = false, features = ["tokio"] }
+
+# Windows: the media session (SMTC) binds to the native window handle.
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"

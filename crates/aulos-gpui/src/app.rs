@@ -38,6 +38,12 @@ use crate::{fonts, shortcuts, views};
 pub enum Incoming {
     Session(SessionEvent),
     App(AppEvent),
+    /// The OS media session came up or relayed a command (see `media_session`).
+    Media(aulos_core::mpris::MprisEvent),
+    /// The tray icon registered with the desktop, or could not (see `host`).
+    TrayStarted(Result<crate::tray::TrayIcon, String>),
+    /// A click, a menu entry or a host change of the tray icon.
+    Tray(crate::tray::TrayEvent),
 }
 
 /// The app's own asynchronous results.
@@ -101,6 +107,8 @@ pub struct AulosApp {
     pub(crate) art_scale: f32,
 
     pub focus: FocusHandle,
+    /// Tray, close-to-tray and window geometry state (see `host`).
+    pub(crate) host: crate::host::HostState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -194,6 +202,7 @@ impl AulosApp {
             art_dirty: true,
             art_scale: window.scale_factor(),
             focus: cx.focus_handle(),
+            host: crate::host::HostState::default(),
             _subscriptions: subscriptions,
         };
         // Library scan and the stored library load, as in the egui app.
@@ -206,6 +215,7 @@ impl AulosApp {
         }
         views::settings::notify_folders_needing_access(&mut app, cx);
         window.focus(&app.focus, cx);
+        app.attach_window(window, cx);
 
         // Session events and app results arrive from other threads; apply them in batches on
         // the UI thread.
@@ -248,8 +258,11 @@ impl AulosApp {
                     self.run(update, cx);
                 }
                 Incoming::App(event) => self.apply_art(event, window, cx),
+                event => self.host_event(event, window, cx),
             }
         }
+        self.sync_tray_stop_after();
+        self.sync_tray_icon(window, cx);
         views::menus::resolve_pending(self, cx);
         views::tagger::pump(self, cx);
         views::settings::pump(self, cx);
@@ -413,6 +426,7 @@ impl Focusable for AulosApp {
 impl Render for AulosApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_window(window, cx);
+        self.sync_tray_icon(window, cx);
         let pal = cx.pal();
         let body = if self.visualizer_open {
             self.visualizer.clone().into_any_element()
