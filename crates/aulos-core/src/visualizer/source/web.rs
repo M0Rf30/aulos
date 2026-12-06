@@ -5,10 +5,10 @@
 //! [`Registry`] holds what there is.
 //!
 //! * **Bundled** presets are compiled in (`assets/presets/`, about 250 KB):
-//!   twelve original MilkDrop 2 / MilkDrop 3 presets by Gianluca Boiano
+//!   fifteen original MilkDrop 2 / MilkDrop 3 presets by Gianluca Boiano
 //!   (M0Rf30), taken from <https://github.com/M0Rf30/projectm-presets> at
-//!   commit `ec5b039` (the `projectm-presets-m0rf30-git` package) under its
-//!   MIT license, which sits next to them as `assets/presets/LICENSE`. Six
+//!   commit `3c2c517` (the `projectm-presets-m0rf30-git` package) under its
+//!   MIT license, which sits next to them as `assets/presets/LICENSE`. Nine
 //!   are plain `.milk`, six are MilkDrop 3 `.milk2` double presets; none
 //!   uses an image beyond the renderer's own noise textures.
 //! * **Imported** files are the `.milk` / `.milk2` presets (and the images
@@ -31,18 +31,21 @@ macro_rules! bundled {
     };
 }
 
-const BUNDLED: [Bundled; 12] = bundled![
+const BUNDLED: [Bundled; 15] = bundled![
     "M0Rf30 - Aurora Cathedral.milk",
     "M0Rf30 - Bioluminescent Abyss.milk",
+    "M0Rf30 - Corallo Vivo.milk",
     "M0Rf30 - Crystal Cathedral.milk2",
     "M0Rf30 - Cymatic Prism.milk2",
     "M0Rf30 - Event Horizon.milk2",
     "M0Rf30 - Fractal Sanctum.milk2",
     "M0Rf30 - Hyperspace.milk2",
     "M0Rf30 - Liquid Chrome Kaleidoscope.milk",
+    "M0Rf30 - Lightcycle Highway.milk",
     "M0Rf30 - Liquid Silk.milk2",
     "M0Rf30 - Nebula Forge.milk",
     "M0Rf30 - Neon Sacred Geometry.milk",
+    "M0Rf30 - Pioggia di Codice.milk",
     "M0Rf30 - Tramonto sul Golfo.milk",
 ];
 
