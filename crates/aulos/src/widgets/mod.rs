@@ -33,7 +33,10 @@ pub use button::{BackRow, Button, Chip, ClickHandler, IconButton, Pill, PillKind
 pub use cover::{CoverCache, avatar_tile, cover, placeholder, render_image, seed_colors};
 pub use drag::{DragPreview, RowDrag, draggable};
 pub use icon::{Icon, icon};
-pub use input::{InputCancel, InputField, TextField, bind_keys as bind_input_keys, search_field};
+pub use input::{
+    EditMenuRequest, InputCancel, InputField, OpenEditMenu, TextField,
+    bind_keys as bind_input_keys, search_field,
+};
 pub use libkit::{
     avatar, brand_mark, cover_scrim, cover_track_row, current_key, diagonal, hero_gradient,
     more_trigger, open_menu_at, play_disc, quality_of, scanning_banner, section_title, title_count,

@@ -10,6 +10,7 @@ use gpui::{App, Context, InteractiveElement, KeyBinding, Window, actions};
 use crate::app::AulosApp;
 use crate::route::Route;
 use crate::views::{self, PageKey};
+use crate::widgets::OpenEditMenu;
 
 actions!(
     aulos,
@@ -161,6 +162,9 @@ impl AulosApp {
             app.visualizer.update(cx, |v, cx| v.toggle_browser(cx));
         }))
         .on_action(|_: &Quit, _, cx| cx.quit())
+        .on_action(cx.listener(|app, _: &OpenEditMenu, window, cx| {
+            app.open_edit_menu(window, cx);
+        }))
         .on_action(cx.listener(|app, _: &FocusSearch, window, cx| {
             if !app.views.mini.on {
                 app.focus_search(window, cx);

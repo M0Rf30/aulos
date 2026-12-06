@@ -11,7 +11,7 @@ use gpui::{AnyElement, Bounds, Context, Pixels, Point, Subscription, Window};
 
 use crate::app::AulosApp;
 use crate::toast::{ACTION_LIFE, Toast, ToastAction, ToastKind};
-use crate::widgets::{Icon, InputField};
+use crate::widgets::{EditMenuRequest, Icon, InputField};
 
 /// What a menu entry or dialog button does. Runs once, on the UI thread.
 pub type Action = Box<dyn FnOnce(&mut AulosApp, &mut Window, &mut Context<AulosApp>)>;
@@ -291,6 +291,31 @@ impl AulosApp {
             sub: None,
         });
         cx.notify();
+    }
+
+    /// A long press in a text field: Paste / Select all / Copy / Cut under it. The rows refocus
+    /// the field and run the editing action on it.
+    pub fn open_edit_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui_ce_elements::editable_text::actions::{Copy, Cut, Paste, SelectAll};
+
+        let Some(EditMenuRequest { field, bounds }) = cx.try_global::<EditMenuRequest>().cloned()
+        else {
+            return;
+        };
+        let row = |label: String, action: Box<dyn gpui::Action>| {
+            let field = field.clone();
+            MenuItem::new(None, label).on_select(move |_, window, cx| {
+                field.focus(window, cx);
+                window.dispatch_action(action, cx);
+            })
+        };
+        let menu = Menu::new()
+            .width(176.0)
+            .item(row(aulos_core::fl!("edit-paste"), Box::new(Paste)))
+            .item(row(aulos_core::fl!("edit-select-all"), Box::new(SelectAll)))
+            .item(row(aulos_core::fl!("edit-copy"), Box::new(Copy)))
+            .item(row(aulos_core::fl!("edit-cut"), Box::new(Cut)));
+        self.open_menu(menu, MenuAnchor::Below(bounds), window, cx);
     }
 
     pub fn close_menu(&mut self, cx: &mut Context<Self>) {

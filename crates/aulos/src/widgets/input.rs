@@ -20,9 +20,9 @@ use gpui::ColorExt as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gpui::{
-    AnyElement, App, AppContext as _, ElementId, Entity, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
-    StatefulInteractiveElement, Styled, Window, actions, div,
+    AnyElement, App, AppContext as _, Bounds, ElementId, Entity, FocusHandle, Focusable, Global,
+    InteractiveElement, IntoElement, LongPressEvent, ParentElement, Pixels, RenderOnce,
+    SharedString, StatefulInteractiveElement, Styled, TouchPhase, Window, actions, canvas, div,
 };
 use gpui_ce_elements::editable_text::{
     EditableTextState, StringStorage,
@@ -38,9 +38,20 @@ actions!(
     aulos_input,
     [
         /// Escape inside a text field: the owner decides (clear, close, cancel).
-        InputCancel
+        InputCancel,
+        /// A long press in a text field (touch): the app opens its edit menu, see [`EditMenuRequest`].
+        OpenEditMenu
     ]
 );
+
+/// The field a long press asks [`OpenEditMenu`] for, and where it is on screen.
+#[derive(Clone)]
+pub struct EditMenuRequest {
+    pub field: InputField,
+    pub bounds: Bounds<Pixels>,
+}
+
+impl Global for EditMenuRequest {}
 
 type Callback = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 
@@ -223,6 +234,7 @@ impl RenderOnce for TextField {
             .text_size(dp(13.0))
             .text_color(pal.text)
             .cursor_text()
+            .relative()
             .on_action(move |_: &InputCancel, window, cx| match &on_cancel {
                 Some(handler) => handler(window, cx),
                 None => window.blur(cx),
@@ -233,7 +245,38 @@ impl RenderOnce for TextField {
                 }
             })
             // A click on the padding focuses the field too.
-            .on_click(move |_, window, cx| field.focus(window, cx));
+            .on_click({
+                let field = field.clone();
+                move |_, window, cx| field.focus(window, cx)
+            })
+            // Touch has no right click: a long press opens Paste / Select all / Copy / Cut.
+            .child(
+                canvas(
+                    |bounds, _, _| bounds,
+                    move |_, bounds, window, _| {
+                        let field = field.clone();
+                        window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
+                            if !phase.bubble()
+                                || event.phase != TouchPhase::Started
+                                || window.default_prevented()
+                                || !bounds.contains(&event.start_position)
+                            {
+                                return;
+                            }
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            field.focus(window, cx);
+                            cx.set_global(EditMenuRequest {
+                                field: field.clone(),
+                                bounds,
+                            });
+                            window.dispatch_action(Box::new(OpenEditMenu), cx);
+                        });
+                    },
+                )
+                .absolute()
+                .size_full(),
+            );
         if let Some(leading) = self.leading {
             root = root.child(icon(leading, 15.0, false, pal.text_2));
         }
