@@ -61,12 +61,10 @@ impl IconButton {
 
     /// Like [`ghost`](Self::ghost), accent-tinted while `active`.
     pub fn toggle(id: impl Into<ElementId>, icon: Icon, active: bool, cx: &App) -> Self {
-        let (pal, accent) = (cx.pal(), cx.accent());
         let button = Self::ghost(id, icon, cx);
         if active {
-            button.color(accent.text).filled()
+            button.color(cx.accent().text).filled()
         } else {
-            let _ = pal;
             button
         }
     }
