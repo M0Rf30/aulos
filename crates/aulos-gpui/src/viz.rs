@@ -1,43 +1,55 @@
-//! The lactea visualizer on gpui's own GPU device.
+//! The lactea visualizer: engine, presets, audio feed and settings, on top of a [`Backend`] that
+//! gets the picture into the window.
 //!
-//! gpui-ce renders with wgpu 29, lactea with wgpu 31. They meet at raw Vulkan handles: gpui-ce's
-//! device (`WgpuContextHandle`) gives its `VkInstance`/`VkDevice`/queue, `lactea_host::vulkan`
-//! wraps them as a wgpu 31 device, and every frame lactea renders straight into the `VkImage` of
-//! a gpui `WgpuRenderTarget`, which the window composites. No copy, no second device.
+//! gpui-ce renders with wgpu 29, lactea with wgpu 31, so they cannot share wgpu objects. Where
+//! gpui exposes its GPU device, lactea wraps it through raw native handles and draws straight
+//! into a texture gpui composites (no copy, no second device):
+//!
+//! * `vulkan` (Linux, FreeBSD): `VkInstance`/`VkDevice`/queue and the target's `VkImage`;
+//! * `metal` (macOS, with gpui's wgpu renderer): `MTLDevice`/`MTLCommandQueue` and the target's
+//!   `MTLTexture`.
+//!
+//! Everywhere else (Windows, whose gpui renders with Direct3D 11, and any platform whose device
+//! cannot be wrapped) `readback` runs lactea on a device of its own and hands each finished frame
+//! to gpui as an image. `AULOS_VIZ_READBACK=1` forces it on the other platforms.
 //!
 //! The engine setup, preset rotation and PCM feed follow the egui app's `viz.rs`, but the
-//! renderer runs on the UI thread, once per gpui frame, because the device belongs to gpui.
+//! renderer runs on the UI thread, once per gpui frame.
 
-use std::ffi::{CStr, c_void};
+mod readback;
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
+mod shared;
+
+#[cfg(target_os = "macos")]
+mod metal;
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+mod vulkan;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ash::vk::Handle;
 use aulos_core::player::pcm::PcmBuffer;
 use aulos_core::visualizer::PCM_FEED_SAMPLES;
 use aulos_core::visualizer::playlist::PresetPlaylist;
 use aulos_core::visualizer::presets::PresetEntry;
 use aulos_core::visualizer::source::{self, Textures};
-use gpui::{AnyElement, DevicePixels, IntoElement, Styled, Window, size};
-use gpui_ce_wgpu::wgpu as gwgpu;
-use gpui_ce_wgpu::{WgpuContextHandle, WgpuRenderTarget};
+use gpui::{AnyElement, RenderImage, Window};
 
-/// gpui's target and lactea's output: the same texel layout on both sides.
-const GPUI_FORMAT: gwgpu::TextureFormat = gwgpu::TextureFormat::Rgba8Unorm;
-const LACTEA_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const SAMPLE_RATE: u32 = 44_100;
 const FPS: u32 = 60;
 const PRESET_SECONDS: f64 = 30.0;
 const SOFT_CUT_SECONDS: f64 = 3.0;
 const MAX_SWITCH_ATTEMPTS: usize = 5;
 const MIN_SIZE: [u32; 2] = [320, 180];
-const MAX_PIXELS: u64 = 1920 * 1080;
 /// A new window size must hold this long before the render target follows it.
 const RESIZE_SETTLE: Duration = Duration::from_millis(300);
 /// No fresh audio for this long means silence: zeros let the analyser decay to idle.
 const PCM_STALE_TIMEOUT: Duration = Duration::from_millis(100);
 const SILENCE_SAMPLES: usize = (SAMPLE_RATE as usize / 60) * 2;
+/// Set to anything but `0` to render on lactea's own device and read frames back, also where
+/// gpui's device could be shared.
+const READBACK_ENV: &str = "AULOS_VIZ_READBACK";
 
 /// What the visualizer remembers between openings (kept in the config).
 #[derive(Clone)]
@@ -69,12 +81,12 @@ pub enum Command {
     Load(PathBuf),
 }
 
-/// `size` limited to the render budget, snapped to multiples of 16.
-fn fit([w, h]: [u32; 2]) -> [u32; 2] {
+/// `size` limited to `budget` pixels, snapped to multiples of 16.
+fn fit([w, h]: [u32; 2], budget: u64) -> [u32; 2] {
     let (mut w, mut h) = (w.max(MIN_SIZE[0]), h.max(MIN_SIZE[1]));
     let pixels = u64::from(w) * u64::from(h);
-    if pixels > MAX_PIXELS {
-        let k = (MAX_PIXELS as f64 / pixels as f64).sqrt();
+    if pixels > budget {
+        let k = (budget as f64 / pixels as f64).sqrt();
         w = (f64::from(w) * k) as u32;
         h = (f64::from(h) * k) as u32;
     }
@@ -84,139 +96,131 @@ fn fit([w, h]: [u32; 2]) -> [u32; 2] {
     ]
 }
 
-/// lactea on gpui's `VkDevice`, with the render target it draws into.
-struct Gpu {
-    context: WgpuContextHandle,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
+/// Whether a backend's GPU objects still belong to the window's.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Health {
+    Fine,
+    /// Another device took over: rebuild right away.
+    Replaced,
+    /// The device is gone: wait until gpui has a new one.
+    Lost,
+}
+
+/// How lactea's frames reach the window. The engine is the caller's: a backend draws into it and
+/// shows the result.
+trait Backend {
+    /// Render target size in pixels.
+    fn size(&self) -> [u32; 2];
+
+    /// The most pixels this backend renders: bigger windows are drawn smaller and scaled up.
+    fn budget(&self) -> u64;
+
+    fn health(&self, _window: &Window) -> Health {
+        Health::Fine
+    }
+
+    /// Moves the engine and the target to `size`.
+    fn resize(
+        &mut self,
+        window: &mut Window,
+        engine: &mut lactea::Engine,
+        size: [u32; 2],
+    ) -> Result<(), String>;
+
+    /// Draws one frame of `engine` into the target.
+    fn render(
+        &mut self,
+        window: &mut Window,
+        engine: &mut lactea::Engine,
+        clock: lactea::FrameClock,
+    ) -> Result<(), String>;
+
+    /// The element showing the target; `None` while there is no picture yet.
+    ///
+    /// `size_full` is required: the element otherwise lays out at zero size.
+    fn surface(&self) -> Option<AnyElement>;
+
+    /// Gives up the images gpui still caches for this backend, to be dropped at a frame.
+    fn release(self: Box<Self>) -> Vec<Arc<RenderImage>> {
+        Vec::new()
+    }
+}
+
+/// A backend with the engine drawing on its device.
+struct Opened {
     engine: lactea::Engine,
     control: lactea::PresetControl,
-    target: WgpuRenderTarget,
+    backend: Box<dyn Backend>,
+    /// What lactea runs on, for the log.
+    what: String,
+}
+
+/// An engine of `size` on `device`, drawing into `output_format` targets, and the control that
+/// rotates its presets.
+fn engine_for(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
     size: [u32; 2],
-}
-
-impl Gpu {
-    /// Wraps gpui-ce's Vulkan device for lactea.
-    fn open(
-        context: &WgpuContextHandle,
-        size: [u32; 2],
-        seed: u64,
-        settings: &Settings,
-    ) -> Result<Self, String> {
-        // SAFETY: the handles come from gpui's live device, which outlives `Gpu` (it is dropped
-        // whenever the context changes or is lost).
-        let (device, queue) = unsafe {
-            let hal = context
-                .device()
-                .as_hal::<gwgpu::hal::api::Vulkan>()
-                .ok_or("gpui-ce is not rendering with Vulkan")?;
-            let instance = hal.shared_instance();
-            let instance_extensions: Vec<&CStr> = instance.extensions().to_vec();
-            let device_extensions: Vec<&CStr> = hal.enabled_device_extensions().to_vec();
-            let host = lactea_host::vulkan::VulkanHost {
-                get_instance_proc_addr: instance.entry().static_fn().get_instance_proc_addr
-                    as *const c_void,
-                instance: instance.raw_instance().handle().as_raw() as usize as *mut c_void,
-                physical_device: hal.raw_physical_device().as_raw() as usize as *mut c_void,
-                device: hal.raw_device().handle().as_raw() as usize as *mut c_void,
-                queue_family_index: hal.queue_family_index(),
-                queue_index: hal.queue_index(),
-                api_version: instance.instance_api_version(),
-                instance_extensions: &instance_extensions,
-                device_extensions: &device_extensions,
-            };
-            lactea_host::vulkan::open_device(&host)?
-        };
-        let mut engine = lactea::Engine::new(
-            &device,
-            &queue,
-            lactea::EngineConfig {
-                width: size[0],
-                height: size[1],
-                seed,
-                output_format: LACTEA_FORMAT,
-                sample_rate: SAMPLE_RATE,
-                fps: FPS,
-                preset_duration: PRESET_SECONDS,
-                // `.milk2` double presets need MilkDrop 3 compatibility; chosen per preset.
-                auto_compat: true,
-                ..Default::default()
-            },
-        )
-        .map_err(|e| format!("lactea engine: {e}"))?;
-        engine.set_texture_provider(Box::new(CoreTextures(Textures::find())));
-        let mut control = lactea::PresetControl::new(seed);
-        control.set_preset_duration(PRESET_SECONDS);
-        control.set_soft_cut_duration(SOFT_CUT_SECONDS);
-        control.set_preset_locked(settings.locked);
-        control.set_beat_sensitivity(settings.sensitivity);
-        Ok(Self {
-            context: context.clone(),
-            device,
-            queue,
-            engine,
-            control,
-            target: WgpuRenderTarget::with_format(context, device_pixels(size), GPUI_FORMAT),
-            size,
-        })
-    }
-
-    /// Moves to `size`: a new render target and engine size.
-    fn resize(&mut self, size: [u32; 2]) -> Result<(), String> {
-        self.engine
-            .resize(size[0], size[1])
-            .map_err(|e| e.to_string())?;
-        self.target =
-            WgpuRenderTarget::with_format(&self.context, device_pixels(size), GPUI_FORMAT);
-        self.size = size;
-        Ok(())
-    }
-
-    /// Draws one frame into gpui's target.
-    fn render(&mut self, clock: lactea::FrameClock) -> Result<(), String> {
-        let [w, h] = self.size;
-        // gpui's wgpu tracks the target's layout itself: an empty pass on its side moves the image
-        // to COLOR_ATTACHMENT_OPTIMAL, the layout lactea leaves it in, so gpui's own transition
-        // to a sampled layout afterwards starts from the right one.
-        let mut enc = self
-            .context
-            .device()
-            .create_command_encoder(&Default::default());
-        drop(enc.begin_render_pass(&gwgpu::RenderPassDescriptor {
-            color_attachments: &[Some(gwgpu::RenderPassColorAttachment {
-                view: self.target.view(),
-                resolve_target: None,
-                depth_slice: None,
-                ops: gwgpu::Operations {
-                    load: gwgpu::LoadOp::Load,
-                    store: gwgpu::StoreOp::Store,
-                },
-            })],
+    seed: u64,
+    settings: &Settings,
+    output_format: wgpu::TextureFormat,
+) -> Result<(lactea::Engine, lactea::PresetControl), String> {
+    let mut engine = lactea::Engine::new(
+        device,
+        queue,
+        lactea::EngineConfig {
+            width: size[0],
+            height: size[1],
+            seed,
+            output_format,
+            sample_rate: SAMPLE_RATE,
+            fps: FPS,
+            preset_duration: PRESET_SECONDS,
+            // `.milk2` double presets need MilkDrop 3 compatibility; chosen per preset.
+            auto_compat: true,
             ..Default::default()
-        }));
-        self.context.queue().submit([enc.finish()]);
-
-        // SAFETY: the target is a Vulkan texture of gpui's device, which lactea's device wraps.
-        let image = unsafe {
-            self.target
-                .texture()
-                .as_hal::<gwgpu::hal::api::Vulkan>()
-                .ok_or("the target is not a Vulkan texture")?
-                .raw_handle()
-                .as_raw()
-        };
-        let wrapped =
-            unsafe { lactea_host::vulkan::wrap_image(&self.device, image, w, h, LACTEA_FORMAT) }?;
-        let view = wrapped.create_view(&Default::default());
-        let mut enc = self.device.create_command_encoder(&Default::default());
-        self.engine.render(&mut enc, &view, clock);
-        self.queue.submit(Some(enc.finish()));
-        Ok(())
-    }
+        },
+    )
+    .map_err(|e| format!("lactea engine: {e}"))?;
+    engine.set_texture_provider(Box::new(CoreTextures(Textures::find())));
+    let mut control = lactea::PresetControl::new(seed);
+    control.set_preset_duration(PRESET_SECONDS);
+    control.set_soft_cut_duration(SOFT_CUT_SECONDS);
+    control.set_preset_locked(settings.locked);
+    control.set_beat_sensitivity(settings.sensitivity);
+    Ok((engine, control))
 }
 
-fn device_pixels([w, h]: [u32; 2]) -> gpui::Size<DevicePixels> {
-    size(DevicePixels(w as i32), DevicePixels(h as i32))
+/// Opens the best backend for `window`: gpui's own device where it can be wrapped, else
+/// lactea's own with read-back. `Ok(None)`: gpui's device is lost, try again later.
+fn open(
+    window: &Window,
+    window_size: [u32; 2],
+    seed: u64,
+    settings: &Settings,
+) -> Result<Option<Opened>, String> {
+    #[cfg(target_os = "macos")]
+    use metal::open as open_shared;
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    use vulkan::open as open_shared;
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
+    if !std::env::var(READBACK_ENV).is_ok_and(|v| !v.is_empty() && v != "0") {
+        match open_shared(window, window_size, seed, settings) {
+            Ok(opened) => return Ok(opened),
+            Err(e) => log::warn!("lactea cannot use gpui's device ({e}); reading frames back"),
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "macos")))]
+    let _ = (window, READBACK_ENV);
+    readback::open(window_size, seed, settings).map(Some)
+}
+
+/// lactea's engine and preset rotation, with the backend it draws through.
+struct Gpu {
+    engine: lactea::Engine,
+    control: lactea::PresetControl,
+    backend: Box<dyn Backend>,
 }
 
 /// The visualizer: engine, presets and audio feed.
@@ -237,7 +241,10 @@ pub struct Viz {
     scaled: Vec<f32>,
     started: Instant,
     frame: u32,
+    /// The window size in device pixels, and since when it has been that.
     wanted: ([u32; 2], Instant),
+    /// Images of a torn-down backend that gpui still caches; dropped at the next frame.
+    stale: Vec<Arc<RenderImage>>,
 }
 
 impl Viz {
@@ -262,6 +269,7 @@ impl Viz {
             started: Instant::now(),
             frame: 0,
             wanted: (MIN_SIZE, Instant::now()),
+            stale: Vec::new(),
         }
     }
 
@@ -312,61 +320,59 @@ impl Viz {
         self.error.as_deref()
     }
 
-    /// The element showing the render target, once the GPU side exists.
-    ///
-    /// `size_full` is required: the surface otherwise lays out at zero size.
+    /// The element showing the picture, once there is one.
     pub fn surface(&self) -> Option<AnyElement> {
-        self.gpu
-            .as_ref()
-            .map(|g| g.target.surface().size_full().into_any_element())
+        self.gpu.as_ref()?.backend.surface()
     }
 
     /// Tears the GPU side down (the view left the screen); the next frame builds it again.
     pub fn suspend(&mut self) {
-        self.gpu = None;
+        if let Some(gpu) = self.gpu.take() {
+            self.stale.extend(gpu.backend.release());
+        }
         self.current = None;
     }
 
-    /// Draws the next frame of the visualizer into its render target. Call once per gpui
-    /// frame, from `render`, while the view is on screen.
-    pub fn frame(&mut self, window: &Window, pcm: &Mutex<PcmBuffer>) {
-        let Some(context) = WgpuContextHandle::from_window(window) else {
-            self.error = Some("this window has no wgpu context".into());
-            return self.suspend();
-        };
-        if context.device_lost()
-            || self
-                .gpu
-                .as_ref()
-                .is_some_and(|g| !context.is_same_device(&g.context))
-        {
-            self.suspend();
-            if context.device_lost() {
-                return;
+    /// Draws the next frame of the visualizer. Call once per gpui frame, from `render`, while
+    /// the view is on screen.
+    pub fn frame(&mut self, window: &mut Window, pcm: &Mutex<PcmBuffer>) {
+        if let Some(gpu) = &self.gpu {
+            match gpu.backend.health(window) {
+                Health::Fine => {}
+                Health::Replaced => self.suspend(),
+                Health::Lost => return self.suspend(),
             }
+        }
+        for image in self.stale.drain(..) {
+            window.drop_image(image).ok();
         }
 
         let scale = window.scale_factor();
         let viewport = window.viewport_size();
-        let want = fit([
+        let window_size = [
             (f32::from(viewport.width) * scale).round() as u32,
             (f32::from(viewport.height) * scale).round() as u32,
-        ]);
-        if want != self.wanted.0 {
-            self.wanted = (want, Instant::now());
+        ];
+        if window_size != self.wanted.0 {
+            self.wanted = (window_size, Instant::now());
         }
 
         if self.gpu.is_none() {
-            match Gpu::open(&context, want, self.seed, &self.settings) {
-                Ok(gpu) => {
-                    log::info!("lactea on gpui's device: {}", context.adapter_info().name);
-                    self.gpu = Some(gpu);
+            match open(window, window_size, self.seed, &self.settings) {
+                Ok(Some(opened)) => {
+                    log::info!("lactea on {}", opened.what);
+                    self.gpu = Some(Gpu {
+                        engine: opened.engine,
+                        control: opened.control,
+                        backend: opened.backend,
+                    });
                     self.error = None;
                     self.frame = 0;
                     self.started = Instant::now();
                     let remembered = self.settings.preset.clone();
                     self.start_preset(remembered.as_deref());
                 }
+                Ok(None) => return,
                 Err(e) => {
                     if self.error.as_deref() != Some(&e) {
                         log::error!("lactea: {e}");
@@ -376,13 +382,15 @@ impl Viz {
                 }
             }
         }
-        if let Some(gpu) = self.gpu.as_mut()
-            && gpu.size != want
-            && self.wanted.1.elapsed() >= RESIZE_SETTLE
-            && let Err(e) = gpu.resize(want)
-        {
-            log::warn!("lactea: resize to {want:?} failed: {e}");
-            self.wanted.1 = Instant::now();
+        if let Some(gpu) = self.gpu.as_mut() {
+            let want = fit(self.wanted.0, gpu.backend.budget());
+            if gpu.backend.size() != want
+                && self.wanted.1.elapsed() >= RESIZE_SETTLE
+                && let Err(e) = gpu.backend.resize(window, &mut gpu.engine, want)
+            {
+                log::warn!("lactea: resize to {want:?} failed: {e}");
+                self.wanted.1 = Instant::now();
+            }
         }
 
         for command in std::mem::take(&mut self.commands) {
@@ -402,7 +410,7 @@ impl Viz {
             frame: self.frame,
         };
         self.frame = self.frame.wrapping_add(1);
-        if let Err(e) = gpu.render(clock) {
+        if let Err(e) = gpu.backend.render(window, &mut gpu.engine, clock) {
             self.error = Some(e);
             return;
         }
@@ -562,10 +570,13 @@ mod tests {
 
     #[test]
     fn fit_snaps_and_bounds_the_render_size() {
-        assert_eq!(fit([10, 10]), [320, 180]);
-        assert_eq!(fit([1000, 500]), [992, 496]);
-        let [w, h] = fit([3840, 2160]);
-        assert!(u64::from(w) * u64::from(h) <= MAX_PIXELS);
+        const BUDGET: u64 = 1920 * 1080;
+        assert_eq!(fit([10, 10], BUDGET), [320, 180]);
+        assert_eq!(fit([1000, 500], BUDGET), [992, 496]);
+        let [w, h] = fit([3840, 2160], BUDGET);
+        assert!(u64::from(w) * u64::from(h) <= BUDGET);
         assert_eq!([w % 16, h % 16], [0, 0]);
+        let [w, h] = fit([1920, 1080], 1280 * 720);
+        assert!(u64::from(w) * u64::from(h) <= 1280 * 720);
     }
 }

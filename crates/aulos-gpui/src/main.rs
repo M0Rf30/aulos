@@ -19,10 +19,6 @@ mod theme;
 mod toast;
 mod tray;
 mod views;
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-mod viz;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-#[path = "viz_unavailable.rs"]
 mod viz;
 mod widgets;
 

@@ -13,13 +13,11 @@ chrono = "0.4"
 aulos-core = { workspace = true, features = ["visualizer"] }
 gpui = { package = "gpui-ce", version = "0.3.0", features = ["custom-gpu"] }
 gpui_platform = { package = "gpui_ce_platform", version = "0.3.0" }
-gpui_ce_wgpu = { version = "0.3.0", features = ["custom-gpu"] }
 lactea = "0.3.3"
 lactea-host = "0.3.3"
-# lactea's wgpu (31); gpui-ce's own (29) comes through `gpui_ce_wgpu::wgpu`.
-wgpu = { version = "31", default-features = false, features = ["vulkan"] }
-# Same ash as both wgpu-hal versions: turns gpui's Vulkan handles into raw values.
-ash = { version = "0.38", default-features = false }
+# lactea's wgpu (31), whose backends are chosen per target below; gpui-ce's own (29) comes
+# through `gpui_ce_wgpu::wgpu` where gpui exposes its device.
+wgpu = { version = "31", default-features = false }
 log = "0.4"
 # The fade length limit the playback settings slider spans.
 playcore.workspace = true
@@ -33,6 +31,26 @@ image.workspace = true
 # Native file and folder pickers (XDG desktop portal).
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 
+# gpui's device is shared with lactea where gpui renders with wgpu (Linux, FreeBSD; macOS with
+# the `macos-wgpu` renderer, see below). Elsewhere lactea runs on its own device and the frames
+# are read back (`viz/readback.rs`).
+[target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))'.dependencies]
+gpui_ce_wgpu = { version = "0.3.0", features = ["custom-gpu"] }
+
+# Vulkan device sharing: the same ash as both wgpu-hal versions turns gpui's handles into raw ones.
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+ash = { version = "0.38", default-features = false }
+
+# lactea's wgpu backend per target: Vulkan (Linux, FreeBSD, Android), Metal, Direct3D 12.
+[target.'cfg(all(unix, not(target_vendor = "apple")))'.dependencies]
+wgpu = { version = "31", default-features = false, features = ["vulkan"] }
+
+# macOS: gpui's wgpu renderer instead of its native Metal one exposes the window's device
+# (`WgpuContextHandle`), so the visualizer draws into a texture of gpui's own Metal device.
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { package = "gpui_ce_platform", version = "0.3.0", features = ["macos-wgpu"] }
+wgpu = { version = "31", default-features = false, features = ["metal"] }
+
 # Linux only: the system tray icon (StatusNotifierItem, pure Rust over D-Bus, no GTK).
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = { version = "0.3.7", default-features = false, features = ["tokio"] }
@@ -40,3 +58,4 @@ ksni = { version = "0.3.7", default-features = false, features = ["tokio"] }
 # Windows: the media session (SMTC) binds to the native window handle.
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
+wgpu = { version = "31", default-features = false, features = ["dx12"] }
