@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 i18n-embed-fl.workspace = true
+chrono = "0.4"
 aulos-core = { workspace = true, features = ["visualizer"] }
 gpui = { package = "gpui-ce", version = "0.3.0", features = ["custom-gpu"] }
 gpui_platform = { package = "gpui_ce_platform", version = "0.3.0" }
