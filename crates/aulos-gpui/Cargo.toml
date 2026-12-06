@@ -11,8 +11,8 @@ publish = false
 gpui = { package = "gpui-ce", version = "0.3.0", features = ["custom-gpu"] }
 gpui_platform = { package = "gpui_ce_platform", version = "0.3.0" }
 gpui_ce_wgpu = { version = "0.3.0", features = ["custom-gpu"] }
-lactea = "0.3.2"
-lactea-host = "0.3.2"
+lactea = "0.3.3"
+lactea-host = "0.3.3"
 # lactea's wgpu (31); gpui-ce's own (29) comes through `gpui_ce_wgpu::wgpu`.
 wgpu = { version = "31", default-features = false, features = ["vulkan"] }
 # Same ash as both wgpu-hal versions: turns gpui's Vulkan handles into raw values.

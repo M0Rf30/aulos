@@ -69,8 +69,6 @@ strip = false
 # egui comes from 0.38.0 plus the wgpu 31 port (M0Rf30/egui, branch wgpu-31)
 # until an eframe release moves to wgpu 31. Drop this section then.
 [patch.crates-io]
-lactea = { path = "/home/gianluca/checkouts/present-ext/crates/lactea" }
-lactea-host = { path = "/home/gianluca/checkouts/present-ext/crates/lactea-host" }
 ecolor = { git = "https://github.com/M0Rf30/egui", rev = "8cdf8bf4c78d96180ed0a571987fb9cfe3ab8d04" }
 eframe = { git = "https://github.com/M0Rf30/egui", rev = "8cdf8bf4c78d96180ed0a571987fb9cfe3ab8d04" }
 egui = { git = "https://github.com/M0Rf30/egui", rev = "8cdf8bf4c78d96180ed0a571987fb9cfe3ab8d04" }

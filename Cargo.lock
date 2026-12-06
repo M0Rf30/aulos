@@ -4901,7 +4901,9 @@ dependencies = [
 
 [[package]]
 name = "lactea"
-version = "0.3.2"
+version = "0.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b5629e78f2285a33e6666d01cb86082520840c3d617174aecd6ab9355d1bcb73"
 dependencies = [
  "gif",
  "lactea-abi",
@@ -4917,29 +4919,39 @@ dependencies = [
 
 [[package]]
 name = "lactea-abi"
-version = "0.3.2"
+version = "0.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "96d089945665bffdc6bc3f3728e747ec611928f7e6a3f14b3890e7446875c9f8"
 dependencies = [
  "bytemuck",
 ]
 
 [[package]]
 name = "lactea-audio"
-version = "0.3.2"
+version = "0.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "78733c3a5c7e4e7f6a5be2fc41e34d43b64bdf437e072defc7a2413d2669cbaa"
 
 [[package]]
 name = "lactea-eel"
-version = "0.3.2"
+version = "0.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2904772fee2304d3e17a5c131aee4cd8bf0bb97fabf915aff6053979ebd5103"
 
 [[package]]
 name = "lactea-hlsl"
-version = "0.3.2"
+version = "0.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "56b33e61910c69b24f8df83092ad90fb4ebd493778d88cc27f12ef77bebed791"
 dependencies = [
  "lactea-abi",
 ]
 
 [[package]]
 name = "lactea-host"
-version = "0.3.2"
+version = "0.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "614d83ee24684ef0353db2861ff01bb0d3f7e9d3af52c2356476b09c8080dcd3"
 dependencies = [
  "ash",
  "image",
@@ -4953,15 +4965,21 @@ dependencies = [
 
 [[package]]
 name = "lactea-jpeg"
-version = "0.3.2"
+version = "0.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "298a739ef2ae3e5fdc2a8b18459de81f6c59c7f87008ba1763aab94bebc0c6af"
 
 [[package]]
 name = "lactea-preset"
-version = "0.3.2"
+version = "0.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "21efcaeb4b6f0b7a2cb01d4c320ad3271bab1882830f636d7c574d3781ce4bff"
 
 [[package]]
 name = "lactea-render"
-version = "0.3.2"
+version = "0.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "88b92307b538a2f5b7b2b2784144deb34065c2d0849fe929cdfa9eee540d4883"
 dependencies = [
  "bytemuck",
  "lactea-abi",
