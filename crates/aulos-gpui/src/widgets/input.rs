@@ -20,9 +20,9 @@ use gpui::ColorExt as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gpui::{
-    App, AppContext as _, ElementId, Entity, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
-    Window, actions, div,
+    AnyElement, App, AppContext as _, ElementId, Entity, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
+    StatefulInteractiveElement, Styled, Window, actions, div,
 };
 use gpui_ce_elements::editable_text::{
     EditableTextState, StringStorage,
@@ -122,6 +122,7 @@ pub struct TextField {
     leading: Option<Icon>,
     /// Show a `/` (idle) or `Esc` (focused) keycap on the right, as the search box does.
     key_hint: bool,
+    trailing: Option<AnyElement>,
     on_submit: Option<Callback>,
     on_cancel: Option<Callback>,
 }
@@ -133,6 +134,7 @@ impl TextField {
             placeholder: SharedString::default(),
             leading: None,
             key_hint: false,
+            trailing: None,
             on_submit: None,
             on_cancel: None,
         }
@@ -150,6 +152,12 @@ impl TextField {
 
     pub fn key_hint(mut self) -> Self {
         self.key_hint = true;
+        self
+    }
+
+    /// An element drawn at the right end of the box (a mode switch).
+    pub fn trailing(mut self, element: impl IntoElement) -> Self {
+        self.trailing = Some(element.into_any_element());
         self
     }
 
@@ -232,6 +240,9 @@ impl RenderOnce for TextField {
         root = root.child(input);
         if self.key_hint && (focused || empty) {
             root = root.child(keycap(if focused { "Esc" } else { "/" }, pal));
+        }
+        if let Some(trailing) = self.trailing {
+            root = root.child(trailing);
         }
         root
     }

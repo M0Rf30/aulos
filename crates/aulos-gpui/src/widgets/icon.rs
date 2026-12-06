@@ -127,6 +127,8 @@ pub enum Icon {
     LockKeyOpen,
     PauseCircle,
     Prohibit,
+    Rss,
+    CellSignalX,
 }
 
 impl Icon {
@@ -250,6 +252,8 @@ impl Icon {
             Self::LockKeyOpen => "\u{E300}",
             Self::PauseCircle => "\u{E3A0}",
             Self::Prohibit => "\u{E3DE}",
+            Self::Rss => "\u{E400}",
+            Self::CellSignalX => "\u{E14E}",
         }
     }
 }
