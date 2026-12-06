@@ -722,6 +722,7 @@ fn genre_hero(app: &mut AulosApp, idx: usize, cx: &mut Context<AulosApp>) -> Any
         );
     div()
         .relative()
+        .w_full()
         .flex()
         .flex_col()
         .child(hero_gradient(tint, pal.bg, HERO_H))

@@ -557,8 +557,20 @@ pub fn cover_track_row(
 
 /// A round artist picture: the photo when one is loaded, else the initial over its gradient.
 pub fn avatar(app: &AulosApp, name: &str, size: f32) -> Div {
+    use gpui::{ObjectFit, StyledImage as _, img};
     match app.covers.photo(name) {
-        Some(photo) => super::cover::cover(Some(photo), size, size / 2.0, name, app.pal),
+        Some(photo) => div()
+            .relative()
+            .flex_none()
+            .size(dp(size))
+            .rounded(dp(size / 2.0))
+            .overflow_hidden()
+            .child(
+                img(photo)
+                    .size_full()
+                    .rounded(dp(size / 2.0))
+                    .object_fit(ObjectFit::Cover),
+            ),
         None => super::cover::avatar_tile(name, size, app.pal),
     }
 }

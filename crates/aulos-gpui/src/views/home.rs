@@ -945,7 +945,7 @@ fn favourites_and_decades(
                 div()
                     .w(dp(col))
                     .flex_none()
-                    .child(decade_tiles(app, cx, &data.decades)),
+                    .child(decade_tiles(app, cx, &data.decades, col)),
             )
             .into_any_element();
     }
@@ -954,7 +954,7 @@ fn favourites_and_decades(
         column = column.child(favourites_list(app, cx, data, width));
     }
     if decades {
-        column = column.child(decade_tiles(app, cx, &data.decades));
+        column = column.child(decade_tiles(app, cx, &data.decades, width));
     }
     column.into_any_element()
 }
@@ -1099,7 +1099,13 @@ fn play_favourites(app: &mut AulosApp, start: usize, cx: &mut Context<AulosApp>)
 }
 
 /// The "Decades" heading over a three-column grid of 64 dp tiles.
-fn decade_tiles(app: &AulosApp, cx: &mut Context<AulosApp>, decades: &[DecadeCount]) -> AnyElement {
+fn decade_tiles(
+    app: &AulosApp,
+    cx: &mut Context<AulosApp>,
+    decades: &[DecadeCount],
+    width: f32,
+) -> AnyElement {
+    let tile_w = ((width - 16.0) / 3.0).floor();
     let pal = app.pal;
     let white = gpui::rgb(0xFFFFFF);
     let mut grid = div().flex().flex_col().gap(dp(8.0));
@@ -1113,8 +1119,8 @@ fn decade_tiles(app: &AulosApp, cx: &mut Context<AulosApp>, decades: &[DecadeCou
                 div()
                     .id(eid("decade", r, c))
                     .relative()
-                    .flex_1()
-                    .min_w_0()
+                    .flex_none()
+                    .w(dp(tile_w))
                     .h(dp(64.0))
                     .rounded(dp(radius::MD))
                     .overflow_hidden()
