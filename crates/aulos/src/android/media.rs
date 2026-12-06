@@ -6,10 +6,11 @@
 //! service that keeps the process (and its audio) alive in the background,
 //! a partial wake lock while playing, and the transport commands coming back.
 //!
-//! The Android counterpart of `media_session.rs` (web) and the desktop MPRIS
-//! backends: [`sync`] runs once per frame from `App::logic`, publishes what
-//! the session's [`MprisSnapshot`] says and returns the [`MprisCommand`]s the
-//! user gave through the system controls.
+//! The Android counterpart of the desktop MPRIS backends: [`sync`] runs after
+//! every session update (`AulosApp::run`) and publishes what the session's
+//! [`MprisSnapshot`] says; the [`MprisCommand`]s the user gives through the
+//! system controls reach the app as `Incoming::Media` on the channel
+//! [`attach`] registers, exactly like a desktop media key.
 //!
 //! Almost everything is plain JNI against framework classes (`MediaSession`,
 //! `Notification.MediaStyle`, `PowerManager`). Only what needs real Java
@@ -19,17 +20,21 @@
 //! [`native_command`], registered here with `RegisterNatives`. Without the
 //! dex (a plain `cargo apk build`) the layer logs a warning and stays off.
 
-use std::collections::VecDeque;
 use std::sync::{Mutex, PoisonError};
 
-use aulos_core::mpris::{MprisCommand, MprisSnapshot, MprisStatus, changed_beyond_ticking};
+use aulos_core::mpris::{
+    MprisCommand, MprisEvent, MprisSnapshot, MprisStatus, changed_beyond_ticking,
+};
 use aulos_core::session::Session;
+use futures::channel::mpsc::UnboundedSender;
 use jni::errors::Result as JniResult;
 use jni::objects::{Global, JClass, JObject, JValue};
 use jni::signature::MethodSignature;
 use jni::strings::JNIStr;
 use jni::sys::{jint, jlong};
 use jni::{Env, NativeMethod, jni_sig, jni_str, native_method};
+
+use crate::app::Incoming;
 
 const SERVICE_CLASS: &str = "io.github.m0rf30.aulos.MediaService";
 const CALLBACK_CLASS: &str = "io.github.m0rf30.aulos.MediaCallback";
@@ -53,11 +58,9 @@ const CMD_NEXT: jint = 4;
 const CMD_PREVIOUS: jint = 5;
 const CMD_SEEK: jint = 6;
 
-/// Commands the system sent, waiting for the next frame.
-static COMMANDS: Mutex<VecDeque<MprisCommand>> = Mutex::new(VecDeque::new());
-/// Wakes the UI when a command arrives; refreshed by [`sync`], so a relaunch
-/// in the same process does not wake the previous launch's context.
-static REPAINT: Mutex<Option<egui::Context>> = Mutex::new(None);
+/// Where the system's commands go; replaced by [`attach`], so a relaunch in
+/// the same process does not feed the previous launch's app.
+static SINK: Mutex<Option<UnboundedSender<Incoming>>> = Mutex::new(None);
 static STATE: Mutex<State> = Mutex::new(State::new());
 
 /// `MediaService.nativeCommand(int, long)`, registered with `RegisterNatives`.
@@ -80,39 +83,23 @@ fn native_command(_env: &mut Env, _class: JClass, command: jint, arg: jlong) -> 
         CMD_SEEK => MprisCommand::SetPosition(arg.saturating_mul(1000)),
         _ => return Ok(()),
     };
-    COMMANDS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push_back(command);
-    if let Some(ctx) = REPAINT
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .as_ref()
-    {
-        ctx.request_repaint();
+    if let Some(sink) = SINK.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
+        let _ = sink.unbounded_send(Incoming::Media(MprisEvent::Command(command)));
     }
     Ok(())
 }
 
-/// Publishes the session's playback state to Android and returns the
-/// commands the system controls sent since the last call.
-pub fn sync(ctx: &egui::Context, session: &mut Session) -> Vec<MprisCommand> {
-    {
-        // `egui::Context` is a shared handle: clone only when it changed.
-        let mut repaint = REPAINT.lock().unwrap_or_else(PoisonError::into_inner);
-        if repaint.as_ref() != Some(ctx) {
-            *repaint = Some(ctx.clone());
-        }
-    }
+/// Routes the system's transport commands to the app's incoming queue.
+pub fn attach(sink: UnboundedSender<Incoming>) {
+    *SINK.lock().unwrap_or_else(PoisonError::into_inner) = Some(sink);
+}
+
+/// Publishes the session's playback state to Android.
+pub fn sync(session: &mut Session) {
     STATE
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .publish(session);
-    COMMANDS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .drain(..)
-        .collect()
 }
 
 /// Ends the media session: removes the notification, stops the service and
@@ -121,6 +108,7 @@ pub fn shutdown() {
     let mut state = STATE.lock().unwrap_or_else(PoisonError::into_inner);
     // A relaunch in this process starts from scratch: whether the layer was
     // off, a stale snapshot or the service flag must not carry over.
+    *SINK.lock().unwrap_or_else(PoisonError::into_inner) = None;
     let backend = std::mem::replace(&mut state.backend, Backend::Untried);
     state.last = None;
     state.service_up = false;

@@ -314,6 +314,8 @@ impl AulosApp {
             self.session.set_seeking(false);
         }
         self.sync_streams();
+        #[cfg(target_os = "android")]
+        crate::android::media::sync(&mut self.session);
         cx.notify();
     }
 
@@ -432,6 +434,8 @@ impl Render for AulosApp {
         self.sync_window(window, cx);
         self.sync_tray_icon(window, cx);
         let pal = cx.pal();
+        #[cfg(target_os = "android")]
+        crate::android::sync_chrome(&pal);
         let body = if self.visualizer_open {
             views::visualizer::sync(self, cx);
             self.visualizer.clone().into_any_element()
@@ -444,6 +448,15 @@ impl Render for AulosApp {
         } else {
             "AulosApp"
         };
+        // The system bars and the keyboard cover the window's edges; content stays clear of them.
+        let insets = window.insets().effective();
+        let body = gpui::div()
+            .size_full()
+            .pt(insets.top.max(gpui::px(0.0)))
+            .pr(insets.right.max(gpui::px(0.0)))
+            .pb(insets.bottom.max(gpui::px(0.0)))
+            .pl(insets.left.max(gpui::px(0.0)))
+            .child(body);
         let root = gpui::div()
             .id("aulos")
             .key_context(context)

@@ -11,39 +11,39 @@
 
 #[cfg(target_os = "android")]
 mod android;
-#[cfg(desktop)]
+#[cfg(ui)]
 mod app;
-#[cfg(desktop)]
+#[cfg(ui)]
 mod art;
-#[cfg(desktop)]
+#[cfg(ui)]
 mod dialogs;
-#[cfg(desktop)]
+#[cfg(ui)]
 mod fonts;
-#[cfg(desktop)]
+#[cfg(ui)]
 mod host;
-#[cfg(desktop)]
+#[cfg(ui)]
 mod media_session;
-#[cfg(desktop)]
+#[cfg(ui)]
 mod nav;
-#[cfg(desktop)]
+#[cfg(ui)]
 mod notify;
-#[cfg(desktop)]
+#[cfg(ui)]
 mod overlay;
-#[cfg(desktop)]
+#[cfg(ui)]
 mod route;
-#[cfg(desktop)]
+#[cfg(ui)]
 mod shortcuts;
-#[cfg(desktop)]
+#[cfg(ui)]
 mod theme;
-#[cfg(desktop)]
+#[cfg(ui)]
 mod toast;
-#[cfg(desktop)]
+#[cfg(ui)]
 mod tray;
-#[cfg(desktop)]
+#[cfg(ui)]
 mod views;
-#[cfg(desktop)]
+#[cfg(ui)]
 mod viz;
-#[cfg(desktop)]
+#[cfg(ui)]
 mod widgets;
 
 /// The desktop entry: logging, the tokio runtime behind the session's effects, then the window.

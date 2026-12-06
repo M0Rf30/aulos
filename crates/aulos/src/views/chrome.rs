@@ -80,7 +80,10 @@ pub struct State {
 
 /// The window's height in dp.
 pub fn window_height(window: &Window) -> f32 {
-    f32::from(window.viewport_size().height) / f32::from(window.rem_size()) * 16.0
+    // Below the system bars and the keyboard, where the layout lives.
+    let insets = window.insets().effective();
+    let covered = insets.top.max(gpui::px(0.0)) + insets.bottom.max(gpui::px(0.0));
+    f32::from(window.viewport_size().height - covered) / f32::from(window.rem_size()) * 16.0
 }
 
 /// Lays out the window below the overlays.

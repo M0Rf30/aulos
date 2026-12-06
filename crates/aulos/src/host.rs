@@ -115,6 +115,12 @@ impl AulosApp {
     pub(crate) fn attach_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         crate::media_session::start(&self.spawner, self.tx.clone(), window);
         self.session.set_window_focused(window.is_window_active());
+        #[cfg(target_os = "android")]
+        {
+            // The system's transport controls feed the same queue as a desktop media key.
+            crate::android::media::attach(self.tx.clone());
+            crate::android::sync_clipboard(window.is_window_active(), cx);
+        }
 
         let this = cx.entity();
         window.on_window_should_close(cx, move |window, cx| {
@@ -125,8 +131,12 @@ impl AulosApp {
             cx.observe_window_bounds(window, |app, window, cx| {
                 app.track_window_geometry(window, cx);
             }),
-            cx.observe_window_activation(window, |app, window, _| {
+            cx.observe_window_activation(window, |app, window, cx| {
                 app.session.set_window_focused(window.is_window_active());
+                #[cfg(target_os = "android")]
+                crate::android::sync_clipboard(window.is_window_active(), cx);
+                #[cfg(not(target_os = "android"))]
+                let _ = cx;
             }),
             window.observe_window_visibility(move |visibility, window, cx| {
                 if visibility == WindowVisibility::Hidden {
@@ -385,6 +395,10 @@ impl AulosApp {
     /// saved once the window has settled. A hidden, minimized or full-screen window changes
     /// nothing, and a maximized one only the flag (its size is not the one to come back to).
     pub(crate) fn track_window_geometry(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // A phone's window is always the screen.
+        if cfg!(target_os = "android") {
+            return;
+        }
         if self.host.window_hidden || !window.is_visible() || window.is_fullscreen() {
             return;
         }

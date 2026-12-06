@@ -268,6 +268,93 @@ pub fn set_clipboard_text(text: &str) {
     }
 }
 
+/// What the two clipboards last agreed on: gpui-ce's Android backend keeps a private clipboard
+/// (no system access), so Aulos copies the system's text in when it comes to the foreground and
+/// its own text out when it leaves, and only what changed on that side.
+static CLIPBOARD_SEEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Mirrors the clipboards on a change of `active` (the window coming to or leaving the
+/// foreground). Android lets an app read the clipboard only once it has input focus, which
+/// follows the resume a little later, so the system's text is also looked at again shortly after.
+pub fn sync_clipboard(active: bool, cx: &mut gpui::App) {
+    if active {
+        clipboard_in(cx);
+        cx.spawn(async move |cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(400))
+                .await;
+            cx.update(clipboard_in);
+        })
+        .detach();
+    } else if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+        let mut seen = CLIPBOARD_SEEN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if seen.as_deref() != Some(&text) {
+            set_clipboard_text(&text);
+            *seen = Some(text);
+        }
+    }
+}
+
+/// Copies a new system clipboard text into gpui-ce's clipboard.
+fn clipboard_in(cx: &mut gpui::App) {
+    let Some(text) = clipboard_text() else { return };
+    let mut seen = CLIPBOARD_SEEN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if seen.as_deref() != Some(&text) {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+        *seen = Some(text);
+    }
+}
+
+/// Colors the system bars after the theme: the status bar like the page, the navigation bar like
+/// the tab bar or now bar above it, and their icons dark on a light theme and light on a dark one.
+/// Cheap to call every frame: only a change reaches the system.
+pub fn sync_chrome(pal: &crate::theme::Palette) {
+    use std::sync::Mutex;
+
+    static LAST: Mutex<Option<(u32, u32, bool)>> = Mutex::new(None);
+
+    let hex = |c: gpui::Rgba| {
+        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+        byte(c.red) << 16 | byte(c.green) << 8 | byte(c.blue)
+    };
+    let style = (hex(pal.bg), hex(pal.bg_bar), pal.dark);
+    {
+        let mut last = LAST
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *last == Some(style) {
+            return;
+        }
+        *last = Some(style);
+    }
+    gpui_mobile::set_system_chrome(&gpui_mobile::SystemChromeStyle {
+        status_bar_color: Some(style.0),
+        status_bar_style: if pal.dark {
+            gpui_mobile::StatusBarContentStyle::Light
+        } else {
+            gpui_mobile::StatusBarContentStyle::Dark
+        },
+        navigation_bar_color: Some(style.1),
+    });
+    let light = !pal.dark;
+    let result = with_activity(|env, activity| {
+        env.call_method(
+            activity,
+            jni_str!("aulosLightNavigationBar"),
+            jni_sig!("(Z)V"),
+            &[JValue::Bool(light)],
+        )?;
+        Ok(())
+    });
+    if let Some(Err(error)) = result {
+        tracing::warn!("navigation bar icons: {error}");
+    }
+}
+
 /// Opens `url` in the user's browser with an `ACTION_VIEW` intent.
 pub fn open_url(url: &str) -> Result<(), String> {
     let result = with_activity(|env, activity| {
@@ -298,133 +385,12 @@ pub fn open_url(url: &str) -> Result<(), String> {
     result.map_err(|e| format!("Could not open the browser: {e}"))
 }
 
-/// The system bars and display cutout, in pixels: `[left, top, right, bottom]`.
-/// The activity draws edge to edge, so the app keeps its content out of them.
-/// `None` until the window has insets. See [`window_insets`].
-pub fn system_insets() -> Option<[f32; 4]> {
-    window_insets().map(|insets| insets.system)
-}
-
-/// The height the soft keyboard covers at the bottom of the window, in pixels
-/// (0 while it is hidden or the window has no insets yet).
-pub fn ime_bottom() -> f32 {
-    window_insets().map_or(0.0, |insets| insets.ime_bottom)
-}
-
-/// What the window reports it is covered by, in pixels.
-#[derive(Clone, Copy)]
-struct WindowInsets {
-    /// `[left, top, right, bottom]` of the bars and the cutout (the
-    /// deprecated `getSystemWindowInset*` getters are the ones that exist on
-    /// every API level from 26).
-    system: [f32; 4],
-    /// The soft keyboard's height: `getInsets(Type.ime())` on API 30+, before
-    /// that what the system bottom inset adds to the stable one.
-    ime_bottom: f32,
-}
-
-/// Asked of the window at most a few times a second (the keyboard shows and
-/// hides within that time).
-fn window_insets() -> Option<WindowInsets> {
-    use std::sync::Mutex;
-    use std::time::{Duration, Instant};
-
-    static CACHE: Mutex<Option<(Instant, Option<WindowInsets>)>> = Mutex::new(None);
-    let mut cache = CACHE.lock().ok()?;
-    if let Some((at, value)) = *cache
-        && at.elapsed() < Duration::from_millis(150)
-    {
-        return value;
-    }
-    let read = with_activity(
-        |env, activity| -> jni::errors::Result<Option<WindowInsets>> {
-            let window = env
-                .call_method(
-                    activity,
-                    jni_str!("getWindow"),
-                    jni_sig!("()Landroid/view/Window;"),
-                    &[],
-                )?
-                .l()?;
-            let decor = env
-                .call_method(
-                    &window,
-                    jni_str!("getDecorView"),
-                    jni_sig!("()Landroid/view/View;"),
-                    &[],
-                )?
-                .l()?;
-            let insets = env
-                .call_method(
-                    &decor,
-                    jni_str!("getRootWindowInsets"),
-                    jni_sig!("()Landroid/view/WindowInsets;"),
-                    &[],
-                )?
-                .l()?;
-            if insets.is_null() {
-                return Ok(None);
-            }
-            let mut side = |name: &jni::strings::JNIStr| -> jni::errors::Result<f32> {
-                Ok(env.call_method(&insets, name, jni_sig!("()I"), &[])?.i()? as f32)
-            };
-            let system = [
-                side(jni_str!("getSystemWindowInsetLeft"))?,
-                side(jni_str!("getSystemWindowInsetTop"))?,
-                side(jni_str!("getSystemWindowInsetRight"))?,
-                side(jni_str!("getSystemWindowInsetBottom"))?,
-            ];
-            let stable_bottom = side(jni_str!("getStableInsetBottom"))?;
-            let sdk = env
-                .get_static_field(
-                    jni_str!("android/os/Build$VERSION"),
-                    jni_str!("SDK_INT"),
-                    jni_sig!("I"),
-                )?
-                .i()?;
-            let ime_bottom = if sdk >= 30 {
-                let ime = env
-                    .call_static_method(
-                        jni_str!("android/view/WindowInsets$Type"),
-                        jni_str!("ime"),
-                        jni_sig!("()I"),
-                        &[],
-                    )?
-                    .i()?;
-                let ime = env
-                    .call_method(
-                        &insets,
-                        jni_str!("getInsets"),
-                        jni_sig!("(I)Landroid/graphics/Insets;"),
-                        &[JValue::Int(ime)],
-                    )?
-                    .l()?;
-                env.get_field(&ime, jni_str!("bottom"), jni_sig!("I"))?
-                    .i()? as f32
-            } else {
-                (system[3] - stable_bottom).max(0.0)
-            };
-            Ok(Some(WindowInsets { system, ime_bottom }))
-        },
-    )?;
-    let value = match read {
-        Ok(value) => value,
-        Err(error) => {
-            tracing::warn!("window insets unavailable: {error}");
-            None
-        }
-    };
-    *cache = Some((Instant::now(), value));
-    value
-}
-
 /// Unpacks the MilkDrop presets bundled in the APK (`assets/presets`, the
 /// files of `aulos-core/assets/presets`) into the user preset folder, where
 /// the visualizer scans. A file is rewritten only when it is missing or its
 /// size differs, so a launch costs a directory listing once everything is in
 /// place, and presets the user added next to them are never touched. Failures
 /// are logged: the visualizer then just has fewer presets.
-#[cfg(feature = "visualizer")]
 fn install_presets(android: &AndroidApp) {
     let Some(dest) = aulos_core::visualizer::presets::user_preset_dir() else {
         return;
@@ -458,8 +424,9 @@ fn install_presets(android: &AndroidApp) {
     }
 }
 
-/// Starts the app inside the activity: private directories, logcat, a tokio
-/// runtime, then `eframe` on the activity's window.
+/// Starts the app inside the activity: private directories, logcat, a tokio runtime, then gpui-ce
+/// on the activity's window. `gpui_mobile` owns the event loop (lifecycle, input, the surface) and
+/// returns when the activity is destroyed.
 #[unsafe(no_mangle)]
 fn android_main(android: AndroidApp) {
     use tracing_subscriber::layer::SubscriberExt;
@@ -478,7 +445,9 @@ fn android_main(android: AndroidApp) {
     }
     if let Ok(logcat) = tracing_android::layer("Aulos") {
         tracing_subscriber::registry()
-            .with(tracing_subscriber::EnvFilter::new("info"))
+            .with(tracing_subscriber::EnvFilter::new(
+                "info,wgpu=warn,naga=warn",
+            ))
             .with(logcat)
             .try_init()
             // A relaunch reuses the process, whose subscriber is already set.
@@ -486,7 +455,6 @@ fn android_main(android: AndroidApp) {
     }
     ensure_audio_permission(base.as_deref());
     aulos_core::desktop::browser::set_url_opener(open_url);
-    #[cfg(feature = "visualizer")]
     install_presets(&android);
     aulos_core::i18n::init_from_system();
     aulos_core::online::transport::install();
@@ -499,25 +467,27 @@ fn android_main(android: AndroidApp) {
     {
         let _guard = runtime.enter();
         let spawner = aulos_core::task::Spawner::new(runtime.handle().clone());
-
-        let options = eframe::NativeOptions {
-            android_app: Some(android),
-            wgpu_options: crate::low_memory_wgpu(None),
-            ..Default::default()
-        };
-        if let Err(error) = eframe::run_native(
-            "Aulos",
-            options,
-            Box::new(|cc| Ok(Box::new(crate::app::App::new(cc, spawner)))),
-        ) {
-            tracing::error!("Aulos failed to start: {error}");
-        }
+        gpui_mobile::android::jni::run_native_activity(android, move |cx: &mut gpui::App| {
+            use gpui::AppContext as _;
+            crate::app::setup(cx);
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            cx.open_window(gpui::WindowOptions::default(), |window, cx| {
+                cx.new(|cx| crate::app::AulosApp::new(spawner, window, cx))
+            })
+            .expect("open window");
+            cx.activate(true);
+        });
     }
     // The activity is gone: the notification and the foreground service must
     // not outlive it (nothing would be left to drive playback).
     media::shutdown();
     // Dropping the runtime would wait for running scan/convert/tag jobs.
-    runtime.shutdown_timeout(crate::RUNTIME_SHUTDOWN);
+    runtime.shutdown_timeout(std::time::Duration::from_millis(500));
     // The activity pointer is dead from here on.
     *HOST
         .lock()

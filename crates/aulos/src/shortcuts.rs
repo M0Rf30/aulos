@@ -91,8 +91,9 @@ pub fn bind(cx: &mut App) {
 }
 
 impl AulosApp {
-    /// Escape: the topmost layer closes first.
-    pub fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Escape: the topmost layer closes first. Returns `false` when there was nothing to close or
+    /// go back to.
+    pub fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.views.mini.on {
             self.set_mini(false, window, cx);
         } else if self.dialog_open() {
@@ -112,7 +113,10 @@ impl AulosApp {
             self.set_expanded(false, cx);
         } else if self.can_go_back() {
             self.go_back(cx);
+        } else {
+            return false;
         }
+        true
     }
 
     /// Enter: the dialog first, else the page.
@@ -141,7 +145,12 @@ impl AulosApp {
                 app.toggle_play(cx);
             }
         }))
-        .on_action(cx.listener(|app, _: &Back, window, cx| app.escape(window, cx)))
+        .on_action(cx.listener(|app, _: &Back, window, cx| {
+            // Unhandled, Android's back button leaves the app (to the home screen).
+            if !app.escape(window, cx) {
+                cx.propagate();
+            }
+        }))
         .on_action(cx.listener(|app, _: &Confirm, window, cx| app.enter_key(window, cx)))
         .on_action(cx.listener(|app, _: &SelectPrevious, _, cx| app.page_key(PageKey::Up, cx)))
         .on_action(cx.listener(|app, _: &SelectNext, _, cx| app.page_key(PageKey::Down, cx)))

@@ -32,48 +32,91 @@ impl Filter {
     }
 }
 
-fn dialog(title: &str, filter: Option<&Filter>) -> rfd::AsyncFileDialog {
-    let dialog = rfd::AsyncFileDialog::new().set_title(title);
-    match filter {
-        Some(filter) => dialog.add_filter(&filter.name, &filter.extensions),
-        None => dialog,
+#[cfg(not(target_os = "android"))]
+mod native {
+    use super::*;
+
+    fn dialog(title: &str, filter: Option<&Filter>) -> rfd::AsyncFileDialog {
+        let dialog = rfd::AsyncFileDialog::new().set_title(title);
+        match filter {
+            Some(filter) => dialog.add_filter(&filter.name, &filter.extensions),
+            None => dialog,
+        }
+    }
+
+    /// One or more files; empty when cancelled.
+    pub async fn pick_files(title: &str, filter: Option<&Filter>) -> Vec<PathBuf> {
+        dialog(title, filter)
+            .pick_files()
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|file| file.path().to_path_buf())
+            .collect()
+    }
+
+    /// A single file; `None` when cancelled.
+    pub async fn pick_file(title: &str, filter: Option<&Filter>) -> Option<PathBuf> {
+        dialog(title, filter)
+            .pick_file()
+            .await
+            .map(|file| file.path().to_path_buf())
+    }
+
+    /// A folder; `None` when cancelled.
+    pub async fn pick_folder(title: &str) -> Option<PathBuf> {
+        dialog(title, None)
+            .pick_folder()
+            .await
+            .map(|file| file.path().to_path_buf())
+    }
+
+    /// A file to write, pre-named `file_name`; `None` when cancelled.
+    pub async fn save_file(
+        title: &str,
+        file_name: &str,
+        filter: Option<&Filter>,
+    ) -> Option<PathBuf> {
+        dialog(title, filter)
+            .set_file_name(file_name)
+            .save_file()
+            .await
+            .map(|file| file.path().to_path_buf())
     }
 }
 
-/// One or more files; empty when cancelled.
-pub async fn pick_files(title: &str, filter: Option<&Filter>) -> Vec<PathBuf> {
-    dialog(title, filter)
-        .pick_files()
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .map(|file| file.path().to_path_buf())
-        .collect()
+#[cfg(not(target_os = "android"))]
+pub use native::*;
+
+// Android has no portal and no path-based picker: its pickers always report a cancelled dialog,
+// and the library reads the shared Music folder (`aulos_core::paths`).
+
+/// One or more files; always empty on Android.
+#[cfg(target_os = "android")]
+pub async fn pick_files(_title: &str, _filter: Option<&Filter>) -> Vec<PathBuf> {
+    Vec::new()
 }
 
-/// A single file; `None` when cancelled.
-pub async fn pick_file(title: &str, filter: Option<&Filter>) -> Option<PathBuf> {
-    dialog(title, filter)
-        .pick_file()
-        .await
-        .map(|file| file.path().to_path_buf())
+/// A single file; always `None` on Android.
+#[cfg(target_os = "android")]
+pub async fn pick_file(_title: &str, _filter: Option<&Filter>) -> Option<PathBuf> {
+    None
 }
 
-/// A folder; `None` when cancelled.
-pub async fn pick_folder(title: &str) -> Option<PathBuf> {
-    dialog(title, None)
-        .pick_folder()
-        .await
-        .map(|file| file.path().to_path_buf())
+/// A folder; always `None` on Android.
+#[cfg(target_os = "android")]
+pub async fn pick_folder(_title: &str) -> Option<PathBuf> {
+    None
 }
 
-/// A file to write, pre-named `file_name`; `None` when cancelled.
-pub async fn save_file(title: &str, file_name: &str, filter: Option<&Filter>) -> Option<PathBuf> {
-    dialog(title, filter)
-        .set_file_name(file_name)
-        .save_file()
-        .await
-        .map(|file| file.path().to_path_buf())
+/// A file to write; always `None` on Android.
+#[cfg(target_os = "android")]
+pub async fn save_file(
+    _title: &str,
+    _file_name: &str,
+    _filter: Option<&Filter>,
+) -> Option<PathBuf> {
+    None
 }
 
 impl AulosApp {

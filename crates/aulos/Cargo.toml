@@ -73,13 +73,24 @@ ksni = { version = "0.3.7", default-features = false, features = ["tokio"] }
 raw-window-handle = "0.6"
 wgpu = { version = "31", default-features = false, features = ["dx12"] }
 
-# Android: the NativeActivity glue `android_main` receives, and logcat output.
-# (The gpui-ce Android entry replaces the egui one; see `src/android`.)
+# Android: gpui-ce on its android-activity backend (`gpui_ce_mobile`, reached through
+# `gpui_ce_platform`), the NativeActivity glue `android_main` receives and logcat output. The
+# visualizer runs on lactea's own Vulkan device and is read back (`viz/readback.rs`).
 [target.'cfg(target_os = "android")'.dependencies]
+aulos-core = { workspace = true, features = ["visualizer"] }
 android-activity = { version = "0.6", features = ["native-activity"] }
 tracing-android = "0.2"
-# The activity is reached over JNI: permissions, clipboard, insets, media session.
+# The activity is reached over JNI: permissions, clipboard, media session.
 jni = "0.22"
+gpui = { package = "gpui-ce", version = "0.3.0", default-features = false, features = ["image-default-formats"] }
+gpui_mobile = { package = "gpui_ce_mobile", version = "0.3.0" }
+# Text input element (selection, clipboard, IME, caret) for the search box and forms.
+gpui_ce_elements = "0.3.0"
+lactea = "0.3.3"
+lactea-host = "0.3.3"
+chrono = "0.4"
+log = "0.4"
+image.workspace = true
 tokio = { workspace = true, features = ["full"] }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 futures = "0.3"
@@ -105,8 +116,8 @@ winresource = "0.1"
 
 [features]
 default = []
-# MilkDrop visualizer's PCM capture in the backend. The desktop build always enables it
-# (it draws the visualizer with lactea); Android and the browser opt in here.
+# MilkDrop visualizer's PCM capture in the backend. The desktop and Android builds always
+# enable it (they draw the visualizer with lactea); the browser opts in here.
 visualizer = ["aulos-core/visualizer"]
 
 [package.metadata.bundle]
