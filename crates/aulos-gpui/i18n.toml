@@ -1,0 +1,6 @@
+fallback_language = "en"
+
+# Shares the workspace-root translations with the other crates.
+[fluent]
+assets_dir = "../../i18n"
+domain = "aulos"
