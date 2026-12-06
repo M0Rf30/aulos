@@ -15,14 +15,24 @@ env:
   RUST_BACKTRACE: 1
   # Same feature set as release binaries (see release.yml).
   FEATURES: visualizer
-  # Native libraries needed by eframe/winit (xkbcommon, Wayland; X11/GL/Vulkan
-  # are dlopen()ed at runtime), cpal (ALSA) and the `visualizer` feature (MPD
-  # capture: PipeWire/SPA; the lactea engine is pure Rust on wgpu and needs no
-  # extra dev packages). Verified on Ubuntu 24.04.
+  # Native libraries needed by gpui-ce (xkbcommon incl. the X11 flavour, Wayland, XCB,
+  # fontconfig, EGL/GLES headers; Vulkan itself is dlopen()ed at runtime), cpal (ALSA)
+  # and the `visualizer` feature (MPD capture: PipeWire/SPA; the lactea engine is pure
+  # Rust on wgpu and needs no extra dev packages). Per gpui-ce's SETUP.md, Ubuntu 24.04.
   APT_DEPS: >-
     pkg-config
     libxkbcommon-dev
+    libxkbcommon-x11-dev
     libwayland-dev
+    libx11-dev
+    libxcb-shape0-dev
+    libxcb-xfixes0-dev
+    libxcb-randr0-dev
+    libxcb-xinput-dev
+    libegl1-mesa-dev
+    libgles2-mesa-dev
+    libglib2.0-dev
+    libfontconfig-dev
     libasound2-dev
     libpipewire-0.3-dev
     libspa-0.2-dev
@@ -76,12 +86,12 @@ jobs:
         run: |
           cargo check -p aulos-core --all-targets --locked --features "$FEATURES"
           if cargo tree -p aulos-core -e normal --prefix none --locked --features "$FEATURES" \
-            | grep -E '^(winit|egui[a-z_]*|eframe) '; then
+            | grep -E '^(winit|egui[a-z_]*|eframe|gpui[a-z_-]*) '; then
             echo "::error::aulos-core must not depend on a UI toolkit"
             exit 1
           fi
 
-  # The egui app also builds for the browser (see pages.yml). Native-only
+  # The app is also meant to run in the browser (see pages.yml). Native-only
   # dependencies are gated by target, so no system packages are needed here.
   wasm:
     name: Check (wasm32)
@@ -107,7 +117,22 @@ jobs:
       - name: Run clippy
         run: cargo clippy --target wasm32-unknown-unknown -p aulos --locked -- -D warnings
 
-  # The egui app also builds as an Android APK (NativeActivity, `cargo apk`).
+      # The page itself: the same trunk build pages.yml deploys (index.html, wasm-bindgen glue,
+      # the optimized wasm bundle).
+      - name: Install trunk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: trunk
+
+      - name: Build web app
+        working-directory: crates/aulos
+        # wasm-bindgen reads the `target_features` section that `strip` would drop; wasm-opt
+        # strips the bundle afterwards.
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: "false"
+        run: trunk build --release
+
+  # The app is also meant to build as an Android APK (NativeActivity, `cargo apk`).
   # Ubuntu runners ship the SDK and NDK; cargo-apk signs with the debug key.
   android:
     name: Build (Android)
@@ -156,8 +181,11 @@ jobs:
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" >/dev/null || true
           cargo apk build -p aulos --lib
-          # Adds the playback service (classes.dex + manifest <service>).
+          # Adds the Java side: the playback service (classes.dex + manifest <service>) and
+          # the activity (classes2.dex, compiled from android/java).
           crates/aulos/android/package.sh debug
+          # No emulator here: check the APK has what the app starts from.
+          crates/aulos/android/verify_apk.sh target/debug/apk/aulos.apk
 
       - uses: actions/upload-artifact@v7
         with:

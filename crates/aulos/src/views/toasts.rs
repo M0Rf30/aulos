@@ -1,141 +1,162 @@
-//! Transient toasts: an inverse pill at the bottom centre.
+//! The toast stack: pills centred above the now bar, newest at the bottom. Raise toasts with
+//! `AulosApp::toast / toast_error / toast_rich`; the model lives in `crate::toast`.
 
-use crate::app::ToastAction;
-use crate::app::{App, ToastKind};
-use crate::theme::{self, ColorExt, size};
-use crate::widgets::{paint_icon, paint_text, text_width};
-use egui::{
-    Align, Align2, Area, CornerRadius, Frame, Id, Margin, Order, RichText, Sense, Stroke, vec2,
+use gpui::ColorExt as _;
+use std::time::Duration;
+
+use gpui::{
+    Animation, AnimationExt, AnyElement, Context, FontWeight, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, StatefulInteractiveElement, Styled, div,
 };
-use egui_phosphor::regular;
 
-pub fn show(app: &mut App, ctx: &egui::Context) {
-    if app.toasts.is_empty() {
+use crate::app::AulosApp;
+use crate::theme::{dp, size};
+use crate::toast::{Toast, ToastAction, ToastKind};
+use crate::widgets::{Icon, icon};
+
+/// Runs the action chip of toast `id` and dismisses the toast.
+pub fn run_action(app: &mut AulosApp, id: u64, cx: &mut Context<AulosApp>) {
+    let Some(at) = app.overlays.toasts.iter().position(|t| t.id == id) else {
         return;
+    };
+    let toast = app.overlays.toasts.remove(at);
+    match toast.action {
+        Some(ToastAction::RestoreStation(station)) => {
+            let effect = app.session.radio.restore(station);
+            app.run(effect, cx);
+        }
+        Some(ToastAction::AllowMusicFolders) => super::settings::allow_pending_folders(app, cx),
+        None => {}
     }
-    let now = ctx.input(|i| i.time);
-    // Their life starts when they are first on screen, on this window's clock.
-    for toast in &mut app.toasts {
-        toast.born.get_or_insert(now);
-    }
+    cx.notify();
+}
+
+/// How long a toast takes to fade out at the end of its life.
+pub const FADE_OUT: Duration = Duration::from_millis(250);
+
+/// The opacity a toast has `age` into its `life`: it fades out over the last [`FADE_OUT`].
+pub fn fade_out(age: Duration, life: Duration) -> f32 {
+    (life.saturating_sub(age).as_secs_f32() / FADE_OUT.as_secs_f32()).clamp(0.0, 1.0)
+}
+
+fn pill(toast: &Toast, app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
     let pal = app.pal;
-    let mut y = size::NOW_BAR + 16.0;
-    let mut dismissed = None;
-    let mut actions: Vec<usize> = Vec::new();
-    for (i, toast) in app.toasts.iter().enumerate().rev() {
-        let age = toast.age(now);
-        let fade = ((toast.life - age) / 0.25)
-            .clamp(0.0, 1.0)
-            .min((age / 0.12).clamp(0.0, 1.0)) as f32;
-        let (bg, fg) = match toast.kind {
-            ToastKind::Info => (pal.text, pal.bg),
-            ToastKind::Error => (pal.danger, egui::Color32::WHITE),
-        };
-        let mut close = false;
-        let mut act = false;
-        let resp = Area::new(Id::unique(("toast", i)))
-            .order(Order::Tooltip)
-            .anchor(Align2::CENTER_BOTTOM, egui::vec2(0.0, -y))
-            .show(ctx, |ui| {
-                ui.set_opacity(fade);
-                Frame::new()
-                    .fill(bg)
-                    .stroke(Stroke::new(1.0, bg.alpha(0.2)))
-                    .corner_radius(10)
-                    .shadow(theme::shadow([0, 12], 30, 115))
-                    .inner_margin(Margin {
-                        left: 14,
-                        right: 6,
-                        top: 0,
-                        bottom: 0,
-                    })
-                    .show(ui, |ui| {
-                        ui.set_height(42.0);
-                        ui.spacing_mut().item_spacing.x = 12.0;
-                        ui.horizontal_centered(|ui| {
-                            let icon = toast.icon.unwrap_or(match toast.kind {
-                                ToastKind::Info => regular::INFO,
-                                ToastKind::Error => regular::WARNING_CIRCLE,
-                            });
-                            ui.label(RichText::new(icon).font(theme::icon(15.0)).color(fg));
-                            let text = RichText::new(&toast.text)
-                                .font(theme::medium(13.0))
-                                .color(fg);
-                            ui.spacing_mut().item_spacing.x = 0.0;
-                            // A long message (an OS error, say) must not push the
-                            // close button off the screen: leave room for it, the
-                            // icon and the action, and truncate the rest.
-                            let action_w = toast.action.as_ref().map_or(0.0, |a| {
-                                text_width(ui, &a.label(), theme::semibold(13.0)) + 36.0
-                            });
-                            let room = (ctx.content_rect().width() - 24.0).min(560.0);
-                            let text_max = (room - 20.0 - 27.0 - 38.0 - action_w).max(80.0);
-                            ui.scope(|ui| {
-                                ui.set_max_width(text_max);
-                                ui.add(egui::Label::new(text).truncate())
-                                    .on_hover_text(&toast.text);
-                            });
-                            if let Some(subject) = &toast.subject {
-                                ui.label(RichText::new(subject).font(theme::bold(13.0)).color(fg));
-                                ui.label(
-                                    RichText::new(&toast.suffix)
-                                        .font(theme::medium(13.0))
-                                        .color(fg),
-                                );
-                            }
-                            ui.spacing_mut().item_spacing.x = 12.0;
-                            if let Some(action) = &toast.action {
-                                let label = action.label();
-                                let label = label.as_str();
-                                let w = text_width(ui, label, theme::semibold(13.0)) + 24.0;
-                                let (rect, r) =
-                                    ui.allocate_exact_size(vec2(w, 30.0), Sense::click());
-                                let fill = fg.alpha(if r.hovered() { 0.16 } else { 0.10 });
-                                ui.painter().rect_filled(rect, CornerRadius::same(7), fill);
-                                paint_text(
-                                    ui.painter(),
-                                    rect,
-                                    Align::Center,
-                                    label,
-                                    theme::semibold(13.0),
-                                    fg,
-                                );
-                                if r.clicked() {
-                                    act = true;
-                                }
-                            }
-                            let (rect, r) =
-                                ui.allocate_exact_size(vec2(26.0, 30.0), Sense::click());
-                            let color = if r.hovered() { fg } else { fg.alpha(0.6) };
-                            paint_icon(ui.painter(), rect.center(), regular::X, 13.0, color, false);
-                            if r.clicked() {
-                                close = true;
-                            }
-                        });
-                    });
-            })
-            .response;
-        if act {
-            actions.push(i);
-        }
-        if close || act {
-            dismissed = Some(i);
-        }
-        y += resp.rect.height() + 8.0;
+    let fade_out = if app.session.config.config.reduce_motion {
+        1.0
+    } else {
+        fade_out(toast.born.elapsed(), toast.life)
+    };
+    let (bg, fg) = match toast.kind {
+        ToastKind::Info => (pal.text, pal.bg),
+        ToastKind::Error => (pal.danger, gpui::rgb(0xffffff)),
+    };
+    let fg: gpui::Rgba = fg;
+    let id = toast.id;
+    let glyph = toast.icon.unwrap_or(match toast.kind {
+        ToastKind::Info => Icon::Info,
+        ToastKind::Error => Icon::WarningCircle,
+    });
+    let max_w = (app.width - 24.0).min(560.0);
+    let mut row = div()
+        .id(("toast", id))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(12.0))
+        .h(dp(42.0))
+        .max_w(dp(max_w))
+        .pl(dp(14.0))
+        .pr(dp(6.0))
+        .rounded(dp(10.0))
+        .bg(bg)
+        .border_1()
+        .border_color(bg.opacity(0.2))
+        .shadow_lg()
+        .text_size(dp(13.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(fg)
+        .child(icon(glyph, 15.0, false, fg))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .min_w_0()
+                .child(div().truncate().child(toast.text.clone()))
+                .children(toast.subject.clone().map(|subject| {
+                    div()
+                        .flex()
+                        .flex_none()
+                        .child(div().font_weight(FontWeight::BOLD).child(subject))
+                        .child(toast.suffix.clone())
+                })),
+        );
+    if let Some(action) = &toast.action {
+        row = row.child(
+            div()
+                .id(("toast-action", id))
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(dp(30.0))
+                .px(dp(12.0))
+                .rounded(dp(7.0))
+                .bg(fg.opacity(0.10))
+                .hover(move |s| s.bg(fg.opacity(0.16)))
+                .cursor_pointer()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(action.label())
+                .on_click(cx.listener(move |app, _, _, cx| run_action(app, id, cx))),
+        );
     }
-    if let Some(i) = dismissed {
-        let toast = app.toasts.remove(i);
-        if actions.contains(&i) {
-            match toast.action {
-                Some(ToastAction::RestoreStation(station)) => {
-                    let effect = app.session.radio.restore(station);
-                    app.run(effect);
-                }
-                Some(ToastAction::AllowMusicFolders) => {
-                    super::settings::allow_pending_folders(app);
-                }
-                None => {}
-            }
-        }
+    row.child(
+        div()
+            .id(("toast-close", id))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .w(dp(26.0))
+            .h(dp(30.0))
+            .cursor_pointer()
+            .opacity(0.6)
+            .hover(|s| s.opacity(1.0))
+            .child(icon(Icon::X, 13.0, false, fg))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |app, _, _, cx| app.dismiss_toast(id, cx))),
+    )
+    .with_animation(
+        ("toast-in", id),
+        Animation::new(Duration::from_millis(120)),
+        move |el, t| el.opacity(t.min(fade_out)),
+    )
+    .into_any_element()
+}
+
+pub fn render(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
+    let toasts = &app.overlays.toasts;
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom(dp(size::NOW_BAR + 16.0))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(dp(8.0))
+        .children(toasts.iter().map(|toast| pill(toast, app, cx)))
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_toast_fades_out_over_the_end_of_its_life() {
+        let life = Duration::from_secs(5);
+        assert_eq!(fade_out(Duration::from_secs(1), life), 1.0);
+        assert_eq!(fade_out(Duration::from_millis(4750), life), 1.0);
+        assert!((fade_out(Duration::from_millis(4875), life) - 0.5).abs() < 1e-3);
+        assert_eq!(fade_out(Duration::from_secs(6), life), 0.0);
     }
 }

@@ -28,7 +28,7 @@ Local library, MPD and Subsonic/OpenSubsonic, internet radio, podcasts, a 10-ban
 
 ---
 
-Aulos is a modern music player for Linux, Windows and macOS, written in Rust. It plays your local library, drives MPD servers and streams from Subsonic/OpenSubsonic servers, with internet radio, podcasts, synced lyrics, a 10-band equalizer, a MilkDrop visualizer and a Picard-style tag editor. The interface is a native [egui](https://github.com/emilk/egui) app: dark by default, tinted by the colour of the cover that is playing.
+Aulos is a modern music player for Linux, Windows and macOS, written in Rust. It plays your local library, drives MPD servers and streams from Subsonic/OpenSubsonic servers, with internet radio, podcasts, synced lyrics, a 10-band equalizer, a MilkDrop visualizer and a Picard-style tag editor. The interface is a native [gpui-ce](https://github.com/gpui-ce/gpui-ce) app: dark by default, tinted by the colour of the cover that is playing.
 
 The name comes from the *aulos*, the double pipe of ancient Greece; the logo's two slanted reeds are a nod to it.
 

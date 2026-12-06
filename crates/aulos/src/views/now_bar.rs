@@ -1,664 +1,695 @@
-//! The 76px now-playing bar: track, transport + seek, and the side controls.
+//! The bar at the bottom (port of `crates/aulos/src/views/now_bar.rs`): the track with its
+//! quality badge, favourite and rating; transport and seek; and the side controls (queue,
+//! properties, lyrics, visualizer, expand, volume). On the compact layout it is the phone's
+//! player strip instead.
 
-use crate::app::{App, Sheet};
-use crate::theme::{self, Theme};
-use crate::widgets::gesture::{self, Swipe};
-use crate::widgets::{
-    IconBtn, RatingColors, cover_image, paint_icon, paint_text, quality_badge, rating_stars,
-    seek_bar, slider_bar,
-};
+use std::time::Duration;
+
 use aulos_core::config::RepeatMode;
 use aulos_core::format::format_duration;
-use egui::{Align, Layout, Rect, Sense, Ui, pos2, vec2};
-use egui_phosphor::{fill, regular};
+use aulos_core::library::Track;
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    StatefulInteractiveElement, Styled, Window, div,
+};
 
-pub fn show(app: &mut App, ui: &mut Ui) {
-    if app.compact() {
-        mini_bar(app, ui);
-        return;
-    }
-    let bar = ui.max_rect();
-    let inner = Rect::from_min_max(
-        pos2(bar.left() + 12.0, bar.top() + 1.0),
-        pos2(bar.right() - 16.0, bar.bottom()),
-    );
-    let gap = 16.0;
-    let right_auto = 3.0 * 30.0 + 2.0 * 2.0 + 6.0 + 30.0;
-    let (left_w, mid_w, right_w) = if app.narrow() {
-        let flex = inner.width() - 2.0 * gap - right_auto;
-        (flex / 2.2, flex * 1.2 / 2.2, right_auto)
-    } else {
-        let flex = inner.width() - 2.0 * gap;
-        (flex / 3.3, flex * 1.3 / 3.3, flex / 3.3)
-    };
-    let col = |x: f32, w: f32| Rect::from_min_size(pos2(x, inner.top()), vec2(w, inner.height()));
-    let left = col(inner.left(), left_w);
-    let mid = col(left.right() + gap, mid_w);
-    let right = col(mid.right() + gap, right_w);
+use crate::app::AulosApp;
+use crate::overlay::Sheet;
+use crate::theme::{FONT_MONO, Quality, dp, radius, size};
+use crate::widgets::{
+    ContextMenuExt, Icon, IconButton, Marquee, RatingStars, cover, icon, quality_badge,
+};
 
-    ui.scope_builder(
-        egui::UiBuilder::new()
-            .max_rect(left)
-            .layout(Layout::left_to_right(Align::Center)),
-        |ui| track_info(app, ui),
-    );
-    ui.scope_builder(
-        egui::UiBuilder::new()
-            .max_rect(mid)
-            .layout(Layout::top_down(Align::Center)),
-        |ui| transport(app, ui, mid),
-    );
-    ui.scope_builder(
-        egui::UiBuilder::new()
-            .max_rect(right)
-            .layout(Layout::right_to_left(Align::Center)),
-        |ui| side_controls(app, ui),
-    );
+use super::menus;
+
+fn clock(d: Duration) -> String {
+    format_duration(d.as_secs())
 }
 
-/// The phone's player strip: cover and title (tap opens the full player),
-/// play/pause, next, and a hairline progress rail on top.
-fn mini_bar(app: &mut App, ui: &mut Ui) {
-    let t = Theme::get(ui.ctx());
-    let bar = ui.max_rect();
-    let track = app.session.playback.current_track.clone();
-    let has_track = track.is_some();
-    let playing = app.session.playback.is_playing();
-    let live = track.as_ref().is_some_and(|t| t.is_live_stream());
-    let duration = track.as_ref().map_or(Duration::ZERO, |t| t.duration);
+/// Width of the elapsed / remaining labels: fits `−1:00:00`.
+const LABEL_W: f32 = 56.0;
 
-    // Progress hairline (the seek bar lives in the full player).
-    let frac = if live || duration.is_zero() {
+/// Syncs the shared seek and volume sliders with the player.
+fn sync_sliders(app: &mut AulosApp, duration: Duration, live: bool, cx: &mut Context<AulosApp>) {
+    let position = app.session.playback.position;
+    let fraction = if duration.is_zero() {
         0.0
     } else {
-        (app.session.playback.position.as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0)
+        (position.as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0)
     };
-    let rail = Rect::from_min_size(bar.left_top() + vec2(0.0, 1.0), vec2(bar.width(), 2.0));
-    ui.painter().rect_filled(rail, 0.0, t.pal.surface_2);
-    ui.painter().rect_filled(
-        Rect::from_min_size(rail.min, vec2(rail.width() * frac, rail.height())),
-        0.0,
-        t.accent.fill,
-    );
+    app.seek.update(cx, |s, cx| {
+        s.set_value(fraction, cx);
+        s.set_enabled(!duration.is_zero() && !live, cx);
+    });
+    let volume = app.current_volume();
+    app.volume.update(cx, |s, cx| s.set_value(volume, cx));
+}
 
-    let btn = theme::size::TOUCH;
-    let cy = bar.center().y + 1.0;
-    let cover = Rect::from_center_size(pos2(bar.left() + 12.0 + 22.0, cy), vec2(44.0, 44.0));
-    let buttons_w = 2.0 * btn + 8.0;
-    let text = Rect::from_min_max(
-        pos2(cover.right() + 10.0, bar.top() + 4.0),
-        pos2(bar.right() - buttons_w, bar.bottom()),
-    );
-
-    // Whole left block opens the expanded player: tap or swipe up; a
-    // sideways swipe skips.
-    let tap = ui.interact(
-        Rect::from_min_max(cover.left_top(), pos2(text.right(), bar.bottom())),
-        ui.scope_id().with("mini-open"),
-        Sense::click_and_drag(),
-    );
-    let swipe = gesture::pan(&tap).release.and_then(|r| r.swipe());
-    if let Some(track) = &track {
-        let key = track.cover_key();
-        cover_image(ui, &app.covers, cover, app.covers.thumb(&key), &key, 6);
-        paint_text(
-            ui.painter(),
-            Rect::from_min_size(pos2(text.left(), cy - 18.0), vec2(text.width(), 18.0)),
-            Align::Min,
-            &track.title,
-            theme::semibold(13.5),
-            t.pal.text,
-        );
-        paint_text(
-            ui.painter(),
-            Rect::from_min_size(pos2(text.left(), cy), vec2(text.width(), 16.0)),
-            Align::Min,
-            &track.artist,
-            theme::regular(12.0),
-            t.pal.text_2,
-        );
+fn speaker_icon(volume: f32) -> Icon {
+    if volume <= 0.001 {
+        Icon::SpeakerX
+    } else if volume < 0.4 {
+        Icon::SpeakerLow
     } else {
-        ui.painter().rect_filled(cover, 6.0, t.pal.surface_2);
-        paint_icon(
-            ui.painter(),
-            cover.center(),
-            regular::MUSIC_NOTES,
-            20.0,
-            t.pal.text_4,
-            false,
-        );
-        paint_text(
-            ui.painter(),
-            Rect::from_min_size(pos2(text.left(), cy - 9.0), vec2(text.width(), 18.0)),
-            Align::Min,
-            &aulos_core::fl!("nowbar-nothing-playing"),
-            theme::semibold(13.5),
-            t.pal.text_2,
-        );
-    }
-    if has_track {
-        match swipe {
-            Some(Swipe::Up) => app.expanded = true,
-            Some(Swipe::Left) => {
-                let u = app.session.next_track();
-                app.run(u);
-            }
-            Some(Swipe::Right) => {
-                let u = app.session.previous_track();
-                app.run(u);
-            }
-            _ => {}
-        }
-        if tap.clicked() {
-            app.expanded = true;
-        }
-    }
-
-    let next_rect = Rect::from_center_size(pos2(bar.right() - 8.0 - btn / 2.0, cy), vec2(btn, btn));
-    let play_rect = next_rect.translate(vec2(-btn, 0.0));
-    let play = ui.interact(play_rect, ui.scope_id().with("mini-play"), Sense::click());
-    ui.painter().circle_filled(
-        play_rect.center(),
-        18.0,
-        if has_track {
-            t.accent.fill
-        } else {
-            t.pal.surface_2
-        },
-    );
-    paint_icon(
-        ui.painter(),
-        play_rect.center(),
-        if playing { fill::PAUSE } else { fill::PLAY },
-        17.0,
-        if has_track {
-            t.accent.on_fill
-        } else {
-            t.pal.text_4
-        },
-        true,
-    );
-    if play.clicked() {
-        app.toggle_play();
-    }
-    let next = ui.interact(next_rect, ui.scope_id().with("mini-next"), Sense::click());
-    paint_icon(
-        ui.painter(),
-        next_rect.center(),
-        fill::SKIP_FORWARD,
-        18.0,
-        if has_track { t.pal.text } else { t.pal.text_4 },
-        true,
-    );
-    if next.clicked() && has_track {
-        let u = app.session.next_track();
-        app.run(u);
+        Icon::SpeakerHigh
     }
 }
 
-fn track_info(app: &mut App, ui: &mut Ui) {
-    let t = Theme::get(ui.ctx());
-    ui.spacing_mut().item_spacing.x = 12.0;
-    let Some(track) = app.session.playback.current_track.clone() else {
-        // Nothing playing: an empty cover slot and a hint.
-        let (rect, _) = ui.allocate_exact_size(vec2(52.0, 52.0), Sense::hover());
-        ui.painter().rect_filled(rect, 6.0, t.pal.surface_2);
-        paint_icon(
-            ui.painter(),
-            rect.center(),
-            regular::MUSIC_NOTES,
-            20.0,
-            t.pal.text_4,
-            false,
-        );
-        // Same box as a playing track's title block, so the two lines centre
-        // on the cover slot instead of hugging the top of the bar.
-        let w = ui.available_width();
-        ui.allocate_ui_with_layout(vec2(w, 52.0), Layout::top_down(Align::Min), |ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            ui.add_space(8.0);
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(aulos_core::fl!("nowbar-nothing-playing"))
-                        .font(theme::semibold(13.5))
-                        .color(t.pal.text_2),
-                )
-                .truncate(),
-            );
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(aulos_core::fl!("nowbar-pick-something"))
-                        .font(theme::regular(12.5))
-                        .color(t.pal.text_3),
-                )
-                .truncate(),
-            );
-        });
-        return;
+/// The track block: cover (opens the expanded view), title, artist with the quality badge,
+/// heart and rating. Right click opens the track menu.
+fn track_info(
+    app: &mut AulosApp,
+    track: Option<Track>,
+    width: f32,
+    cx: &mut Context<AulosApp>,
+) -> AnyElement {
+    let pal = app.pal;
+    let accent = app.accent;
+    let reduce = app.session.config.config.reduce_motion;
+    let Some(track) = track else {
+        return div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(dp(12.0))
+            .w(dp(width))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_none()
+                    .size(dp(52.0))
+                    .rounded(dp(radius::SM))
+                    .bg(pal.surface_2)
+                    .child(icon(Icon::MusicNotes, 20.0, false, pal.text_4)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(dp(2.0))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(dp(13.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(pal.text_2)
+                            .child(aulos_core::fl!("nowbar-nothing-playing")),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(dp(12.5))
+                            .text_color(pal.text_3)
+                            .child(aulos_core::fl!("nowbar-pick-something")),
+                    ),
+            )
+            .into_any_element();
     };
-
-    let (rect, resp) = ui.allocate_exact_size(vec2(52.0, 52.0), Sense::click());
     let key = track.cover_key();
-    cover_image(ui, &app.covers, rect, app.covers.thumb(&key), &key, 6);
-    if resp
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
-    {
-        app.expanded = true;
-    }
-
+    let image = app.covers.thumb(&key, &app.session.library.covers, cx);
     let fav = app
         .session
         .library
         .favorite_state(Some(&track), &track.key())
         .unwrap_or(track.is_favorite);
-    // Heart and rating star.
-    let heart_w = 16.0 + 12.0 + 2.0 + STAR_W;
-    let quality = App::quality_of(&track);
-    // The block is as wide as its widest line (as in the design), so the heart
-    // sits right after it; long titles stop at the column edge.
-    let badge_w = if quality.is_some() { 52.0 } else { 0.0 };
-    let title_w = crate::widgets::text_width(ui, &track.title, theme::semibold(13.5));
-    let artist_w = crate::widgets::text_width(ui, &track.artist, theme::regular(12.5)) + badge_w;
-    let text_w = (title_w.max(artist_w) + 2.0).min((ui.available_width() - heart_w).max(40.0));
-    ui.allocate_ui_with_layout(vec2(text_w, 52.0), Layout::top_down(Align::Min), |ui| {
-        ui.spacing_mut().item_spacing.y = 2.0;
-        ui.add_space(8.0);
-        let (title_rect, _) = ui.allocate_exact_size(vec2(text_w, 17.0), Sense::hover());
-        crate::widgets::marquee_text(
-            ui,
-            title_rect,
-            crate::widgets::marquee_id("nowbar", &track.title),
-            &track.title,
-            theme::semibold(13.5),
-            t.pal.text,
-            t.pal.bg_bar,
-            true,
-        );
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let (artist_rect, _) =
-                ui.allocate_exact_size(vec2((text_w - badge_w).max(20.0), 17.0), Sense::hover());
-            let used = paint_text(
-                ui.painter(),
-                artist_rect,
-                Align::Min,
-                &track.artist,
-                theme::regular(12.5),
-                t.pal.text_2,
-            );
-            if let Some(q) = quality {
-                // Badge sits right after the artist text.
-                let badge = Rect::from_min_size(
-                    pos2(artist_rect.left() + used + 8.0, artist_rect.top() + 1.0),
-                    vec2(48.0, 15.0),
-                );
-                ui.scope_builder(egui::UiBuilder::new().max_rect(badge), |ui| {
-                    quality_badge(ui, q);
-                });
-            }
-        });
-    });
-    let (hrect, hresp) = ui.allocate_exact_size(vec2(heart_w - 2.0 - STAR_W, 24.0), Sense::click());
-    let (srect, _) = ui.allocate_exact_size(vec2(STAR_W, 24.0), Sense::hover());
-    let colors = RatingColors {
-        on: t.accent.fill,
-        off: t.pal.text_3,
-        hover: t.pal.text,
-        backdrop: t.pal.bg_bar,
-    };
     let current = track.rating.unwrap_or(0);
-    if let Some(stars) = rating_stars(
-        ui,
-        ui.scope_id().with("nowbar-rating"),
-        srect,
-        current,
-        15.0,
-        &colors,
-    ) {
-        app.rate(&track, stars);
+
+    let heart_track = track.clone();
+    let heart = IconButton::new(
+        "nowbar-heart",
+        Icon::Heart,
+        if fav { accent.fill } else { pal.text_3 },
+        pal.hover,
+    )
+    .size(24.0, 16.0)
+    .tip(if fav {
+        aulos_core::fl!("nowbar-favorite-remove")
+    } else {
+        aulos_core::fl!("nowbar-favorite-add")
+    })
+    .when(fav, IconButton::filled)
+    .on_click(cx.listener(move |app, _, _, cx| app.toggle_favorite(&heart_track, cx)));
+    let rate_track = track.clone();
+    let this = cx.entity();
+    let stars = RatingStars::new("nowbar-rating", current, cx)
+        .size(20.0)
+        .colors(accent.fill, pal.text_3, pal.text)
+        .backdrop(pal.bg_bar)
+        .on_rate(move |stars, _, cx| {
+            let track = rate_track.clone();
+            this.update(cx, |app, cx| app.rate(&track, stars, cx));
+        });
+
+    let menu_track = track.clone();
+    let mut text = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(dp(2.0))
+        .child(
+            Marquee::new("nowbar-title", track.title.clone())
+                .size(13.5, 17.0)
+                .weight(FontWeight::SEMIBOLD)
+                .color(pal.text)
+                .bg(pal.bg_bar)
+                .reduce_motion(reduce),
+        );
+    let mut sub = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(8.0))
+        .h(dp(17.0))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(dp(12.5))
+                .text_color(pal.text_2)
+                .child(track.artist.clone()),
+        );
+    if let Some(quality) = Quality::of(&track) {
+        sub = sub.child(quality_badge(quality, pal));
     }
-    let (glyph, filled, color) = if fav {
-        (fill::HEART, true, t.accent.fill)
-    } else {
-        (
-            regular::HEART,
-            false,
-            if hresp.hovered() {
-                t.pal.text
-            } else {
-                t.pal.text_3
-            },
-        )
-    };
-    paint_icon(ui.painter(), hrect.center(), glyph, 16.0, color, filled);
-    if hresp
-        .on_hover_text(if fav {
-            aulos_core::fl!("nowbar-favorite-remove")
-        } else {
-            aulos_core::fl!("nowbar-favorite-add")
-        })
-        .clicked()
-    {
-        app.toggle_favorite(&track);
-    }
-}
+    text = text.child(sub);
 
-/// Width of one rating star cell (the folded star, and each of the five).
-const STAR_W: f32 = 20.0;
-
-/// Width of the elapsed / remaining labels: fits `\u{2212}1:00:00`.
-const LABEL_W: f32 = 56.0;
-
-fn transport(app: &mut App, ui: &mut Ui, col: Rect) {
-    let t = Theme::get(ui.ctx());
-    let playing = app.session.playback.is_playing();
-    let track = app.session.playback.current_track.as_ref();
-    let live = track.is_some_and(|t| t.is_live_stream());
-    let has_track = track.is_some();
-    let duration = track.map_or(Duration::ZERO, |t| t.duration);
-    let shuffle = app.session.config.config.shuffle;
-    let repeat = app.session.config.config.repeat_mode;
-    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-
-    ui.add_space(((col.height() - (36.0 + 6.0 + 16.0)) / 2.0).max(0.0));
-    // Buttons row, centred.
-    let n = if app.narrow() { 5.0 } else { 6.0 };
-    let row_w = (n - 1.0) * 30.0 + 36.0 + n * 6.0 - 6.0;
-    let (row, _) = ui.allocate_exact_size(vec2(row_w, 36.0), Sense::hover());
-    ui.scope_builder(
-        egui::UiBuilder::new()
-            .max_rect(row)
-            .layout(Layout::left_to_right(Align::Center)),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            if IconBtn::new(regular::SHUFFLE)
-                .icon_size(16.0)
-                .color(if shuffle { t.accent.text } else { t.pal.text_2 })
-                .dot(shuffle)
-                .tip(aulos_core::fl!("nowbar-shuffle"))
-                .show(ui)
-                .clicked()
-            {
-                let u = app.session.toggle_shuffle();
-                app.run(u);
-            }
-            if IconBtn::new(fill::SKIP_BACK)
-                .filled(true)
-                .icon_size(17.0)
-                .color(t.pal.text)
-                .enabled(has_track)
-                .tip(aulos_core::fl!("nowbar-previous"))
-                .show(ui)
-                .clicked()
-            {
-                let u = app.session.previous_track();
-                app.run(u);
-            }
-            let (disc, resp) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
-            let fill_c = if resp.hovered() {
-                t.accent.fill.gamma_multiply(0.92)
-            } else {
-                t.accent.fill
-            };
-            ui.painter().circle_filled(disc.center(), 18.0, fill_c);
-            paint_icon(
-                ui.painter(),
-                disc.center(),
-                if playing { fill::PAUSE } else { fill::PLAY },
-                17.0,
-                t.accent.on_fill,
-                true,
-            );
-            if resp
-                .on_hover_text(if playing {
-                    aulos_core::fl!("nowbar-pause")
-                } else {
-                    aulos_core::fl!("nowbar-play")
-                })
-                .clicked()
-            {
-                app.toggle_play();
-            }
-            if !app.narrow()
-                && IconBtn::new(fill::STOP)
-                    .filled(true)
-                    .icon_size(15.0)
-                    .color(t.pal.text_2)
-                    .enabled(has_track)
-                    .tip(aulos_core::fl!("nowbar-stop"))
-                    .show(ui)
-                    .clicked()
-            {
-                let u = app.session.stop();
-                app.run(u);
-            }
-            if IconBtn::new(fill::SKIP_FORWARD)
-                .filled(true)
-                .icon_size(17.0)
-                .color(t.pal.text)
-                .enabled(has_track)
-                .tip(aulos_core::fl!("nowbar-next"))
-                .show(ui)
-                .clicked()
-            {
-                let u = app.session.next_track();
-                app.run(u);
-            }
-            let (glyph, on) = match repeat {
-                RepeatMode::None => (regular::REPEAT, false),
-                RepeatMode::All => (regular::REPEAT, true),
-                RepeatMode::One => (regular::REPEAT_ONCE, true),
-            };
-            if IconBtn::new(glyph)
-                .icon_size(16.0)
-                .color(if on { t.accent.text } else { t.pal.text_2 })
-                .dot(on)
-                .tip(aulos_core::fl!("nowbar-repeat"))
-                .show(ui)
-                .clicked()
-            {
-                let u = app.session.cycle_repeat();
-                app.run(u);
-            }
-        },
-    );
-
-    // Times + seek bar.
-    let position = app.session.playback.position;
-    let frac = match app.seek_preview {
-        Some(f) => f,
-        None if duration.is_zero() => 0.0,
-        None => (position.as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0),
-    };
-    let width = col.width().min(520.0);
-    let (line, _) = ui.allocate_exact_size(vec2(width, 16.0), Sense::hover());
-    let shown = Duration::from_secs_f32(frac * duration.as_secs_f32());
-    let elapsed = if live {
-        aulos_core::fl!("nowbar-live")
-    } else {
-        format_duration(shown.as_secs())
-    };
-    let remaining = if live || duration < Duration::from_secs(1) {
-        String::new()
-    } else {
-        format!(
-            "\u{2212}{}",
-            format_duration(duration.saturating_sub(shown).as_secs())
-        )
-    };
-    let mono = theme::mono(11.0);
-    paint_text(
-        ui.painter(),
-        Rect::from_min_size(line.min, vec2(LABEL_W, 16.0)),
-        Align::Max,
-        &elapsed,
-        mono.clone(),
-        t.pal.text_2,
-    );
-    paint_text(
-        ui.painter(),
-        Rect::from_min_size(
-            pos2(line.right() - LABEL_W, line.top()),
-            vec2(LABEL_W, 16.0),
-        ),
-        Align::Min,
-        &remaining,
-        mono,
-        t.pal.text_2,
-    );
-    let rail = Rect::from_min_max(
-        pos2(line.left() + LABEL_W + 10.0, line.top()),
-        pos2(line.right() - LABEL_W - 10.0, line.bottom()),
-    );
-    let seek = ui
-        .scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
-            seek_bar(
-                ui,
-                frac,
-                4.0,
-                rail.width(),
-                has_track && !live && !duration.is_zero(),
-                duration.as_secs_f32(),
+    div()
+        .id("nowbar-track")
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(12.0))
+        .w(dp(width))
+        .on_context_menu(cx.entity(), move |app, _| {
+            menus::track_menu(
+                app,
+                &menu_track,
+                Some(aulos_core::player::party::stop_after_flag()),
             )
         })
-        .inner;
-    app.seek_preview = seek.dragging;
-    if let Some(f) = seek.released {
-        let u = app.session.seek_fraction(f);
-        app.run(u);
-        app.seek_preview = None;
-    }
+        .child(
+            div()
+                .id("nowbar-cover")
+                .flex_none()
+                .cursor_pointer()
+                .on_click(cx.listener(|app, _, _, cx| app.set_expanded(true, cx)))
+                .child(cover(image, 52.0, radius::SM, &key, pal)),
+        )
+        .child(text)
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_none()
+                .items_center()
+                .gap(dp(2.0))
+                .child(heart)
+                .when(width > 300.0, |d| d.child(stars)),
+        )
+        .into_any_element()
 }
 
-use std::time::Duration;
+/// Transport buttons, then the times around the seek slider.
+fn transport(
+    app: &mut AulosApp,
+    track_live: bool,
+    duration: Duration,
+    width: f32,
+    cx: &mut Context<AulosApp>,
+) -> AnyElement {
+    let pal = app.pal;
+    let accent = app.accent;
+    let narrow = app.narrow();
+    let playback = &app.session.playback;
+    let playing = playback.is_playing();
+    let has_track = playback.current_track.is_some();
+    let config = &app.session.config.config;
+    let (shuffle, repeat) = (config.shuffle, config.repeat_mode);
 
-fn side_controls(app: &mut App, ui: &mut Ui) {
-    let t = Theme::get(ui.ctx());
-    ui.spacing_mut().item_spacing.x = 2.0;
-    // Right-to-left: volume first, then the buttons.
-    if !app.narrow() {
-        let vol = app.volume();
-        let (resp, new) = slider_bar(ui, vol, vec2(84.0, 20.0), t.pal.text_1);
-        if let Some(v) = new {
-            let u = app.session.set_volume(v);
-            app.run(u);
-        }
-        if resp.drag_stopped() || resp.clicked() {
-            app.session.commit_volume();
-        }
-    }
-    let vol = app.volume();
-    let speaker = if vol <= 0.001 {
-        regular::SPEAKER_X
-    } else if vol < 0.4 {
-        regular::SPEAKER_LOW
-    } else {
-        regular::SPEAKER_HIGH
+    let ghost = |id: &'static str, glyph: Icon, color, glyph_size: f32| {
+        IconButton::new(id, glyph, color, pal.hover).size(30.0, glyph_size)
     };
-    let muted = vol <= 0.001;
-    let mut speaker_btn = IconBtn::new(speaker).icon_size(16.0).tip(if app.narrow() {
-        aulos_core::fl!("nowbar-volume")
-    } else {
-        aulos_core::fl!("nowbar-mute")
-    });
-    if muted {
-        speaker_btn = speaker_btn.color(t.pal.danger);
-    }
-    let speaker_resp = speaker_btn.show(ui);
-    if app.narrow() {
-        // Narrow: the speaker opens a volume popover (with a mute button).
-        egui::Popup::menu(&speaker_resp).show(|ui| {
-            ui.set_min_width(150.0);
-            ui.horizontal(|ui| {
-                if IconBtn::new(speaker)
-                    .size(28.0)
-                    .icon_size(16.0)
-                    .color(if muted { t.pal.danger } else { t.pal.text_2 })
-                    .tip(if muted {
-                        aulos_core::fl!("nowbar-unmute")
-                    } else {
-                        aulos_core::fl!("nowbar-mute")
-                    })
-                    .show(ui)
-                    .clicked()
-                {
-                    let u = app.session.toggle_mute();
-                    app.run(u);
-                }
-                let (resp, new) = slider_bar(ui, app.volume(), vec2(110.0, 20.0), t.pal.text_1);
-                if let Some(v) = new {
-                    let u = app.session.set_volume(v);
-                    app.run(u);
-                }
-                if resp.drag_stopped() || resp.clicked() {
-                    app.session.commit_volume();
-                }
-            });
-        });
-    } else if speaker_resp.clicked() {
-        let u = app.session.toggle_mute();
-        app.run(u);
-    }
-    ui.add_space(4.0);
-
-    // Buttons, right to left: expand, [visualizer], properties, lyrics, queue.
-    if IconBtn::new(regular::ARROWS_OUT_SIMPLE)
-        .icon_size(16.0)
-        .tip(aulos_core::fl!("nowbar-expand"))
-        .show(ui)
-        .clicked()
-    {
-        app.expanded = true;
-    }
-    #[cfg(feature = "visualizer")]
-    if !app.narrow()
-        && app.viz_available()
-        && IconBtn::new(regular::WAVEFORM)
-            .icon_size(16.0)
-            .tip(aulos_core::fl!("nowbar-visualizer"))
-            .show(ui)
-            .clicked()
-    {
-        app.set_visualizer(true);
-    }
-    if !app.narrow() {
-        let open = app.sheet == Some(Sheet::Properties);
-        if IconBtn::new(regular::INFO)
-            .icon_size(16.0)
-            .active(open)
-            .tip(aulos_core::fl!("nowbar-properties"))
-            .show(ui)
-            .clicked()
-        {
-            if open {
-                app.sheet = None;
+    let mut buttons = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(dp(6.0))
+        .h(dp(36.0))
+        .child(
+            ghost(
+                "shuffle",
+                Icon::Shuffle,
+                if shuffle { accent.text } else { pal.text_2 },
+                16.0,
+            )
+            .when(shuffle, |b| b.dot(accent.text))
+            .tip(aulos_core::fl!("nowbar-shuffle"))
+            .on_click(cx.listener(|app, _, _, cx| app.toggle_shuffle(cx))),
+        )
+        .child(
+            ghost("previous", Icon::SkipBack, pal.text, 17.0)
+                .filled()
+                .disabled(!has_track)
+                .tip(aulos_core::fl!("nowbar-previous"))
+                .on_click(cx.listener(|app, _, _, cx| app.previous_track(cx))),
+        )
+        .child(
+            IconButton::new(
+                "play",
+                if playing { Icon::Pause } else { Icon::Play },
+                accent.on_fill,
+                pal.hover,
+            )
+            .size(36.0, 17.0)
+            .filled()
+            .disc(accent.fill)
+            .disabled(!has_track)
+            .tip(if playing {
+                aulos_core::fl!("nowbar-pause")
             } else {
+                aulos_core::fl!("nowbar-play")
+            })
+            .on_click(cx.listener(|app, _, _, cx| app.toggle_play(cx))),
+        );
+    if !narrow {
+        buttons = buttons.child(
+            ghost("stop", Icon::Stop, pal.text_2, 15.0)
+                .filled()
+                .disabled(!has_track)
+                .tip(aulos_core::fl!("nowbar-stop"))
+                .on_click(cx.listener(|app, _, _, cx| app.stop(cx))),
+        );
+    }
+    buttons = buttons
+        .child(
+            ghost("next", Icon::SkipForward, pal.text, 17.0)
+                .filled()
+                .disabled(!has_track)
+                .tip(aulos_core::fl!("nowbar-next"))
+                .on_click(cx.listener(|app, _, _, cx| app.next_track(cx))),
+        )
+        .child(
+            ghost(
+                "repeat",
+                if repeat == RepeatMode::One {
+                    Icon::RepeatOnce
+                } else {
+                    Icon::Repeat
+                },
+                if repeat != RepeatMode::None {
+                    accent.text
+                } else {
+                    pal.text_2
+                },
+                16.0,
+            )
+            .when(repeat != RepeatMode::None, |b| b.dot(accent.text))
+            .tip(aulos_core::fl!("nowbar-repeat"))
+            .on_click(cx.listener(|app, _, _, cx| app.cycle_repeat(cx))),
+        );
+
+    let (dragging, held) = {
+        let seek = app.seek.read(cx);
+        (seek.dragging(), seek.value())
+    };
+    let position = app.session.playback.position;
+    let shown = if dragging {
+        duration.mul_f32(held)
+    } else {
+        position
+    };
+    let elapsed = if track_live {
+        aulos_core::fl!("nowbar-live")
+    } else {
+        clock(shown)
+    };
+    let remaining = if track_live || duration < Duration::from_secs(1) {
+        String::new()
+    } else {
+        format!("\u{2212}{}", clock(duration.saturating_sub(shown)))
+    };
+    let mono = |text: String, right: bool| {
+        let d = div()
+            .w(dp(LABEL_W))
+            .flex_none()
+            .font_family(FONT_MONO)
+            .text_size(dp(11.0))
+            .text_color(pal.text_2)
+            .child(text);
+        if right { d } else { d.text_right() }
+    };
+    let seek_row = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(10.0))
+        .w(dp(width.min(520.0)))
+        .h(dp(16.0))
+        .child(mono(elapsed, false))
+        .child(div().flex_1().child(app.seek.clone()))
+        .child(mono(remaining, true));
+
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(dp(6.0))
+        .w(dp(width))
+        .child(buttons)
+        .child(seek_row)
+        .into_any_element()
+}
+
+/// Queue, properties, lyrics, visualizer, expand, and the volume.
+fn side_controls(app: &mut AulosApp, width: f32, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pal = app.pal;
+    let narrow = app.narrow();
+    let sheet = app.sheet;
+    let volume = app.current_volume();
+    let muted = volume <= 0.001;
+    let speaker = speaker_icon(volume);
+    let volume_open = app.views.chrome.volume_open;
+
+    let mut row = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_end()
+        .gap(dp(2.0))
+        .w(dp(width))
+        .child(
+            IconButton::toggle("queue", Icon::Queue, sheet == Some(Sheet::Queue), cx)
+                .size(30.0, 16.0)
+                .tip(aulos_core::fl!("nowbar-queue"))
+                .on_click(cx.listener(|app, _, _, cx| app.toggle_sheet(Sheet::Queue, cx))),
+        )
+        .child(
+            IconButton::ghost("lyrics", Icon::MicrophoneStage, cx)
+                .size(30.0, 16.0)
+                .tip(aulos_core::fl!("nowbar-lyrics"))
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.views.expanded.show_lyrics = true;
+                    app.set_expanded(true, cx);
+                })),
+        );
+    if !narrow {
+        row = row.child(
+            IconButton::toggle(
+                "properties",
+                Icon::Info,
+                sheet == Some(Sheet::Properties),
+                cx,
+            )
+            .size(30.0, 16.0)
+            .tip(aulos_core::fl!("nowbar-properties"))
+            .on_click(cx.listener(|app, _, _, cx| {
+                if app.sheet == Some(Sheet::Properties) {
+                    app.close_sheet(cx);
+                    return;
+                }
                 if let Some(track) = app.session.playback.current_track.clone() {
                     let effect = app.session.open_track_properties(track);
-                    app.run(effect);
+                    app.run(effect, cx);
                 }
-                app.sheet = Some(Sheet::Properties);
-            }
+                app.open_sheet(Sheet::Properties, cx);
+            })),
+        );
+        if crate::viz::SUPPORTED {
+            row = row.child(
+                IconButton::ghost("visualizer", Icon::Waveform, cx)
+                    .size(30.0, 16.0)
+                    .tip(aulos_core::fl!("nowbar-visualizer"))
+                    .on_click(cx.listener(|app, _, _, cx| app.set_visualizer(true, cx))),
+            );
         }
     }
-    if IconBtn::new(regular::MICROPHONE_STAGE)
-        .icon_size(16.0)
-        .tip(aulos_core::fl!("nowbar-lyrics"))
-        .show(ui)
-        .clicked()
-    {
-        app.views.expanded.show_lyrics = true;
-        app.expanded = true;
+    row = row.child(
+        IconButton::ghost("expand", Icon::ArrowsOutSimple, cx)
+            .size(30.0, 16.0)
+            .tip(aulos_core::fl!("nowbar-expand"))
+            .on_click(cx.listener(|app, _, _, cx| app.set_expanded(true, cx))),
+    );
+    row = row.child(div().w(dp(4.0)));
+
+    let speaker_color = if muted { pal.danger } else { pal.text_2 };
+    let mut speaker_btn = IconButton::new("mute", speaker, speaker_color, pal.hover)
+        .size(30.0, 16.0)
+        .tip(if narrow {
+            aulos_core::fl!("nowbar-volume")
+        } else {
+            aulos_core::fl!("nowbar-mute")
+        });
+    speaker_btn = if narrow {
+        speaker_btn.on_click(cx.listener(|app, _, _, cx| {
+            let state = &mut app.views.chrome;
+            state.volume_open = !state.volume_open;
+            cx.notify();
+        }))
+    } else {
+        speaker_btn.on_click(cx.listener(|app, _, _, cx| app.toggle_mute(cx)))
+    };
+    row = row.child(speaker_btn);
+    if !narrow {
+        row = row.child(
+            div()
+                .w(dp(84.0))
+                .flex_none()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(app.volume.clone()),
+        );
+    } else if volume_open {
+        let this = cx.entity();
+        row = row.child(
+            div()
+                .id("nowbar-volume-popover")
+                .absolute()
+                .bottom(dp(size::NOW_BAR - 4.0))
+                .right(dp(0.0))
+                .w(dp(180.0))
+                .h(dp(40.0))
+                .px(dp(10.0))
+                .rounded(dp(radius::LG))
+                .bg(pal.surface_3)
+                .border_1()
+                .border_color(pal.stroke_strong)
+                .shadow_lg()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(dp(8.0))
+                .occlude()
+                .on_mouse_down_out(move |_, _, cx| {
+                    this.update(cx, |app, cx| {
+                        app.views.chrome.volume_open = false;
+                        cx.notify();
+                    });
+                })
+                .child(
+                    IconButton::new("mute-popover", speaker, speaker_color, pal.hover)
+                        .size(28.0, 16.0)
+                        .tip(if muted {
+                            aulos_core::fl!("nowbar-unmute")
+                        } else {
+                            aulos_core::fl!("nowbar-mute")
+                        })
+                        .on_click(cx.listener(|app, _, _, cx| app.toggle_mute(cx))),
+                )
+                .child(div().flex_1().child(app.volume.clone())),
+        );
     }
-    let open = app.sheet == Some(Sheet::Queue);
-    if IconBtn::new(regular::QUEUE)
-        .icon_size(16.0)
-        .active(open)
-        .tip(aulos_core::fl!("nowbar-queue"))
-        .show(ui)
-        .clicked()
-    {
-        app.sheet = if open { None } else { Some(Sheet::Queue) };
-    }
+    row.relative().into_any_element()
+}
+
+pub fn render(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pal = app.pal;
+    let track = app.session.playback.current_track.clone();
+    let live = track.as_ref().is_some_and(Track::is_live_stream);
+    let duration = match &track {
+        Some(t) if !live => t.duration,
+        _ => Duration::ZERO,
+    };
+    sync_sliders(app, duration, live, cx);
+
+    // Columns: gap 16; wide splits what is left 1 : 1.3 : 1, narrow gives the controls a fixed
+    // width and the rest 2.2 : 1.2.
+    let gap = 16.0;
+    let inner = app.width - 12.0 - 16.0;
+    let (left_w, mid_w, right_w) = if app.narrow() {
+        let right = 3.0 * 30.0 + 2.0 * 2.0 + 6.0 + 30.0;
+        let flex = inner - 2.0 * gap - right;
+        (flex / 2.2, flex * 1.2 / 2.2, right)
+    } else {
+        let flex = inner - 2.0 * gap;
+        (flex / 3.3, flex * 1.3 / 3.3, flex / 3.3)
+    };
+    let left = track_info(app, track, left_w.max(0.0), cx);
+    let mid = transport(app, live, duration, mid_w.max(0.0), cx);
+    let right = side_controls(app, right_w.max(0.0), cx);
+
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(gap))
+        .w_full()
+        .h(dp(size::NOW_BAR))
+        .flex_none()
+        .pl(dp(12.0))
+        .pr(dp(16.0))
+        .bg(pal.bg_bar)
+        .border_t_1()
+        .border_color(pal.stroke)
+        .child(left)
+        .child(mid)
+        .child(right)
+        .into_any_element()
+}
+
+/// The compact layout's player strip: cover and title (tap opens the full player), play/pause,
+/// next, and a hairline progress rail on top.
+pub fn render_compact(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pal = app.pal;
+    let accent = app.accent;
+    let track = app.session.playback.current_track.clone();
+    let has_track = track.is_some();
+    let playing = app.session.playback.is_playing();
+    let live = track.as_ref().is_some_and(Track::is_live_stream);
+    let duration = track.as_ref().map_or(Duration::ZERO, |t| t.duration);
+    let fraction = if live || duration.is_zero() {
+        0.0
+    } else {
+        (app.session.playback.position.as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0)
+    };
+
+    let info = match &track {
+        Some(track) => {
+            let key = track.cover_key();
+            let image = app.covers.thumb(&key, &app.session.library.covers, cx);
+            div()
+                .flex()
+                .flex_row()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .gap(dp(10.0))
+                .child(cover(image, 44.0, radius::SM, &key, pal))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(dp(13.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(pal.text)
+                                .child(track.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(dp(12.0))
+                                .text_color(pal.text_2)
+                                .child(track.artist.clone()),
+                        ),
+                )
+        }
+        None => div()
+            .flex()
+            .flex_row()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap(dp(10.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_none()
+                    .size(dp(44.0))
+                    .rounded(dp(radius::SM))
+                    .bg(pal.surface_2)
+                    .child(icon(Icon::MusicNotes, 20.0, false, pal.text_4)),
+            )
+            .child(
+                div()
+                    .truncate()
+                    .text_size(dp(13.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(pal.text_2)
+                    .child(aulos_core::fl!("nowbar-nothing-playing")),
+            ),
+    };
+    let info = info.id("mini-open").cursor_pointer().when(has_track, |d| {
+        d.on_click(cx.listener(|app, _, _, cx| app.set_expanded(true, cx)))
+    });
+
+    let play = IconButton::new(
+        "mini-play",
+        if playing { Icon::Pause } else { Icon::Play },
+        if has_track {
+            accent.on_fill
+        } else {
+            pal.text_4
+        },
+        pal.hover,
+    )
+    .size(size::TOUCH, 17.0)
+    .filled()
+    .disc(if has_track {
+        accent.fill
+    } else {
+        pal.surface_2
+    })
+    .disabled(!has_track)
+    .on_click(cx.listener(|app, _, _, cx| app.toggle_play(cx)));
+    let next = IconButton::new(
+        "mini-next",
+        Icon::SkipForward,
+        if has_track { pal.text } else { pal.text_4 },
+        pal.hover,
+    )
+    .size(size::TOUCH, 18.0)
+    .filled()
+    .disabled(!has_track)
+    .on_click(cx.listener(|app, _, _, cx| app.next_track(cx)));
+
+    div()
+        .relative()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(8.0))
+        .w_full()
+        .h(dp(size::MINI_BAR))
+        .flex_none()
+        .px(dp(12.0))
+        .bg(pal.bg_bar)
+        .border_t_1()
+        .border_color(pal.stroke)
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .w_full()
+                .h(dp(2.0))
+                .bg(pal.surface_2)
+                .child(div().h_full().w(gpui::relative(fraction)).bg(accent.fill)),
+        )
+        .child(info)
+        .child(play)
+        .child(next)
+        .into_any_element()
 }

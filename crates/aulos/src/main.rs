@@ -1,14 +1,17 @@
-//! Desktop and web entry; everything lives in the library (`lib.rs`).
+// SPDX-FileCopyrightText: 2026 Gianluca Boiano
+// SPDX-License-Identifier: GPL-3.0-only
 
-// A release build on Windows is a GUI program: no console window behind it.
-#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
-
-#[cfg(not(target_arch = "wasm32"))]
-fn main() -> eframe::Result {
-    aulos_app::run()
+#[cfg(desktop)]
+fn main() {
+    aulos_app::run();
 }
 
+// The browser: trunk runs this when the page loads.
 #[cfg(target_arch = "wasm32")]
 fn main() {
     aulos_app::run_web();
 }
+
+// Android enters through the library (`android_main`).
+#[cfg(target_os = "android")]
+fn main() {}

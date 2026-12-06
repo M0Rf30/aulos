@@ -3,7 +3,7 @@ name = "aulos"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "A music player built on the Aulos backend (egui front end, early prototype)"
+description = "A music player built on the Aulos backend, drawn with gpui-ce"
 repository.workspace = true
 
 [lib]
@@ -17,55 +17,96 @@ crate-type = ["cdylib", "rlib"]
 # UI-only crate: depends on `aulos-core` (the backend), never the other way round.
 [dependencies]
 aulos-core.workspace = true
-tagcore.workspace = true
-playcore.workspace = true
 i18n-embed-fl.workspace = true
-# eframe's default features pull in the X11/Wayland backends, which Android
-# does not have: they are listed per target below instead.
-eframe = { version = "0.38.0", default-features = false, features = ["default_fonts", "links", "wgpu"] }
-egui = "0.38.0"
-egui-phosphor = { version = "0.15.0", features = ["fill"] }
-futures = "0.3"
-urlencoding.workspace = true
-# `Instant`/`SystemTime` that also work in the browser (std types natively).
-web-time = "1"
-# Local hour of day for the Home greeting.
-chrono = "0.4"
 tracing.workspace = true
-# MilkDrop visualizer (feature `visualizer`). 0.3 drives the host's own wgpu 31
-# device, the very one eframe renders with, so frames never leave the GPU.
-lactea = { version = "0.3.0", optional = true }
+# The visualizer engine and its wgpu (31, the one gpui-ce's renderer is patched to, see the root
+# manifest); lactea-render selects the wgpu backends per target.
+lactea = "0.3.3"
+wgpu = { version = "31", default-features = false }
 
-# Everything that needs an operating system: the tokio runtime the core's
-# effects run on, native dialogs, the console log.
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-tokio = { workspace = true, features = ["full"] }
-tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+# The gpui-ce build: desktop (Linux, FreeBSD, macOS, Windows) and the browser.
+[target.'cfg(not(any(target_os = "android")))'.dependencies]
+# The visualizer feature also carries the preset catalogue the visualizer view lists.
+aulos-core = { workspace = true, features = ["visualizer"] }
+chrono = "0.4"
+gpui = { package = "gpui-ce", version = "0.3.0", features = ["custom-gpu"] }
+raw-window-handle = "0.6"
+log = "0.4"
+# The fade length limit the playback settings slider spans.
+playcore.workspace = true
+futures = "0.3"
+# Text input element (selection, clipboard, IME, caret) for the search box and forms.
+gpui_ce_elements = "0.3.0"
+# Decoded cover/backdrop pixels become gpui `RenderImage` frames.
+image.workspace = true
+web-time = "1"
 
-[target.'cfg(not(target_os = "android"))'.dependencies]
-eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "wayland", "web_screen_reader", "x11"] }
+# gpui's device is shared with lactea where gpui renders with wgpu (Linux, FreeBSD, macOS with
+# the `macos-wgpu` renderer, the browser). Elsewhere lactea runs on its own device and the frames
+# are read back (`viz/readback.rs`).
+[target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos", target_arch = "wasm32"))'.dependencies]
+gpui_ce_wgpu = { version = "0.3.0", features = ["custom-gpu"] }
 
-# Native file/folder dialogs (XDG portal on Linux, Win32 / NSOpenPanel
-# elsewhere). The portal backend needs no GTK. Android has no such dialog.
+# Desktop only: the tokio runtime behind the session's effects, the log, the native dialogs, and
+# lactea's own-device helpers (read-back). The browser has none of them.
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
+lactea-host = "0.3.3"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+gpui_platform = { package = "gpui_ce_platform", version = "0.3.0" }
+# Native file and folder pickers (XDG desktop portal).
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 
-# Linux only: the system tray icon (StatusNotifierItem, pure Rust over D-Bus,
-# no GTK). Rides the zbus 5 / tokio stack already linked for MPRIS.
+# macOS: gpui's wgpu renderer instead of its native Metal one exposes the window's device
+# (`WgpuContextHandle`), so the visualizer draws into a texture of gpui's own Metal device.
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { package = "gpui_ce_platform", version = "0.3.0", features = ["macos-wgpu"] }
+# The mini player's always-on-top request sets the window level (`topmost.rs`).
+objc2 = "0.6"
+
+# The mini player's always-on-top request: `_NET_WM_STATE` on X11, the window level on macOS.
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.x11rb]
+version = "0.13"
+# Linux only: the system tray icon (StatusNotifierItem, pure Rust over D-Bus, no GTK).
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = { version = "0.3.7", default-features = false, features = ["tokio"] }
 
-# Android: the NativeActivity glue `android_main` receives, and logcat output.
+# Windows: the media session (SMTC) binds to the native window handle.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
+# Android: gpui-ce on its android-activity backend (`gpui_ce_mobile`, reached through
+# `gpui_ce_platform`), the NativeActivity glue `android_main` receives and logcat output. The
+# visualizer runs on lactea's own Vulkan device and is read back (`viz/readback.rs`): gpui-ce's
+# Android window does not expose its device.
 [target.'cfg(target_os = "android")'.dependencies]
-eframe = { version = "0.38.0", default-features = false, features = ["android-native-activity"] }
+aulos-core = { workspace = true, features = ["visualizer"] }
 android-activity = { version = "0.6", features = ["native-activity"] }
 tracing-android = "0.2"
-# The activity is reached over JNI: permissions, clipboard, insets, media session.
+# The activity is reached over JNI: permissions, clipboard, media session.
 jni = "0.22"
+gpui = { package = "gpui-ce", version = "0.3.0", default-features = false, features = ["image-default-formats"] }
+gpui_mobile = { package = "gpui_ce_mobile", version = "0.3.0" }
+# Text input element (selection, clipboard, IME, caret) for the search box and forms.
+gpui_ce_elements = "0.3.0"
+lactea-host = "0.3.3"
+chrono = "0.4"
+log = "0.4"
+image.workspace = true
+tokio = { workspace = true, features = ["full"] }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+futures = "0.3"
+web-time = "1"
+tagcore.workspace = true
+playcore.workspace = true
+urlencoding.workspace = true
 
-# The browser: `WebRunner` entry (see `main.rs`) and `tracing` to the console.
+# The browser: the entry (`run_web`) and `tracing` to the console.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+tokio = { workspace = true, features = ["sync"] }
+# No `multithreaded` (Web Workers): it needs shared-memory wasm and the COOP/COEP headers
+# GitHub Pages cannot send, so the page runs everything on its one thread.
+gpui_platform = { package = "gpui_ce_platform", version = "0.3.0", default-features = false }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
@@ -79,6 +120,12 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
 
+[features]
+default = []
+# MilkDrop visualizer's PCM capture in the backend. The desktop and Android builds always
+# enable it (they draw the visualizer with lactea); the browser opts in here.
+visualizer = ["aulos-core/visualizer"]
+
 [package.metadata.bundle]
 # `cargo bundle` (cargo-bundle) builds the macOS `Aulos.app`.
 name = "Aulos"
@@ -86,15 +133,6 @@ identifier = "io.github.m0rf30.Aulos"
 icon = ["assets/icon-256.png"]
 category = "public.app-category.music"
 short_description = "A modern music player"
-
-[features]
-default = []
-# MilkDrop visualizer: the backend's PCM capture plus the lactea renderer.
-visualizer = ["aulos-core/visualizer", "dep:lactea"]
-
-# The `HWND` the Windows media controls (SMTC) attach to.
-[target.'cfg(windows)'.dependencies]
-raw-window-handle = "0.6"
 
 # `cargo apk build --release -p aulos --lib` (needs the Android SDK/NDK).
 [package.metadata.android]

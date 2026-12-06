@@ -1,33 +1,43 @@
 //! The genres page: a grid / list of genre cards, and the genre detail route.
 
-use crate::app::{App, Route};
-use crate::theme::{self, ColorExt};
-use crate::views::artists::{
-    COVER_ROW_HEIGHT, CoverRow, cover_track_row, page_title, scanning_banner, vertical_gradient,
-    visible_rows,
-};
-use crate::views::menus::{self, MenuAction};
-use crate::widgets::{
-    PillKind, empty_state, gradient_fill, label_text, paint_icon, paint_text, pill_button_enabled,
-    skeleton, text_width,
-};
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+use std::sync::Arc;
+use web_time::{Duration, Instant};
+
 use aulos_core::config::ViewMode;
 use aulos_core::format::format_duration_coarse;
 use aulos_core::library::genre;
-use egui::{
-    Align, Color32, CornerRadius, Frame, Margin, Mesh, Rect, Sense, Shape, TextureHandle, Ui, Vec2,
-    pos2, vec2,
+use gpui::AppContext as _;
+use gpui::ColorExt as _;
+use gpui::{
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ListAlignment, ListState,
+    ObjectFit, ParentElement, RenderImage, StatefulInteractiveElement, Styled, StyledImage,
+    UniformListScrollHandle, Window, div, img, list, px, relative, uniform_list,
 };
-use egui_phosphor::regular;
-use std::collections::{HashMap, HashSet};
-use std::time::Duration;
-use web_time::Instant;
 
-/// How long an in-flight load shows the loading state before the page
-/// concludes there is nothing to show.
+use super::{PageKey, menus};
+use crate::app::AulosApp;
+use crate::route::Route;
+use crate::theme::{FONT_MONO, dp, lerp_color, radius};
+use crate::widgets::{
+    ContextMenuExt, EmptyState, Icon, Pill, PillKind, avatar, cover_track_row, current_key,
+    diagonal, hero_gradient, icon, more_trigger, scanning_banner, skeleton, title_count,
+};
+
+/// How long an in-flight load shows the loading state before the page concludes there is
+/// nothing to show.
 const LOAD_GRACE: Duration = Duration::from_secs(3);
 
-#[derive(Default)]
+/// Side (dp) of the cover tile on a genre card, before it is tilted.
+const TILE: f32 = 64.0;
+
+const GRID_MIN: f32 = 188.0;
+const GRID_GAP: f32 = 14.0;
+const CARD_H: f32 = 108.0;
+const LIST_ROW_H: f32 = 56.0;
+const HERO_H: f32 = 260.0;
+
 pub struct State {
     /// When the genre list was last requested.
     requested: Option<Instant>,
@@ -41,6 +51,26 @@ pub struct State {
     detail: String,
     /// Selected track row (`Track::key`).
     selected: Option<String>,
+    grid_scroll: UniformListScrollHandle,
+    list_scroll: UniformListScrollHandle,
+    /// The detail page: hero, then one item per track.
+    detail_list: ListState,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            requested: None,
+            tracks_requested: None,
+            meta: None,
+            stats: None,
+            detail: String::new(),
+            selected: None,
+            grid_scroll: UniformListScrollHandle::default(),
+            list_scroll: UniformListScrollHandle::default(),
+            detail_list: ListState::new(0, ListAlignment::Top, px(600.0)),
+        }
+    }
 }
 
 /// Per-genre song counts and a few album covers, built from the library.
@@ -62,21 +92,32 @@ struct GenreStats {
     artists: Vec<String>,
 }
 
-/// Called when the route is entered: start loading what the page needs.
-pub fn enter(app: &mut App) {
+pub fn enter(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     app.views.genres.requested = Some(Instant::now());
     if app.route == Route::Genres {
         app.session.library.selected_genre = None;
         app.session.library.genre_tracks.clear();
     }
     let effect = app.session.load_genres();
-    app.run(effect);
+    app.run(effect, cx);
+    wake_after_grace(cx);
 }
 
-pub fn show(app: &mut App, ui: &mut Ui) {
+/// Re-renders once the loading grace is over, so the empty state can replace the skeletons.
+fn wake_after_grace(cx: &mut Context<AulosApp>) {
+    cx.spawn(async move |this, cx| {
+        cx.background_executor()
+            .timer(LOAD_GRACE + Duration::from_millis(50))
+            .await;
+        let _ = this.update(cx, |_, cx| cx.notify());
+    })
+    .detach();
+}
+
+pub fn render(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
     match app.route.clone() {
-        Route::Genre(name) => detail(app, ui, &name),
-        _ => browse(app, ui),
+        Route::Genre(name) => detail(app, &name, cx),
+        _ => browse(app, cx),
     }
 }
 
@@ -84,28 +125,24 @@ fn recent(at: Option<Instant>) -> bool {
     at.is_some_and(|t| t.elapsed() < LOAD_GRACE)
 }
 
-fn colors(genre: &str) -> (Color32, Color32) {
-    let (a, b) = genre::gradient_rgb8(genre);
-    (
-        Color32::from_rgb(a[0], a[1], a[2]),
-        Color32::from_rgb(b[0], b[1], b[2]),
-    )
+fn colors(name: &str) -> (gpui::Rgba, gpui::Rgba) {
+    let (a, b) = genre::gradient_rgb8(name);
+    let rgb =
+        |c: [u8; 3]| gpui::rgb(u32::from(c[0]) << 16 | u32::from(c[1]) << 8 | u32::from(c[2]));
+    (rgb(a), rgb(b))
 }
 
 fn songs_label(count: u32) -> String {
     aulos_core::fl!("genres-song-count", count = count)
 }
 
-// -- browse -----------------------------------------------------------------------
-
-#[derive(Default)]
-struct BrowseOut {
-    open: Option<String>,
-    action: Option<MenuAction>,
-    clear_search: bool,
+fn content_width(app: &AulosApp) -> f32 {
+    (app.width - super::sidebar::width(app) - 2.0 * app.page_pad()).max(GRID_MIN)
 }
 
-fn refresh_meta(app: &mut App) {
+// -- browse -----------------------------------------------------------------------------
+
+fn refresh_meta(app: &mut AulosApp) {
     let lib = &app.session.library;
     let generation = lib.generation();
     if app
@@ -143,295 +180,334 @@ fn refresh_meta(app: &mut App) {
     });
 }
 
-fn browse(app: &mut App, ui: &mut Ui) {
+fn browse(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
     refresh_meta(app);
+    let pal = app.pal;
     let pad = app.page_pad();
     let list = app.session.config.config.genres_view_mode == ViewMode::List;
-    let mut out = BrowseOut::default();
-    {
-        let a: &App = app;
-        let pal = a.pal;
-        let lib = &a.session.library;
-        let genres = lib.visible_genres();
-        let loading = genres.is_empty()
-            && lib.genres.is_empty()
-            && (lib.scanning || recent(a.views.genres.requested));
-        egui::ScrollArea::vertical()
-            .id_salt("genres_scroll")
-            .auto_shrink([false, false])
-            .content_margin(Margin::ZERO)
-            .show(ui, |ui| {
-                ui.add_space(4.0);
-                Frame::NONE
-                    .inner_margin(Margin::symmetric(pad as i8, 0))
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing = Vec2::ZERO;
-                        page_title(
-                            ui,
-                            &pal,
-                            &aulos_core::fl!("genres"),
-                            &genres.len().to_string(),
-                        );
-                        ui.add_space(18.0);
-                        if loading {
-                            ui.ctx().request_repaint_after(Duration::from_millis(100));
-                            if lib.scanning {
-                                scanning_banner(
-                                    ui,
-                                    &pal,
-                                    &lib.scan_progress.snapshot(),
-                                    &aulos_core::fl!("genres-scanning"),
-                                );
-                                ui.add_space(14.0);
-                            }
-                            skeleton_grid(ui);
-                        } else if genres.is_empty() {
-                            empty(ui, a, &mut out);
-                        } else if list {
-                            list_body(ui, a, genres, &mut out);
-                        } else {
-                            grid_body(ui, a, genres, &mut out);
-                        }
-                        ui.add_space(32.0);
-                    });
-            });
-    }
-    if let Some(name) = out.open {
-        app.navigate(Route::Genre(name));
-    }
-    if let Some(action) = out.action {
-        menus::apply(app, action);
-    }
-    if out.clear_search {
-        app.clear_search();
-    }
-}
+    let lib = &app.session.library;
+    let count = lib.visible_genres().len();
+    let loading =
+        count == 0 && lib.genres.is_empty() && (lib.scanning || recent(app.views.genres.requested));
+    let scanning = lib.scanning;
+    let query = lib.search_query().trim().to_owned();
 
-fn empty(ui: &mut Ui, a: &App, out: &mut BrowseOut) {
-    let query = a.session.library.search_query().trim().to_owned();
-    if query.is_empty() {
-        empty_state(
-            ui,
-            regular::SHAPES,
-            &aulos_core::fl!("genres-empty-title"),
-            &aulos_core::fl!("genres-empty-body"),
-            None,
-        );
-    } else if empty_state(
-        ui,
-        regular::SHAPES,
-        &aulos_core::fl!("genres-no-matches-title"),
-        &aulos_core::fl!("genres-no-matches-body", query = query.as_str()),
-        Some(&aulos_core::fl!("albums-no-match-search-clear")),
-    ) {
-        out.clear_search = true;
-    }
-}
-
-fn skeleton_grid(ui: &mut Ui) {
-    let w = ui.available_width();
-    let cols = (((w + 14.0) / (188.0 + 14.0)).floor() as usize).max(1);
-    let cw = (w - 14.0 * (cols as f32 - 1.0)) / cols as f32;
-    let (rect, _) = ui.allocate_exact_size(vec2(w, 108.0 * 3.0 + 14.0 * 2.0), Sense::hover());
-    for r in 0..3 {
-        for c in 0..cols {
-            let min = pos2(
-                rect.left() + c as f32 * (cw + 14.0),
-                rect.top() + r as f32 * (108.0 + 14.0),
-            );
-            skeleton(ui, Rect::from_min_size(min, vec2(cw, 108.0)), 10);
+    let head = div()
+        .flex_none()
+        .px(dp(pad))
+        .pt(dp(4.0))
+        .pb(dp(18.0))
+        .child(title_count(
+            aulos_core::fl!("genres"),
+            Some(count.to_string()),
+            pal,
+        ));
+    let body: AnyElement = if loading {
+        let mut column = div().flex().flex_col().px(dp(pad)).gap(dp(14.0));
+        if scanning {
+            column = column.child(scanning_banner(app, &aulos_core::fl!("genres-scanning")));
         }
-    }
-}
-
-/// Paints `tex` centre-cropped to a square, tilted by 14 degrees, into `rect`.
-fn paint_tilted(painter: &egui::Painter, tex: &TextureHandle, rect: Rect) {
-    let [w, h] = tex.resolution();
-    let (w, h) = (w as f32, h as f32);
-    let uv = if w > h {
-        let m = (1.0 - h / w) / 2.0;
-        Rect::from_min_max(pos2(m, 0.0), pos2(1.0 - m, 1.0))
+        column.child(skeleton_grid(app, cx)).into_any_element()
+    } else if count == 0 {
+        if query.is_empty() {
+            EmptyState::new(
+                Icon::Shapes,
+                aulos_core::fl!("genres-empty-title"),
+                aulos_core::fl!("genres-empty-body"),
+            )
+            .into_any_element()
+        } else {
+            EmptyState::new(
+                Icon::Shapes,
+                aulos_core::fl!("genres-no-matches-title"),
+                aulos_core::fl!("genres-no-matches-body", query = query.as_str()),
+            )
+            .action(
+                Pill::new(
+                    "genres-clear-search",
+                    aulos_core::fl!("albums-no-match-search-clear"),
+                    PillKind::Secondary,
+                )
+                .on_click(cx.listener(|app, _, window, cx| app.clear_search(window, cx))),
+            )
+            .into_any_element()
+        }
+    } else if list {
+        list_body(app, count, cx)
     } else {
-        let m = (1.0 - w / h) / 2.0;
-        Rect::from_min_max(pos2(0.0, m), pos2(1.0, 1.0 - m))
+        grid_body(app, count, cx)
     };
-    let mut mesh = Mesh::with_texture(tex.id());
-    mesh.add_rect_with_uv(rect, uv, Color32::WHITE);
-    mesh.rotate(
-        egui::emath::Rot2::from_angle(14f32.to_radians()),
-        rect.center(),
-    );
-    painter.add(Shape::mesh(mesh));
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(head)
+        .child(div().flex_1().min_h_0().child(body))
+        .into_any_element()
 }
 
-fn grid_body(ui: &mut Ui, a: &App, genres: &[String], out: &mut BrowseOut) {
-    let (min_w, gap, card_h) = (188.0, 14.0, 108.0);
-    let w = ui.available_width();
-    let cols = (((w + gap) / (min_w + gap)).floor() as usize).max(1);
-    let cw = (w - gap * (cols as f32 - 1.0)) / cols as f32;
-    let stride = card_h + gap;
-    let n = genres.len();
-    let grid_rows = n.div_ceil(cols);
-    let (rect, _) = ui.allocate_exact_size(
-        vec2(w, (grid_rows as f32 * stride - gap).max(0.0)),
-        Sense::hover(),
-    );
-    let base_id = ui.scope_id();
-    let painter = ui.painter().clone();
-    let meta = a.views.genres.meta.as_ref();
-
-    for r in visible_rows(ui, rect.top(), stride, grid_rows) {
+fn skeleton_grid(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
+    let w = content_width(app);
+    let cols = (((w + GRID_GAP) / (GRID_MIN + GRID_GAP)).floor() as usize).max(1);
+    let cw = (w - GRID_GAP * (cols as f32 - 1.0)) / cols as f32;
+    let mut grid = div().flex().flex_col().gap(dp(GRID_GAP));
+    for r in 0..3 {
+        let mut line = div().flex().flex_row().gap(dp(GRID_GAP));
         for c in 0..cols {
-            let i = r * cols + c;
-            if i >= n {
-                break;
-            }
-            let name = genres[i].as_str();
-            let card = Rect::from_min_size(
-                pos2(
-                    rect.left() + c as f32 * (cw + gap),
-                    rect.top() + r as f32 * stride,
-                ),
-                vec2(cw, card_h),
+            line = line.child(
+                div()
+                    .w(dp(cw))
+                    .h(dp(CARD_H))
+                    .flex_none()
+                    .rounded(dp(radius::LG))
+                    .overflow_hidden()
+                    .child(skeleton(("gen-sk", r * cols + c), None, CARD_H, cx)),
             );
-            let resp = ui.interact(card, base_id.with(("genre", i)), Sense::click());
-            let (from, to) = colors(name);
-            gradient_fill(&a.covers, ui, card, 10, from, to);
-
-            let lower = name.to_lowercase();
-            let clipped = painter.with_clip_rect(card.intersect(ui.clip_rect()));
-            let thumb = meta
-                .and_then(|m| m.covers.get(&lower))
-                .and_then(|keys| keys.iter().find_map(|k| a.covers.thumb(k)));
-            if let Some(tex) = thumb {
-                let tile = Rect::from_min_size(
-                    pos2(card.right() + 14.0 - 64.0, card.bottom() + 14.0 - 64.0),
-                    vec2(64.0, 64.0),
-                );
-                paint_tilted(&clipped, tex, tile);
-            }
-            if resp.hovered() {
-                painter.rect_filled(card, CornerRadius::same(10), Color32::WHITE.alpha(0.08));
-            }
-            let more = crate::widgets::more_trigger(ui, resp.id, card, resp.hovered(), 22.0);
-            out.action = out
-                .action
-                .take()
-                .or_else(|| menus::genre_menu(&resp, name))
-                .or_else(|| menus::genre_menu_click(&more, name));
-            let text_w = (cw - 28.0).max(0.0);
-            let title = Rect::from_min_size(
-                pos2(card.left() + 14.0, card.top() + 12.0),
-                vec2(text_w, 22.0),
-            );
-            paint_text(
-                &painter,
-                title,
-                Align::Min,
-                name,
-                theme::semibold(16.0),
-                Color32::WHITE,
-            );
-            if let Some(count) = meta.and_then(|m| m.counts.get(&lower)) {
-                let sub = Rect::from_min_size(
-                    pos2(card.left() + 14.0, card.bottom() - 12.0 - 16.0),
-                    vec2(text_w, 16.0),
-                );
-                paint_text(
-                    &painter,
-                    sub,
-                    Align::Min,
-                    &songs_label(*count),
-                    theme::regular(12.0),
-                    Color32::WHITE.alpha(0.9),
-                );
-            }
-            if resp.clicked() {
-                out.open = Some(name.to_owned());
-            }
         }
+        grid = grid.child(line);
     }
+    grid.into_any_element()
 }
 
-fn list_body(ui: &mut Ui, a: &App, genres: &[String], out: &mut BrowseOut) {
-    const ROW_H: f32 = 56.0;
-    let pal = a.pal;
-    let w = ui.available_width();
-    let n = genres.len();
-    let (rect, _) = ui.allocate_exact_size(vec2(w, n as f32 * ROW_H), Sense::hover());
-    let base_id = ui.scope_id();
-    let painter = ui.painter().clone();
-    let meta = a.views.genres.meta.as_ref();
-    for i in visible_rows(ui, rect.top(), ROW_H, n) {
-        let name = genres[i].as_str();
-        let row = Rect::from_min_size(
-            pos2(rect.left(), rect.top() + i as f32 * ROW_H),
-            vec2(w, ROW_H),
-        );
-        let resp = ui.interact(row, base_id.with(("genre_row", i)), Sense::click());
-        if resp.hovered() {
-            painter.rect_filled(row, CornerRadius::same(6), pal.hover);
-        }
-        let swatch = Rect::from_min_size(
-            pos2(row.left() + 10.0, row.center().y - 20.0),
-            vec2(40.0, 40.0),
-        );
-        let (from, to) = colors(name);
-        gradient_fill(&a.covers, ui, swatch, 8, from, to);
-        let right = row.right() - 10.0;
-        let count_rect = Rect::from_min_size(
-            pos2(right - 16.0 - 14.0 - 96.0, row.top()),
-            vec2(96.0, ROW_H),
-        );
-        let name_rect = Rect::from_min_max(
-            pos2(swatch.right() + 14.0, row.top()),
-            pos2(count_rect.left() - 14.0, row.bottom()),
-        );
-        paint_text(
-            &painter,
-            name_rect,
-            Align::Min,
-            name,
-            theme::semibold(13.0),
-            pal.text,
-        );
-        if let Some(count) = meta.and_then(|m| m.counts.get(&name.to_lowercase())) {
-            paint_text(
-                &painter,
-                count_rect,
-                Align::Max,
-                &songs_label(*count),
-                theme::mono(12.0),
-                pal.text_2,
-            );
-        }
-        paint_icon(
-            &painter,
-            pos2(right - 8.0, row.center().y),
-            regular::CARET_RIGHT,
-            13.0,
-            pal.text_4,
-            false,
-        );
-        out.action = out.action.take().or_else(|| menus::genre_menu(&resp, name));
-        if resp.clicked() {
-            out.open = Some(name.to_owned());
-        }
+fn grid_body(app: &mut AulosApp, count: usize, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pad = app.page_pad();
+    let w = content_width(app);
+    let cols = (((w + GRID_GAP) / (GRID_MIN + GRID_GAP)).floor() as usize).max(1);
+    let cw = (w - GRID_GAP * (cols as f32 - 1.0)) / cols as f32;
+    let rows = count.div_ceil(cols);
+    uniform_list(
+        "genres-grid",
+        rows,
+        cx.processor(move |app, range: Range<usize>, window, cx| {
+            range
+                .map(|r| {
+                    let mut line = div()
+                        .flex()
+                        .flex_row()
+                        .gap(dp(GRID_GAP))
+                        .h(dp(CARD_H + GRID_GAP))
+                        .flex_none();
+                    for i in r * cols..((r + 1) * cols).min(count) {
+                        let Some(name) = app.session.library.visible_genres().get(i).cloned()
+                        else {
+                            continue;
+                        };
+                        line = line.child(genre_card(app, window, cx, i, &name, cw));
+                    }
+                    line
+                })
+                .collect::<Vec<_>>()
+        }),
+    )
+    .track_scroll(&app.views.genres.grid_scroll)
+    .size_full()
+    .px(dp(pad))
+    .into_any_element()
+}
+
+/// The tilted cover of album `key`; starts making it on a background thread when missing.
+fn tilted_cover(
+    app: &mut AulosApp,
+    key: &str,
+    window: &mut Window,
+    cx: &mut Context<AulosApp>,
+) -> Option<Arc<RenderImage>> {
+    for old in app.covers.take_stale() {
+        window.drop_image(old).ok();
     }
+    if let Some(image) = app.covers.tilted(key) {
+        return Some(image);
+    }
+    let encoded = app.covers.begin_tilt(key, &app.session.library.covers)?;
+    let key = key.to_owned();
+    cx.spawn(async move |this, cx| {
+        let image = cx
+            .background_spawn(async move { crate::widgets::tilt(&encoded) })
+            .await;
+        let _ = this.update(cx, |app, cx| {
+            app.covers.finish_tilt(key, image);
+            cx.notify();
+        });
+    })
+    .detach();
+    None
 }
 
-// -- detail -----------------------------------------------------------------------
-
-#[derive(Default)]
-struct DetailOut {
-    shuffle: bool,
-    play: Option<usize>,
-    select: Option<String>,
-    open_artist: Option<String>,
-    action: Option<MenuAction>,
+fn genre_card(
+    app: &mut AulosApp,
+    window: &mut Window,
+    cx: &mut Context<AulosApp>,
+    i: usize,
+    name: &str,
+    width: f32,
+) -> AnyElement {
+    let (from, to) = colors(name);
+    let lower = name.to_lowercase();
+    let (keys, count) = match app.views.genres.meta.as_ref() {
+        Some(m) => (
+            m.covers.get(&lower).cloned().unwrap_or_default(),
+            m.counts.get(&lower).copied(),
+        ),
+        None => (Vec::new(), None),
+    };
+    let tilted = keys.iter().find_map(|k| tilted_cover(app, k, window, cx));
+    let open = name.to_owned();
+    let menu_name = name.to_owned();
+    let more_name = name.to_owned();
+    let white = gpui::rgb(0xFFFFFF);
+    let mut card = div()
+        .id(("genre", i))
+        .group("gcard")
+        .relative()
+        .flex_none()
+        .w(dp(width))
+        .h(dp(CARD_H))
+        .rounded(dp(radius::LG))
+        .overflow_hidden()
+        .cursor_pointer()
+        .bg(diagonal(from, to))
+        .on_context_menu(cx.entity(), move |_, _| menus::genre_menu(&menu_name))
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.navigate(Route::Genre(open.clone()), cx);
+        }));
+    if let Some(image) = tilted {
+        // egui tilted a 64 dp tile centred 18 dp in from the card's corner; the image is the
+        // tile's bounding square, so it overhangs the tile by half the difference.
+        let side = TILE * crate::widgets::tilt_box_scale();
+        let inset = -14.0 - (side - TILE) / 2.0;
+        card = card.child(
+            img(image)
+                .absolute()
+                .right(dp(inset))
+                .bottom(dp(inset))
+                .size(dp(side))
+                .object_fit(ObjectFit::Fill),
+        );
+    }
+    card = card
+        .child(
+            div()
+                .absolute()
+                .size_full()
+                .invisible()
+                .group_hover("gcard", |s| s.visible())
+                .bg(white.opacity(0.08)),
+        )
+        .child(more_trigger("more", "gcard", 22.0, cx, move |_| {
+            menus::genre_menu(&more_name)
+        }))
+        .child(
+            div()
+                .absolute()
+                .left(dp(14.0))
+                .top(dp(12.0))
+                .w(dp((width - 28.0).max(0.0)))
+                .h(dp(22.0))
+                .truncate()
+                .text_size(dp(16.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(white)
+                .child(name.to_owned()),
+        );
+    if let Some(count) = count {
+        card = card.child(
+            div()
+                .absolute()
+                .left(dp(14.0))
+                .bottom(dp(12.0))
+                .w(dp((width - 28.0).max(0.0)))
+                .h(dp(16.0))
+                .truncate()
+                .text_size(dp(12.0))
+                .text_color(white.opacity(0.9))
+                .child(songs_label(count)),
+        );
+    }
+    card.into_any_element()
 }
 
-fn refresh_stats(app: &mut App, idx: usize) {
+fn list_body(app: &mut AulosApp, count: usize, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pad = app.page_pad();
+    uniform_list(
+        "genres-list",
+        count,
+        cx.processor(move |app, range: Range<usize>, _window, cx| {
+            range
+                .filter_map(|i| {
+                    let name = app.session.library.visible_genres().get(i)?.clone();
+                    Some(genre_row(app, cx, i, &name))
+                })
+                .collect::<Vec<_>>()
+        }),
+    )
+    .track_scroll(&app.views.genres.list_scroll)
+    .size_full()
+    .px(dp(pad))
+    .into_any_element()
+}
+
+fn genre_row(app: &AulosApp, cx: &mut Context<AulosApp>, i: usize, name: &str) -> AnyElement {
+    let pal = app.pal;
+    let (from, to) = colors(name);
+    let count = app
+        .views
+        .genres
+        .meta
+        .as_ref()
+        .and_then(|m| m.counts.get(&name.to_lowercase()).copied());
+    let open = name.to_owned();
+    let menu_name = name.to_owned();
+    div()
+        .id(("genre-row", i))
+        .flex()
+        .flex_row()
+        .items_center()
+        .flex_none()
+        .w_full()
+        .h(dp(LIST_ROW_H))
+        .px(dp(10.0))
+        .gap(dp(14.0))
+        .rounded(dp(radius::SM))
+        .cursor_pointer()
+        .hover(move |s| s.bg(pal.hover))
+        .on_context_menu(cx.entity(), move |_, _| menus::genre_menu(&menu_name))
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.navigate(Route::Genre(open.clone()), cx);
+        }))
+        .child(
+            div()
+                .flex_none()
+                .size(dp(40.0))
+                .rounded(dp(8.0))
+                .bg(diagonal(from, to)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(dp(13.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(pal.text)
+                .child(name.to_owned()),
+        )
+        .child(
+            div()
+                .flex_none()
+                .w(dp(96.0))
+                .text_right()
+                .font_family(FONT_MONO)
+                .text_size(dp(12.0))
+                .text_color(pal.text_2)
+                .children(count.map(songs_label)),
+        )
+        .child(icon(Icon::CaretRight, 13.0, false, pal.text_4))
+        .into_any_element()
+}
+
+// -- detail -----------------------------------------------------------------------------
+
+fn refresh_stats(app: &mut AulosApp, idx: usize) {
     let lib = &app.session.library;
     let key = (idx, lib.genre_tracks.len(), lib.generation());
     if app
@@ -470,298 +546,346 @@ fn refresh_stats(app: &mut App, idx: usize) {
     });
 }
 
-fn detail(app: &mut App, ui: &mut Ui, name: &str) {
+fn genre_index(app: &AulosApp, name: &str) -> Option<usize> {
+    app.session
+        .library
+        .genres
+        .iter()
+        .position(|g| g.eq_ignore_ascii_case(name))
+}
+
+fn detail(app: &mut AulosApp, name: &str, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pad = app.page_pad();
     if app.views.genres.detail != name {
         let state = &mut app.views.genres;
         state.detail = name.to_owned();
         state.selected = None;
         state.stats = None;
         state.tracks_requested = None;
+        state.detail_list = ListState::new(0, ListAlignment::Top, px(600.0));
     }
-    let pad = app.page_pad();
-    let pal = app.pal;
-    let idx = app
-        .session
-        .library
-        .genres
-        .iter()
-        .position(|g| g.eq_ignore_ascii_case(name));
-    let Some(idx) = idx else {
+    let Some(idx) = genre_index(app, name) else {
         let lib = &app.session.library;
         if lib.scanning || recent(app.views.genres.requested) {
-            ui.ctx().request_repaint_after(Duration::from_millis(100));
-            ui.add_space(4.0);
-            Frame::NONE
-                .inner_margin(Margin::symmetric(pad as i8, 0))
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = Vec2::ZERO;
-                    skeleton_grid(ui);
-                });
-        } else if empty_state(
-            ui,
-            regular::SHAPES,
-            &aulos_core::fl!("genres-not-found-title"),
-            &aulos_core::fl!("genres-not-found-body", name = name),
-            Some(&aulos_core::fl!("genres-all")),
-        ) {
-            app.navigate(Route::Genres);
+            return div()
+                .size_full()
+                .px(dp(pad))
+                .pt(dp(4.0))
+                .child(skeleton_grid(app, cx))
+                .into_any_element();
         }
-        return;
+        return EmptyState::new(
+            Icon::Shapes,
+            aulos_core::fl!("genres-not-found-title"),
+            aulos_core::fl!("genres-not-found-body", name = name),
+        )
+        .action(
+            Pill::new(
+                "genres-all",
+                aulos_core::fl!("genres-all"),
+                PillKind::Secondary,
+            )
+            .on_click(cx.listener(|app, _, _, cx| app.navigate(Route::Genres, cx))),
+        )
+        .into_any_element();
     };
     if app.session.library.selected_genre != Some(idx) {
         let effect = app.session.load_genre_tracks(idx);
-        app.run(effect);
+        app.run(effect, cx);
         app.views.genres.tracks_requested = Some(Instant::now());
+        wake_after_grace(cx);
     }
     refresh_stats(app, idx);
 
-    let mut out = DetailOut::default();
-    {
-        let a: &App = app;
-        let lib = &a.session.library;
-        let genre_name = lib.genres[idx].as_str();
-        let tracks = lib.genre_tracks.as_slice();
-        let loading = tracks.is_empty() && recent(a.views.genres.tracks_requested);
-        egui::ScrollArea::vertical()
-            .id_salt("genre_detail")
-            .auto_shrink([false, false])
-            .content_margin(Margin::ZERO)
-            .show(ui, |ui| {
-                let origin = ui.cursor().min;
-                let (from, _) = colors(genre_name);
-                let tint = theme::lerp_color(pal.bg, from, 0.9);
-                let hero_rect = Rect::from_min_size(origin, vec2(ui.available_width(), 260.0));
-                vertical_gradient(ui.painter(), hero_rect, tint, pal.bg);
-                super::artists::announce_hero_tint(ui, origin, tint);
-                ui.add_space(8.0);
-                Frame::NONE
-                    .inner_margin(Margin::symmetric(pad as i8, 0))
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing = Vec2::ZERO;
-                        hero(ui, a, genre_name, tracks.len(), &mut out);
-                        ui.add_space(22.0);
-                        top_artists(ui, a, &mut out);
-                        ui.add_space(22.0);
-                        if loading {
-                            ui.ctx().request_repaint_after(Duration::from_millis(100));
-                            skeleton_rows(ui);
-                        } else if tracks.is_empty() {
-                            empty_state(
-                                ui,
-                                regular::MUSIC_NOTES,
-                                &aulos_core::fl!("genres-detail-empty-title"),
-                                &aulos_core::fl!("genres-detail-empty-body"),
-                                None,
-                            );
-                        } else {
-                            track_list(ui, a, tracks, &mut out);
-                        }
-                        ui.add_space(24.0);
-                    });
-            });
+    let lib = &app.session.library;
+    let n = lib.genre_tracks.len();
+    // Items: the hero, the tracks (or one placeholder), a bottom gap.
+    let count = 1 + n.max(1) + 1;
+    let state = &app.views.genres.detail_list;
+    if state.item_count() != count {
+        state.reset(count);
     }
-    if out.select.is_some() {
-        app.views.genres.selected = out.select;
-    }
-    if out.shuffle {
-        let update = app.session.shuffle_genre();
-        app.run(update);
-    }
-    if let Some(i) = out.play {
-        let update = app.session.play_genre_track(i);
-        app.run(update);
-    }
-    if let Some(name) = out.open_artist {
-        app.navigate(Route::Artist(name));
-    }
-    if let Some(action) = out.action {
-        menus::apply(app, action);
-    }
+    list(
+        state.clone(),
+        cx.processor(move |app, ix: usize, _window, cx| {
+            let pad = app.page_pad();
+            let n = app.session.library.genre_tracks.len();
+            if ix == 0 {
+                return genre_hero(app, idx, cx);
+            }
+            if ix == count - 1 {
+                return div().h(dp(24.0)).into_any_element();
+            }
+            if n == 0 {
+                return div()
+                    .px(dp(pad))
+                    .child(if loading_rows(app) {
+                        skeleton_rows(cx)
+                    } else {
+                        EmptyState::new(
+                            Icon::MusicNotes,
+                            aulos_core::fl!("genres-detail-empty-title"),
+                            aulos_core::fl!("genres-detail-empty-body"),
+                        )
+                        .into_any_element()
+                    })
+                    .into_any_element();
+            }
+            let i = ix - 1;
+            let Some(track) = app.session.library.genre_tracks.get(i) else {
+                return div().into_any_element();
+            };
+            let track = std::sync::Arc::new(track.clone());
+            let current = current_key(app);
+            let selected = app.views.genres.selected.clone();
+            let key = track.key();
+            div()
+                .px(dp(pad))
+                .child(cover_track_row(
+                    app,
+                    cx,
+                    ("genre-track", i),
+                    &track,
+                    (i + 1).to_string(),
+                    track.artist.clone(),
+                    true,
+                    current.as_deref().is_some_and(|k| track.has_key(k)),
+                    selected.as_deref().is_some_and(|k| track.has_key(k)),
+                    move |app, _, _, cx| {
+                        app.views.genres.selected = Some(key.clone());
+                        let update = app.session.play_genre_track(i);
+                        app.run(update, cx);
+                    },
+                ))
+                .into_any_element()
+        }),
+    )
+    .size_full()
+    .into_any_element()
 }
 
-fn hero(ui: &mut Ui, a: &App, genre_name: &str, track_count: usize, out: &mut DetailOut) {
-    let white = Color32::WHITE;
-    ui.add_space(20.0);
-    ui.label(
-        egui::RichText::new(aulos_core::fl!("genre-label").to_uppercase())
-            .font(theme::semibold(11.0))
-            .color(white.alpha(0.82))
-            .extra_letter_spacing(1.1),
-    );
-    ui.add_space(8.0);
-    label_text(ui, genre_name, theme::bold(48.0), white);
-    ui.add_space(8.0);
-    if let Some(stats) = a.views.genres.stats.as_ref().filter(|_| track_count > 0) {
-        let summary = aulos_core::fl!(
+/// Whether the (empty) track list is still inside the loading grace.
+fn loading_rows(app: &AulosApp) -> bool {
+    recent(app.views.genres.tracks_requested)
+}
+
+fn skeleton_rows(cx: &mut Context<AulosApp>) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .children((0..8_u32).map(|i| {
+            div()
+                .h(dp(44.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(dp(12.0))
+                .px(dp(8.0))
+                .child(div().w(dp(24.0)))
+                .child(
+                    div()
+                        .size(dp(36.0))
+                        .child(skeleton(("gen-row-c", i), None, 36.0, cx)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(dp(4.0))
+                        .w(relative(0.25))
+                        .child(skeleton(("gen-row-t", i), None, 11.0, cx))
+                        .child(div().w(relative(0.6)).child(skeleton(
+                            ("gen-row-s", i),
+                            None,
+                            9.0,
+                            cx,
+                        ))),
+                )
+        }))
+        .into_any_element()
+}
+
+/// The gradient hero: label, name, summary, the two buttons and the top-artist chips.
+fn genre_hero(app: &mut AulosApp, idx: usize, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pal = app.pal;
+    let pad = app.page_pad();
+    let white = gpui::rgb(0xFFFFFF);
+    let name = app.session.library.genres[idx].clone();
+    let n = app.session.library.genre_tracks.len();
+    let (from, _) = colors(&name);
+    let tint = lerp_color(pal.bg, from, 0.9);
+    let summary = match app.views.genres.stats.as_ref().filter(|_| n > 0) {
+        Some(stats) => aulos_core::fl!(
             "genres-summary",
-            songs = songs_label(track_count as u32),
+            songs = songs_label(n as u32),
             albums = aulos_core::fl!("genres-album-count", count = stats.albums),
             duration = format_duration_coarse(stats.secs)
-        );
-        label_text(ui, &summary, theme::regular(13.0), white.alpha(0.86));
-    } else {
-        label_text(
-            ui,
-            &songs_label(track_count as u32),
-            theme::regular(13.0),
-            white.alpha(0.86),
-        );
-    }
-    ui.add_space(16.0);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        let has = track_count > 0;
-        if pill_button_enabled(
-            ui,
-            &aulos_core::fl!("shuffle"),
-            Some(regular::SHUFFLE),
-            PillKind::Primary,
-            34.0,
-            0.0,
-            has,
+        ),
+        None => songs_label(n as u32),
+    };
+    let has = n > 0;
+    let buttons = div()
+        .flex()
+        .flex_row()
+        .gap(dp(8.0))
+        .child(
+            Pill::new(
+                "genre-shuffle",
+                aulos_core::fl!("shuffle"),
+                PillKind::Primary,
+            )
+            .icon(Icon::Shuffle)
+            .height(34.0)
+            .enabled(has)
+            .on_click(cx.listener(|app, _, _, cx| {
+                let update = app.session.shuffle_genre();
+                app.run(update, cx);
+            })),
         )
-        .clicked()
-        {
-            out.shuffle = true;
-        }
-        if pill_button_enabled(
-            ui,
-            &aulos_core::fl!("genres-play-in-order"),
-            Some(regular::PLAY),
-            PillKind::Secondary,
-            34.0,
-            0.0,
-            has,
+        .child(
+            Pill::new(
+                "genre-play",
+                aulos_core::fl!("genres-play-in-order"),
+                PillKind::Secondary,
+            )
+            .icon(Icon::Play)
+            .height(34.0)
+            .enabled(has)
+            .on_click(cx.listener(|app, _, _, cx| {
+                let update = app.session.play_genre_track(0);
+                app.run(update, cx);
+            })),
+        );
+    div()
+        .relative()
+        .w_full()
+        .flex()
+        .flex_col()
+        .child(hero_gradient(tint, pal.bg, HERO_H))
+        .child(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .px(dp(pad))
+                .pt(dp(28.0))
+                .pb(dp(22.0))
+                .child(
+                    div()
+                        .text_size(dp(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(white.opacity(0.82))
+                        .child(aulos_core::fl!("genre-label").to_uppercase()),
+                )
+                .child(
+                    div()
+                        .mt(dp(8.0))
+                        .truncate()
+                        .text_size(dp(48.0))
+                        .line_height(dp(56.0))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(white)
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .mt(dp(8.0))
+                        .text_size(dp(13.0))
+                        .text_color(white.opacity(0.86))
+                        .child(summary),
+                )
+                .child(div().mt(dp(16.0)).child(buttons))
+                .child(div().mt(dp(22.0)).child(top_artists(app, cx))),
         )
-        .clicked()
-        {
-            out.play = Some(0);
-        }
-    });
+        .into_any_element()
 }
 
-fn top_artists(ui: &mut Ui, a: &App, out: &mut DetailOut) {
-    let pal = a.pal;
-    let Some(stats) = a
+fn top_artists(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pal = app.pal;
+    let Some(stats) = app
         .views
         .genres
         .stats
         .as_ref()
         .filter(|s| !s.artists.is_empty())
     else {
-        return;
+        return div().into_any_element();
     };
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-        let top_label = aulos_core::fl!("genres-top-artists");
-        let label_w = text_width(ui, &top_label, theme::regular(13.0)) + 4.0;
-        let (rect, _) = ui.allocate_exact_size(vec2(label_w, 30.0), Sense::hover());
-        paint_text(
-            ui.painter(),
-            rect,
-            Align::Min,
-            &top_label,
-            theme::regular(13.0),
-            pal.text_2,
+    let mut row = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(dp(8.0))
+        .child(
+            div()
+                .h(dp(30.0))
+                .flex()
+                .items_center()
+                .pr(dp(4.0))
+                .text_size(dp(13.0))
+                .text_color(pal.text_2)
+                .child(aulos_core::fl!("genres-top-artists")),
         );
-        for name in &stats.artists {
-            let font = theme::regular(13.0);
-            let text_w = text_width(ui, name, font.clone());
-            let (rect, resp) = ui
-                .allocate_exact_size(vec2(4.0 + 22.0 + 8.0 + text_w + 12.0, 30.0), Sense::click());
-            let bg = if resp.hovered() {
-                pal.surface_hi
-            } else {
-                pal.surface_2
-            };
-            ui.painter().rect_filled(rect, CornerRadius::same(15), bg);
-            let avatar = Rect::from_min_size(
-                pos2(rect.left() + 4.0, rect.center().y - 11.0),
-                vec2(22.0, 22.0),
-            );
-            match a.covers.photo(name) {
-                Some(tex) => {
-                    crate::widgets::cover_image(ui, &a.covers, avatar, Some(tex), name, 255)
-                }
-                None => {
-                    let (from, to) = crate::widgets::seed_colors(name);
-                    gradient_fill(&a.covers, ui, avatar, 255, from, to);
-                }
-            }
-            let label = Rect::from_min_max(
-                pos2(avatar.right() + 8.0, rect.top()),
-                pos2(rect.right() - 12.0, rect.bottom()),
-            );
-            paint_text(ui.painter(), label, Align::Min, name, font, pal.text);
-            if resp.clicked() {
-                out.open_artist = Some(name.clone());
-            }
-            if let Some(action) = menus::artist_menu(&resp, name) {
-                out.action = Some(action);
-            }
-        }
-    });
-}
-
-fn skeleton_rows(ui: &mut Ui) {
-    let w = ui.available_width();
-    for _ in 0..8 {
-        let (row, _) = ui.allocate_exact_size(vec2(w, COVER_ROW_HEIGHT), Sense::hover());
-        skeleton(
-            ui,
-            Rect::from_min_size(
-                pos2(row.left() + 8.0 + 24.0 + 12.0, row.center().y - 18.0),
-                vec2(36.0, 36.0),
-            ),
-            4,
-        );
-        let x = row.left() + 8.0 + 24.0 + 12.0 + 36.0 + 12.0;
-        skeleton(
-            ui,
-            Rect::from_min_size(pos2(x, row.center().y - 11.0), vec2(w * 0.25, 11.0)),
-            4,
-        );
-        skeleton(
-            ui,
-            Rect::from_min_size(pos2(x, row.center().y + 4.0), vec2(w * 0.15, 9.0)),
-            4,
+    for (i, artist) in stats.artists.iter().enumerate() {
+        let open = artist.clone();
+        let menu_name = artist.clone();
+        row = row.child(
+            div()
+                .id(("top-artist", i))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(dp(8.0))
+                .h(dp(30.0))
+                .pl(dp(4.0))
+                .pr(dp(12.0))
+                .rounded(dp(15.0))
+                .bg(pal.surface_2)
+                .hover(move |s| s.bg(pal.surface_hi))
+                .cursor_pointer()
+                .text_size(dp(13.0))
+                .text_color(pal.text)
+                .on_context_menu(cx.entity(), move |_, _| menus::artist_menu(&menu_name))
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.navigate(Route::Artist(open.clone()), cx);
+                }))
+                .child(avatar(app, artist, 22.0))
+                .child(artist.clone()),
         );
     }
+    row.into_any_element()
 }
 
-fn track_list(ui: &mut Ui, a: &App, tracks: &[aulos_core::library::Track], out: &mut DetailOut) {
-    let n = tracks.len();
-    let w = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(w, n as f32 * COVER_ROW_HEIGHT), Sense::hover());
-    let current = a.session.playback.current_track.as_ref().map(|t| t.key());
-    let current = current.as_deref();
-    let selected = a.views.genres.selected.as_deref();
-    for i in visible_rows(ui, rect.top(), COVER_ROW_HEIGHT, n) {
-        let track = &tracks[i];
-        let row = Rect::from_min_size(
-            pos2(rect.left(), rect.top() + i as f32 * COVER_ROW_HEIGHT),
-            vec2(w, COVER_ROW_HEIGHT),
-        );
-        let number = (i + 1).to_string();
-        let (resp, action) = cover_track_row(
-            ui,
-            a,
-            row,
-            CoverRow {
-                track,
-                number: &number,
-                subtitle: &track.artist,
-                album_col: true,
-                current: current.is_some_and(|k| track.has_key(k)),
-                selected: selected.is_some_and(|k| track.has_key(k)),
-            },
-        );
-        if resp.clicked() {
-            out.select = Some(track.key());
-            out.play = Some(i);
-        }
-        if let Some(action) = action {
-            out.action = Some(action);
-        }
+pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {
+    if !matches!(app.route, Route::Genre(_)) {
+        return;
     }
+    let tracks = &app.session.library.genre_tracks;
+    if tracks.is_empty() {
+        return;
+    }
+    let at = app
+        .views
+        .genres
+        .selected
+        .as_deref()
+        .and_then(|k| tracks.iter().position(|t| t.has_key(k)));
+    let target = match key {
+        PageKey::Down => at.map_or(0, |i| (i + 1).min(tracks.len() - 1)),
+        PageKey::Up => at.map_or(0, |i| i.saturating_sub(1)),
+        PageKey::Confirm => {
+            if let Some(i) = at {
+                let update = app.session.play_genre_track(i);
+                app.run(update, cx);
+            }
+            return;
+        }
+    };
+    app.views.genres.selected = Some(tracks[target].key());
+    app.views
+        .genres
+        .detail_list
+        .scroll_to_reveal_item(target + 1);
+    cx.notify();
 }

@@ -1,35 +1,59 @@
-//! Shared widgets, painted to match the design's measurements.
-//!
-//! Every widget reads the palette/accent through [`Theme::get`], so callers
-//! never thread colours around.
+//! The widget kit: reusable building blocks written against the palette (`cx.pal()`), not against
+//! any view. See `PORTING.md` for the catalogue with signatures.
 
+#![allow(unused_imports)]
+
+mod axis_slider;
 mod badge;
 mod bar;
 mod button;
 mod cover;
-pub mod gesture;
+mod drag;
+mod icon;
 mod input;
+mod libkit;
+mod list;
+mod list_row;
+mod marquee;
+mod popup;
 mod rating;
+mod secret;
+mod select;
+mod slider;
 mod states;
 mod text;
+mod toggle;
+mod tooltip;
 mod track_row;
 
+pub use axis_slider::{AxisEvent, AxisSlider};
 pub use badge::{keycap, quality_badge, tag_badge};
-pub use bar::{seek_bar, slider_bar};
-pub use button::{
-    IconBtn, PillKind, back_row, chip, icon_button, pill_button, pill_button_enabled, segmented,
-    toggle,
+pub use bar::progress_bar;
+pub use button::{BackRow, Button, Chip, ClickHandler, IconButton, Pill, PillKind};
+pub use cover::{
+    CoverCache, avatar_tile, cover, placeholder, render_image, seed_colors, tilt, tilt_box_scale,
 };
-pub use cover::{Covers, avatar_tile, cover_image, gradient_fill, more_trigger, seed_colors};
-#[cfg(target_os = "android")]
-pub use input::is_password;
-pub use input::{mark_password, reveal_focused, search_field, text_field};
-pub use rating::{RatingColors, rating_stars};
-pub use states::{EmptyState, empty_state, empty_state_actions, empty_state_tinted, skeleton};
-pub use text::{
-    caps_label, label_text, marquee_id, marquee_text, paint_icon, paint_text, paint_text_spaced,
-    text_width, truncated_runs,
+pub use drag::{DragPreview, RowDrag, draggable};
+pub use icon::{Icon, icon};
+pub use input::{
+    EditMenuRequest, InputCancel, InputField, OpenEditMenu, TextField,
+    bind_keys as bind_input_keys, search_field,
 };
-pub use track_row::{
-    Columns, HEADER_HEIGHT, row_height, track_header, track_header_sortable, track_row,
+pub use libkit::{
+    avatar, brand_mark, cover_scrim, cover_track_row, current_key, diagonal, hero_gradient,
+    more_trigger, open_menu_at, play_disc, quality_of, scanning_banner, section_title, title_count,
+    track_row,
 };
+pub use list::uniform_rows;
+pub use list_row::ListRow;
+pub use marquee::{Marquee, text_width};
+pub use popup::{AnchorProbe, ContextMenuExt, render as render_menu};
+pub use rating::RatingStars;
+pub use secret::SecretField;
+pub use select::{Dropdown, OnPick, Seg, Segmented, Tabs};
+pub use slider::{Slider, SliderEvent};
+pub use states::{EmptyState, loading_state, skeleton};
+pub use text::{caps_label, ellipsis, heading, mono, page_title};
+pub use toggle::{Checkbox, Radio, Toggle};
+pub use tooltip::tip;
+pub use track_row::{Columns, HEADER_HEIGHT, ROW_HEIGHT, TrackHeader, TrackRow, row_height};

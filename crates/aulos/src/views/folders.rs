@@ -1,21 +1,27 @@
-//! The folders page: browse the library by on-disk (or on-provider) directory
-//! structure — a folder tree on the left, the open folder's subfolders and
-//! tracks on the right.
+//! The folders page: browse the library by on-disk (or on-provider) directory structure — a
+//! folder tree on the left, the open folder's subfolders and tracks on the right.
 
-use crate::app::App;
-use crate::theme::{self, Theme};
-use crate::views::menus::{self, MenuAction};
-use crate::widgets::{self, Columns, PillKind, paint_icon, paint_text, row_height};
+use std::collections::HashSet;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+
 use aulos_core::library::Track;
 use aulos_core::library::folder_tree::{FolderState, FolderTree};
 use aulos_core::session::QueuePlacement;
-use egui::{
-    Align, CornerRadius, Frame, Margin, Rect, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder,
-    pos2, vec2,
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    ScrollStrategy, StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div,
+    relative, uniform_list,
 };
-use egui_phosphor::{fill, regular};
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+
+use super::PageKey;
+use crate::app::AulosApp;
+use crate::theme::{FONT_MONO, dp, radius};
+use crate::widgets::{
+    Columns, EmptyState, HEADER_HEIGHT, Icon, Pill, PillKind, TrackHeader, current_key, icon,
+    row_height, skeleton, track_row,
+};
 
 const TREE_ROW_H: f32 = 28.0;
 /// How many breadcrumb segments are shown before the middle is elided.
@@ -32,9 +38,12 @@ pub struct State {
     rows_key: Option<(u64, PathBuf, u64)>,
     /// `Track::key` of the selected (single-clicked) track.
     selected: Option<String>,
+    tree_scroll: UniformListScrollHandle,
+    list_scroll: UniformListScrollHandle,
 }
 
 /// One visible row of the folder tree.
+#[derive(Clone)]
 struct TreeRow {
     dir: PathBuf,
     depth: usize,
@@ -43,188 +52,14 @@ struct TreeRow {
     count: usize,
 }
 
-/// Called when the route is entered: start loading what the page needs.
-pub fn enter(_app: &mut App) {}
+pub fn enter(_app: &mut AulosApp, _cx: &mut Context<AulosApp>) {}
 
-enum Intent {
-    /// Open a directory (and reveal it in the tree).
-    Open(PathBuf),
-    /// Collapse/expand a tree node without navigating.
-    Toggle(PathBuf),
-    PlayFolder,
-    QueueFolder,
-    /// Play track `index` (into the library) from the open folder's own tracks.
-    PlayTrack(usize),
-    Select(String),
-    Favorite(usize),
-    Rate(usize, u8),
-    Menu(Box<MenuAction>),
-}
-
-pub fn show(app: &mut App, ui: &mut Ui) {
-    let mut state = std::mem::take(&mut app.views.folders);
-    let generation = app.session.library.generation();
-    if app.session.library.folder_tree_gen != Some(generation) {
-        state
-            .folder
-            .set_tree(FolderTree::build(&app.session.library.tracks));
-        state.expanded.clear();
-        state.expand_version += 1;
-        app.session.library.folder_tree_gen = Some(generation);
-    }
-    let intents = draw(app, ui, &mut state);
-    app.views.folders = state;
-    apply(app, intents);
-}
-
-fn draw(app: &App, ui: &mut Ui, state: &mut State) -> Vec<Intent> {
-    let pal = app.pal;
-    let pad = app.page_pad();
-    let library = &app.session.library;
-    let mut intents = Vec::new();
-    let has_tracks = !library.tracks.is_empty();
-
-    let margin = Margin::symmetric(pad as i8, 0);
-    ui.add_space(4.0);
-    Frame::NONE.inner_margin(margin).show(ui, |ui| {
-        ui.label(
-            egui::RichText::new(aulos_core::fl!("folders"))
-                .font(theme::semibold(26.0))
-                .color(pal.text),
-        );
-    });
-    ui.add_space(14.0);
-
-    if !has_tracks {
-        if library.scanning {
-            loading(ui, pad, app.narrow());
-        } else {
-            widgets::empty_state(
-                ui,
-                regular::FOLDER_SIMPLE,
-                &aulos_core::fl!("folders-empty-title"),
-                &aulos_core::fl!("folders-empty-body"),
-                None,
-            );
-        }
-        return intents;
-    }
-
-    let current = state.folder.effective_current();
-    let base = state.folder.base();
-    let crumbs = state.folder.visible_breadcrumbs();
-
-    // Breadcrumb + folder actions.
-    Frame::NONE.inner_margin(margin).show(ui, |ui| {
-        if app.compact() {
-            // Phones: the actions get a row of their own under the crumbs.
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                breadcrumbs(ui, &crumbs, &mut intents);
-            });
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                folder_actions(ui, &mut intents, false);
-            });
-        } else {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                breadcrumbs(ui, &crumbs, &mut intents);
-                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    folder_actions(ui, &mut intents, true);
-                });
-            });
-        }
-    });
-    ui.add_space(14.0);
-
-    // Split the rest of the page: tree panel | listing.
-    let avail = ui.available_rect_before_wrap();
-    let area = Rect::from_min_max(
-        pos2(avail.left() + pad, avail.top()),
-        pos2(
-            avail.right() - pad,
-            (avail.bottom() - 24.0).max(avail.top()),
-        ),
-    );
-    // Phones drop the tree: the breadcrumbs and the folder rows of the
-    // listing already navigate.
-    let tree_w: f32 = if app.compact() {
-        0.0
-    } else if app.narrow() {
-        220.0
-    } else {
-        260.0
-    };
-    let tree_rect = Rect::from_min_size(area.min, vec2(tree_w.min(area.width()), area.height()));
-    let list_rect = Rect::from_min_max(
-        pos2(
-            (tree_rect.right() + if tree_w > 0.0 { 16.0 } else { 0.0 }).min(area.right()),
-            area.top(),
-        ),
-        area.max,
-    );
-
-    // Rebuild the flattened tree when the library or the expansion changed.
-    let key = (library.generation(), base.clone(), state.expand_version);
-    if state.rows_key.as_ref() != Some(&key) {
-        state.rows.clear();
-        let tree = state.folder.tree();
-        flatten(tree, &base, 0, &state.expanded, &mut state.rows);
-        state.rows_key = Some(key);
-    }
-
-    if tree_w > 0.0 {
-        ui.scope_builder(UiBuilder::new().max_rect(tree_rect), |ui| {
-            tree_panel(ui, app, state, &current, &mut intents)
-        });
-    }
-    ui.scope_builder(UiBuilder::new().max_rect(list_rect), |ui| {
-        listing(ui, app, state, &current, &mut intents)
-    });
-    ui.allocate_rect(avail, Sense::hover());
-    intents
-}
-
-/// "Play folder" and "Add to queue", in reading order (`rtl`: the layout
-/// places the first one rightmost, so Play goes last).
-fn folder_actions(ui: &mut Ui, intents: &mut Vec<Intent>, rtl: bool) {
-    let add = |ui: &mut Ui, intents: &mut Vec<Intent>| {
-        if widgets::pill_button(
-            ui,
-            &aulos_core::fl!("queue-add"),
-            Some(regular::LIST_PLUS),
-            PillKind::Secondary,
-            30.0,
-            0.0,
-        )
-        .clicked()
-        {
-            intents.push(Intent::QueueFolder);
-        }
-    };
-    let play = |ui: &mut Ui, intents: &mut Vec<Intent>| {
-        if widgets::pill_button(
-            ui,
-            &aulos_core::fl!("play-folder"),
-            Some(regular::PLAY),
-            PillKind::Primary,
-            30.0,
-            0.0,
-        )
-        .clicked()
-        {
-            intents.push(Intent::PlayFolder);
-        }
-    };
-    if rtl {
-        add(ui, intents);
-        play(ui, intents);
-    } else {
-        play(ui, intents);
-        add(ui, intents);
+/// The folder's own name; the library root has none.
+fn dir_label(dir: &Path) -> String {
+    match dir.file_name() {
+        Some(name) => name.to_string_lossy().into_owned(),
+        None if dir.as_os_str().is_empty() => aulos_core::fl!("folders-root"),
+        None => dir.to_string_lossy().into_owned(),
     }
 }
 
@@ -251,74 +86,223 @@ fn flatten(
     }
 }
 
-/// A 28px breadcrumb segment; `active` marks the open folder (last one).
-fn crumb(
-    ui: &mut Ui,
-    label: &str,
-    icon: Option<&str>,
-    active: bool,
-    clickable: bool,
-) -> egui::Response {
-    let pal = Theme::get(ui.ctx()).pal;
-    let font = if active {
-        theme::semibold(13.0)
-    } else {
-        theme::regular(13.0)
-    };
-    let text_w = widgets::text_width(ui, label, font.clone());
-    let icon_w = if icon.is_some() { 14.0 + 6.0 } else { 0.0 };
-    let (rect, resp) = ui.allocate_exact_size(
-        vec2(text_w + icon_w + 16.0, 28.0),
-        if clickable {
-            Sense::click()
+pub fn render(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
+    let generation = app.session.library.generation();
+    if app.session.library.folder_tree_gen != Some(generation) {
+        let tree = FolderTree::build(&app.session.library.tracks);
+        let state = &mut app.views.folders;
+        state.folder.set_tree(tree);
+        state.expanded.clear();
+        state.expand_version += 1;
+        app.session.library.folder_tree_gen = Some(generation);
+    }
+    let pal = app.pal;
+    let pad = app.page_pad();
+    let has_tracks = !app.session.library.tracks.is_empty();
+    let title = div()
+        .flex_none()
+        .px(dp(pad))
+        .pt(dp(4.0))
+        .pb(dp(14.0))
+        .text_size(dp(26.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(pal.text)
+        .child(aulos_core::fl!("folders"));
+    let body: AnyElement = if !has_tracks {
+        if app.session.library.scanning {
+            loading(app, cx)
         } else {
-            Sense::hover()
-        },
-    );
-    let r = CornerRadius::same(6);
-    if active {
-        ui.painter().rect_filled(rect, r, pal.surface_sel);
-    } else if clickable && resp.hovered() {
-        ui.painter().rect_filled(rect, r, pal.hover);
+            EmptyState::new(
+                Icon::FolderSimple,
+                aulos_core::fl!("folders-empty-title"),
+                aulos_core::fl!("folders-empty-body"),
+            )
+            .into_any_element()
+        }
+    } else {
+        content(app, cx)
+    };
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(title)
+        .child(div().flex_1().min_h_0().child(body))
+        .into_any_element()
+}
+
+fn tree_width(app: &AulosApp) -> f32 {
+    if app.compact() {
+        0.0
+    } else if app.narrow() {
+        220.0
+    } else {
+        260.0
     }
+}
+
+fn content(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pad = app.page_pad();
+    let current = app.views.folders.folder.effective_current();
+    let base = app.views.folders.folder.base();
+    let crumbs = app.views.folders.folder.visible_breadcrumbs();
+
+    let key = (
+        app.session.library.generation(),
+        base.clone(),
+        app.views.folders.expand_version,
+    );
+    if app.views.folders.rows_key.as_ref() != Some(&key) {
+        let state = &mut app.views.folders;
+        let mut rows = Vec::new();
+        flatten(state.folder.tree(), &base, 0, &state.expanded, &mut rows);
+        state.rows = rows;
+        state.rows_key = Some(key);
+    }
+
+    let compact = app.compact();
+    let actions = folder_actions(cx);
+    let bar = if compact {
+        div()
+            .flex()
+            .flex_col()
+            .gap(dp(8.0))
+            .child(breadcrumbs(app, &crumbs, cx))
+            .child(actions)
+    } else {
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .child(breadcrumbs(app, &crumbs, cx))
+            .child(actions)
+    };
+
+    let tree_w = tree_width(app);
+    let mut split = div()
+        .flex()
+        .flex_row()
+        .gap(dp(16.0))
+        .flex_1()
+        .min_h_0()
+        .px(dp(pad))
+        .pb(dp(24.0));
+    if tree_w > 0.0 {
+        split = split.child(tree_panel(app, &current, tree_w, cx));
+    }
+    split = split.child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(listing(app, &current, cx)),
+    );
+
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(div().flex_none().px(dp(pad)).pb(dp(14.0)).child(bar))
+        .child(split)
+        .into_any_element()
+}
+
+/// "Play folder" and "Add to queue".
+fn folder_actions(cx: &mut Context<AulosApp>) -> AnyElement {
+    div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .gap(dp(8.0))
+        .child(
+            Pill::new(
+                "folder-play",
+                aulos_core::fl!("play-folder"),
+                PillKind::Primary,
+            )
+            .icon(Icon::Play)
+            .height(30.0)
+            .on_click(cx.listener(|app, _, _, cx| {
+                let tracks = folder_tracks(app);
+                if !tracks.is_empty() {
+                    let update = app.session.play_tracks(tracks, 0);
+                    app.run(update, cx);
+                }
+            })),
+        )
+        .child(
+            Pill::new(
+                "folder-queue",
+                aulos_core::fl!("queue-add"),
+                PillKind::Secondary,
+            )
+            .icon(Icon::ListPlus)
+            .height(30.0)
+            .on_click(cx.listener(|app, _, _, cx| {
+                let tracks = folder_tracks(app);
+                if !tracks.is_empty() {
+                    let update = app.session.queue_tracks(tracks, QueuePlacement::End);
+                    app.run(update, cx);
+                }
+            })),
+        )
+        .into_any_element()
+}
+
+/// A 28 dp breadcrumb segment; `active` marks the open folder (last one).
+fn crumb(
+    app: &AulosApp,
+    id: impl Into<gpui::ElementId>,
+    label: String,
+    glyph: Option<Icon>,
+    active: bool,
+) -> gpui::Stateful<gpui::Div> {
+    let pal = app.pal;
     let color = if active { pal.text } else { pal.text_2 };
-    let mut x = rect.left() + 8.0;
-    if let Some(g) = icon {
-        paint_icon(
-            ui.painter(),
-            pos2(x + 7.0, rect.center().y),
-            g,
-            14.0,
-            color,
-            false,
-        );
-        x += icon_w;
-    }
-    paint_text(
-        ui.painter(),
-        Rect::from_min_max(pos2(x, rect.top()), pos2(rect.right() - 8.0, rect.bottom())),
-        Align::Min,
-        label,
-        font,
-        color,
-    );
-    resp
+    div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .items_center()
+        .flex_none()
+        .gap(dp(6.0))
+        .h(dp(28.0))
+        .px(dp(8.0))
+        .rounded(dp(radius::SM))
+        .text_size(dp(13.0))
+        .font_weight(if active {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::NORMAL
+        })
+        .text_color(color)
+        .map(|d| {
+            if active {
+                d.bg(pal.surface_sel)
+            } else {
+                d.cursor_pointer().hover(move |s| s.bg(pal.hover))
+            }
+        })
+        .children(glyph.map(|g| icon(g, 14.0, false, color)))
+        .child(label)
 }
 
-fn chevron(ui: &mut Ui) {
-    let pal = Theme::get(ui.ctx()).pal;
-    let (rect, _) = ui.allocate_exact_size(vec2(11.0, 28.0), Sense::hover());
-    paint_icon(
-        ui.painter(),
-        rect.center(),
-        regular::CARET_RIGHT,
-        11.0,
-        pal.text_4,
-        false,
-    );
+fn chevron(app: &AulosApp) -> AnyElement {
+    div()
+        .flex_none()
+        .h(dp(28.0))
+        .flex()
+        .items_center()
+        .child(icon(Icon::CaretRight, 11.0, false, app.pal.text_4))
+        .into_any_element()
 }
 
-fn breadcrumbs(ui: &mut Ui, crumbs: &[(PathBuf, String)], intents: &mut Vec<Intent>) {
+fn breadcrumbs(
+    app: &AulosApp,
+    crumbs: &[(PathBuf, String)],
+    cx: &mut Context<AulosApp>,
+) -> AnyElement {
     let last = crumbs.len().saturating_sub(1);
     // Long paths keep the first segment, an ellipsis and the last two.
     let hidden = if crumbs.len() > MAX_CRUMBS {
@@ -326,175 +310,186 @@ fn breadcrumbs(ui: &mut Ui, crumbs: &[(PathBuf, String)], intents: &mut Vec<Inte
     } else {
         0..0
     };
+    let mut row = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(dp(4.0))
+        .min_w_0();
     for (i, (dir, label)) in crumbs.iter().enumerate() {
         if hidden.contains(&i) {
             if i == hidden.start {
-                chevron(ui);
-                crumb(ui, "…", None, false, false);
+                row = row
+                    .child(chevron(app))
+                    .child(crumb(app, "crumb-ellipsis", "…".into(), None, false).cursor_default());
             }
             continue;
         }
         if i > 0 {
-            chevron(ui);
+            row = row.child(chevron(app));
         }
-        let icon = (i == 0).then_some(regular::HOUSE_SIMPLE);
-        if crumb(ui, label, icon, i == last, i != last).clicked() {
-            intents.push(Intent::Open(dir.clone()));
+        let glyph = (i == 0).then_some(Icon::House);
+        let open = dir.clone();
+        let mut c = crumb(app, ("crumb", i), label.clone(), glyph, i == last);
+        if i != last {
+            c = c.on_click(cx.listener(move |app, _, _, cx| {
+                open_dir(app, open.clone());
+                cx.notify();
+            }));
         }
+        row = row.child(c);
     }
+    row.into_any_element()
 }
 
-fn panel_frame(ui: &Ui, rect: Rect) {
-    let pal = Theme::get(ui.ctx()).pal;
-    ui.painter()
-        .rect_filled(rect, CornerRadius::same(10), pal.surface_1);
-    ui.painter().rect_stroke(
-        rect,
-        CornerRadius::same(10),
-        Stroke::new(1.0, pal.stroke),
-        StrokeKind::Inside,
-    );
-}
-
-fn tree_panel(ui: &mut Ui, app: &App, state: &State, current: &Path, intents: &mut Vec<Intent>) {
+fn panel(app: &AulosApp) -> gpui::Div {
     let pal = app.pal;
-    let rect = ui.max_rect();
-    panel_frame(ui, rect);
-    let inner = rect.shrink(9.0);
-    ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
-        ui.spacing_mut().item_spacing.y = 1.0;
-        let rows = &state.rows;
-        ScrollArea::vertical()
-            .id_salt("folders-tree")
-            .auto_shrink([false, false])
-            .show_rows(ui, TREE_ROW_H, rows.len(), |ui, range| {
-                for i in range {
-                    let row = &rows[i];
-                    let (r, resp) = ui.allocate_exact_size(
-                        vec2(ui.available_width(), TREE_ROW_H),
-                        Sense::click(),
-                    );
-                    let selected = row.dir == current;
-                    let rr = CornerRadius::same(6);
-                    if selected {
-                        ui.painter().rect_filled(r, rr, pal.surface_sel);
-                    } else if resp.hovered() {
-                        ui.painter().rect_filled(r, rr, pal.hover);
-                    }
-                    let x0 = r.left() + 8.0 + row.depth as f32 * 16.0;
-                    let cy = r.center().y;
-                    let caret_rect =
-                        Rect::from_center_size(pos2(x0 + 6.0, cy), vec2(18.0, TREE_ROW_H));
-                    if row.expandable {
-                        let glyph = if row.open {
-                            regular::CARET_DOWN
-                        } else {
-                            regular::CARET_RIGHT
-                        };
-                        paint_icon(
-                            ui.painter(),
-                            caret_rect.center(),
-                            glyph,
-                            11.0,
-                            pal.text_4,
-                            false,
-                        );
-                        if row.depth > 0
-                            && ui
-                                .interact(caret_rect, resp.id.with("caret"), Sense::click())
-                                .clicked()
-                        {
-                            intents.push(Intent::Toggle(row.dir.clone()));
-                        }
-                    }
-                    let icon_color = if selected { pal.text } else { pal.text_2 };
-                    let icon_c = pos2(x0 + 25.5, cy);
-                    if row.depth == 0 {
-                        paint_icon(
-                            ui.painter(),
-                            icon_c,
-                            regular::HARD_DRIVES,
-                            15.0,
-                            icon_color,
-                            false,
-                        );
-                    } else if row.open {
-                        paint_icon(
-                            ui.painter(),
-                            icon_c,
-                            fill::FOLDER_OPEN,
-                            15.0,
-                            icon_color,
-                            true,
-                        );
-                    } else {
-                        paint_icon(
-                            ui.painter(),
-                            icon_c,
-                            regular::FOLDER_SIMPLE,
-                            15.0,
-                            icon_color,
-                            false,
-                        );
-                    }
-                    let count_w = widgets::paint_text(
-                        ui.painter(),
-                        Rect::from_min_max(
-                            pos2(r.right() - 60.0, r.top()),
-                            pos2(r.right() - 8.0, r.bottom()),
-                        ),
-                        Align::Max,
-                        &row.count.to_string(),
-                        theme::mono(10.5),
-                        pal.text_4,
-                    );
-                    let label = dir_label(&row.dir);
-                    let text_rect = Rect::from_min_max(
-                        pos2(x0 + 39.0, r.top()),
-                        pos2((r.right() - 14.0 - count_w).max(x0 + 39.0), r.bottom()),
-                    );
-                    let color = if selected { pal.text } else { pal.text_15 };
-                    paint_text(
-                        ui.painter(),
-                        text_rect,
-                        Align::Min,
-                        &label,
-                        theme::regular(13.0),
-                        color,
-                    );
-                    if resp.clicked() {
-                        intents.push(Intent::Open(row.dir.clone()));
-                    }
-                }
-            });
-    });
+    div()
+        .rounded(dp(10.0))
+        .bg(pal.surface_1)
+        .border_1()
+        .border_color(pal.stroke)
 }
 
-/// The folder's own name; the library root has none.
-fn dir_label(dir: &Path) -> String {
-    match dir.file_name() {
-        Some(name) => name.to_string_lossy().into_owned(),
-        None if dir.as_os_str().is_empty() => aulos_core::fl!("folders-root"),
-        None => dir.to_string_lossy().into_owned(),
-    }
+fn tree_panel(
+    app: &mut AulosApp,
+    current: &Path,
+    width: f32,
+    cx: &mut Context<AulosApp>,
+) -> AnyElement {
+    let count = app.views.folders.rows.len();
+    let current = current.to_path_buf();
+    let list = uniform_list(
+        "folders-tree",
+        count,
+        cx.processor(move |app, range: Range<usize>, _window, cx| {
+            let rows: Vec<TreeRow> = app.views.folders.rows[range.clone()].to_vec();
+            range
+                .zip(rows)
+                .map(|(i, row)| tree_row(app, cx, i, &row, row.dir == current))
+                .collect::<Vec<_>>()
+        }),
+    )
+    .track_scroll(&app.views.folders.tree_scroll)
+    .size_full();
+    panel(app)
+        .flex_none()
+        .w(dp(width))
+        .h_full()
+        .p(dp(9.0))
+        .child(list)
+        .into_any_element()
 }
 
-fn listing(ui: &mut Ui, app: &App, state: &State, current: &Path, intents: &mut Vec<Intent>) {
+fn tree_row(
+    app: &AulosApp,
+    cx: &mut Context<AulosApp>,
+    i: usize,
+    row: &TreeRow,
+    selected: bool,
+) -> AnyElement {
     let pal = app.pal;
-    let library = &app.session.library;
-    let tree = state.folder.tree();
-    let dirs = tree.child_dirs(current);
-    let direct = tree.direct_tracks(current);
-    let row_h = row_height(ui.ctx());
+    let icon_color = if selected { pal.text } else { pal.text_2 };
+    let open_dir_path = row.dir.clone();
+    let toggle_path = row.dir.clone();
+    let caret = if row.expandable {
+        let glyph = if row.open {
+            Icon::CaretDown
+        } else {
+            Icon::CaretRight
+        };
+        let mut c = div()
+            .id(("tree-caret", i))
+            .flex_none()
+            .w(dp(18.0))
+            .h(dp(TREE_ROW_H))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon(glyph, 11.0, false, pal.text_4));
+        if row.depth > 0 {
+            c = c
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    let s = &mut app.views.folders;
+                    if !s.expanded.remove(&toggle_path) {
+                        s.expanded.insert(toggle_path.clone());
+                    }
+                    s.expand_version += 1;
+                    cx.notify();
+                }));
+        }
+        c
+    } else {
+        div().id(("tree-caret", i)).flex_none().w(dp(18.0))
+    };
+    let glyph = if row.depth == 0 {
+        Icon::HardDrives
+    } else if row.open {
+        Icon::FolderOpen
+    } else {
+        Icon::FolderSimple
+    };
+    div()
+        .id(("tree-row", i))
+        .flex()
+        .flex_row()
+        .items_center()
+        .flex_none()
+        .w_full()
+        .h(dp(TREE_ROW_H))
+        .pl(dp(8.0 + row.depth as f32 * 16.0))
+        .pr(dp(8.0))
+        .gap(dp(8.0))
+        .rounded(dp(radius::XS))
+        .cursor_pointer()
+        .map(|d| {
+            if selected {
+                d.bg(pal.surface_sel)
+            } else {
+                d.hover(move |s| s.bg(pal.hover))
+            }
+        })
+        .on_click(cx.listener(move |app, _, _, cx| {
+            open_dir(app, open_dir_path.clone());
+            cx.notify();
+        }))
+        .child(caret)
+        .child(icon(glyph, 15.0, selected, icon_color))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(dp(13.0))
+                .text_color(if selected { pal.text } else { pal.text_15 })
+                .child(dir_label(&row.dir)),
+        )
+        .child(
+            div()
+                .flex_none()
+                .font_family(FONT_MONO)
+                .text_size(dp(10.5))
+                .text_color(pal.text_4)
+                .child(row.count.to_string()),
+        )
+        .into_any_element()
+}
+
+/// One listing entry: a subfolder or one of the folder's own tracks.
+fn listing(app: &mut AulosApp, current: &Path, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pal = app.pal;
+    let tree = app.views.folders.folder.tree();
+    let dirs: Vec<PathBuf> = tree.child_dirs(current).to_vec();
+    let direct: Vec<usize> = tree.direct_tracks(current).to_vec();
     if dirs.is_empty() && direct.is_empty() {
-        widgets::empty_state(
-            ui,
-            regular::FOLDER_OPEN,
-            &aulos_core::fl!("folder-empty"),
-            &aulos_core::fl!("folder-empty-hint"),
-            None,
-        );
-        return;
+        return EmptyState::new(
+            Icon::FolderOpen,
+            aulos_core::fl!("folder-empty"),
+            aulos_core::fl!("folder-empty-hint"),
+        )
+        .into_any_element();
     }
     let cols = Columns {
         artist: false,
@@ -502,201 +497,173 @@ fn listing(ui: &mut Ui, app: &App, state: &State, current: &Path, intents: &mut 
         quality: !app.compact(),
         rating: !app.narrow(),
     };
-    widgets::track_header(ui, cols, &aulos_core::fl!("songs-column-number"));
+    let height = row_height(app.compact());
     let total = dirs.len() + direct.len();
-    let playing = app.session.playback.current_track.as_ref().map(|t| t.key());
-    let playing = playing.as_deref();
-    ui.spacing_mut().item_spacing.y = 0.0;
-    ScrollArea::vertical()
-        .id_salt("folders-list")
-        .auto_shrink([false, false])
-        .show_rows(ui, row_h, total, |ui, range| {
-            for i in range {
-                if i < dirs.len() {
-                    let dir = &dirs[i];
-                    let (r, resp) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
-                    if resp.hovered() {
-                        ui.painter()
-                            .rect_filled(r, CornerRadius::same(6), pal.hover);
+    let header = TrackHeader::new(cols, aulos_core::fl!("songs-column-number"), pal);
+    let list = uniform_list(
+        "folders-list",
+        total,
+        cx.processor(move |app, range: Range<usize>, _window, cx| {
+            let current = current_key(app);
+            let selected = app.views.folders.selected.clone();
+            range
+                .filter_map(|i| {
+                    if i < dirs.len() {
+                        return Some(dir_row(app, cx, i, &dirs[i], height));
                     }
-                    let cy = r.center().y;
-                    paint_icon(
-                        ui.painter(),
-                        pos2(r.left() + 24.0, cy),
-                        fill::FOLDER_SIMPLE,
-                        16.0,
-                        pal.text_2,
-                        true,
-                    );
-                    let count = tree.track_count_in(dir, true);
-                    let count_text = aulos_core::fl!("folders-song-count", count = count);
-                    let w = paint_text(
-                        ui.painter(),
-                        Rect::from_min_max(
-                            pos2(r.right() - 160.0, r.top()),
-                            pos2(r.right() - 10.0, r.bottom()),
-                        ),
-                        Align::Max,
-                        &count_text,
-                        theme::mono(11.5),
-                        pal.text_2,
-                    );
-                    let name = Rect::from_min_max(
-                        pos2(r.left() + 50.0, r.top()),
-                        pos2((r.right() - 22.0 - w).max(r.left() + 50.0), r.bottom()),
-                    );
-                    paint_text(
-                        ui.painter(),
-                        name,
-                        Align::Min,
-                        &dir_label(dir),
-                        theme::medium(13.0),
-                        pal.text,
-                    );
-                    if resp.clicked() {
-                        intents.push(Intent::Open(dir.clone()));
-                    }
-                } else {
                     let n = i - dirs.len();
                     let real = direct[n];
-                    let Some(track) = library.tracks.get(real) else {
-                        ui.allocate_space(vec2(ui.available_width(), row_h));
-                        continue;
-                    };
-                    let number = (n + 1).to_string();
-                    let out = widgets::track_row(
-                        ui,
-                        track,
-                        &number,
-                        playing.is_some_and(|k| track.has_key(k)),
-                        state.selected.as_deref().is_some_and(|k| track.has_key(k)),
-                        cols,
-                    );
-                    if out.response.clicked()
-                        && !out.toggle_favorite
-                        && out.set_rating.is_none()
-                        && !out.more.clicked()
-                    {
-                        intents.push(Intent::Select(track.key()));
-                        intents.push(Intent::PlayTrack(real));
-                    }
-                    if out.toggle_favorite {
-                        intents.push(Intent::Favorite(real));
-                    }
-                    if let Some(stars) = out.set_rating {
-                        intents.push(Intent::Rate(real, stars));
-                    }
-                    let playlists = &app.session.playlists.playlists;
-                    if let Some(action) = menus::track_menu(&out.response, track, playlists)
-                        .or_else(|| menus::track_menu_click(&out.more, track, playlists))
-                    {
-                        intents.push(Intent::Menu(Box::new(action)));
-                    }
-                }
-            }
-        });
+                    let track = app.session.library.tracks.get(real)?.clone();
+                    let is_current = current.as_deref().is_some_and(|k| track.has_key(k));
+                    let is_selected = selected.as_deref().is_some_and(|k| track.has_key(k));
+                    let key = track.key();
+                    Some(
+                        track_row(
+                            app,
+                            cx,
+                            ("folder-track", i),
+                            &track,
+                            (n + 1).to_string(),
+                            cols,
+                            height,
+                            is_current,
+                            is_selected,
+                            move |app, _, _, cx| {
+                                app.views.folders.selected = Some(key.clone());
+                                play_direct(app, real, cx);
+                            },
+                        )
+                        .into_any_element(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        }),
+    )
+    .track_scroll(&app.views.folders.list_scroll)
+    .flex_1();
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(header)
+        .child(list)
+        .into_any_element()
+}
+
+fn dir_row(
+    app: &AulosApp,
+    cx: &mut Context<AulosApp>,
+    i: usize,
+    dir: &Path,
+    height: f32,
+) -> AnyElement {
+    let pal = app.pal;
+    let count = app.views.folders.folder.tree().track_count_in(dir, true);
+    let open = dir.to_path_buf();
+    div()
+        .id(("folder-dir", i))
+        .flex()
+        .flex_row()
+        .items_center()
+        .flex_none()
+        .w_full()
+        .h(dp(height))
+        .pl(dp(16.0))
+        .pr(dp(10.0))
+        .gap(dp(14.0))
+        .rounded(dp(radius::SM))
+        .cursor_pointer()
+        .hover(move |s| s.bg(pal.hover))
+        .on_click(cx.listener(move |app, _, _, cx| {
+            open_dir(app, open.clone());
+            cx.notify();
+        }))
+        .child(icon(Icon::FolderSimple, 16.0, true, pal.text_2))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(dp(13.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(pal.text)
+                .child(dir_label(dir)),
+        )
+        .child(
+            div()
+                .flex_none()
+                .font_family(FONT_MONO)
+                .text_size(dp(11.5))
+                .text_color(pal.text_2)
+                .child(aulos_core::fl!("folders-song-count", count = count)),
+        )
+        .into_any_element()
 }
 
 /// Skeleton panels while the first scan has not produced any track yet.
-fn loading(ui: &mut Ui, pad: f32, narrow: bool) {
-    let pal = Theme::get(ui.ctx()).pal;
-    let avail = ui.available_rect_before_wrap();
-    let area = Rect::from_min_max(
-        pos2(avail.left() + pad, avail.top()),
-        pos2(
-            avail.right() - pad,
-            (avail.bottom() - 24.0).max(avail.top()),
-        ),
-    );
-    let tree_w = (if narrow { 220.0_f32 } else { 260.0 }).min(area.width());
-    let tree = Rect::from_min_size(area.min, vec2(tree_w, area.height()));
-    panel_frame(ui, tree);
-    for i in 0..((tree.height() / 29.0) as usize).min(12) {
-        let y = tree.top() + 9.0 + i as f32 * 29.0;
+fn loading(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pal = app.pal;
+    let pad = app.page_pad();
+    let tree_w = tree_width(app);
+    let mut tree = panel(app)
+        .flex_none()
+        .w(dp(tree_w))
+        .h_full()
+        .p(dp(9.0))
+        .flex()
+        .flex_col();
+    for i in 0..12_u32 {
         let indent = if i % 3 == 0 { 0.0 } else { 16.0 };
-        let w = (tree_w - 34.0 - indent) * if i % 2 == 0 { 0.8 } else { 0.55 };
-        widgets::skeleton(
-            ui,
-            Rect::from_min_size(pos2(tree.left() + 17.0 + indent, y + 7.0), vec2(w, 14.0)),
-            4,
+        tree = tree.child(
+            div()
+                .h(dp(29.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .pl(dp(8.0 + indent))
+                .child(
+                    div()
+                        .w(relative(if i % 2 == 0 { 0.7 } else { 0.5 }))
+                        .child(skeleton(("fold-sk-t", i), None, 14.0, cx)),
+                ),
         );
     }
-    let list_left = tree.right() + 16.0;
-    let list_w = (area.right() - list_left).max(0.0);
-    ui.painter().hline(
-        list_left..=area.right(),
-        area.top() + 30.0,
-        Stroke::new(1.0, pal.stroke),
+    let height = row_height(app.compact());
+    let mut list = div().flex_1().min_w_0().flex().flex_col().child(
+        div()
+            .h(dp(HEADER_HEIGHT))
+            .border_b_1()
+            .border_color(pal.stroke),
     );
-    let row_h = row_height(ui.ctx());
-    for i in 0..((area.height() / row_h) as usize).saturating_sub(1).min(12) {
-        let y = area.top() + 40.0 + i as f32 * row_h;
-        widgets::skeleton(
-            ui,
-            Rect::from_min_size(pos2(list_left + 50.0, y), vec2(list_w * 0.4, 14.0)),
-            4,
+    for i in 0..12_u32 {
+        list = list.child(
+            div()
+                .h(dp(height))
+                .flex()
+                .items_center()
+                .pl(dp(50.0))
+                .child(
+                    div()
+                        .w(relative(0.4))
+                        .child(skeleton(("fold-sk-r", i), None, 14.0, cx)),
+                ),
         );
     }
-    ui.allocate_rect(avail, Sense::hover());
-}
-
-fn apply(app: &mut App, intents: Vec<Intent>) {
-    for intent in intents {
-        match intent {
-            Intent::Open(dir) => open(app, dir),
-            Intent::Toggle(dir) => {
-                let s = &mut app.views.folders;
-                if !s.expanded.remove(&dir) {
-                    s.expanded.insert(dir);
-                }
-                s.expand_version += 1;
-            }
-            Intent::Select(id) => app.views.folders.selected = Some(id),
-            Intent::PlayFolder => {
-                let tracks = folder_tracks(app);
-                if !tracks.is_empty() {
-                    let update = app.session.play_tracks(tracks, 0);
-                    app.run(update);
-                }
-            }
-            Intent::QueueFolder => {
-                let tracks = folder_tracks(app);
-                if !tracks.is_empty() {
-                    let update = app.session.queue_tracks(tracks, QueuePlacement::End);
-                    app.run(update);
-                }
-            }
-            Intent::PlayTrack(index) => {
-                let folder = &app.views.folders.folder;
-                let dir = folder.effective_current();
-                let direct = folder.tree().direct_tracks(&dir);
-                let tracks: Vec<_> = direct
-                    .iter()
-                    .filter_map(|&i| app.session.library.tracks.get(i).map(|t| Track::clone(t)))
-                    .collect();
-                if let Some(position) = direct.iter().position(|&i| i == index) {
-                    let update = app.session.play_tracks(tracks, position);
-                    app.run(update);
-                }
-            }
-            Intent::Favorite(index) => {
-                if let Some(track) = app.session.library.tracks.get(index).cloned() {
-                    app.toggle_favorite(&track);
-                }
-            }
-            Intent::Rate(index, n) => {
-                if let Some(track) = app.session.library.tracks.get(index).cloned() {
-                    app.rate(&track, n);
-                }
-            }
-            Intent::Menu(action) => menus::apply(app, *action),
-        }
+    let mut split = div()
+        .size_full()
+        .flex()
+        .flex_row()
+        .gap(dp(16.0))
+        .px(dp(pad))
+        .pb(dp(24.0));
+    if tree_w > 0.0 {
+        split = split.child(tree);
     }
+    split.child(list).into_any_element()
 }
 
 /// Navigates to `dir` and reveals it (and its ancestors) in the tree.
-fn open(app: &mut App, dir: PathBuf) {
+fn open_dir(app: &mut AulosApp, dir: PathBuf) {
     let s = &mut app.views.folders;
     let base = s.folder.base();
     let mut cursor = Some(dir.as_path());
@@ -711,8 +678,23 @@ fn open(app: &mut App, dir: PathBuf) {
     s.folder.open(dir);
 }
 
+/// Plays library track `index` from the open folder's own tracks.
+fn play_direct(app: &mut AulosApp, index: usize, cx: &mut Context<AulosApp>) {
+    let folder = &app.views.folders.folder;
+    let dir = folder.effective_current();
+    let direct = folder.tree().direct_tracks(&dir);
+    let tracks: Vec<Track> = direct
+        .iter()
+        .filter_map(|&i| app.session.library.tracks.get(i).map(|t| Track::clone(t)))
+        .collect();
+    if let Some(position) = direct.iter().position(|&i| i == index) {
+        let update = app.session.play_tracks(tracks, position);
+        app.run(update, cx);
+    }
+}
+
 /// Every track under the open folder, recursively, in path order.
-fn folder_tracks(app: &App) -> Vec<aulos_core::library::Track> {
+fn folder_tracks(app: &AulosApp) -> Vec<Track> {
     let folder = &app.views.folders.folder;
     let dir = folder.effective_current();
     folder
@@ -721,4 +703,37 @@ fn folder_tracks(app: &App) -> Vec<aulos_core::library::Track> {
         .into_iter()
         .filter_map(|i| app.session.library.tracks.get(i).map(|t| Track::clone(t)))
         .collect()
+}
+
+pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {
+    let dir = app.views.folders.folder.effective_current();
+    let direct: Vec<usize> = app.views.folders.folder.tree().direct_tracks(&dir).to_vec();
+    if direct.is_empty() {
+        return;
+    }
+    let dirs = app.views.folders.folder.tree().child_dirs(&dir).len();
+    let lib = &app.session.library;
+    let at = app.views.folders.selected.as_deref().and_then(|k| {
+        direct
+            .iter()
+            .position(|&i| lib.tracks.get(i).is_some_and(|t| t.has_key(k)))
+    });
+    let target = match key {
+        PageKey::Down => at.map_or(0, |i| (i + 1).min(direct.len() - 1)),
+        PageKey::Up => at.map_or(0, |i| i.saturating_sub(1)),
+        PageKey::Confirm => {
+            if let Some(i) = at {
+                play_direct(app, direct[i], cx);
+            }
+            return;
+        }
+    };
+    if let Some(track) = app.session.library.tracks.get(direct[target]) {
+        app.views.folders.selected = Some(track.key());
+    }
+    app.views
+        .folders
+        .list_scroll
+        .scroll_to_item(dirs + target, ScrollStrategy::Nearest);
+    cx.notify();
 }

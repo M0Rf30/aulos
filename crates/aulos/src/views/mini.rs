@@ -1,230 +1,272 @@
-//! The mini now-playing view (replaces the whole window).
+//! The mini player (port of `crates/aulos/src/views/mini.rs`): the window shrinks to a small
+//! card with the cover, title, seek bar and transport over the blurred backdrop. Drag it by any
+//! empty spot. `AulosApp::set_mini` switches it on and off; `chrome::render` draws it instead of
+//! the window layout while it is on.
+//!
+//! "Keep on top" goes through `crate::topmost` (gpui has no setter); the pin is hidden where the
+//! platform has no such request (Wayland).
 
-use super::expanded::{TransportStyle, paint_backdrop, progress, seek_row, transport_row};
-use crate::app::App;
-use crate::theme::{self, ColorExt, Theme, hex};
-use crate::widgets::{IconBtn, cover_image, paint_text, paint_text_spaced, text_width};
-use egui::{
-    Align, Color32, CornerRadius, Rect, Shadow, Ui, UiBuilder, ViewportCommand, WindowLevel, pos2,
-    vec2,
+use std::time::Duration;
+
+use gpui::{
+    AnyElement, ColorExt, Context, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Pixels, Size, Styled, Window, WindowDecorations, div, size,
 };
-use egui_phosphor::{fill, regular};
 
-const SUB: Color32 = hex(0xC9D2D6);
+use super::expanded::{TransportStyle, backdrop, new_seek, progress, rgba, transport_row};
+use crate::app::AulosApp;
+use crate::theme::{FONT_MONO, Quality, dp, radius};
+use crate::widgets::{Icon, IconButton, Marquee, Slider, cover, quality_badge, tag_badge};
 
+/// The mini window's size in dp.
+const WIDTH: f32 = 360.0;
+const HEIGHT: f32 = 176.0;
+
+const SUB: u32 = 0xC9D2D6;
+
+/// UI-only state of the mini player.
 #[derive(Default)]
 pub struct State {
-    /// The window is kept above others.
+    pub on: bool,
+    /// Always on top.
     pinned: bool,
+    /// The window size to go back to.
+    saved: Option<Size<Pixels>>,
+    seek: Option<gpui::Entity<Slider>>,
+    _sub: Option<gpui::Subscription>,
 }
 
-pub fn show(app: &mut App, ui: &mut Ui) {
-    let t = Theme::get(ui.ctx());
-    let rect = ui.max_rect();
-    let veil = Color32::from_rgba_unmultiplied(8, 16, 20, 189);
-    paint_backdrop(ui, app, rect, veil, veil);
-
-    // Drag the undecorated window from anywhere that is not a control.
-    let drag = ui.interact(
-        rect,
-        egui::Id::unique("mini_drag"),
-        egui::Sense::click_and_drag(),
-    );
-    if drag.drag_started() {
-        ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+impl AulosApp {
+    /// Whether this platform has a mini player: a small, fixed-size desktop window, so the
+    /// browser (one canvas filling the page) does without.
+    pub const fn mini_supported() -> bool {
+        cfg!(not(target_arch = "wasm32"))
     }
 
-    let Some(track) = app.session.playback.current_track.clone() else {
-        let mid = Rect::from_center_size(rect.center(), vec2(rect.width(), 24.0));
-        paint_text(
-            ui.painter(),
-            mid,
-            Align::Center,
-            &aulos_core::fl!("mini-nothing-playing"),
-            theme::semibold(14.0),
-            SUB,
-        );
-        expand_button(
-            app,
-            ui,
-            Rect::from_min_size(
-                pos2(rect.right() - 14.0 - 28.0, rect.top() + 14.0),
-                vec2(28.0, 28.0),
-            ),
-        );
-        return;
+    /// Switches the mini player on or off.
+    pub fn set_mini(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.views.mini.on == on || (on && !Self::mini_supported()) {
+            return;
+        }
+        let rem = window.rem_size();
+        if on {
+            self.views.mini.saved = Some(window.bounds().size);
+            self.views.mini.on = true;
+            self.close_sheet(cx);
+            self.close_menu(cx);
+            window.request_decorations(WindowDecorations::Client);
+            window.resize(size(dp(WIDTH).to_pixels(rem), dp(HEIGHT).to_pixels(rem)));
+        } else {
+            self.views.mini.on = false;
+            if std::mem::take(&mut self.views.mini.pinned) {
+                crate::topmost::set(window, false);
+            }
+            window.request_decorations(WindowDecorations::Server);
+            if let Some(saved) = self.views.mini.saved.take() {
+                window.resize(saved);
+            }
+        }
+        cx.notify();
+    }
+}
+
+pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pal = app.pal;
+    let sub = gpui::rgb(SUB);
+    if app.views.mini.seek.is_none() {
+        let (slider, subscription) = new_seek("mini-seek", 4.0, app, cx);
+        app.views.mini.seek = Some(slider);
+        app.views.mini._sub = Some(subscription);
+    }
+    let seek = app.views.mini.seek.clone().expect("created above");
+    let fill = app.accent.fill;
+    let (duration, live) = app
+        .session
+        .playback
+        .current_track
+        .as_ref()
+        .map_or((Duration::ZERO, false), |t| {
+            (t.duration, t.is_live_stream())
+        });
+    let fraction = if duration.is_zero() {
+        0.0
+    } else {
+        (app.session.playback.position.as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0)
+    };
+    seek.update(cx, |s, cx| {
+        s.set_colors(fill, gpui::rgb(0xffffff).opacity(0.16), cx);
+        s.set_value(fraction, cx);
+        s.set_enabled(!duration.is_zero() && !live, cx);
+    });
+    let prog = progress(app, cx, &seek);
+
+    let back = backdrop(app, rgba(8, 16, 20, 0.74), rgba(8, 16, 20, 0.74), window);
+    let track = app.session.playback.current_track.clone();
+    let reduce = app.session.config.config.reduce_motion;
+
+    let (art, info) = match &track {
+        Some(track) => {
+            let key = track.cover_key();
+            let image = app.covers.thumb(&key, &app.session.library.covers, cx);
+            let mut badges = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(dp(6.0))
+                .h(dp(16.0));
+            if let Some(quality) = Quality::of(track) {
+                badges = badges.child(quality_badge(quality, pal));
+            }
+            if let Some(depth) = track.depth_rate_label() {
+                badges = badges.child(tag_badge(
+                    depth,
+                    sub,
+                    gpui::rgb(0xffffff).opacity(0.09),
+                    gpui::rgb(0xffffff).opacity(0.0),
+                ));
+            }
+            (
+                cover(image, 72.0, radius::LG, &key, pal),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(dp(2.0))
+                    .child(
+                        Marquee::new(("mini-title", 0usize), track.title.clone())
+                            .size(15.0, 20.0)
+                            .weight(FontWeight::SEMIBOLD)
+                            .color(gpui::rgb(0xffffff))
+                            .bg(rgba(8, 16, 20, 0.8))
+                            .reduce_motion(reduce),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .h(dp(18.0))
+                            .text_size(dp(13.0))
+                            .text_color(sub)
+                            .child(track.artist.clone()),
+                    )
+                    .child(badges),
+            )
+        }
+        None => (
+            cover(None::<gpui::ImageSource>, 72.0, radius::LG, "", pal),
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(dp(15.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(sub)
+                .child(aulos_core::fl!("mini-nothing-playing")),
+        ),
     };
 
-    let left = rect.left() + 14.0;
-    let right = rect.right() - 14.0;
-    let top = rect.top() + 14.0;
+    let expand = IconButton::new(
+        "mini-expand",
+        Icon::ArrowsOutSimple,
+        sub,
+        gpui::rgb(0xffffff).opacity(0.12),
+    )
+    .size(28.0, 16.0)
+    .tip(aulos_core::fl!("mini-expand"))
+    .on_click(cx.listener(|app, _, window, cx| app.set_mini(false, window, cx)));
 
-    // Cover.
-    let cover = Rect::from_min_size(pos2(left, top), vec2(72.0, 72.0));
-    ui.painter().add(
-        Shadow {
-            offset: [0, 6],
-            blur: 18,
-            spread: 0,
-            color: Color32::from_black_alpha(115),
-        }
-        .as_shape(cover, CornerRadius::same(6)),
-    );
-    let key = track.cover_key();
-    let tex = app.cover_large.as_ref().or_else(|| app.covers.thumb(&key));
-    cover_image(ui, &app.covers, cover, tex, &key, 6);
-
-    // Window buttons, stacked on the right.
-    let can_pin = pin_supported();
-    let pin = Rect::from_min_size(pos2(right - 28.0, top), vec2(28.0, 28.0));
-    let expand = Rect::from_min_size(
-        pos2(right - 28.0, top + if can_pin { 30.0 } else { 0.0 }),
-        vec2(28.0, 28.0),
-    );
-    if can_pin {
+    let mut buttons = div().self_start().flex().flex_col().gap(dp(2.0));
+    if crate::topmost::supported(window) {
         let pinned = app.views.mini.pinned;
+        let mut pin = IconButton::new(
+            "mini-pin",
+            Icon::PushPin,
+            if pinned { app.accent.fill } else { sub },
+            gpui::rgb(0xffffff).opacity(0.12),
+        )
+        .size(28.0, 16.0)
+        .tip(if pinned {
+            aulos_core::fl!("mini-unpin")
+        } else {
+            aulos_core::fl!("mini-keep-on-top")
+        })
+        .on_click(cx.listener(|app, _, window, cx| {
+            let pinned = !app.views.mini.pinned;
+            app.views.mini.pinned = pinned;
+            crate::topmost::set(window, pinned);
+            cx.notify();
+        }));
         if pinned {
-            ui.painter()
-                .rect_filled(pin, CornerRadius::same(6), Color32::WHITE.alpha(0.08));
+            pin = pin.filled();
         }
-        let pin_resp = ui.scope_builder(UiBuilder::new().max_rect(pin), |ui| {
-            IconBtn::new(if pinned {
-                fill::PUSH_PIN
-            } else {
-                regular::PUSH_PIN
-            })
-            .filled(pinned)
-            .size(28.0)
-            .icon_size(14.0)
-            .color(if pinned { t.accent.fill } else { SUB })
-            .tip(if pinned {
-                aulos_core::fl!("mini-unpin")
-            } else {
-                aulos_core::fl!("mini-keep-on-top")
-            })
-            .show(ui)
-        });
-        if pin_resp.inner.clicked() {
-            app.views.mini.pinned = !pinned;
-            let level = if pinned {
-                WindowLevel::Normal
-            } else {
-                WindowLevel::AlwaysOnTop
-            };
-            ui.ctx()
-                .send_viewport_cmd(ViewportCommand::WindowLevel(level));
-        }
+        buttons = buttons.child(pin);
     }
-    expand_button(app, ui, expand);
+    let top = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(12.0))
+        .child(art)
+        .child(info)
+        .child(buttons.child(expand));
 
-    // Title, artist, quality badge.
-    let text_x = cover.right() + 12.0;
-    let text_w = (right - 28.0 - 12.0 - text_x).max(40.0);
-    let title = Rect::from_min_size(pos2(text_x, top + 6.0), vec2(text_w, 20.0));
-    crate::widgets::marquee_text(
-        ui,
-        title,
-        crate::widgets::marquee_id("mini", &track.title),
-        &track.title,
-        theme::semibold(14.0),
-        Color32::WHITE,
-        hex(0x0A1418).alpha(0.9),
-        true,
-    );
-    let artist = Rect::from_min_size(pos2(text_x, top + 28.0), vec2(text_w, 18.0));
-    paint_text(
-        ui.painter(),
-        artist,
-        Align::Min,
-        &track.artist,
-        theme::regular(12.5),
-        SUB,
-    );
-    if let Some(q) = App::quality_of(&track) {
-        let dark = t.pal.dark;
-        let font = theme::mono_semibold(10.0);
-        let label = match track.depth_rate_label() {
-            Some(rate) => format!("{} {rate}", q.label()),
-            None => q.label().to_owned(),
-        };
-        let w = text_width(ui, &label, font.clone()) + 0.4 * label.chars().count() as f32 + 10.0;
-        let badge = Rect::from_min_size(pos2(text_x, top + 52.0), vec2(w.min(text_w), 16.0));
-        ui.painter()
-            .rect_filled(badge, CornerRadius::same(4), q.bg(dark));
-        ui.painter().rect_stroke(
-            badge,
-            CornerRadius::same(4),
-            egui::Stroke::new(1.0, q.border(dark)),
-            egui::StrokeKind::Inside,
-        );
-        paint_text_spaced(
-            ui.painter(),
-            badge.shrink2(vec2(5.0, 0.0)),
-            Align::Min,
-            &label,
-            font,
-            q.fg(dark),
-            0.4,
-        );
-    }
+    let mono = |text: String, right: bool| {
+        let d = div()
+            .w(dp(40.0))
+            .flex_none()
+            .font_family(FONT_MONO)
+            .text_size(dp(11.0))
+            .text_color(sub)
+            .child(text);
+        if right { d.text_right() } else { d }
+    };
+    let seek_row = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(8.0))
+        .h(dp(16.0))
+        .child(mono(prog.elapsed, false))
+        .child(
+            div()
+                .flex_1()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(seek),
+        )
+        .child(mono(prog.remaining, true));
 
-    // Times + seek.
-    let prog = progress(app);
-    let line_y = top + 72.0 + 10.0 + 8.0;
-    let mono = theme::mono(11.0);
-    let left_w = text_width(ui, &prog.elapsed, mono.clone()).max(28.0);
-    let right_w = text_width(ui, &prog.remaining, mono.clone()).max(34.0);
-    let line = Rect::from_min_max(pos2(left, line_y - 8.0), pos2(right, line_y + 8.0));
-    paint_text(
-        ui.painter(),
-        line,
-        Align::Min,
-        &prog.elapsed,
-        mono.clone(),
-        SUB,
-    );
-    paint_text(ui.painter(), line, Align::Max, &prog.remaining, mono, SUB);
-    let rail = Rect::from_min_max(
-        pos2(left + left_w + 8.0, line.top()),
-        pos2(right - right_w - 8.0, line.bottom()),
-    );
-    seek_row(app, ui, rail, 4.0, prog.enabled, prog.frac, false);
-
-    // Transport.
-    let row = Rect::from_min_max(
-        pos2(left, line.bottom() + 6.0),
-        pos2(right, rect.bottom() - 12.0),
-    );
     let style = TransportStyle {
-        side: 30.0,
-        side_icon: 16.0,
-        skip: 30.0,
-        skip_icon: 18.0,
-        disc: 38.0,
-        disc_icon: 18.0,
-        gap: Some(8.0),
+        side: 32.0,
+        side_icon: 18.0,
+        skip: 36.0,
+        skip_icon: 22.0,
+        disc: 44.0,
+        disc_icon: 22.0,
+        gap: Some(14.0),
         halo: false,
     };
-    transport_row(app, ui, row, &style);
-}
+    let transport = transport_row(app, "mini-transport", &style, cx);
 
-/// Always-on-top is a window-level request that Wayland compositors do not
-/// honor, so the pin is offered elsewhere only.
-fn pin_supported() -> bool {
-    !(cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some())
-}
-
-fn expand_button(app: &mut App, ui: &mut Ui, rect: Rect) {
-    let resp = ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
-        IconBtn::new(regular::ARROWS_OUT_SIMPLE)
-            .size(28.0)
-            .icon_size(15.0)
-            .color(SUB)
-            .tip(aulos_core::fl!("mini-expand"))
-            .show(ui)
-    });
-    if resp.inner.clicked() {
-        let ctx = ui.ctx().clone();
-        app.set_mini(&ctx, false);
-    }
+    div()
+        .id("mini")
+        .relative()
+        .size_full()
+        .overflow_hidden()
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+        .child(back)
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .p(dp(14.0))
+                .flex()
+                .flex_col()
+                .justify_between()
+                .child(top)
+                .child(seek_row)
+                .child(transport),
+        )
+        .into_any_element()
 }

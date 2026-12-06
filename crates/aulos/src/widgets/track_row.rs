@@ -1,26 +1,34 @@
-//! The 36px track row shared by every track list (songs, album/artist/genre
-//! detail, playlists, folders…) and its 32px column header.
+//! The 36 dp track row shared by every track list (songs, album/artist/genre detail, playlists,
+//! folders...) and its 32 dp column header.
+//!
+//! ```ignore
+//! TrackHeader::new(Columns::songs(app.class), "#", pal).sorted(Some(SortField::Title))
+//!     .on_sort(cx.processor(|app, f, _, cx| ...));
+//! TrackRow::new(("song", i), &track, (i + 1).to_string(), cols, pal, accent)
+//!     .current(is_current).selected(is_selected)
+//!     .on_click(cx.listener(move |app, e: &ClickEvent, window, cx| {
+//!         if e.click_count() >= 2 { app.play_... }
+//!     }))
+//!     .on_favorite(...).on_rate(...).on_more(...)
+//! ```
+//! Put the rows in a `list::uniform_rows` for long lists.
 
-use super::badge::quality_badge;
-use super::text::{paint_icon, paint_text, paint_text_spaced, text_width};
-use crate::app::App;
-use crate::theme::{self, ColorExt, Theme};
 use aulos_core::format::format_duration;
 use aulos_core::library::Track;
 use aulos_core::library::state::SortField;
-use egui::{Align, CornerRadius, Rect, Response, Sense, Ui, pos2, vec2};
-use egui_phosphor::{fill, regular};
+use gpui::ColorExt as _;
+use gpui::{
+    AnyElement, App, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement,
+    MouseButton, MouseDownEvent, ParentElement, RenderOnce, Rgba, SharedString,
+    StatefulInteractiveElement, Styled, Window, div,
+};
 
-const ROW_HEIGHT: f32 = 36.0;
+use super::badge::quality_badge;
+use super::drag::{RowDrag, draggable};
+use super::icon::{Icon, icon};
+use crate::theme::{Accent, FONT_MONO, Palette, Quality, WidthClass, dp, radius, size};
 
-/// Height of a track row: finger-sized on touch layouts.
-pub fn row_height(ctx: &egui::Context) -> f32 {
-    if crate::theme::touch(ctx) {
-        crate::theme::size::TOUCH
-    } else {
-        ROW_HEIGHT
-    }
-}
+pub const ROW_HEIGHT: f32 = 36.0;
 pub const HEADER_HEIGHT: f32 = 32.0;
 const NUM_W: f32 = 28.0;
 const QUALITY_W: f32 = 54.0;
@@ -30,8 +38,13 @@ const TIME_W: f32 = 56.0;
 const GAP: f32 = 12.0;
 const PAD: f32 = 10.0;
 
-/// Which columns a list shows. `number` is always the first (28px) column.
-#[derive(Clone, Copy)]
+/// Height of a track row for a layout class (finger-sized on compact/touch layouts).
+pub fn row_height(touch: bool) -> f32 {
+    if touch { size::TOUCH } else { ROW_HEIGHT }
+}
+
+/// Which columns a list shows. The number is always the first (28 dp) column.
+#[derive(Clone, Copy, Debug)]
 pub struct Columns {
     pub artist: bool,
     pub album: bool,
@@ -40,10 +53,9 @@ pub struct Columns {
 }
 
 impl Columns {
-    /// The Songs layout: everything on wide windows; no artist/rating when
-    /// narrow; on phones just title, heart and time.
-    pub fn songs(class: crate::theme::WidthClass) -> Self {
-        use crate::theme::WidthClass;
+    /// The Songs layout: everything on wide windows; no artist/rating when narrow; on phones
+    /// just title, heart and time.
+    pub fn songs(class: WidthClass) -> Self {
         Self {
             artist: class == WidthClass::Expanded,
             album: class != WidthClass::Compact,
@@ -51,9 +63,9 @@ impl Columns {
             rating: class == WidthClass::Expanded,
         }
     }
+
     /// Track lists inside an album detail (title, quality, heart, rating, time).
-    pub fn album_detail(class: crate::theme::WidthClass) -> Self {
-        use crate::theme::WidthClass;
+    pub fn album_detail(class: WidthClass) -> Self {
         Self {
             artist: false,
             album: false,
@@ -63,452 +75,467 @@ impl Columns {
     }
 }
 
-struct Layout {
-    num: Rect,
-    title: Rect,
-    artist: Option<Rect>,
-    album: Option<Rect>,
-    quality: Option<Rect>,
-    heart: Rect,
-    rating: Option<Rect>,
-    time: Rect,
+type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+type MouseHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
+type RateHandler = Box<dyn Fn(u8, &mut Window, &mut App) + 'static>;
+type SortHandler = Box<dyn Fn(SortField, &mut Window, &mut App) + 'static>;
+
+/// A flexible column: `grow` shares the row's spare width in proportion.
+fn flex_cell(grow: f32) -> gpui::Div {
+    let mut cell = div()
+        .min_w_0()
+        .flex_basis(gpui::relative(0.0))
+        .overflow_hidden();
+    cell.style().flex_grow = Some(grow);
+    cell.style().flex_shrink = Some(1.0);
+    cell
 }
 
-fn layout(row: Rect, cols: Columns) -> Layout {
-    let inner = row.shrink2(vec2(PAD, 0.0));
-    // Fixed columns first, the rest shared as fractions (title 1.6, others 1.1).
-    let mut fixed = NUM_W + HEART_W + TIME_W;
-    let mut n = 3.0; // number, heart, time
-    let mut fr = 1.6;
-    n += 1.0; // title
-    if cols.quality {
-        fixed += QUALITY_W;
-        n += 1.0;
-    }
-    if cols.rating {
-        fixed += RATING_W;
-        n += 1.0;
-    }
+fn fixed_cell(width: f32) -> gpui::Div {
+    div().flex_none().w(dp(width))
+}
+
+fn column_grows(cols: Columns) -> (f32, f32, f32) {
     let both = cols.artist && cols.album;
-    if cols.artist {
-        fr += 1.1;
-        n += 1.0;
-    }
-    if cols.album {
-        fr += if both { 1.1 } else { 1.0 };
-        n += 1.0;
-    }
-    let avail = (inner.width() - fixed - GAP * (n - 1.0)).max(0.0);
-    let unit = avail / fr;
-    let mut x = inner.left();
-    let mut take = |w: f32| {
-        let r = Rect::from_min_size(pos2(x, inner.top()), vec2(w, inner.height()));
-        x += w + GAP;
-        r
-    };
-    let num = take(NUM_W);
-    let title = take(unit * 1.6);
-    let artist = cols.artist.then(|| take(unit * 1.1));
-    let album = cols
-        .album
-        .then(|| take(unit * if both { 1.1 } else { 1.0 }));
-    let quality = cols.quality.then(|| take(QUALITY_W));
-    let heart = take(HEART_W);
-    let rating = cols.rating.then(|| take(RATING_W));
-    let time = take(TIME_W);
-    Layout {
-        num,
-        title,
-        artist,
-        album,
-        quality,
-        heart,
-        rating,
-        time,
-    }
+    (1.6, 1.1, if both { 1.1 } else { 1.0 })
 }
 
-/// The static column header (TITLE shown as the active column).
-pub fn track_header(ui: &mut Ui, cols: Columns, number_label: &str) {
-    header(ui, cols, number_label, None);
-}
-
-/// The column header with clickable TITLE / ARTIST / ALBUM / duration cells;
-/// `sorted` is the active sort column (marked with a caret). Returns the
-/// column clicked this frame.
-pub fn track_header_sortable(
-    ui: &mut Ui,
+/// The column header; `sorted` makes TITLE / ARTIST / ALBUM / clock clickable (the active
+/// one is marked with a caret).
+#[derive(IntoElement)]
+pub struct TrackHeader {
     cols: Columns,
-    number_label: &str,
-    sorted: SortField,
-) -> Option<SortField> {
-    header(ui, cols, number_label, Some(sorted))
-}
-
-fn header(
-    ui: &mut Ui,
-    cols: Columns,
-    number_label: &str,
+    number: SharedString,
+    pal: Palette,
     sorted: Option<SortField>,
-) -> Option<SortField> {
-    let t = Theme::get(ui.ctx());
-    let (rect, _) =
-        ui.allocate_exact_size(vec2(ui.available_width(), HEADER_HEIGHT), Sense::hover());
-    let l = layout(rect, cols);
-    let font = theme::semibold(11.0);
-    let mut clicked = None;
-    let sortable = sorted.is_some();
-    let mut cell = |ui: &mut Ui, r: Rect, align: Align, text: &str, field: SortField| {
-        let active = sorted.map_or(field == SortField::Title, |s| s == field);
-        let hovered = if sortable {
-            let resp = ui
-                .interact(r, ui.scope_id().with(("sort", field as u8)), Sense::click())
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
-            if resp.clicked() {
-                clicked = Some(field);
+    on_sort: Option<SortHandler>,
+}
+
+impl TrackHeader {
+    pub fn new(cols: Columns, number_label: impl Into<SharedString>, pal: Palette) -> Self {
+        Self {
+            cols,
+            number: number_label.into(),
+            pal,
+            sorted: None,
+            on_sort: None,
+        }
+    }
+
+    pub fn sorted(mut self, field: Option<SortField>) -> Self {
+        self.sorted = field;
+        self
+    }
+
+    pub fn on_sort(mut self, handler: impl Fn(SortField, &mut Window, &mut App) + 'static) -> Self {
+        self.on_sort = Some(Box::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for TrackHeader {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let pal = self.pal;
+        let sortable = self.sorted.is_some() && self.on_sort.is_some();
+        let on_sort = std::rc::Rc::new(self.on_sort);
+        let sorted = self.sorted;
+        // A header cell; clickable (and caret-marked when active) on a sortable header.
+        let cell = move |base: gpui::Div, content: AnyElement, field: SortField| -> AnyElement {
+            let active = sorted.map_or(field == SortField::Title, |s| s == field);
+            let handler = on_sort.clone();
+            let el = base
+                .id(("sort", field as usize))
+                .flex()
+                .items_center()
+                .gap(dp(4.0))
+                .text_color(if active { pal.text } else { pal.text_3 })
+                .child(content)
+                .children((sortable && active).then(|| icon(Icon::CaretUp, 10.0, false, pal.text)));
+            if sortable {
+                el.cursor_pointer()
+                    .hover(move |s| s.text_color(pal.text))
+                    .on_click(move |_, window, cx| {
+                        if let Some(h) = handler.as_ref() {
+                            h(field, window, cx);
+                        }
+                    })
+                    .into_any_element()
+            } else {
+                el.into_any_element()
             }
-            resp.hovered()
-        } else {
-            false
         };
-        let color = if active || hovered {
-            t.pal.text
-        } else {
-            t.pal.text_3
+        let text = |t: String| t.into_any_element();
+        let (g_title, g_artist, g_album) = column_grows(self.cols);
+        let plain = |base: gpui::Div, text: String| {
+            base.flex()
+                .items_center()
+                .text_color(pal.text_3)
+                .child(text)
         };
-        paint_text_spaced(ui.painter(), r, align, text, font.clone(), color, 0.66);
-        if sortable && active {
-            let w = text_width(ui, text, font.clone()) + 0.66 * text.chars().count() as f32;
-            let x = match align {
-                Align::Max => r.right() - w - 9.0,
-                _ => r.left() + w + 9.0,
-            };
-            paint_icon(
-                ui.painter(),
-                pos2(x, r.center().y),
-                regular::CARET_UP,
-                10.0,
-                t.pal.text,
+        let clock_active = sorted == Some(SortField::Duration);
+        let time = cell(
+            fixed_cell(TIME_W).justify_end(),
+            icon(
+                Icon::Clock,
+                13.0,
                 false,
-            );
-        }
-    };
-    paint_text_spaced(
-        ui.painter(),
-        l.num,
-        Align::Max,
-        number_label,
-        font.clone(),
-        t.pal.text_3,
-        0.66,
-    );
-    cell(
-        ui,
-        l.title,
-        Align::Min,
-        &aulos_core::fl!("widgets-column-title"),
-        SortField::Title,
-    );
-    if let Some(r) = l.artist {
-        cell(
-            ui,
-            r,
-            Align::Min,
-            &aulos_core::fl!("widgets-column-artist"),
-            SortField::Artist,
+                if clock_active { pal.text } else { pal.text_3 },
+            )
+            .into_any_element(),
+            SortField::Duration,
         );
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .flex_none()
+            .w_full()
+            .h(dp(HEADER_HEIGHT))
+            .px(dp(PAD))
+            .gap(dp(GAP))
+            .border_b_1()
+            .border_color(pal.line())
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(dp(11.0))
+            .child(
+                fixed_cell(NUM_W)
+                    .flex()
+                    .justify_end()
+                    .text_color(pal.text_3)
+                    .child(self.number),
+            )
+            .child(cell(
+                flex_cell(g_title),
+                text(aulos_core::fl!("widgets-column-title").to_uppercase()),
+                SortField::Title,
+            ))
+            .children(self.cols.artist.then(|| {
+                cell(
+                    flex_cell(g_artist),
+                    text(aulos_core::fl!("widgets-column-artist").to_uppercase()),
+                    SortField::Artist,
+                )
+            }))
+            .children(self.cols.album.then(|| {
+                cell(
+                    flex_cell(g_album),
+                    text(aulos_core::fl!("widgets-column-album").to_uppercase()),
+                    SortField::Album,
+                )
+            }))
+            .children(self.cols.quality.then(|| {
+                plain(
+                    fixed_cell(QUALITY_W),
+                    aulos_core::fl!("widgets-column-quality").to_uppercase(),
+                )
+            }))
+            .child(fixed_cell(HEART_W))
+            .children(self.cols.rating.then(|| {
+                plain(
+                    fixed_cell(RATING_W),
+                    aulos_core::fl!("widgets-column-rating").to_uppercase(),
+                )
+            }))
+            .child(time)
     }
-    if let Some(r) = l.album {
-        cell(
-            ui,
-            r,
-            Align::Min,
-            &aulos_core::fl!("widgets-column-album"),
-            SortField::Album,
-        );
-    }
-    for (r, text) in [
-        (l.quality, aulos_core::fl!("widgets-column-quality")),
-        (l.rating, aulos_core::fl!("widgets-column-rating")),
-    ] {
-        if let Some(r) = r {
-            paint_text_spaced(
-                ui.painter(),
-                r,
-                Align::Min,
-                &text,
-                font.clone(),
-                t.pal.text_3,
-                0.66,
-            );
-        }
-    }
-    // Duration: the clock glyph is the header; click sorts by length.
-    let clock_active = sorted == Some(SortField::Duration);
-    let clock_hit = Rect::from_min_max(
-        pos2(l.time.left(), rect.top()),
-        pos2(l.time.right(), rect.bottom()),
-    );
-    let clock_hover = sortable && {
-        let resp = ui
-            .interact(clock_hit, ui.scope_id().with("sort-time"), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        if resp.clicked() {
-            clicked = Some(SortField::Duration);
-        }
-        resp.hovered()
-    };
-    let clock_x = l.time.right() - 6.0;
-    paint_icon(
-        ui.painter(),
-        pos2(clock_x, l.time.center().y),
-        regular::CLOCK,
-        13.0,
-        if clock_active || clock_hover {
-            t.pal.text
-        } else {
-            t.pal.text_3
-        },
-        false,
-    );
-    if clock_active {
-        paint_icon(
-            ui.painter(),
-            pos2(clock_x - 14.0, l.time.center().y),
-            regular::CARET_UP,
-            10.0,
-            t.pal.text,
-            false,
-        );
-    }
-    ui.painter().hline(
-        rect.x_range(),
-        rect.bottom() - 0.5,
-        egui::Stroke::new(1.0, t.pal.stroke),
-    );
-    clicked
 }
 
-/// What happened to a row this frame.
-pub struct RowOutput {
-    pub response: Response,
-    /// The heart was clicked.
-    pub toggle_favorite: bool,
-    /// A star was clicked (0 clears the rating).
-    pub set_rating: Option<u8>,
-    /// The "…" trigger (hover-only on desktop) (feed it to `menus::track_menu_click`).
-    pub more: Response,
-}
-
-/// One track row. `number` is the text of the first column (track/position
-/// number); `current` marks the playing track; `selected` the selection.
-pub fn track_row(
-    ui: &mut Ui,
-    track: &Track,
-    number: &str,
+/// One track row. Clicks: `on_click` gets every click (check `click_count()` for double-click
+/// play); the heart, stars and "..." have their own handlers; a right click calls
+/// `on_context_menu`.
+#[derive(IntoElement)]
+pub struct TrackRow {
+    id: ElementId,
+    number: SharedString,
+    title: SharedString,
+    artist: SharedString,
+    album: SharedString,
+    quality: Option<Quality>,
+    favorite: bool,
+    rating: u8,
+    duration: String,
+    cols: Columns,
+    pal: Palette,
+    accent: Accent,
+    height: f32,
     current: bool,
     selected: bool,
-    cols: Columns,
-) -> RowOutput {
-    let t = Theme::get(ui.ctx());
-    let pal = t.pal;
-    let row_h = row_height(ui.ctx());
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
-    let l = layout(rect, cols);
-    let hovered = response.hovered();
-    let r = CornerRadius::same(6);
-    if current {
-        ui.painter().rect_filled(rect, r, t.accent.row_tint);
-    } else if selected {
-        ui.painter().rect_filled(rect, r, pal.row_sel);
-    } else if hovered {
-        ui.painter().rect_filled(rect, r, pal.hover);
+    drag: Option<RowDrag>,
+    on_click: Option<ClickHandler>,
+    on_favorite: Option<ClickHandler>,
+    on_rate: Option<RateHandler>,
+    on_more: Option<ClickHandler>,
+    on_context_menu: Option<MouseHandler>,
+}
+
+impl TrackRow {
+    pub fn new(
+        id: impl Into<ElementId>,
+        track: &Track,
+        number: impl Into<SharedString>,
+        cols: Columns,
+        pal: Palette,
+        accent: Accent,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            number: number.into(),
+            title: track.title.clone().into(),
+            artist: track.artist.clone().into(),
+            album: track.album.clone().into(),
+            quality: Quality::of(track),
+            favorite: track.is_favorite,
+            rating: track.rating.unwrap_or(0),
+            duration: format_duration(track.duration.as_secs()),
+            cols,
+            pal,
+            accent,
+            height: ROW_HEIGHT,
+            current: false,
+            selected: false,
+            drag: None,
+            on_click: None,
+            on_favorite: None,
+            on_rate: None,
+            on_more: None,
+            on_context_menu: None,
+        }
     }
 
-    // Number / now-playing / play-on-hover.
-    if current {
-        paint_icon(
-            ui.painter(),
-            l.num.right_center() - vec2(6.0, 0.0),
-            fill::MUSIC_NOTES_SIMPLE,
-            13.0,
-            t.accent.fill,
-            true,
-        );
-    } else if hovered {
-        paint_icon(
-            ui.painter(),
-            l.num.right_center() - vec2(6.0, 0.0),
-            fill::PLAY,
-            12.0,
-            pal.text,
-            true,
-        );
-    } else {
-        paint_text(
-            ui.painter(),
-            l.num,
-            Align::Max,
-            number,
-            theme::mono(12.0),
-            pal.text_3,
-        );
-    }
-    let title_font = if current {
-        theme::semibold(13.0)
-    } else {
-        theme::medium(13.0)
-    };
-    paint_text(
-        ui.painter(),
-        l.title,
-        Align::Min,
-        &track.title,
-        title_font,
-        if current { t.accent.text } else { pal.text },
-    );
-    if let Some(r) = l.artist {
-        paint_text(
-            ui.painter(),
-            r,
-            Align::Min,
-            &track.artist,
-            theme::regular(13.0),
-            pal.text_15,
-        );
-    }
-    if let Some(r) = l.album {
-        paint_text(
-            ui.painter(),
-            r,
-            Align::Min,
-            &track.album,
-            theme::regular(13.0),
-            pal.text_2,
-        );
-    }
-    if let Some(r) = l.quality
-        && let Some(q) = App::quality_of(track)
-    {
-        ui.scope_builder(
-            egui::UiBuilder::new().max_rect(Rect::from_min_size(
-                pos2(r.left(), r.center().y - 7.5),
-                vec2(r.width(), 15.0),
-            )),
-            |ui| {
-                quality_badge(ui, q);
-            },
-        );
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = height;
+        self
     }
 
-    // Heart.
-    let favorite = track.is_favorite;
-    let heart_hit = Rect::from_center_size(
-        l.heart.center(),
-        vec2(
-            HEART_W + if theme::touch(ui.ctx()) { 16.0 } else { 6.0 },
-            row_h - 6.0,
-        ),
-    );
-    let heart = ui.interact(heart_hit, response.id.with("heart"), Sense::click());
-    let (glyph, filled, color) = if favorite {
-        (
-            fill::HEART,
-            true,
-            if current { t.accent.fill } else { pal.text },
-        )
-    } else {
-        (
-            regular::HEART,
-            false,
-            if heart.hovered() {
-                pal.text
+    /// The playing track: accent tint, note instead of the number.
+    pub fn current(mut self, current: bool) -> Self {
+        self.current = current;
+        self
+    }
+
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    /// Makes the row draggable (queue / playlist reordering).
+    pub fn drag(mut self, drag: RowDrag) -> Self {
+        self.drag = Some(drag);
+        self
+    }
+
+    pub fn on_click(mut self, h: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Box::new(h));
+        self
+    }
+
+    pub fn on_favorite(mut self, h: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_favorite = Some(Box::new(h));
+        self
+    }
+
+    pub fn on_rate(mut self, h: impl Fn(u8, &mut Window, &mut App) + 'static) -> Self {
+        self.on_rate = Some(Box::new(h));
+        self
+    }
+
+    /// The "..." trigger (shown on hover).
+    pub fn on_more(mut self, h: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_more = Some(Box::new(h));
+        self
+    }
+
+    /// Right click on the row (open the track menu at the pointer).
+    pub fn on_context_menu(
+        mut self,
+        h: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_context_menu = Some(Box::new(h));
+        self
+    }
+}
+
+/// A small icon-sized click target that does not let the row below it see the click.
+fn hit(id: impl Into<ElementId>, width: f32) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .w(dp(width))
+        .h_full()
+        .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
+impl RenderOnce for TrackRow {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let (pal, accent) = (self.pal, self.accent);
+        let (g_title, g_artist, g_album) = column_grows(self.cols);
+        let current = self.current;
+        let rid = self.id.clone();
+
+        let number = div()
+            .relative()
+            .flex()
+            .items_center()
+            .justify_end()
+            .child(if current {
+                icon(Icon::MusicNotesSimple, 13.0, true, accent.fill).into_any_element()
+            } else {
+                div()
+                    .font_family(FONT_MONO)
+                    .text_size(dp(12.0))
+                    .text_color(pal.text_3)
+                    .group_hover("trk", |s| s.invisible())
+                    .child(self.number)
+                    .into_any_element()
+            })
+            .children((!current).then(|| {
+                div()
+                    .absolute()
+                    .right(dp(0.0))
+                    .invisible()
+                    .group_hover("trk", |s| s.visible())
+                    .child(icon(Icon::Play, 12.0, true, pal.text))
+            }));
+
+        let favorite = {
+            let color = if self.favorite {
+                if current { accent.fill } else { pal.text }
             } else {
                 pal.text_4
-            },
-        )
-    };
-    paint_icon(ui.painter(), l.heart.center(), glyph, 15.0, color, filled);
-
-    // Rating stars.
-    let mut set_rating = None;
-    if let Some(r) = l.rating {
-        let current_rating = track.rating.unwrap_or(0);
-        for i in 0..5u8 {
-            let c = pos2(r.left() + 6.5 + f32::from(i) * 13.0, r.center().y);
-            let hit = Rect::from_center_size(c, vec2(13.0, row_h - 6.0));
-            let star = ui.interact(hit, response.id.with(("star", i)), Sense::click());
-            let on = i < current_rating;
-            let (g, f, col) = if on {
-                (fill::STAR, true, pal.text)
-            } else {
-                (
-                    regular::STAR,
-                    false,
-                    if star.hovered() {
-                        pal.text_2
-                    } else {
-                        pal.text_5
-                    },
-                )
             };
-            paint_icon(ui.painter(), c, g, 12.0, col, f);
-            if star.clicked() {
-                set_rating = Some(if current_rating == i + 1 { 0 } else { i + 1 });
+            let el = hit((rid.clone(), "heart"), HEART_W + 6.0)
+                .mx(dp(-3.0))
+                .child(icon(Icon::Heart, 15.0, self.favorite, color));
+            match self.on_favorite {
+                Some(h) => el.on_click(h),
+                None => el,
             }
-        }
-    }
-    paint_text(
-        ui.painter(),
-        l.time,
-        Align::Max,
-        &format_duration(track.duration.as_secs()),
-        theme::mono(12.0),
-        pal.text_2,
-    );
+        };
 
-    // "…" menu trigger, visible while the row is hovered (always on touch,
-    // where a long press on the row opens the same menu).
-    let touch = theme::touch(ui.ctx());
-    // On touch the finger-sized box sits right of the heart's hit area, not
-    // over it.
-    let more_rect = if touch {
-        Rect::from_center_size(
-            pos2(l.time.left() + 18.0, rect.center().y),
-            vec2(theme::size::TOUCH, row_h),
-        )
-    } else {
-        Rect::from_center_size(
-            pos2(l.time.right() - 56.0, rect.center().y),
-            vec2(24.0, 24.0),
-        )
-    };
-    let more = ui.interact(more_rect, response.id.with("more"), Sense::click());
-    if touch || hovered || more.hovered() || more.has_focus() {
-        if more.hovered() {
-            ui.painter().rect_filled(
-                Rect::from_center_size(more_rect.center(), vec2(24.0, 24.0)),
-                CornerRadius::same(255),
-                pal.text.alpha(0.1),
+        let rating = self.cols.rating.then(|| {
+            let on_rate = std::rc::Rc::new(self.on_rate);
+            let mut row = fixed_cell(RATING_W).flex().items_center();
+            for i in 0..5u8 {
+                let on = i < self.rating;
+                let current_rating = self.rating;
+                let on_rate = on_rate.clone();
+                row = row.child(
+                    hit((rid.clone(), format!("star-{i}")), 13.0)
+                        .text_color(if on { pal.text } else { pal.text_5 })
+                        .hover(move |s| if on { s } else { s.text_color(pal.text_2) })
+                        .on_click(move |_, window, cx| {
+                            if let Some(h) = on_rate.as_ref() {
+                                h(if current_rating == i + 1 { 0 } else { i + 1 }, window, cx);
+                            }
+                        })
+                        .child(icon(
+                            Icon::Star,
+                            12.0,
+                            on,
+                            if on { pal.text } else { pal.text_5 },
+                        )),
+                );
+            }
+            row
+        });
+
+        let more = {
+            let el = hit((rid.clone(), "more"), 24.0)
+                .size(dp(24.0))
+                .rounded(dp(12.0))
+                .invisible()
+                .group_hover("trk", |s| s.visible())
+                .text_color(pal.text_3)
+                .hover(move |s| s.bg(pal.text.opacity(0.1)))
+                .child(icon(Icon::DotsThree, 16.0, false, pal.text_3));
+            match self.on_more {
+                Some(h) => el.on_click(h),
+                None => el,
+            }
+        };
+
+        let title_color: Rgba = if current { accent.text } else { pal.text };
+        let mut row = div()
+            .id(rid.clone())
+            .group("trk")
+            .flex()
+            .flex_row()
+            .items_center()
+            .flex_none()
+            .w_full()
+            .h(dp(self.height))
+            .px(dp(PAD))
+            .gap(dp(GAP))
+            .rounded(dp(radius::SM))
+            .cursor_pointer()
+            .text_size(dp(13.0))
+            .child(fixed_cell(NUM_W).child(number))
+            .child(
+                flex_cell(g_title)
+                    .truncate()
+                    .font_weight(if current {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .text_color(title_color)
+                    .child(self.title),
+            )
+            .children(self.cols.artist.then(|| {
+                flex_cell(g_artist)
+                    .truncate()
+                    .text_color(pal.text_15)
+                    .child(self.artist)
+            }))
+            .children(self.cols.album.then(|| {
+                flex_cell(g_album)
+                    .truncate()
+                    .text_color(pal.text_2)
+                    .child(self.album)
+            }))
+            .children(self.cols.quality.then(|| {
+                fixed_cell(QUALITY_W)
+                    .flex()
+                    .items_center()
+                    .children(self.quality.map(|q| quality_badge(q, pal)))
+            }))
+            .child(fixed_cell(HEART_W).flex().justify_center().child(favorite))
+            .children(rating)
+            .child(
+                fixed_cell(TIME_W)
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(dp(4.0))
+                    .child(more)
+                    .child(
+                        div()
+                            .font_family(FONT_MONO)
+                            .text_size(dp(12.0))
+                            .text_color(pal.text_2)
+                            .child(self.duration),
+                    ),
             );
+        row = if current {
+            row.bg(accent.row_tint)
+        } else if self.selected {
+            row.bg(pal.row_sel)
+        } else {
+            row.hover(move |s| s.bg(pal.hover))
+        };
+        if let Some(h) = self.on_click {
+            row = row.on_click(h);
         }
-        paint_icon(
-            ui.painter(),
-            more_rect.center(),
-            regular::DOTS_THREE,
-            16.0,
-            if more.hovered() { pal.text } else { pal.text_3 },
-            false,
-        );
-    }
-
-    // The badge's child scope moved the cursor; put it back below the row.
-    ui.advance_cursor_after_rect(rect);
-    RowOutput {
-        more,
-        toggle_favorite: heart.clicked(),
-        set_rating,
-        response,
+        if let Some(h) = self.on_context_menu {
+            row = row.on_mouse_down(MouseButton::Right, move |e, window, cx| h(e, window, cx));
+        }
+        match self.drag {
+            Some(drag) => draggable(row, drag),
+            None => row.into_any_element(),
+        }
     }
 }

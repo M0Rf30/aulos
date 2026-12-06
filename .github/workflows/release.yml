@@ -30,14 +30,24 @@ on:
 env:
   CARGO_TERM_COLOR: always
   FEATURES: visualizer
-  # Native libraries needed by eframe/winit (xkbcommon, Wayland; X11/GL/Vulkan
-  # are dlopen()ed at runtime), cpal (ALSA) and the `visualizer` feature (MPD
-  # capture: PipeWire/SPA; the lactea engine is pure Rust on wgpu and needs no
-  # extra dev packages). Verified on Ubuntu 24.04.
+  # Native libraries needed by gpui-ce (xkbcommon incl. the X11 flavour, Wayland, XCB,
+  # fontconfig, EGL/GLES headers; Vulkan itself is dlopen()ed at runtime), cpal (ALSA)
+  # and the `visualizer` feature (MPD capture: PipeWire/SPA; the lactea engine is pure
+  # Rust on wgpu and needs no extra dev packages). Per gpui-ce's SETUP.md, Ubuntu 24.04.
   APT_DEPS: >-
     pkg-config
     libxkbcommon-dev
+    libxkbcommon-x11-dev
     libwayland-dev
+    libx11-dev
+    libxcb-shape0-dev
+    libxcb-xfixes0-dev
+    libxcb-randr0-dev
+    libxcb-xinput-dev
+    libegl1-mesa-dev
+    libgles2-mesa-dev
+    libglib2.0-dev
+    libfontconfig-dev
     libasound2-dev
     libpipewire-0.3-dev
     libspa-0.2-dev
@@ -169,7 +179,7 @@ jobs:
           name="aulos-${VERSION}-${TARGET}"
           mkdir -p "dist/${name}"
           cp target/release/aulos LICENSE README.md justfile "dist/${name}/"
-          cp -r resources "dist/${name}/resources"
+          cp -R resources "dist/${name}/resources"
           tar -C dist -czf "dist/${name}.tar.gz" "${name}"
           (cd dist && sha256sum "${name}.tar.gz" > "${name}.tar.gz.sha256")
           ls -l dist
@@ -267,10 +277,11 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" >/dev/null || true
           echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/aulos.keystore"
           export CARGO_APK_RELEASE_KEYSTORE="$RUNNER_TEMP/aulos.keystore"
-          cargo apk build --release -p aulos --lib --features visualizer
-          # Adds the playback service (classes.dex + manifest <service>) and
-          # signs again with the same release key.
+          cargo apk build --release -p aulos --lib
+          # Adds the playback service (classes.dex + manifest <service>) and the
+          # activity (classes2.dex), and signs again with the same release key.
           crates/aulos/android/package.sh release
+          crates/aulos/android/verify_apk.sh target/release/apk/aulos.apk
           mkdir -p dist
           # Named after the tag so Obtainium's version detection and the other
           # assets line up.

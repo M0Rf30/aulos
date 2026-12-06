@@ -43,8 +43,10 @@ i18n-embed-fl = "0.10"
 tracing = "0.1"
 
 # Linux only: XDG Desktop Portal suspend/idle inhibit (file dialogs go through
-# `rfd`, which talks to the same portal).
-ashpd = { version = "0.13", features = ["inhibit"] }
+# `rfd`, which talks to the same portal). `async-io` rather than ashpd's default
+# `tokio`: ashpd refuses both at once, and gpui-ce's Linux platform needs `async-io`.
+# zbus's async-io backend works when called from a tokio runtime.
+ashpd = { version = "0.13", default-features = false, features = ["inhibit", "async-io"] }
 
 # Linux only. zbus 5.x, the same major already resolved transitively (via
 # ashpd, mpris-server and the secret-service keyring store), with only the
@@ -56,6 +58,13 @@ dirs = "7"
 walkdir = "2"
 urlencoding = "2"
 
+# gpui-ce 0.3.0 renders with wgpu 29, lactea with wgpu 31. This branch of the M0Rf30/gpui-ce
+# fork is the published `gpui_ce_wgpu` 0.3.0 moved to wgpu 31, so both share one wgpu and the
+# visualizer draws into gpui's own device (`crates/aulos/src/viz/surface.rs`). Drop it once gpui-ce
+# releases on wgpu 31.
+[patch.crates-io]
+gpui_ce_wgpu = { git = "https://github.com/M0Rf30/gpui-ce", rev = "76bf96d0caab46b6ea944d718b50d3bbe8b04265" }
+
 [profile.release]
 lto = "thin"
 strip = "symbols"
@@ -64,17 +73,3 @@ strip = "symbols"
 inherits = "release"
 debug = true
 strip = false
-
-# eframe 0.38 is on wgpu 30 and lactea 0.3 on wgpu 31; they share one device, so
-# egui comes from 0.38.0 plus the wgpu 31 port (M0Rf30/egui, branch wgpu-31)
-# until an eframe release moves to wgpu 31. Drop this section then.
-[patch.crates-io]
-ecolor = { git = "https://github.com/M0Rf30/egui", rev = "8cdf8bf4c78d96180ed0a571987fb9cfe3ab8d04" }
-eframe = { git = "https://github.com/M0Rf30/egui", rev = "8cdf8bf4c78d96180ed0a571987fb9cfe3ab8d04" }
-egui = { git = "https://github.com/M0Rf30/egui", rev = "8cdf8bf4c78d96180ed0a571987fb9cfe3ab8d04" }
-egui-wgpu = { git = "https://github.com/M0Rf30/egui", rev = "8cdf8bf4c78d96180ed0a571987fb9cfe3ab8d04" }
-egui-winit = { git = "https://github.com/M0Rf30/egui", rev = "8cdf8bf4c78d96180ed0a571987fb9cfe3ab8d04" }
-egui_glow = { git = "https://github.com/M0Rf30/egui", rev = "8cdf8bf4c78d96180ed0a571987fb9cfe3ab8d04" }
-emath = { git = "https://github.com/M0Rf30/egui", rev = "8cdf8bf4c78d96180ed0a571987fb9cfe3ab8d04" }
-epaint = { git = "https://github.com/M0Rf30/egui", rev = "8cdf8bf4c78d96180ed0a571987fb9cfe3ab8d04" }
-epaint_default_fonts = { git = "https://github.com/M0Rf30/egui", rev = "8cdf8bf4c78d96180ed0a571987fb9cfe3ab8d04" }

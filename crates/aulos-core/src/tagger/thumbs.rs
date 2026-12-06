@@ -3,7 +3,7 @@
 
 //! Decoded cover thumbnails of the editor's pictures.
 //!
-//! The cache is generic over the image type the UI draws (`H`: an egui texture,
+//! The cache is generic over the image type the UI draws (`H`: a UI texture,
 //! an image handle, …), so the UI keeps a stable image per picture
 //! and only the bookkeeping — which pictures still need decoding, each
 //! handed out once — lives here.

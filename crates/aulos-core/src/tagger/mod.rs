@@ -36,6 +36,7 @@ pub use state::{
     Notice, Remote, SaveJob, SaveSummary, ScanFileResult, ScanPhase, ScanStart, ScanState,
     ScanStep, SeedFile, SubmitJob, SubmitResult, SubmitStart, TaggerState,
 };
+pub use tagcore::keys;
 
 use crate::library::Track;
 
@@ -58,6 +59,14 @@ pub enum TagAction {
     LookUp,
     /// "Scan with AcoustID": load, then fingerprint and identify the files.
     AcoustId,
+}
+
+/// The file extensions the tag editor's file picker offers: audio only.
+pub fn audio_extensions() -> impl Iterator<Item = &'static str> {
+    playcore::format::SCAN_EXTENSIONS
+        .iter()
+        .copied()
+        .filter(|e| !playcore::format::VIDEO_CONTAINER_EXTENSIONS.contains(e))
 }
 
 /// Whether `track` is a file Aulos can edit tags of: a file of the local

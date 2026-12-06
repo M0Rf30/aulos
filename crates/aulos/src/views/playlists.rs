@@ -1,36 +1,45 @@
-//! The playlists page: the list of saved and smart playlists on the left, the
-//! selected playlist (header, rules editor for smart playlists, tracks) on
-//! the right, plus the create / rename / delete dialogs and playlist file
+//! The playlists page (port of `crates/aulos/src/views/playlists.rs`): the list of saved and
+//! smart playlists on the left, the selected playlist (header, rules editor for smart
+//! playlists, tracks) on the right, plus the create / rename / delete dialogs and playlist file
 //! import / export.
 
-use crate::app::{App, Route};
-use crate::dialogs::{self, Filter};
-use crate::theme::{self, ColorExt, Palette};
-use crate::views::{home, menus};
-use crate::widgets::{
-    IconBtn, PillKind, caps_label, cover_image, empty_state, gradient_fill, label_text, paint_icon,
-    paint_text, pill_button, pill_button_enabled, quality_badge, seed_colors, segmented, skeleton,
-    text_field, toggle,
-};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::rc::Rc;
+use web_time::{Duration, Instant};
+
 use aulos_core::format::format_duration;
-use aulos_core::library::playlist_io::{ExportOutcome, ExportSource};
+use aulos_core::library::playlist_io::ExportSource;
 use aulos_core::library::smart_playlist::{
     EditorState, MatchMode, OrderField, QualityTier, RuleField, RuleOp, SmartPlaylist,
 };
 use aulos_core::library::{Playlist, Track};
 use aulos_core::session::PlaylistEditing;
-use egui::text::{LayoutJob, TextFormat, TextWrapping};
-use egui::{
-    Align, Color32, CornerRadius, Frame, Id, Image, Layout, Margin, Modal, Rect, Response,
-    RichText, ScrollArea, Sense, Stroke, TextureHandle, Ui, UiBuilder, pos2, vec2,
+use gpui::{
+    AnyElement, Context, DragMoveEvent, FontWeight, HighlightStyle, InteractiveElement,
+    IntoElement, ListAlignment, ListState, MouseButton, ParentElement, StatefulInteractiveElement,
+    Styled, StyledText, Subscription, Window, div, list, px,
 };
-use egui_phosphor::{fill, regular};
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
-use std::sync::mpsc;
+use gpui_ce_elements::editable_text::TextChanged;
+
+use super::{PageKey, home, menus};
+use crate::app::AulosApp;
+use crate::dialogs::Filter;
+use crate::overlay::{CustomDialog, Menu};
+use crate::route::Route;
+use crate::theme::{FONT_MONO, Quality, dp, radius};
+use crate::widgets::{
+    BackRow, ContextMenuExt, Dropdown, EmptyState, Icon, IconButton, InputField, Pill, PillKind,
+    RowDrag, Seg, Segmented, TextField, Toggle, caps_label, cover, draggable, icon, placeholder,
+    quality_badge, skeleton, tip,
+};
 
 const ROW_H: f32 = 40.0;
+const ITEM_H: f32 = 48.0;
+const HEADER_H: f32 = 120.0;
+const DRAG_LIST: &str = "playlist";
+/// Width of one rating star in a track row.
+const STAR_STEP: f32 = 13.0;
 
 /// Header duration in the design's spaced style: `3 h 23 m`, `44 m`, `12 s`.
 fn duration_long(total_secs: u64) -> String {
@@ -43,83 +52,124 @@ fn duration_long(total_secs: u64) -> String {
         aulos_core::fl!("playlists-duration-s", seconds = total_secs)
     }
 }
-const ITEM_H: f32 = 48.0;
 
-/// Which playlist the right pane shows.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
-enum Sel {
-    /// A provider playlist, by `Playlist::id`.
+/// A playlist of the sidebar: a plain one by id, or a smart one by id.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Sel {
     Plain(String),
-    /// A smart playlist, by `SmartPlaylist::id`.
     Smart(i64),
 }
 
-enum Dialog {
-    Create { name: String, smart: bool },
-    Rename { id: String, name: String },
-    Delete { sel: Sel, name: String },
+/// A text field whose text is mirrored into the editor model: `last` is the text the model was
+/// last given, so a difference means the user typed (model <- field), while a model change
+/// the field does not know about (a reset) goes the other way.
+struct Synced {
+    field: InputField,
+    last: String,
+    _subscription: Subscription,
 }
 
-/// Results of the native file dialogs (they run off the UI thread).
-enum IoMsg {
-    Picked(Vec<PathBuf>),
-    Exported(Result<Option<ExportOutcome>, String>),
+impl Synced {
+    fn new(cx: &mut Context<AulosApp>) -> Self {
+        let field = InputField::new(cx);
+        let subscription = cx.subscribe(&field.state(), |_, _, _: &TextChanged, cx| cx.notify());
+        Self {
+            field,
+            last: String::new(),
+            _subscription: subscription,
+        }
+    }
+
+    /// Reconciles with `model`; returns the text to store in it when the user typed.
+    fn pull(&mut self, model: &str, cx: &mut Context<AulosApp>) -> Option<String> {
+        let text = self.field.text(cx);
+        if text != self.last {
+            self.last.clone_from(&text);
+            return Some(text);
+        }
+        if text != model {
+            self.field.set_text(model, cx);
+            model.clone_into(&mut self.last);
+        }
+        None
+    }
 }
 
-struct Io {
-    tx: mpsc::Sender<IoMsg>,
-    rx: mpsc::Receiver<IoMsg>,
+struct RuleFields {
+    value: Synced,
+    value2: Synced,
 }
 
-#[derive(Default)]
+/// The input fields of the open smart-playlist editor.
+struct EditorFields {
+    id: i64,
+    name: Synced,
+    limit: Synced,
+    rules: Vec<RuleFields>,
+}
+
+/// The create dialog's state.
+struct CreateForm {
+    smart: bool,
+    input: Synced,
+}
+
+/// UI-only state of the page.
 pub struct State {
-    sel: Option<Sel>,
-    /// Phone layout: the selected playlist's page is showing instead of the
-    /// list.
+    /// The playlist whose tracks the page shows.
+    pub sel: Option<Sel>,
+    /// Phone layout: the selected playlist's page is showing instead of the list.
     detail: bool,
-    dialog: Option<Dialog>,
-    dialog_fresh: bool,
     /// The selected row of the track list.
     row_sel: Option<usize>,
-    /// Address of the smart-playlist list last seen: the session replaces the
-    /// vector on every reload, so a change means "reloaded".
+    /// Address of the smart-playlist list last seen: the session replaces the vector on every
+    /// reload, so a change means "reloaded".
     smart_sig: usize,
     /// `rule_summary` of every smart playlist (localised, so cached).
     smart_meta: Vec<String>,
     /// Select the playlist of this name once it shows up: `(smart, name, born)`.
-    select_new: Option<(bool, String, f64)>,
+    select_new: Option<(bool, String, Instant)>,
     /// Cover keys of the header mosaic and what they were computed for.
     mosaic: Vec<String>,
     mosaic_sig: u64,
-    io: Option<Io>,
-    /// Index of the track row being dragged (plain playlists).
-    dragging: Option<usize>,
-    /// Slot under the pointer while dragging: the index the dragged row goes
-    /// in front of, or the track count for the end.
-    drop_slot: Option<usize>,
-    /// Index and screen rect of every track row drawn last frame (read by the
-    /// smoke drag script).
-    rows: Vec<(usize, Rect)>,
+    /// The right column's virtualised rows and the shape they were laid out for.
+    list: ListState,
+    list_sig: u64,
+    fields: Option<EditorFields>,
+    create: Option<CreateForm>,
 }
 
-impl State {
-    pub fn rows(&self) -> &[(usize, Rect)] {
-        &self.rows
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            sel: None,
+            detail: false,
+            row_sel: None,
+            smart_sig: 0,
+            smart_meta: Vec::new(),
+            select_new: None,
+            mosaic: Vec::new(),
+            mosaic_sig: 0,
+            list: ListState::new(0, ListAlignment::Top, px(400.0)),
+            list_sig: 0,
+            fields: None,
+            create: None,
+        }
     }
 }
 
-/// Called when the route is entered: start loading what the page needs.
-pub fn enter(app: &mut App) {
+/// The route was entered: start whatever loading the page needs.
+pub fn enter(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     app.views.playlists.select_new = None;
     app.views.playlists.detail = false;
     let effect = app.session.load_playlists();
-    app.run(effect);
+    app.run(effect, cx);
     let effect = app.session.playlists.load_smart_playlists();
-    app.run(effect);
+    app.run(effect, cx);
 }
 
-/// Selects a playlist (`smart`: a smart playlist, by id) in the page.
-pub fn open(app: &mut App, smart: bool, id: &str) {
+/// Opens playlist `id` (a smart playlist's id is its number) on the page.
+pub fn open(app: &mut AulosApp, smart: bool, id: &str, cx: &mut Context<AulosApp>) {
     let sel = if smart {
         match id.parse::<i64>() {
             Ok(id) => Sel::Smart(id),
@@ -128,66 +178,40 @@ pub fn open(app: &mut App, smart: bool, id: &str) {
     } else {
         Sel::Plain(id.to_owned())
     };
-    let mut st = std::mem::take(&mut app.views.playlists);
-    select_with(app, &mut st, sel);
-    app.views.playlists = st;
+    select_with(app, sel, cx);
 }
 
-/// Whether a plain playlist is selected (smoke drag script).
-pub fn has_open(app: &App) -> bool {
-    matches!(app.views.playlists.sel, Some(Sel::Plain(_)))
-}
-
-/// Selects the first plain playlist of at least `min` tracks (smoke drag
-/// script).
-pub fn open_first_with(app: &mut App, min: u32) {
-    let id = app
-        .session
-        .playlists
-        .playlists
-        .iter()
-        .find(|p| p.track_count >= min)
-        .map(|p| p.id.clone());
-    if let Some(id) = id {
-        open(app, false, &id);
-    }
-}
-
-/// The tracks of the selected plain playlist (smoke drag script).
-pub fn open_tracks(app: &App) -> Option<&[Track]> {
-    let Some(Sel::Plain(id)) = &app.views.playlists.sel else {
-        return None;
-    };
-    app.session
-        .playlists
-        .playlists
-        .iter()
-        .find(|p| p.id == *id)
-        .map(|p| p.tracks.as_slice())
-}
-
-/// Whether the playlist page currently shows this playlist (sidebar highlight).
-pub fn is_open(app: &App, smart: bool, id: &str) -> bool {
+/// Whether playlist `id` is the one the page shows.
+pub fn is_open(app: &AulosApp, smart: bool, id: &str) -> bool {
     match &app.views.playlists.sel {
-        Some(Sel::Smart(s)) => smart && s.to_string() == id,
-        Some(Sel::Plain(p)) => !smart && p == id,
+        Some(Sel::Plain(open)) => !smart && open == id,
+        Some(Sel::Smart(open)) => smart && id.parse() == Ok(*open),
         None => false,
     }
 }
 
-/// Starts creating a new playlist (the sidebar `+`).
-pub fn begin_create(app: &mut App) {
-    app.navigate(Route::Playlists);
-    app.views.playlists.dialog = Some(Dialog::Create {
-        name: String::new(),
+/// The sidebar's "+": asks for a kind (plain or smart) and a name, and creates the playlist.
+pub fn begin_create(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp>) {
+    app.navigate(Route::Playlists, cx);
+    let input = Synced::new(cx);
+    input.field.focus(window, cx);
+    app.views.playlists.create = Some(CreateForm {
         smart: false,
+        input,
     });
-    app.views.playlists.dialog_fresh = true;
+    app.open_dialog(
+        CustomDialog {
+            width: 380.0,
+            body: Rc::new(create_dialog),
+        },
+        window,
+        cx,
+    );
 }
 
-/// Selects `sel`, discarding an open rules editor and (for a smart playlist)
-/// resolving its tracks.
-fn select_with(app: &mut App, st: &mut State, sel: Sel) {
+/// Selects `sel`, discarding an open rules editor and (for a smart playlist) resolving its
+/// tracks.
+fn select_with(app: &mut AulosApp, sel: Sel, cx: &mut Context<AulosApp>) {
     app.session.playlists.cancel_smart_editor();
     if let Sel::Smart(id) = &sel
         && let Some(idx) = app
@@ -198,57 +222,12 @@ fn select_with(app: &mut App, st: &mut State, sel: Sel) {
             .position(|p| p.id == *id)
     {
         let effect = app.session.playlists.select_smart_playlist(idx);
-        app.run(effect);
+        app.run(effect, cx);
     }
+    let st = &mut app.views.playlists;
     st.sel = Some(sel);
     st.row_sel = None;
-}
-
-// ---------------------------------------------------------------------------
-// What a frame asks for
-// ---------------------------------------------------------------------------
-
-enum Act {
-    Select(Sel),
-    BeginCreate,
-    ClearSearch,
-    Import,
-    /// Play `Sel` (shuffled, or from a track index).
-    Play {
-        sel: Sel,
-        shuffle: bool,
-        from: Option<usize>,
-    },
-    EditRules(i64),
-    SaveRules,
-    CancelRules,
-    Export(Sel),
-    OpenRename(Sel),
-    OpenDelete(Sel),
-    CreatePlain(String),
-    CreateSmart(String),
-    Rename(String, String),
-    Delete(Sel),
-    /// Rate a track (`stars` 0 clears it).
-    Rate {
-        track: Box<Track>,
-        stars: u8,
-    },
-    RemoveTrack {
-        id: String,
-        index: usize,
-    },
-    MoveTrack {
-        id: String,
-        from: usize,
-        to: usize,
-    },
-}
-
-#[derive(Default)]
-struct Out {
-    acts: Vec<Act>,
-    menu: Option<menus::MenuAction>,
+    cx.notify();
 }
 
 /// The playlist the right pane shows.
@@ -273,7 +252,7 @@ impl Cur<'_> {
     }
 }
 
-fn resolve<'a>(app: &'a App, sel: &Sel) -> Option<Cur<'a>> {
+fn resolve<'a>(app: &'a AulosApp, sel: &Sel) -> Option<Cur<'a>> {
     match sel {
         Sel::Plain(id) => app
             .session
@@ -292,11 +271,18 @@ fn resolve<'a>(app: &'a App, sel: &Sel) -> Option<Cur<'a>> {
     }
 }
 
-fn tracks_of<'a>(app: &'a App, cur: &Cur<'a>) -> &'a [Track] {
+fn tracks_of<'a>(app: &'a AulosApp, cur: &Cur<'a>) -> &'a [Track] {
     match cur {
         Cur::Plain(p) => &p.tracks,
         Cur::Smart(_) => &app.session.playlists.smart_playlist_tracks,
     }
+}
+
+/// The selected playlist's tracks, when it exists.
+fn shown_tracks(app: &AulosApp) -> Option<&[Track]> {
+    let sel = app.views.playlists.sel.as_ref()?;
+    let cur = resolve(app, sel)?;
+    Some(tracks_of(app, &cur))
 }
 
 fn songs(n: usize) -> String {
@@ -314,47 +300,131 @@ fn plain_secs(p: &Playlist) -> u64 {
     }
 }
 
+/// Whether every whitespace-separated word of `query` occurs in `name`, ignoring case (the
+/// plain playlists are filtered by the library with the same rule; smart playlists are not
+/// part of its filtered set).
+fn name_matches(name: &str, query: &str) -> bool {
+    let name = name.to_lowercase();
+    query
+        .to_lowercase()
+        .split_whitespace()
+        .all(|word| name.contains(word))
+}
+
+fn editor_is_new(app: &AulosApp) -> bool {
+    app.session
+        .playlists
+        .smart_playlist_editor
+        .as_ref()
+        .is_some_and(|e| e.playlist.id == 0)
+}
+
 // ---------------------------------------------------------------------------
 // Frame
 // ---------------------------------------------------------------------------
 
-pub fn show(app: &mut App, ui: &mut Ui) {
-    let mut st = std::mem::take(&mut app.views.playlists);
-    poll_io(app, &mut st);
-    sync(app, &mut st);
-
-    // The editor is taken out so the page can edit it while reading the rest
-    // of the session.
-    let mut editor = app.session.playlists.smart_playlist_editor.take();
-    let mut out = Out::default();
-    {
-        let app_ref: &App = app;
-        refresh_mosaic(app_ref, &mut st);
-        page(app_ref, ui, &mut st, editor.as_mut(), &mut out);
-        dialogs(ui.ctx(), app_ref.pal, &mut st, &mut out);
-    }
-    app.session.playlists.smart_playlist_editor = editor;
-    app.views.playlists = st;
-    apply(app, out);
-    // The editor's "N songs match": a no-op unless the rules changed.
+pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
+    sync(app, cx);
+    refresh_mosaic(app);
+    sync_editor(app, cx);
+    // The editor's "N songs match": nothing to run unless the rules changed.
     let effect = app.session.playlists.request_match_count();
-    app.run(effect);
+    if !effect.is_none() {
+        app.run(effect, cx);
+    }
+
+    let pal = app.pal;
+    let pad = app.page_pad();
+    let new_editor = editor_is_new(app);
+    let editing = app.session.playlists.smart_playlist_editor.is_some();
+    let content = if app.compact() {
+        // One pane at a time: the list, or the selected playlist under a back row (a new or
+        // edited playlist always shows its page).
+        let selected = app
+            .views
+            .playlists
+            .sel
+            .as_ref()
+            .is_some_and(|s| resolve(app, s).is_some());
+        if new_editor || editing || (app.views.playlists.detail && selected) {
+            div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .pl(dp(pad - 8.0))
+                .pt(dp(4.0))
+                .child(
+                    BackRow::new("playlists-back", aulos_core::fl!("playlists")).on_click(
+                        cx.listener(|app, _, _, cx| {
+                            app.views.playlists.detail = false;
+                            cx.notify();
+                        }),
+                    ),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .pl(dp(8.0))
+                        .child(right_column(app, window, cx)),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .size_full()
+                .px(dp(pad))
+                .pt(dp(4.0))
+                .pb(dp(24.0))
+                .child(left_column(app, false, cx))
+                .into_any_element()
+        }
+    } else {
+        let left_w = if app.narrow() { 220.0 } else { 260.0 };
+        div()
+            .flex()
+            .flex_row()
+            .size_full()
+            .pl(dp(pad))
+            .pt(dp(4.0))
+            .child(
+                div()
+                    .flex_none()
+                    .w(dp(left_w))
+                    .h_full()
+                    .pb(dp(24.0))
+                    .child(left_column(app, new_editor, cx)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .ml(dp(24.0))
+                    .child(right_column(app, window, cx)),
+            )
+            .into_any_element()
+    };
+    div()
+        .size_full()
+        .bg(pal.bg)
+        .child(content)
+        .into_any_element()
 }
 
-/// Reacts to what changed under the page: reloaded smart playlists, a freshly
-/// created playlist, a vanished or missing selection.
-fn sync(app: &mut App, st: &mut State) {
+/// Reacts to what changed under the page: reloaded smart playlists, a freshly created
+/// playlist, a vanished or missing selection.
+fn sync(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     let ptr = app.session.playlists.smart_playlists.as_ptr() as usize;
-    if ptr != st.smart_sig {
-        st.smart_sig = ptr;
-        st.smart_meta = app
+    if ptr != app.views.playlists.smart_sig {
+        app.views.playlists.smart_sig = ptr;
+        app.views.playlists.smart_meta = app
             .session
             .playlists
             .smart_playlists
             .iter()
             .map(SmartPlaylist::rule_summary)
             .collect();
-        if let Some(Sel::Smart(id)) = &st.sel
+        if let Some(Sel::Smart(id)) = &app.views.playlists.sel
             && let Some(idx) = app
                 .session
                 .playlists
@@ -363,11 +433,11 @@ fn sync(app: &mut App, st: &mut State) {
                 .position(|p| p.id == *id)
         {
             let effect = app.session.playlists.select_smart_playlist(idx);
-            app.run(effect);
+            app.run(effect, cx);
         }
     }
 
-    if let Some((smart, name, born)) = &st.select_new {
+    if let Some((smart, name, born)) = &app.views.playlists.select_new {
         let playlists = &app.session.playlists;
         let found = if *smart {
             playlists
@@ -382,17 +452,22 @@ fn sync(app: &mut App, st: &mut State) {
                 .find(|p| p.name == *name)
                 .map(|p| Sel::Plain(p.id.clone()))
         };
-        let expired = app.ctx.input(|i| i.time) - born > 10.0;
+        let expired = born.elapsed() > Duration::from_secs(10);
         if let Some(sel) = found {
-            st.select_new = None;
-            select_with(app, st, sel);
+            app.views.playlists.select_new = None;
+            select_with(app, sel, cx);
         } else if expired {
-            st.select_new = None;
+            app.views.playlists.select_new = None;
         }
     }
 
     // Nothing (valid) selected and no editor open: show the first playlist.
-    let valid = st.sel.as_ref().is_some_and(|s| resolve(app, s).is_some());
+    let valid = app
+        .views
+        .playlists
+        .sel
+        .as_ref()
+        .is_some_and(|s| resolve(app, s).is_some());
     if !valid && app.session.playlists.smart_playlist_editor.is_none() {
         let playlists = &app.session.playlists;
         let first = playlists
@@ -401,359 +476,512 @@ fn sync(app: &mut App, st: &mut State) {
             .map(|p| Sel::Plain(p.id.clone()))
             .or_else(|| playlists.smart_playlists.first().map(|p| Sel::Smart(p.id)));
         match first {
-            Some(sel) => select_with(app, st, sel),
-            None => st.sel = None,
+            Some(sel) => select_with(app, sel, cx),
+            None => app.views.playlists.sel = None,
         }
     }
 }
 
 /// Recomputes the header mosaic's cover keys when the shown tracks changed.
-fn refresh_mosaic(app: &App, st: &mut State) {
-    let Some(cur) = st.sel.as_ref().and_then(|s| resolve(app, s)) else {
-        st.mosaic.clear();
-        st.mosaic_sig = 0;
+fn refresh_mosaic(app: &mut AulosApp) {
+    let Some(sel) = app.views.playlists.sel.clone() else {
+        app.views.playlists.mosaic.clear();
+        app.views.playlists.mosaic_sig = 0;
+        return;
+    };
+    let Some(cur) = resolve(app, &sel) else {
+        app.views.playlists.mosaic.clear();
+        app.views.playlists.mosaic_sig = 0;
         return;
     };
     let tracks = tracks_of(app, &cur);
     let mut h = DefaultHasher::new();
-    cur.sel().hash(&mut h);
+    sel.hash(&mut h);
     tracks.len().hash(&mut h);
     (tracks.as_ptr() as usize).hash(&mut h);
     let sig = h.finish();
-    if sig == st.mosaic_sig {
+    if sig == app.views.playlists.mosaic_sig {
         return;
     }
-    st.mosaic_sig = sig;
-    st.mosaic.clear();
+    let mut keys: Vec<String> = Vec::with_capacity(4);
     for t in tracks {
         let key = t.cover_key();
-        if !st.mosaic.contains(&key) {
-            st.mosaic.push(key);
-            if st.mosaic.len() == 4 {
+        if !keys.contains(&key) {
+            keys.push(key);
+            if keys.len() == 4 {
                 break;
             }
         }
     }
+    let st = &mut app.views.playlists;
+    st.mosaic_sig = sig;
+    st.mosaic = keys;
 }
 
-fn page(app: &App, ui: &mut Ui, st: &mut State, ed: Option<&mut EditorState>, out: &mut Out) {
-    let pad = app.page_pad();
-    let rect = ui.available_rect_before_wrap();
-    if app.compact() {
-        // One pane at a time: the list, or the selected playlist under a
-        // back row (a new / edited playlist always shows its page).
-        let new_editor = ed.as_ref().is_some_and(|e| e.playlist.id == 0);
-        let selected = st.sel.as_ref().and_then(|s| resolve(app, s)).is_some();
-        if new_editor || ed.is_some() || (st.detail && selected) {
-            let back = Rect::from_min_size(
-                pos2(rect.left() + pad - 8.0, rect.top() + 4.0),
-                vec2(rect.width() - pad, theme::size::TOUCH),
-            );
-            if crate::widgets::back_row(ui, back, &aulos_core::fl!("playlists")) {
-                st.detail = false;
-            }
-            let body = Rect::from_min_max(pos2(rect.left() + pad, back.bottom() + 4.0), rect.max);
-            ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
-                right_column(app, ui, st, ed, out)
-            });
-        } else {
-            let list = Rect::from_min_max(
-                pos2(rect.left() + pad, rect.top() + 4.0),
-                pos2(rect.right() - pad, rect.bottom() - 24.0),
-            );
-            ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
-                left_column(app, ui, st, false, out)
-            });
-        }
+/// Keeps the editor's input fields in step with the editor: typed text goes into the model,
+/// a model change (a reset field, a changed rule kind) into the fields.
+fn sync_editor(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
+    let Some(ed) = app.session.playlists.smart_playlist_editor.as_mut() else {
+        app.views.playlists.fields = None;
         return;
+    };
+    let st = &mut app.views.playlists;
+    if st.fields.as_ref().is_some_and(|f| f.id != ed.playlist.id) {
+        st.fields = None;
     }
-    let left_w = if app.narrow() { 220.0 } else { 260.0 };
-    let left = Rect::from_min_max(
-        pos2(rect.left() + pad, rect.top() + 4.0),
-        pos2(rect.left() + pad + left_w, rect.bottom() - 24.0),
-    );
-    let right = Rect::from_min_max(pos2(left.right() + 24.0, rect.top() + 4.0), rect.max);
-    let new_editor = ed.as_ref().is_some_and(|e| e.playlist.id == 0);
-    ui.scope_builder(UiBuilder::new().max_rect(left), |ui| {
-        left_column(app, ui, st, new_editor, out)
+    let fields = st.fields.get_or_insert_with(|| EditorFields {
+        id: ed.playlist.id,
+        name: Synced::new(cx),
+        limit: Synced::new(cx),
+        rules: Vec::new(),
     });
-    ui.scope_builder(UiBuilder::new().max_rect(right), |ui| {
-        right_column(app, ui, st, ed, out)
-    });
+    let n = ed.playlist.rules.len();
+    while fields.rules.len() < n {
+        fields.rules.push(RuleFields {
+            value: Synced::new(cx),
+            value2: Synced::new(cx),
+        });
+    }
+    fields.rules.truncate(n);
+    if let Some(text) = fields.name.pull(&ed.playlist.name, cx) {
+        ed.set_name(text);
+    }
+    if let Some(text) = fields.limit.pull(&ed.limit_input, cx) {
+        ed.set_limit_input(text);
+    }
+    for i in 0..n {
+        let (value, value2) = {
+            let r = &ed.playlist.rules[i];
+            (r.value.clone(), r.value2.clone())
+        };
+        if let Some(text) = fields.rules[i].value.pull(&value, cx) {
+            ed.set_rule_value(i, text);
+        }
+        if let Some(text) = fields.rules[i].value2.pull(&value2, cx) {
+            ed.set_rule_value2(i, text);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
 // Left: the list
 // ---------------------------------------------------------------------------
 
-fn square_button(ui: &mut Ui, pal: &Palette, glyph: &str, tip: &str) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
-    let bg = if resp.hovered() {
-        pal.stroke_strong
+fn square_button(
+    app: &AulosApp,
+    id: &'static str,
+    glyph: Icon,
+    text: String,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    let pal = app.pal;
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(dp(30.0))
+        .rounded(dp(8.0))
+        .bg(pal.surface_hi)
+        .cursor_pointer()
+        .hover(move |s| s.bg(pal.stroke_strong))
+        .tooltip(tip(text))
+        .on_click(on_click)
+        .child(icon(glyph, 15.0, false, pal.text))
+}
+
+fn left_column(app: &mut AulosApp, new_editor: bool, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pal = app.pal;
+    let header = div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .gap(dp(8.0))
+        .mb(dp(8.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(dp(26.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(pal.text)
+                .child(aulos_core::fl!("playlists")),
+        )
+        .child(square_button(
+            app,
+            "playlists-import",
+            Icon::DownloadSimple,
+            aulos_core::fl!("playlists-import-tooltip"),
+            cx.listener(|app, _, _, cx| import(app, cx)),
+        ))
+        .child(square_button(
+            app,
+            "playlists-new",
+            Icon::Plus,
+            aulos_core::fl!("playlists-new"),
+            cx.listener(|app, _, window, cx| begin_create(app, window, cx)),
+        ));
+
+    let query = app.session.library.search_query().trim().to_owned();
+    let selected = if new_editor {
+        None
     } else {
-        pal.surface_hi
+        app.views.playlists.sel.clone()
     };
-    ui.painter().rect_filled(rect, CornerRadius::same(8), bg);
-    paint_icon(ui.painter(), rect.center(), glyph, 15.0, pal.text, false);
-    resp.on_hover_text(tip)
-}
+    let mut column = div()
+        .id("playlists-left")
+        .flex()
+        .flex_col()
+        .gap(dp(4.0))
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll();
 
-fn left_column(app: &App, ui: &mut Ui, st: &State, new_editor: bool, out: &mut Out) {
-    let pal = app.pal;
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(aulos_core::fl!("playlists"))
-                .font(theme::semibold(26.0))
-                .color(pal.text),
-        );
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            if square_button(ui, &pal, regular::PLUS, &aulos_core::fl!("playlists-new")).clicked() {
-                out.acts.push(Act::BeginCreate);
-            }
-            if square_button(
-                ui,
-                &pal,
-                regular::DOWNLOAD_SIMPLE,
-                &aulos_core::fl!("playlists-import-tooltip"),
-            )
-            .clicked()
-            {
-                out.acts.push(Act::Import);
-            }
-        });
-    });
-    ui.add_space(8.0);
+    let plain: Vec<(usize, String, String, String)> = {
+        let playlists = &app.session.playlists;
+        let visible = app.session.library.visible_playlists(&playlists.playlists);
+        visible
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let n = p.tracks.len().max(p.track_count as usize);
+                let secs = plain_secs(p);
+                let meta = if secs > 0 {
+                    aulos_core::fl!(
+                        "playlists-meta-duration",
+                        songs = songs(n),
+                        duration = duration_long(secs)
+                    )
+                } else {
+                    songs(n)
+                };
+                (i, p.id.clone(), p.name.clone(), meta)
+            })
+            .collect()
+    };
+    let smart: Vec<(usize, i64, String, String)> = {
+        let st = &app.views.playlists;
+        app.session
+            .playlists
+            .smart_playlists
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| name_matches(&p.name, &query))
+            .map(|(i, p)| {
+                let rules = st.smart_meta.get(i).map_or("", |s| s.trim());
+                let meta = if rules.is_empty() {
+                    songs(p.track_count)
+                } else {
+                    aulos_core::fl!(
+                        "playlists-meta-rules",
+                        rules = rules,
+                        songs = songs(p.track_count)
+                    )
+                };
+                (i, p.id, p.name.clone(), meta)
+            })
+            .collect()
+    };
+    let no_match = !query.is_empty() && plain.is_empty() && smart.is_empty();
 
-    let playlists = &app.session.playlists;
-    ScrollArea::vertical()
-        .id_salt("playlists-left")
-        .auto_shrink(false)
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 4.0;
-            let selected = if new_editor { None } else { st.sel.as_ref() };
-            let query = app.session.library.search_query().trim();
-            let visible = app.session.library.visible_playlists(&playlists.playlists);
-            if !visible.is_empty() {
-                section_label(ui, &aulos_core::fl!("playlists").to_uppercase());
-                for p in visible {
-                    let sel = Sel::Plain(p.id.clone());
-                    let n = p.tracks.len().max(p.track_count as usize);
-                    let secs = plain_secs(p);
-                    let meta = if secs > 0 {
-                        aulos_core::fl!(
-                            "playlists-meta-duration",
-                            songs = songs(n),
-                            duration = duration_long(secs)
-                        )
-                    } else {
-                        songs(n)
-                    };
-                    let resp = list_item(
-                        ui,
-                        app,
-                        &p.name,
-                        &meta,
-                        regular::PLAYLIST,
-                        selected == Some(&sel),
-                    );
-                    item_menu(&resp, &sel, true, out);
-                    if resp.clicked() {
-                        out.acts.push(Act::Select(sel));
-                    }
-                }
-            }
-            let smart: Vec<(usize, &SmartPlaylist)> = playlists
-                .smart_playlists
-                .iter()
-                .enumerate()
-                .filter(|(_, p)| name_matches(&p.name, query))
-                .collect();
-            let no_match = !query.is_empty() && visible.is_empty() && smart.is_empty();
-            if !smart.is_empty() {
-                section_label(
-                    ui,
-                    &aulos_core::fl!("playlists-section-smart").to_uppercase(),
-                );
-                for (i, p) in smart {
-                    let sel = Sel::Smart(p.id);
-                    let rules = st.smart_meta.get(i).map(|s| s.trim()).unwrap_or("");
-                    let meta = if rules.is_empty() {
-                        songs(p.track_count)
-                    } else {
-                        aulos_core::fl!(
-                            "playlists-meta-rules",
-                            rules = rules,
-                            songs = songs(p.track_count)
-                        )
-                    };
-                    let resp = list_item(
-                        ui,
-                        app,
-                        &p.name,
-                        &meta,
-                        fill::SPARKLE,
-                        selected == Some(&sel),
-                    );
-                    item_menu(&resp, &sel, false, out);
-                    if resp.clicked() {
-                        out.acts.push(Act::Select(sel));
-                    }
-                }
-            }
-            if no_match
-                && empty_state(
-                    ui,
-                    regular::MAGNIFYING_GLASS,
-                    &aulos_core::fl!("songs-no-search-matches-title"),
-                    &aulos_core::fl!("songs-no-search-matches-body", query = query),
-                    Some(&aulos_core::fl!("albums-no-match-search-clear")),
-                )
-            {
-                out.acts.push(Act::ClearSearch);
-            }
-        });
-}
-
-/// Whether every whitespace-separated word of `query` occurs in `name`,
-/// ignoring case (the plain playlists are filtered by the library with the
-/// same rule; smart playlists are not part of its filtered set).
-fn name_matches(name: &str, query: &str) -> bool {
-    let name = name.to_lowercase();
-    query
-        .to_lowercase()
-        .split_whitespace()
-        .all(|word| name.contains(word))
-}
-
-fn section_label(ui: &mut Ui, text: &str) {
-    ui.add_space(8.0);
-    ui.horizontal(|ui| {
-        ui.add_space(8.0);
-        caps_label(ui, text);
-    });
-    ui.add_space(2.0);
-}
-
-fn list_item(
-    ui: &mut Ui,
-    app: &App,
-    title: &str,
-    meta: &str,
-    icon: &str,
-    selected: bool,
-) -> Response {
-    let pal = app.pal;
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ITEM_H), Sense::click());
-    if selected {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(8), pal.surface_sel);
-    } else if resp.hovered() {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(8), pal.hover);
+    if !plain.is_empty() {
+        column = column.child(section_label(
+            aulos_core::fl!("playlists").to_uppercase(),
+            app,
+        ));
+        for (i, id, name, meta) in plain {
+            let sel = Sel::Plain(id);
+            let on = selected.as_ref() == Some(&sel);
+            column = column.child(list_item(
+                app,
+                ("playlist-item", i),
+                name,
+                meta,
+                Icon::Playlist,
+                false,
+                on,
+                sel,
+                true,
+                cx,
+            ));
+        }
     }
-    let cover = Rect::from_min_size(
-        pos2(rect.left() + 8.0, rect.center().y - 18.0),
-        vec2(36.0, 36.0),
-    );
-    let (a, b) = seed_colors(title);
-    gradient_fill(&app.covers, ui, cover, 5, a, b);
-    paint_icon(
-        ui.painter(),
-        cover.center(),
-        icon,
-        16.0,
-        Color32::WHITE.alpha(0.92),
-        false,
-    );
-    let x = cover.right() + 10.0;
-    let w = (rect.right() - 8.0 - x).max(10.0);
-    paint_text(
-        ui.painter(),
-        Rect::from_min_size(pos2(x, rect.top() + 8.0), vec2(w, 18.0)),
-        Align::Min,
-        title,
-        theme::semibold(13.0),
-        pal.text,
-    );
-    paint_text(
-        ui.painter(),
-        Rect::from_min_size(pos2(x, rect.top() + 26.0), vec2(w, 15.0)),
-        Align::Min,
-        meta,
-        theme::regular(12.0),
-        pal.text_2,
-    );
-    resp
+    if !smart.is_empty() {
+        column = column.child(section_label(
+            aulos_core::fl!("playlists-section-smart").to_uppercase(),
+            app,
+        ));
+        for (i, id, name, meta) in smart {
+            let sel = Sel::Smart(id);
+            let on = selected.as_ref() == Some(&sel);
+            column = column.child(list_item(
+                app,
+                ("smart-item", i),
+                name,
+                meta,
+                Icon::Sparkle,
+                true,
+                on,
+                sel,
+                false,
+                cx,
+            ));
+        }
+    }
+    if no_match {
+        column = column.child(
+            div().h(dp(300.0)).child(
+                EmptyState::new(
+                    Icon::MagnifyingGlass,
+                    aulos_core::fl!("songs-no-search-matches-title"),
+                    aulos_core::fl!("songs-no-search-matches-body", query = query.as_str()),
+                )
+                .action(
+                    Pill::new(
+                        "playlists-clear-search",
+                        aulos_core::fl!("albums-no-match-search-clear"),
+                        PillKind::Secondary,
+                    )
+                    .height(30.0)
+                    .on_click(cx.listener(|app, _, window, cx| app.clear_search(window, cx))),
+                ),
+            ),
+        );
+    }
+
+    div()
+        .flex()
+        .flex_col()
+        .size_full()
+        .child(header)
+        .child(column)
+        .into_any_element()
+}
+
+fn section_label(text: String, app: &AulosApp) -> AnyElement {
+    div()
+        .px(dp(8.0))
+        .pt(dp(8.0))
+        .pb(dp(2.0))
+        .child(caps_label(text, app.pal.text_3))
+        .into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn list_item(
+    app: &AulosApp,
+    id: (&'static str, usize),
+    title: String,
+    meta: String,
+    glyph: Icon,
+    filled: bool,
+    selected: bool,
+    sel: Sel,
+    renamable: bool,
+    cx: &mut Context<AulosApp>,
+) -> AnyElement {
+    let pal = app.pal;
+    let click_sel = sel.clone();
+    let mut row = div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .gap(dp(10.0))
+        .h(dp(ITEM_H))
+        .px(dp(8.0))
+        .rounded(dp(8.0))
+        .cursor_pointer()
+        .on_click(cx.listener(move |app, _, _, cx| {
+            select_with(app, click_sel.clone(), cx);
+            app.views.playlists.detail = true;
+        }))
+        .on_context_menu(cx.entity(), move |_, _| item_menu(&sel, renamable));
+    row = if selected {
+        row.bg(pal.surface_sel)
+    } else {
+        row.hover(move |s| s.bg(pal.hover))
+    };
+    row.child(
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(dp(36.0))
+            .rounded(dp(5.0))
+            .bg(placeholder(&title))
+            .child(icon(glyph, 16.0, filled, gpui::rgba(0xFFFF_FFEB))),
+    )
+    .child(
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(
+                div()
+                    .truncate()
+                    .text_size(dp(13.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(pal.text)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .truncate()
+                    .text_size(dp(12.0))
+                    .text_color(pal.text_2)
+                    .child(meta),
+            ),
+    )
+    .into_any_element()
 }
 
 /// The right-click menu of a list row.
-fn item_menu(resp: &Response, sel: &Sel, renamable: bool, out: &mut Out) {
-    resp.context_menu(|ui| {
-        if ui.button(aulos_core::fl!("play")).clicked() {
-            out.acts.push(Act::Play {
-                sel: sel.clone(),
-                shuffle: false,
-                from: None,
-            });
-            ui.close();
-        }
-        if ui.button(aulos_core::fl!("shuffle")).clicked() {
-            out.acts.push(Act::Play {
-                sel: sel.clone(),
-                shuffle: true,
-                from: None,
-            });
-            ui.close();
-        }
-        if renamable
-            && ui
-                .button(aulos_core::fl!("playlists-menu-rename"))
-                .clicked()
-        {
-            out.acts.push(Act::OpenRename(sel.clone()));
-            ui.close();
-        }
-        if ui
-            .button(aulos_core::fl!("playlists-menu-export"))
-            .clicked()
-        {
-            out.acts.push(Act::Export(sel.clone()));
-            ui.close();
-        }
-        if ui
-            .button(aulos_core::fl!("playlists-menu-delete"))
-            .clicked()
-        {
-            out.acts.push(Act::OpenDelete(sel.clone()));
-            ui.close();
-        }
-    });
+fn item_menu(sel: &Sel, renamable: bool) -> Menu {
+    let (a, b, c, d) = (sel.clone(), sel.clone(), sel.clone(), sel.clone());
+    let mut menu = Menu::new()
+        .action(Icon::Play, aulos_core::fl!("play"), move |app, _, cx| {
+            play(app, &a, false, None, cx);
+        })
+        .action(
+            Icon::Shuffle,
+            aulos_core::fl!("shuffle"),
+            move |app, _, cx| play(app, &b, true, None, cx),
+        );
+    if renamable {
+        let r = sel.clone();
+        menu = menu.action(
+            Icon::PencilSimple,
+            aulos_core::fl!("playlists-menu-rename"),
+            move |app, window, cx| open_rename(app, &r, window, cx),
+        );
+    }
+    menu.action(
+        Icon::UploadSimple,
+        aulos_core::fl!("playlists-menu-export"),
+        move |app, _, cx| export(app, &c, cx),
+    )
+    .item(
+        crate::overlay::MenuItem::new(Some(Icon::Trash), aulos_core::fl!("playlists-menu-delete"))
+            .danger()
+            .on_select(move |app, window, cx| open_delete(app, &d, window, cx)),
+    )
 }
 
 // ---------------------------------------------------------------------------
 // Right: the selected playlist
 // ---------------------------------------------------------------------------
 
-fn right_column(
-    app: &App,
-    ui: &mut Ui,
-    st: &mut State,
-    mut ed: Option<&mut EditorState>,
-    out: &mut Out,
-) {
-    let pal = app.pal;
-    let pad = app.page_pad() as i8;
-    let new_editor = ed.as_ref().is_some_and(|e| e.playlist.id == 0);
-    let cur = if new_editor {
-        None
-    } else {
-        st.sel.as_ref().and_then(|s| resolve(app, s))
+/// What the right column's list holds below the header (and the editor, when it is open).
+enum Body {
+    Rows(usize),
+    /// Placeholder rows while a smart playlist's tracks load.
+    Skeleton(usize),
+    /// "No songs".
+    Empty,
+}
+
+impl Body {
+    fn items(&self) -> usize {
+        match self {
+            Body::Rows(n) | Body::Skeleton(n) => *n,
+            Body::Empty => 1,
+        }
+    }
+}
+
+/// The shape of the right column's list.
+struct Shape {
+    editor: bool,
+    body: Body,
+}
+
+impl Shape {
+    fn items(&self) -> usize {
+        1 + usize::from(self.editor) + self.body.items()
+    }
+}
+
+fn shape(app: &AulosApp) -> Option<Shape> {
+    let sel = app.views.playlists.sel.as_ref()?;
+    let cur = resolve(app, sel)?;
+    let tracks = tracks_of(app, &cur);
+    let editor = matches!(&cur, Cur::Smart(p) if app
+        .session
+        .playlists
+        .smart_playlist_editor
+        .as_ref()
+        .is_some_and(|e| e.playlist.id == p.id));
+    let body = match &cur {
+        Cur::Smart(p) if tracks.is_empty() && p.track_count > 0 => {
+            Body::Skeleton(p.track_count.min(8))
+        }
+        _ if tracks.is_empty() => Body::Empty,
+        _ => Body::Rows(tracks.len()),
     };
-    if cur.is_none() && !new_editor {
+    Some(Shape { editor, body })
+}
+
+/// Hash of everything that changes the height of the rows above the tracks (the editor).
+fn editor_signature(app: &AulosApp) -> u64 {
+    let mut h = DefaultHasher::new();
+    if let Some(ed) = &app.session.playlists.smart_playlist_editor {
+        ed.playlist.rules.len().hash(&mut h);
+        for r in &ed.playlist.rules {
+            (r.field.is_choice(), r.op == RuleOp::Between).hash(&mut h);
+        }
+        ed.errors.len().hash(&mut h);
+        ed.match_count.is_some().hash(&mut h);
+    }
+    h.finish()
+}
+
+fn right_column(
+    app: &mut AulosApp,
+    _window: &mut Window,
+    cx: &mut Context<AulosApp>,
+) -> AnyElement {
+    let pal = app.pal;
+    let pad = app.page_pad();
+    let new_editor = editor_is_new(app);
+
+    if new_editor {
+        let card = editor_card(app, cx);
+        return div()
+            .id("playlists-new-editor")
+            .size_full()
+            .overflow_y_scroll()
+            .pr(dp(pad))
+            .pb(dp(24.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(dp(6.0))
+                    .mb(dp(10.0))
+                    .child(icon(Icon::Sparkle, 12.0, true, pal.text_3))
+                    .child(
+                        div()
+                            .text_size(dp(11.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(pal.text_3)
+                            .child(aulos_core::fl!("new-smart-playlist").to_uppercase()),
+                    ),
+            )
+            .child(card)
+            .into_any_element();
+    }
+
+    let Some(shape) = shape(app) else {
         let none = app.session.playlists.playlists.is_empty()
             && app.session.playlists.smart_playlists.is_empty();
-        let new_label = aulos_core::fl!("playlists-new");
         let (title, body) = if none {
             (
                 aulos_core::fl!("playlists-empty-title"),
@@ -765,86 +993,140 @@ fn right_column(
                 aulos_core::fl!("playlists-pick-body"),
             )
         };
-        if empty_state(
-            ui,
-            regular::PLAYLIST,
-            &title,
-            &body,
-            none.then_some(new_label.as_str()),
-        ) {
-            out.acts.push(Act::BeginCreate);
+        let mut state = EmptyState::new(Icon::Playlist, title, body);
+        if none {
+            state = state.action(
+                Pill::new(
+                    "playlists-empty-new",
+                    aulos_core::fl!("playlists-new"),
+                    PillKind::Primary,
+                )
+                .icon(Icon::Plus)
+                .height(32.0)
+                .on_click(cx.listener(|app, _, window, cx| begin_create(app, window, cx))),
+            );
         }
-        return;
-    }
+        return state.into_any_element();
+    };
 
-    ScrollArea::vertical()
-        .id_salt("playlists-right")
-        .auto_shrink(false)
-        .show_viewport(ui, |ui, viewport| {
-            let origin = ui.cursor().top();
-            Frame::NONE
-                .inner_margin(Margin {
-                    left: 0,
-                    right: pad,
-                    top: 0,
-                    bottom: 24,
-                })
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    match &cur {
-                        None => {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 6.0;
-                                ui.label(
-                                    RichText::new(fill::SPARKLE)
-                                        .font(theme::icon_fill(12.0))
-                                        .color(pal.text_3),
-                                );
-                                ui.label(
-                                    RichText::new(
-                                        aulos_core::fl!("new-smart-playlist").to_uppercase(),
-                                    )
-                                    .font(theme::semibold(11.0))
-                                    .color(pal.text_3),
-                                );
-                            });
-                            ui.add_space(10.0);
-                            if let Some(e) = ed.as_mut() {
-                                editor_card(ui, &pal, e, out);
-                            }
-                        }
-                        Some(cur) => {
-                            let tracks = tracks_of(app, cur);
-                            let editing = matches!(cur, Cur::Smart(p)
-                                if ed.as_ref().is_some_and(|e| e.playlist.id == p.id));
-                            detail_header(ui, app, st, cur, tracks, editing, out);
-                            ui.add_space(18.0);
-                            if let Cur::Smart(p) = cur
-                                && let Some(e) = ed.as_mut()
-                                && e.playlist.id == p.id
-                            {
-                                editor_card(ui, &pal, e, out);
-                                ui.add_space(18.0);
-                            }
-                            track_rows(ui, app, st, cur, tracks, (viewport, origin), out);
-                        }
-                    }
-                });
-        });
+    // The list is virtualised; a change of its shape (rows added or removed, the editor opened
+    // or resized) re-measures it, keeping the scroll position.
+    let count = shape.items();
+    let mut h = DefaultHasher::new();
+    (
+        app.views.playlists.sel.clone(),
+        count,
+        shape.editor,
+        std::mem::discriminant(&shape.body),
+    )
+        .hash(&mut h);
+    editor_signature(app).hash(&mut h);
+    let sig = h.finish();
+    let st = &mut app.views.playlists;
+    if st.list_sig != sig || st.list.item_count() != count {
+        st.list_sig = sig;
+        st.list.splice(0..st.list.item_count(), count);
+    }
+    let shape = Rc::new(shape);
+    let rows = {
+        let shape = shape.clone();
+        list(
+            st.list.clone(),
+            cx.processor(move |app, ix: usize, _window, cx| right_item(app, &shape, ix, cx)),
+        )
+        .size_full()
+    };
+    let scroller = st.list.clone();
+    div()
+        .id("playlists-right")
+        .size_full()
+        .pr(dp(pad))
+        .pb(dp(24.0))
+        .on_drag_move::<RowDrag>(cx.listener(
+            move |_app, event: &DragMoveEvent<RowDrag>, window, cx| {
+                if event.drag(cx).list != DRAG_LIST {
+                    return;
+                }
+                // Edge auto-scroll while a row is dragged.
+                let edge = dp(36.0).to_pixels(window.rem_size());
+                let step = dp(12.0).to_pixels(window.rem_size());
+                let y = event.event.position.y;
+                if y < event.bounds.top() + edge {
+                    scroller.scroll_by(-step);
+                } else if y > event.bounds.bottom() - edge {
+                    scroller.scroll_by(step);
+                }
+                cx.notify();
+            },
+        ))
+        .child(rows)
+        .into_any_element()
 }
 
-fn detail_header(
-    ui: &mut Ui,
-    app: &App,
-    st: &State,
-    cur: &Cur,
-    tracks: &[Track],
-    editing: bool,
-    out: &mut Out,
-) {
+fn right_item(
+    app: &mut AulosApp,
+    shape: &Shape,
+    ix: usize,
+    cx: &mut Context<AulosApp>,
+) -> AnyElement {
+    if ix == 0 {
+        return detail_header(app, cx);
+    }
+    let mut ix = ix - 1;
+    if shape.editor {
+        if ix == 0 {
+            return div()
+                .pb(dp(18.0))
+                .child(editor_card(app, cx))
+                .into_any_element();
+        }
+        ix -= 1;
+    }
+    match shape.body {
+        Body::Rows(_) => track_row(app, ix, cx),
+        Body::Skeleton(_) => div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(dp(12.0))
+            .h(dp(ROW_H))
+            .pl(dp(44.0))
+            .child(
+                div()
+                    .w(dp(32.0))
+                    .child(skeleton(("pl-sk-cover", ix), None, 32.0, cx)),
+            )
+            .child(
+                div()
+                    .w(dp(180.0))
+                    .child(skeleton(("pl-sk-title", ix), None, 12.0, cx)),
+            )
+            .into_any_element(),
+        Body::Empty => {
+            let smart = matches!(app.views.playlists.sel, Some(Sel::Smart(_)));
+            div()
+                .text_size(dp(13.5))
+                .text_color(app.pal.text_2)
+                .child(if smart {
+                    aulos_core::fl!("playlists-no-songs-smart")
+                } else {
+                    aulos_core::fl!("playlists-no-songs")
+                })
+                .into_any_element()
+        }
+    }
+}
+
+fn detail_header(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
     let pal = app.pal;
-    let sel = cur.sel();
-    let (kind, glyph, meta) = match cur {
+    let Some(sel) = app.views.playlists.sel.clone() else {
+        return div().into_any_element();
+    };
+    let Some(cur) = resolve(app, &sel) else {
+        return div().into_any_element();
+    };
+    let tracks = tracks_of(app, &cur);
+    let (kind, glyph, meta, has, smart_id, name) = match &cur {
         Cur::Plain(p) => {
             let secs = plain_secs(p);
             let n = p.tracks.len().max(p.track_count as usize);
@@ -859,8 +1141,11 @@ fn detail_header(
             };
             (
                 aulos_core::fl!("playlists-kind-playlist").to_uppercase(),
-                regular::PLAYLIST,
+                Icon::Playlist,
                 meta,
+                !tracks.is_empty(),
+                None,
+                p.name.clone(),
             )
         }
         Cur::Smart(p) => {
@@ -888,567 +1173,433 @@ fn detail_header(
             };
             (
                 aulos_core::fl!("playlists-kind-smart").to_uppercase(),
-                fill::SPARKLE,
+                Icon::Sparkle,
                 meta,
+                !tracks.is_empty() || p.track_count > 0,
+                Some(p.id),
+                p.name.clone(),
             )
         }
     };
-    let width = ui.available_width();
-    ui.allocate_ui_with_layout(
-        vec2(width, 120.0),
-        Layout::left_to_right(Align::Max),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = 20.0;
-            mosaic(ui, app, &st.mosaic, cur.name());
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 6.0;
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    let font = if matches!(cur, Cur::Smart(_)) {
-                        theme::icon_fill(12.0)
-                    } else {
-                        theme::icon(12.0)
-                    };
-                    ui.label(RichText::new(glyph).font(font).color(pal.text_3));
-                    ui.label(
-                        RichText::new(kind)
-                            .font(theme::semibold(11.0))
-                            .color(pal.text_3),
-                    );
-                });
-                label_text(ui, cur.name(), theme::bold(30.0), pal.text);
-                label_text(ui, &meta, theme::regular(13.0), pal.text_2);
-                ui.add_space(2.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-                    let has =
-                        !tracks.is_empty() || matches!(cur, Cur::Smart(p) if p.track_count > 0);
-                    if pill_button_enabled(
-                        ui,
-                        &aulos_core::fl!("play"),
-                        Some(regular::PLAY),
-                        PillKind::Primary,
-                        32.0,
-                        0.0,
-                        has,
-                    )
-                    .clicked()
-                    {
-                        out.acts.push(Act::Play {
-                            sel: sel.clone(),
-                            shuffle: false,
-                            from: None,
-                        });
-                    }
-                    if pill_button_enabled(
-                        ui,
-                        &aulos_core::fl!("shuffle"),
-                        Some(regular::SHUFFLE),
-                        PillKind::Secondary,
-                        32.0,
-                        0.0,
-                        has,
-                    )
-                    .clicked()
-                    {
-                        out.acts.push(Act::Play {
-                            sel: sel.clone(),
-                            shuffle: true,
-                            from: None,
-                        });
-                    }
-                    match cur {
-                        Cur::Smart(p) => {
-                            if pill_button(
-                                ui,
-                                &aulos_core::fl!("playlists-edit-rules"),
-                                Some(regular::SLIDERS_HORIZONTAL),
-                                if editing {
-                                    PillKind::Active
-                                } else {
-                                    PillKind::Secondary
-                                },
-                                32.0,
-                                0.0,
-                            )
-                            .clicked()
-                            {
-                                out.acts.push(Act::EditRules(p.id));
-                            }
-                        }
-                        Cur::Plain(_) => {
-                            if pill_button(
-                                ui,
-                                &aulos_core::fl!("rename-playlist"),
-                                Some(regular::PENCIL_SIMPLE),
-                                PillKind::Secondary,
-                                32.0,
-                                0.0,
-                            )
-                            .clicked()
-                            {
-                                out.acts.push(Act::OpenRename(sel.clone()));
-                            }
-                        }
-                    }
-                    if pill_button(
-                        ui,
-                        &aulos_core::fl!("playlists-export"),
-                        Some(regular::UPLOAD_SIMPLE),
-                        PillKind::Secondary,
-                        32.0,
-                        0.0,
-                    )
-                    .clicked()
-                    {
-                        out.acts.push(Act::Export(sel.clone()));
-                    }
-                    if pill_button(
-                        ui,
-                        &aulos_core::fl!("delete-playlist"),
-                        Some(regular::TRASH),
-                        PillKind::Danger,
-                        32.0,
-                        0.0,
-                    )
-                    .clicked()
-                    {
-                        out.acts.push(Act::OpenDelete(sel.clone()));
-                    }
-                });
-            });
-        },
+    let smart = smart_id.is_some();
+    let editing = smart_id.is_some_and(|id| {
+        app.session
+            .playlists
+            .smart_playlist_editor
+            .as_ref()
+            .is_some_and(|e| e.playlist.id == id)
+    });
+    let keys = app.views.playlists.mosaic.clone();
+    let mosaic = mosaic(app, &keys, &name, cx);
+
+    let mut buttons = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .gap_x(dp(8.0))
+        .gap_y(dp(6.0));
+    let s = sel.clone();
+    buttons = buttons.child(
+        Pill::new("pl-play", aulos_core::fl!("play"), PillKind::Primary)
+            .icon(Icon::Play)
+            .height(32.0)
+            .enabled(has)
+            .on_click(cx.listener(move |app, _, _, cx| play(app, &s, false, None, cx))),
     );
-}
-
-/// One tile of the mosaic: `tex` (or the gradient of `seed`) with per-corner
-/// rounding.
-fn tile(
-    ui: &Ui,
-    app: &App,
-    rect: Rect,
-    tex: Option<&TextureHandle>,
-    seed: &str,
-    radius: CornerRadius,
-) {
-    match tex {
-        Some(tex) => {
-            let [w, h] = tex.resolution();
-            let (w, h) = (w as f32, h as f32);
-            let uv = if w > h {
-                let m = (1.0 - h / w) / 2.0;
-                Rect::from_min_max(pos2(m, 0.0), pos2(1.0 - m, 1.0))
-            } else {
-                let m = (1.0 - w / h) / 2.0;
-                Rect::from_min_max(pos2(0.0, m), pos2(1.0, 1.0 - m))
-            };
-            Image::new((tex.id(), tex.resolution_vec2()))
-                .corner_radius(radius)
-                .uv(uv)
-                .paint_at(ui, rect);
-        }
-        None => {
-            let tex = app.covers.placeholder(seed);
-            Image::new((tex.id(), tex.resolution_vec2()))
-                .corner_radius(radius)
-                .paint_at(ui, rect);
-        }
+    let s = sel.clone();
+    buttons = buttons.child(
+        Pill::new(
+            "pl-shuffle",
+            aulos_core::fl!("shuffle"),
+            PillKind::Secondary,
+        )
+        .icon(Icon::Shuffle)
+        .height(32.0)
+        .enabled(has)
+        .on_click(cx.listener(move |app, _, _, cx| play(app, &s, true, None, cx))),
+    );
+    if let Some(id) = smart_id {
+        buttons = buttons.child(
+            Pill::new(
+                "pl-edit",
+                aulos_core::fl!("playlists-edit-rules"),
+                if editing {
+                    PillKind::Active
+                } else {
+                    PillKind::Secondary
+                },
+            )
+            .icon(Icon::SlidersHorizontal)
+            .height(32.0)
+            .on_click(cx.listener(move |app, _, _, cx| edit_rules(app, id, cx))),
+        );
+    } else {
+        let s = sel.clone();
+        buttons = buttons.child(
+            Pill::new(
+                "pl-rename",
+                aulos_core::fl!("rename-playlist"),
+                PillKind::Secondary,
+            )
+            .icon(Icon::PencilSimple)
+            .height(32.0)
+            .on_click(cx.listener(move |app, _, window, cx| open_rename(app, &s, window, cx))),
+        );
     }
+    let s = sel.clone();
+    buttons = buttons.child(
+        Pill::new(
+            "pl-export",
+            aulos_core::fl!("playlists-export"),
+            PillKind::Secondary,
+        )
+        .icon(Icon::UploadSimple)
+        .height(32.0)
+        .on_click(cx.listener(move |app, _, _, cx| export(app, &s, cx))),
+    );
+    let s = sel;
+    buttons = buttons.child(
+        Pill::new(
+            "pl-delete",
+            aulos_core::fl!("delete-playlist"),
+            PillKind::Danger,
+        )
+        .icon(Icon::Trash)
+        .height(32.0)
+        .on_click(cx.listener(move |app, _, window, cx| open_delete(app, &s, window, cx))),
+    );
+
+    div()
+        .pb(dp(18.0))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_end()
+                .gap(dp(20.0))
+                .h(dp(HEADER_H))
+                .child(mosaic)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(dp(6.0))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(dp(6.0))
+                                .child(icon(glyph, 12.0, smart, pal.text_3))
+                                .child(
+                                    div()
+                                        .text_size(dp(11.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(pal.text_3)
+                                        .child(kind),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(dp(30.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(pal.text)
+                                .child(name),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(dp(13.0))
+                                .text_color(pal.text_2)
+                                .child(meta),
+                        )
+                        .child(div().h(dp(2.0)))
+                        .child(buttons),
+                ),
+        )
+        .into_any_element()
 }
 
-/// The 120px header cover: a 2×2 mosaic of the playlist's albums (one
-/// cover when it has a single album, a gradient when it has none).
-fn mosaic(ui: &mut Ui, app: &App, keys: &[String], seed: &str) {
-    let (rect, _) = ui.allocate_exact_size(vec2(120.0, 120.0), Sense::hover());
-    let shadow = egui::epaint::Shadow {
-        offset: [0, 10],
-        blur: 30,
-        spread: 0,
-        color: Color32::BLACK.alpha(0.4),
-    };
-    ui.painter()
-        .add(shadow.as_shape(rect, CornerRadius::same(10)));
+/// The 120 dp header cover: a 2×2 mosaic of the playlist's albums (one cover when it has a
+/// single album, a gradient when it has none).
+fn mosaic(
+    app: &mut AulosApp,
+    keys: &[String],
+    seed: &str,
+    cx: &mut Context<AulosApp>,
+) -> AnyElement {
+    let pal = app.pal;
+    let frame = div()
+        .flex_none()
+        .size(dp(120.0))
+        .rounded(dp(10.0))
+        .shadow_lg();
     if keys.len() < 2 {
         let key = keys.first().map_or(seed, String::as_str);
-        cover_image(
-            ui,
-            &app.covers,
-            rect,
-            keys.first().and_then(|k| app.covers.thumb(k)),
-            key,
-            10,
-        );
-        return;
+        let image = keys
+            .first()
+            .and_then(|k| app.covers.thumb(k, &app.session.library.covers, cx));
+        return frame
+            .child(cover(image, 120.0, 10.0, key, pal))
+            .into_any_element();
     }
-    let r = 10;
+    let mut grid = frame.overflow_hidden().flex().flex_row().flex_wrap();
     for q in 0..4usize {
-        let min = rect.min + vec2((q % 2) as f32 * 60.0, (q / 2) as f32 * 60.0);
-        let radius = CornerRadius {
-            nw: if q == 0 { r } else { 0 },
-            ne: if q == 1 { r } else { 0 },
-            sw: if q == 2 { r } else { 0 },
-            se: if q == 3 { r } else { 0 },
-        };
         let key = &keys[q % keys.len()];
-        tile(
-            ui,
-            app,
-            Rect::from_min_size(min, vec2(60.0, 60.0)),
-            app.covers.thumb(key),
-            key,
-            radius,
-        );
+        let image = app.covers.thumb(key, &app.session.library.covers, cx);
+        grid = grid.child(cover(image, 60.0, 0.0, key, pal));
     }
+    grid.into_any_element()
 }
 
-/// `view` is the scroll viewport and the y of the content's top.
-/// Width of one rating star in a track row.
-const STAR_STEP: f32 = 13.0;
-
-fn track_rows(
-    ui: &mut Ui,
-    app: &App,
-    st: &mut State,
-    cur: &Cur,
-    tracks: &[Track],
-    view: (Rect, f32),
-    out: &mut Out,
-) {
-    let (viewport, origin) = view;
-    let pal = app.pal;
-    let width = ui.available_width();
-    if let Cur::Smart(p) = cur
-        && tracks.is_empty()
-        && p.track_count > 0
-    {
-        for _ in 0..p.track_count.min(8) {
-            let (rect, _) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::hover());
-            skeleton(
-                ui,
-                Rect::from_min_size(
-                    pos2(rect.left() + 44.0, rect.center().y - 16.0),
-                    vec2(32.0, 32.0),
-                ),
-                4,
-            );
-            skeleton(
-                ui,
-                Rect::from_min_size(
-                    pos2(rect.left() + 88.0, rect.center().y - 6.0),
-                    vec2((width * 0.4).max(40.0), 12.0),
-                ),
-                4,
-            );
-        }
-        return;
-    }
-    if tracks.is_empty() {
-        let text = match cur {
-            Cur::Plain(_) => aulos_core::fl!("playlists-no-songs"),
-            Cur::Smart(_) => aulos_core::fl!("playlists-no-songs-smart"),
-        };
-        ui.label(
-            RichText::new(text)
-                .font(theme::regular(13.5))
-                .color(pal.text_2),
-        );
-        return;
-    }
-
-    let sel = cur.sel();
-    let editing = match cur {
-        Cur::Plain(_) => app.session.playlist_editing(),
-        Cur::Smart(_) => PlaylistEditing {
+fn track_row(app: &mut AulosApp, i: usize, cx: &mut Context<AulosApp>) -> AnyElement {
+    let (pal, accent) = (app.pal, app.accent);
+    let Some(sel) = app.views.playlists.sel.clone() else {
+        return div().into_any_element();
+    };
+    let Some(track) = shown_tracks(app).and_then(|t| t.get(i)).cloned() else {
+        return div().into_any_element();
+    };
+    let plain_id = match &sel {
+        Sel::Plain(id) => Some(id.clone()),
+        Sel::Smart(_) => None,
+    };
+    let editing = if plain_id.is_some() {
+        app.session.playlist_editing()
+    } else {
+        PlaylistEditing {
             remove: false,
             reorder: false,
-        },
+        }
     };
-    let list_top = ui.cursor().top();
-    let rel = list_top - origin;
-    let n = tracks.len();
-    let first = (((viewport.min.y - rel) / ROW_H).floor().max(0.0) as usize).min(n);
-    let last = (((viewport.max.y - rel) / ROW_H).ceil().max(0.0) as usize + 1).min(n);
-    ui.add_space(first as f32 * ROW_H);
-    st.rows.clear();
-    for (i, track) in tracks.iter().enumerate().take(last).skip(first) {
-        let sense = if editing.reorder {
-            Sense::click_and_drag()
+    let current = app
+        .session
+        .playback
+        .current_track
+        .as_ref()
+        .is_some_and(|c| c.id == track.id && c.source_uri == track.source_uri);
+    let selected = app.views.playlists.row_sel == Some(i);
+    let narrow = app.narrow();
+    let key = track.cover_key();
+    let image = app.covers.thumb(&key, &app.session.library.covers, cx);
+    let this = cx.entity();
+
+    // Number, play glyph on hover, or the playing note.
+    let num = div()
+        .relative()
+        .flex_none()
+        .w(dp(24.0))
+        .h(dp(ROW_H))
+        .flex()
+        .items_center()
+        .justify_end()
+        .child(if current {
+            div()
+                .pr(dp(4.0))
+                .child(icon(Icon::MusicNotesSimple, 13.0, true, accent.fill))
+                .into_any_element()
         } else {
-            Sense::click()
-        };
-        let (rect, resp) = ui.allocate_exact_size(vec2(width, ROW_H), sense);
-        st.rows.push((i, rect));
-        if resp.drag_started() {
-            st.dragging = Some(i);
-        }
-        let current = app
-            .session
-            .playback
-            .current_track
-            .as_ref()
-            .is_some_and(|c| c.id == track.id && c.source_uri == track.source_uri);
-        let dragging_row = st.dragging == Some(i);
-        let hovered = resp.hovered() && st.dragging.is_none();
-        let radius = CornerRadius::same(6);
-        if current {
-            ui.painter().rect_filled(rect, radius, app.accent.row_tint);
-        } else if st.row_sel == Some(i) || dragging_row {
-            ui.painter().rect_filled(rect, radius, pal.row_sel);
-        } else if hovered {
-            ui.painter().rect_filled(rect, radius, pal.hover);
-        }
+            div()
+                .group_hover("playlist-row", |s| s.invisible())
+                .font_family(FONT_MONO)
+                .text_size(dp(12.0))
+                .text_color(pal.text_3)
+                .child((i + 1).to_string())
+                .into_any_element()
+        })
+        .children((!current).then(|| {
+            div()
+                .absolute()
+                .right(dp(4.0))
+                .invisible()
+                .group_hover("playlist-row", |s| s.visible())
+                .child(icon(Icon::Play, 12.0, true, pal.text))
+        }));
 
-        let num = Rect::from_min_size(pos2(rect.left() + 8.0, rect.top()), vec2(24.0, ROW_H));
-        if current {
-            paint_icon(
-                ui.painter(),
-                num.right_center() - vec2(6.0, 0.0),
-                fill::MUSIC_NOTES_SIMPLE,
-                13.0,
-                app.accent.fill,
-                true,
-            );
-        } else if hovered {
-            paint_icon(
-                ui.painter(),
-                num.right_center() - vec2(6.0, 0.0),
-                fill::PLAY,
-                12.0,
-                pal.text,
-                true,
-            );
-        } else {
-            paint_text(
-                ui.painter(),
-                num,
-                Align::Max,
-                &(i + 1).to_string(),
-                theme::mono(12.0),
-                pal.text_3,
+    let title_color = if current { accent.text } else { pal.text };
+    let mut text = track.title.clone();
+    let title_len = text.len();
+    if !track.artist.is_empty() {
+        text.push_str(" · ");
+        text.push_str(&track.artist);
+    }
+    let title = StyledText::new(text).with_highlights([(
+        0..title_len,
+        HighlightStyle {
+            color: Some(gpui::rgb_to_hsla(title_color)),
+            font_weight: Some(FontWeight::SEMIBOLD),
+            ..Default::default()
+        },
+    )]);
+
+    let rating = track.rating.unwrap_or(0);
+    let stars = (!narrow).then(|| {
+        let mut row = div().flex().flex_row().flex_none();
+        for n in 0..5u8 {
+            let on = n < rating;
+            let t = track.clone();
+            row = row.child(
+                div()
+                    .id(("pl-star", i * 5 + usize::from(n)))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(dp(STAR_STEP))
+                    .h(dp(ROW_H - 6.0))
+                    .cursor_pointer()
+                    .opacity(if on { 1.0 } else { 0.8 })
+                    .hover(|s| s.opacity(1.0))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.rate(&t, if rating == n + 1 { 0 } else { n + 1 }, cx);
+                    }))
+                    .child(icon(
+                        Icon::Star,
+                        12.0,
+                        on,
+                        if on { pal.text } else { pal.text_5 },
+                    )),
             );
         }
+        row
+    });
 
-        let cover = Rect::from_min_size(
-            pos2(num.right() + 12.0, rect.center().y - 16.0),
-            vec2(32.0, 32.0),
-        );
-        let key = track.cover_key();
-        cover_image(ui, &app.covers, cover, app.covers.thumb(&key), &key, 4);
+    let remove = (editing.remove && plain_id.is_some()).then(|| {
+        let id = plain_id.clone().unwrap_or_default();
+        div()
+            .id(("pl-remove", i))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(dp(24.0))
+            .rounded(dp(radius::SM))
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |app, _, _, cx| {
+                if let Some(idx) = playlist_index(app, &id) {
+                    let effect = app.session.remove_track_from_playlist(idx, i);
+                    app.run(effect, cx);
+                }
+            }))
+            .child(
+                div()
+                    .invisible()
+                    .group_hover("playlist-row", |s| s.visible())
+                    .child(icon(Icon::X, 13.0, false, pal.text_3)),
+            )
+    });
 
-        let time_w = 44.0;
-        let quality_w = 54.0;
-        // Room for the remove button.
-        let tail = if editing.remove { 30.0 } else { 0.0 };
-        let remove_rect =
-            Rect::from_center_size(pos2(rect.right() - 20.0, rect.center().y), vec2(24.0, 24.0));
-        let remove = editing
-            .remove
-            .then(|| ui.interact(remove_rect, resp.id.with("remove"), Sense::click()));
-        if let (Some(remove), Cur::Plain(p)) = (&remove, cur) {
-            if theme::touch(ui.ctx()) || hovered || dragging_row || remove.hovered() {
-                paint_icon(
-                    ui.painter(),
-                    remove_rect.center(),
-                    regular::X,
-                    13.0,
-                    if remove.hovered() {
-                        pal.text
-                    } else {
-                        pal.text_3
-                    },
-                    false,
-                );
+    let menu_track = track.clone();
+    let click_sel = sel.clone();
+    let drop_id = plain_id.clone().unwrap_or_default();
+    let mut row = div()
+        .id(("playlist-row", i))
+        .group("playlist-row")
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(12.0))
+        .h(dp(ROW_H))
+        .pl(dp(8.0))
+        .pr(dp(8.0))
+        .rounded(dp(6.0))
+        .cursor_pointer()
+        .on_context_menu(cx.entity(), move |app, _| {
+            menus::track_menu(app, &menu_track, None)
+        })
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.views.playlists.row_sel = Some(i);
+            play(app, &click_sel, false, Some(i), cx);
+        }))
+        .child(num)
+        .child(cover(image, 32.0, 4.0, &key, pal))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(dp(13.0))
+                .text_color(pal.text_2)
+                .child(title),
+        )
+        .children(stars)
+        .child(
+            div()
+                .flex_none()
+                .w(dp(54.0))
+                .children(Quality::of(&track).map(|q| quality_badge(q, pal))),
+        )
+        .child(
+            div()
+                .flex_none()
+                .w(dp(44.0))
+                .flex()
+                .justify_end()
+                .font_family(FONT_MONO)
+                .text_size(dp(12.0))
+                .text_color(pal.text_2)
+                .child(format_duration(track.duration.as_secs())),
+        )
+        .children(remove);
+    row = if current {
+        row.bg(accent.row_tint)
+    } else if selected {
+        row.bg(pal.row_sel)
+    } else {
+        row.hover(move |s| s.bg(pal.hover))
+    };
+
+    if !editing.reorder {
+        return row.into_any_element();
+    }
+    let row = row
+        .drag_over::<RowDrag>(move |s, drag, _, _| {
+            if drag.list != DRAG_LIST || drag.from == i {
+                return s;
             }
-            if remove.clicked() {
-                out.acts.push(Act::RemoveTrack {
-                    id: p.id.clone(),
-                    index: i,
+            // The row lands where this one is: a line on the side it goes to.
+            let s = s.border_color(accent.fill);
+            if drag.from > i {
+                s.border_t_2()
+            } else {
+                s.border_b_2()
+            }
+        })
+        .on_drop::<RowDrag>(move |drag, _, cx| {
+            if drag.list != DRAG_LIST {
+                return;
+            }
+            let slot = if drag.from < i { i + 1 } else { i };
+            if let Some(to) = super::drop_target(drag.from, slot) {
+                let (from, id) = (drag.from, drop_id.clone());
+                this.update(cx, |app, cx| {
+                    if let Some(idx) = playlist_index(app, &id) {
+                        let effect = app.session.move_playlist_track(idx, from, to);
+                        app.run(effect, cx);
+                    }
                 });
             }
-        }
-        let time = Rect::from_min_size(
-            pos2(rect.right() - 8.0 - tail - time_w, rect.top()),
-            vec2(time_w, ROW_H),
-        );
-        let quality = Rect::from_min_size(
-            pos2(time.left() - 12.0 - quality_w, rect.top()),
-            vec2(quality_w, ROW_H),
-        );
-        // Rating stars left of the quality badge (wide layouts only).
-        let stars = (!app.narrow()).then(|| {
-            Rect::from_min_size(
-                pos2(quality.left() - 12.0 - 5.0 * STAR_STEP, rect.top()),
-                vec2(5.0 * STAR_STEP, ROW_H),
-            )
         });
-        let title_x = cover.right() + 12.0;
-        let title_end = stars.map_or(quality.left(), |s| s.left());
-        let title_w = (title_end - 12.0 - title_x).max(20.0);
-        let title_color = if current { app.accent.text } else { pal.text };
-        let mut job = LayoutJob::default();
-        job.append(
-            &track.title,
-            0.0,
-            TextFormat {
-                font_id: theme::semibold(13.0),
-                color: title_color,
-                ..Default::default()
-            },
-        );
-        if !track.artist.is_empty() {
-            job.append(
-                &format!(" · {}", track.artist),
-                0.0,
-                TextFormat {
-                    font_id: theme::regular(13.0),
-                    color: pal.text_2,
-                    ..Default::default()
-                },
-            );
-        }
-        job.wrap = TextWrapping {
-            max_width: title_w,
-            max_rows: 1,
-            break_anywhere: true,
-            overflow_character: Some('…'),
-        };
-        let galley = ui.painter().layout_job(job);
-        ui.painter().galley(
-            pos2(title_x, rect.center().y - galley.size().y / 2.0),
-            galley,
-            title_color,
-        );
-
-        if let Some(q) = App::quality_of(track) {
-            let badge = Rect::from_min_size(
-                pos2(quality.left(), rect.center().y - 7.5),
-                vec2(quality_w, 15.0),
-            );
-            // Not a `scope_builder`: that would move the list's cursor back
-            // up to the badge and shrink the row pitch below `ROW_H`.
-            quality_badge(&mut ui.new_child(UiBuilder::new().max_rect(badge)), q);
-        }
-        paint_text(
-            ui.painter(),
-            time,
-            Align::Max,
-            &format_duration(track.duration.as_secs()),
-            theme::mono(12.0),
-            pal.text_2,
-        );
-
-        let mut on_star = false;
-        if let Some(stars) = stars {
-            let current = track.rating.unwrap_or(0);
-            for i in 0..5u8 {
-                let c = pos2(
-                    stars.left() + STAR_STEP * (f32::from(i) + 0.5),
-                    rect.center().y,
-                );
-                let hit = Rect::from_center_size(c, vec2(STAR_STEP, ROW_H - 6.0));
-                let star = ui.interact(hit, resp.id.with(("star", i)), Sense::click());
-                on_star |= star.hovered();
-                let on = i < current;
-                let (glyph, color) = if on {
-                    (fill::STAR, pal.text)
-                } else if star.hovered() {
-                    (regular::STAR, pal.text_2)
-                } else {
-                    (regular::STAR, pal.text_5)
-                };
-                paint_icon(ui.painter(), c, glyph, 12.0, color, on);
-                if star.clicked() {
-                    out.acts.push(Act::Rate {
-                        track: Box::new(track.clone()),
-                        stars: if current == i + 1 { 0 } else { i + 1 },
-                    });
-                }
-            }
-        }
-        let on_remove = remove.as_ref().is_some_and(|r| r.hovered()) || on_star;
-        if resp.clicked() && !on_remove {
-            st.row_sel = Some(i);
-            out.acts.push(Act::Play {
-                sel: sel.clone(),
-                shuffle: false,
-                from: Some(i),
-            });
-        }
-        if let Some(menu) = menus::track_menu(&resp, track, &app.session.playlists.playlists) {
-            out.menu = Some(menu);
-        }
-    }
-    ui.add_space((n - last) as f32 * ROW_H);
-
-    // Drop slot, indicator and edge auto-scroll while a row is dragged.
-    // Settle here, not on the dragged row: auto-scroll can virtualize that row
-    // away before the button is released.
-    let button_down = ui.ctx().input(|i| i.pointer.any_down());
-    if st.dragging.is_some()
-        && !button_down
-        && let (Cur::Plain(p), Some(from), Some(slot)) =
-            (cur, st.dragging.take(), st.drop_slot.take())
-        && let Some(to) = super::drop_target(from, slot)
-    {
-        out.acts.push(Act::MoveTrack {
-            id: p.id.clone(),
-            from,
-            to,
-        });
-    }
-    if !button_down {
-        st.dragging = None;
-    }
-    st.drop_slot = None;
-    if st.dragging.is_some()
-        && let Some(pointer) = ui.ctx().input(|i| i.pointer.interact_pos())
-    {
-        let slot = (((pointer.y - list_top) / ROW_H + 0.5).floor().max(0.0) as usize).min(n);
-        st.drop_slot = Some(slot);
-        let y = list_top + slot as f32 * ROW_H;
-        let clip = ui.clip_rect();
-        ui.painter().hline(
-            clip.left() + 8.0..=clip.right() - 8.0,
-            y,
-            Stroke::new(2.0, app.accent.fill),
-        );
-        let edge = 36.0;
-        if pointer.y < clip.top() + edge {
-            ui.scroll_with_delta(vec2(0.0, 12.0));
-        } else if pointer.y > clip.bottom() - edge {
-            ui.scroll_with_delta(vec2(0.0, -12.0));
-        }
-        ui.ctx().request_repaint();
-    }
+    draggable(
+        row,
+        RowDrag {
+            list: DRAG_LIST,
+            from: i,
+            label: track.title.clone().into(),
+        },
+    )
 }
 
 // ---------------------------------------------------------------------------
 // The smart-playlist rules editor
 // ---------------------------------------------------------------------------
 
-/// A dropdown of `n` entries; returns the newly picked index.
-fn pick(
-    ui: &mut Ui,
-    salt: impl Hash + std::fmt::Debug,
-    width: f32,
-    current: usize,
-    n: usize,
-    label: impl Fn(usize) -> String,
-) -> Option<usize> {
-    let mut sel = current;
-    egui::ComboBox::from_id_salt(Id::unique(salt))
-        .width(width)
-        .selected_text(label(current))
-        .show_ui(ui, |ui| {
-            for i in 0..n {
-                ui.selectable_value(&mut sel, i, label(i));
-            }
-        });
-    (sel != current).then_some(sel)
-}
-
-/// What a smart playlist's rows are "picked" by: random first, then every
-/// other order field ascending and descending.
+/// What a smart playlist's rows are "picked" by: random first, then every other order field
+/// ascending and descending.
 fn order_choices() -> Vec<(OrderField, bool)> {
     let mut choices = vec![(OrderField::Random, false)];
     for field in OrderField::ALL {
@@ -1460,8 +1611,7 @@ fn order_choices() -> Vec<(OrderField, bool)> {
     choices
 }
 
-/// The text of an [`order_choices`] entry after "picked": "at random",
-/// "by title, ascending".
+/// The text of an [`order_choices`] entry after "picked": "at random", "by title, ascending".
 fn order_label((field, desc): (OrderField, bool)) -> String {
     if field == OrderField::Random {
         return aulos_core::fl!("playlists-order-random");
@@ -1474,637 +1624,518 @@ fn order_label((field, desc): (OrderField, bool)) -> String {
     }
 }
 
-fn editor_card(ui: &mut Ui, pal: &Palette, ed: &mut EditorState, out: &mut Out) {
-    Frame::NONE
-        .fill(pal.surface_1)
-        .stroke(Stroke::new(1.0, pal.stroke))
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::same(16))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
+/// Runs `f` on the open editor.
+fn edit(app: &mut AulosApp, cx: &mut Context<AulosApp>, f: impl FnOnce(&mut EditorState)) {
+    if let Some(ed) = app.session.playlists.smart_playlist_editor.as_mut() {
+        f(ed);
+    }
+    cx.notify();
+}
 
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(aulos_core::fl!("playlists-editor-name"))
-                        .font(theme::regular(13.0))
-                        .color(pal.text_2),
-                );
-                let mut name = ed.playlist.name.clone();
-                if text_field(
-                    ui,
-                    &mut name,
-                    &aulos_core::fl!("playlists-name-placeholder"),
-                    280.0,
-                )
-                .changed()
-                {
-                    ed.set_name(name);
-                }
-            });
+fn editor_card(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pal = app.pal;
+    let (Some(ed), Some(fields)) = (
+        app.session.playlists.smart_playlist_editor.as_ref(),
+        app.views.playlists.fields.as_ref(),
+    ) else {
+        return div().into_any_element();
+    };
+    let this = cx.entity();
+    let label = |text: String, color| {
+        div()
+            .flex_none()
+            .text_size(dp(13.0))
+            .text_color(color)
+            .child(text)
+    };
 
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(aulos_core::fl!("playlists-editor-match"))
-                        .font(theme::regular(13.0))
-                        .color(pal.text),
-                );
-                let current = usize::from(ed.playlist.match_mode == MatchMode::Any);
-                if let Some(i) = pick(ui, "match-mode", 64.0, current, 2, |i| {
-                    if i == 0 {
-                        aulos_core::fl!("playlists-editor-match-all")
-                    } else {
-                        aulos_core::fl!("playlists-editor-match-any")
-                    }
-                }) {
-                    ed.set_match_mode(i);
-                }
-                ui.label(
-                    RichText::new(aulos_core::fl!("playlists-editor-of-rules"))
-                        .font(theme::regular(13.0))
-                        .color(pal.text),
-                );
-            });
+    let name_row = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(8.0))
+        .child(label(aulos_core::fl!("playlists-editor-name"), pal.text_2))
+        .child(
+            div().w(dp(280.0)).child(
+                TextField::new(&fields.name.field)
+                    .placeholder(aulos_core::fl!("playlists-name-placeholder")),
+            ),
+        );
 
-            let mut remove = None;
-            for i in 0..ed.playlist.rules.len() {
-                let (field, op, mut value, mut value2) = {
-                    let r = &ed.playlist.rules[i];
-                    (r.field, r.op, r.value.clone(), r.value2.clone())
-                };
-                ui.horizontal(|ui| {
-                    let field_i = RuleField::ALL.iter().position(|f| *f == field).unwrap_or(0);
-                    if let Some(n) = pick(
-                        ui,
-                        ("rule-field", i),
-                        150.0,
-                        field_i,
-                        RuleField::ALL.len(),
-                        |n| RuleField::ALL[n].label(),
-                    ) {
-                        ed.set_rule_field(i, n);
+    let mode = Dropdown::new(
+        "match-mode",
+        [
+            aulos_core::fl!("playlists-editor-match-all"),
+            aulos_core::fl!("playlists-editor-match-any"),
+        ],
+        usize::from(ed.playlist.match_mode == MatchMode::Any),
+        this.clone(),
+        |app, n, _, cx| edit(app, cx, |ed| ed.set_match_mode(n)),
+    );
+    let match_row = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(8.0))
+        .child(label(aulos_core::fl!("playlists-editor-match"), pal.text))
+        .child(mode)
+        .child(label(
+            aulos_core::fl!("playlists-editor-of-rules"),
+            pal.text,
+        ));
+
+    let mut rules = div().flex().flex_col().gap(dp(10.0));
+    for (i, rule) in ed.playlist.rules.iter().enumerate() {
+        let (field, op) = (rule.field, rule.op);
+        let field_i = RuleField::ALL.iter().position(|f| *f == field).unwrap_or(0);
+        let mut row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(dp(8.0))
+            .child(Dropdown::new(
+                ("rule-field", i),
+                RuleField::ALL.iter().map(|f| f.label()),
+                field_i,
+                this.clone(),
+                move |app, n, _, cx| edit(app, cx, |ed| ed.set_rule_field(i, n)),
+            ));
+        if field.is_choice() {
+            // Only `is` / `is not` apply to a fixed set of choices.
+            let ops = [RuleOp::Is, RuleOp::IsNot];
+            let op_i = ops.iter().position(|o| *o == op).unwrap_or(0);
+            row = row.child(Dropdown::new(
+                ("rule-op", i),
+                ops.iter().map(|o| o.label()),
+                op_i,
+                this.clone(),
+                move |app, n, _, cx| {
+                    if let Some(all) = RuleOp::ALL.iter().position(|o| *o == ops[n]) {
+                        edit(app, cx, |ed| ed.set_rule_op(i, all));
                     }
-                    if field.is_choice() {
-                        // Only `is` / `is not` apply to a fixed set of choices.
-                        let ops = [RuleOp::Is, RuleOp::IsNot];
-                        let op_i = ops.iter().position(|o| *o == op).unwrap_or(0);
-                        if let Some(n) = pick(ui, ("rule-op", i), 150.0, op_i, ops.len(), |n| {
-                            ops[n].label()
-                        }) && let Some(all) = RuleOp::ALL.iter().position(|o| *o == ops[n])
-                        {
-                            ed.set_rule_op(i, all);
-                        }
-                    } else {
-                        let op_i = RuleOp::ALL.iter().position(|o| *o == op).unwrap_or(0);
-                        if let Some(n) =
-                            pick(ui, ("rule-op", i), 150.0, op_i, RuleOp::ALL.len(), |n| {
-                                RuleOp::ALL[n].label()
-                            })
-                        {
-                            ed.set_rule_op(i, n);
-                        }
-                    }
-                    let avail = (ui.available_width() - 28.0 - 8.0).max(80.0);
-                    if field.is_choice() {
-                        let tier = QualityTier::from_code(value.trim());
-                        let current = tier
-                            .and_then(|t| QualityTier::ALL.iter().position(|a| *a == t))
-                            .unwrap_or(0);
-                        if let Some(n) = pick(
-                            ui,
-                            ("rule-value", i),
-                            150.0,
-                            current,
-                            QualityTier::ALL.len(),
-                            |n| QualityTier::ALL[n].label(),
-                        ) {
+                },
+            ));
+            let tier = QualityTier::from_code(rule.value.trim());
+            let current = tier
+                .and_then(|t| QualityTier::ALL.iter().position(|a| *a == t))
+                .unwrap_or(0);
+            row = row
+                .child(Dropdown::new(
+                    ("rule-value", i),
+                    QualityTier::ALL.iter().map(|t| t.label()),
+                    current,
+                    this.clone(),
+                    move |app, n, _, cx| {
+                        edit(app, cx, |ed| {
                             ed.set_rule_value(i, QualityTier::ALL[n].code().to_owned());
-                        }
-                        // Keep the remove button at the row's right edge.
-                        ui.add_space((ui.available_width() - 28.0 - 8.0).max(0.0));
-                    } else if op == RuleOp::Between {
-                        let half = ((avail - 40.0) / 2.0).max(40.0);
-                        if text_field(
-                            ui,
-                            &mut value,
-                            &aulos_core::fl!("playlists-editor-from"),
-                            half,
-                        )
-                        .changed()
+                        });
+                    },
+                ))
+                .child(div().flex_1());
+        } else {
+            let op_i = RuleOp::ALL.iter().position(|o| *o == op).unwrap_or(0);
+            row = row.child(Dropdown::new(
+                ("rule-op", i),
+                RuleOp::ALL.iter().map(|o| o.label()),
+                op_i,
+                this.clone(),
+                move |app, n, _, cx| edit(app, cx, |ed| ed.set_rule_op(i, n)),
+            ));
+            let value = &fields.rules[i].value.field;
+            if op == RuleOp::Between {
+                row = row
+                    .child(div().flex_1().min_w_0().child(
+                        TextField::new(value).placeholder(aulos_core::fl!("playlists-editor-from")),
+                    ))
+                    .child(label(aulos_core::fl!("playlists-editor-and"), pal.text_2))
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            TextField::new(&fields.rules[i].value2.field)
+                                .placeholder(aulos_core::fl!("playlists-editor-to")),
+                        ),
+                    );
+            } else {
+                row = row.child(
+                    div().flex_1().min_w_0().child(
+                        TextField::new(value)
+                            .placeholder(aulos_core::fl!("smart-playlist-value-placeholder")),
+                    ),
+                );
+            }
+        }
+        let remove_this = this.clone();
+        row = row.child(
+            IconButton::new(("rule-remove", i), Icon::MinusCircle, pal.text_3, pal.hover)
+                .size(28.0, 16.0)
+                .tip(aulos_core::fl!("remove-rule-tooltip"))
+                .on_click(move |_, _, cx| {
+                    remove_this.update(cx, |app, cx| {
+                        if let Some(f) = app.views.playlists.fields.as_mut()
+                            && i < f.rules.len()
                         {
-                            ed.set_rule_value(i, value);
+                            f.rules.remove(i);
                         }
-                        ui.label(
-                            RichText::new(aulos_core::fl!("playlists-editor-and"))
-                                .font(theme::regular(13.0))
-                                .color(pal.text_2),
-                        );
-                        if text_field(
-                            ui,
-                            &mut value2,
-                            &aulos_core::fl!("playlists-editor-to"),
-                            half,
-                        )
-                        .changed()
-                        {
-                            ed.set_rule_value2(i, value2);
-                        }
-                    } else if text_field(
-                        ui,
-                        &mut value,
-                        &aulos_core::fl!("smart-playlist-value-placeholder"),
-                        avail,
-                    )
-                    .changed()
-                    {
-                        ed.set_rule_value(i, value);
-                    }
-                    if IconBtn::new(regular::MINUS_CIRCLE)
-                        .size(28.0)
-                        .icon_size(16.0)
-                        .color(pal.text_3)
-                        .tip(aulos_core::fl!("remove-rule-tooltip"))
-                        .show(ui)
-                        .clicked()
-                    {
-                        remove = Some(i);
-                    }
-                });
-            }
-            if let Some(i) = remove {
-                ed.remove_rule(i);
-            }
-            if pill_button(
-                ui,
-                &aulos_core::fl!("add-rule"),
-                Some(regular::PLUS),
-                PillKind::Ghost,
-                30.0,
-                0.0,
-            )
-            .clicked()
-            {
-                ed.add_rule();
-            }
+                        edit(app, cx, |ed| ed.remove_rule(i));
+                    });
+                }),
+        );
+        rules = rules.child(row);
+    }
 
-            let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-            ui.painter().rect_filled(line, 0.0, pal.stroke);
+    let add = Pill::new("add-rule", aulos_core::fl!("add-rule"), PillKind::Ghost)
+        .icon(Icon::Plus)
+        .height(30.0)
+        .on_click(cx.listener(|app, _, _, cx| edit(app, cx, EditorState::add_rule)));
 
-            ui.horizontal_wrapped(|ui| {
-                let mut on = ed.limit_enabled;
-                if toggle(ui, &mut on).changed() {
-                    ed.set_limit_enabled(on);
-                }
-                ui.label(
-                    RichText::new(aulos_core::fl!("smart-playlist-limit"))
-                        .font(theme::regular(13.0))
-                        .color(pal.text),
-                );
-                ui.add_enabled_ui(ed.limit_enabled, |ui| {
-                    let mut input = ed.limit_input.clone();
-                    if text_field(ui, &mut input, "50", 56.0).changed() {
-                        ed.set_limit_input(input);
-                    }
-                });
-                ui.label(
-                    RichText::new(aulos_core::fl!("playlists-editor-songs"))
-                        .font(theme::regular(13.0))
-                        .color(pal.text),
-                );
-                ui.label(
-                    RichText::new(aulos_core::fl!("playlists-editor-picked"))
-                        .font(theme::regular(13.0))
-                        .color(pal.text),
-                );
-                // One dropdown for what the order has two knobs for: random,
-                // or a field in either direction.
-                let orders = order_choices();
-                let current = orders
-                    .iter()
-                    .position(|(f, desc)| {
-                        *f == ed.playlist.order_by
-                            && (*f == OrderField::Random || *desc == ed.playlist.order_desc)
-                    })
-                    .unwrap_or(0);
-                if let Some(n) = pick(ui, "order-pick", 200.0, current, orders.len(), |n| {
-                    order_label(orders[n])
-                }) {
-                    let (field, desc) = orders[n];
+    let limit_on = ed.limit_enabled;
+    let limit_field = div()
+        .relative()
+        .flex_none()
+        .w(dp(56.0))
+        .opacity(if limit_on { 1.0 } else { 0.4 })
+        .child(TextField::new(&fields.limit.field).placeholder("50"))
+        .children((!limit_on).then(|| div().absolute().size_full().occlude()));
+    let orders = order_choices();
+    let current = orders
+        .iter()
+        .position(|(f, desc)| {
+            *f == ed.playlist.order_by
+                && (*f == OrderField::Random || *desc == ed.playlist.order_desc)
+        })
+        .unwrap_or(0);
+    let picked = {
+        let orders = orders.clone();
+        let labels: Vec<String> = orders.iter().map(|o| order_label(*o)).collect();
+        Dropdown::new(
+            "order-pick",
+            labels,
+            current,
+            this.clone(),
+            move |app, n, _, cx| {
+                let (field, desc) = orders[n];
+                edit(app, cx, |ed| {
                     if let Some(i) = OrderField::ALL.iter().position(|f| *f == field) {
                         ed.set_order_by(i);
                     }
                     ed.set_order_desc(desc);
-                }
-            });
-            ui.horizontal(|ui| {
-                match (ed.match_count, ed.errors.first()) {
-                    (_, Some(err)) if !ed.playlist.rule_errors().is_empty() => {
-                        ui.label(
-                            RichText::new(err)
-                                .font(theme::regular(12.5))
-                                .color(pal.danger),
-                        );
-                    }
-                    (Some(n), err) => {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        ui.label(
-                            RichText::new(n.to_string())
-                                .font(theme::semibold(13.0))
-                                .color(pal.text),
-                        );
-                        let tail = aulos_core::fl!(
-                            "playlists-editor-matches-tail",
-                            count = i64::try_from(n).unwrap_or(i64::MAX)
-                        );
-                        ui.label(
-                            RichText::new(&tail)
-                                .font(theme::regular(13.0))
-                                .color(pal.text_2),
-                        );
-                        if let Some(err) = err {
-                            ui.add_space(8.0);
-                            ui.label(
-                                RichText::new(err)
-                                    .font(theme::regular(12.5))
-                                    .color(pal.danger),
-                            );
-                        }
-                    }
-                    (None, err) => {
-                        let (text, color) = match err {
-                            Some(err) => (err.clone(), pal.danger),
-                            None => (aulos_core::fl!("playlists-editor-counting"), pal.text_3),
-                        };
-                        ui.label(RichText::new(text).font(theme::regular(12.5)).color(color));
-                    }
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let valid = ed.errors.is_empty();
-                    if pill_button_enabled(
-                        ui,
-                        &aulos_core::fl!("playlists-editor-save"),
-                        None,
-                        PillKind::Primary,
-                        30.0,
-                        0.0,
-                        valid,
-                    )
-                    .clicked()
-                    {
-                        out.acts.push(Act::SaveRules);
-                    }
-                    if pill_button(
-                        ui,
-                        &aulos_core::fl!("playlists-cancel"),
-                        None,
-                        PillKind::Ghost,
-                        30.0,
-                        0.0,
-                    )
-                    .clicked()
-                    {
-                        out.acts.push(Act::CancelRules);
-                    }
                 });
-            });
-        });
+            },
+        )
+    };
+    let limit_row = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(dp(8.0))
+        .child(Toggle::new("limit-toggle", limit_on).on_change({
+            let this = this.clone();
+            move |on, _, cx| {
+                this.update(cx, |app, cx| edit(app, cx, |ed| ed.set_limit_enabled(on)));
+            }
+        }))
+        .child(label(aulos_core::fl!("smart-playlist-limit"), pal.text))
+        .child(limit_field)
+        .child(label(aulos_core::fl!("playlists-editor-songs"), pal.text))
+        .child(label(aulos_core::fl!("playlists-editor-picked"), pal.text))
+        .child(picked);
+
+    // "N songs match", or what is wrong with the rules.
+    let rule_error = !ed.playlist.rule_errors().is_empty();
+    let status = div().flex().flex_row().items_center().gap(dp(4.0));
+    let status = match (ed.match_count, ed.errors.first()) {
+        (_, Some(err)) if rule_error => status.child(
+            div()
+                .text_size(dp(12.5))
+                .text_color(pal.danger)
+                .child(err.clone()),
+        ),
+        (Some(n), err) => {
+            let tail = aulos_core::fl!(
+                "playlists-editor-matches-tail",
+                count = i64::try_from(n).unwrap_or(i64::MAX)
+            );
+            status
+                .child(
+                    div()
+                        .text_size(dp(13.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(pal.text)
+                        .child(n.to_string()),
+                )
+                .child(label(tail, pal.text_2))
+                .children(err.map(|err| {
+                    div()
+                        .ml(dp(8.0))
+                        .text_size(dp(12.5))
+                        .text_color(pal.danger)
+                        .child(err.clone())
+                }))
+        }
+        (None, err) => {
+            let (text, color) = match err {
+                Some(err) => (err.clone(), pal.danger),
+                None => (aulos_core::fl!("playlists-editor-counting"), pal.text_3),
+            };
+            status.child(div().text_size(dp(12.5)).text_color(color).child(text))
+        }
+    };
+    let valid = ed.errors.is_empty();
+    let footer = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(8.0))
+        .child(div().flex_1().min_w_0().child(status))
+        .child(
+            Pill::new(
+                "editor-cancel",
+                aulos_core::fl!("playlists-cancel"),
+                PillKind::Ghost,
+            )
+            .height(30.0)
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.session.playlists.cancel_smart_editor();
+                cx.notify();
+            })),
+        )
+        .child(
+            Pill::new(
+                "editor-save",
+                aulos_core::fl!("playlists-editor-save"),
+                PillKind::Primary,
+            )
+            .height(30.0)
+            .enabled(valid)
+            .on_click(cx.listener(|app, _, _, cx| save_rules(app, cx))),
+        );
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(dp(10.0))
+        .p(dp(16.0))
+        .rounded(dp(12.0))
+        .bg(pal.surface_1)
+        .border_1()
+        .border_color(pal.stroke)
+        .child(name_row)
+        .child(match_row)
+        .child(rules)
+        .child(div().flex().child(add))
+        .child(div().h(dp(1.0)).bg(pal.stroke))
+        .child(limit_row)
+        .child(footer)
+        .into_any_element()
 }
 
 // ---------------------------------------------------------------------------
 // Dialogs
 // ---------------------------------------------------------------------------
 
-enum DialogEnd {
-    Open,
-    Close,
-    Confirm(Act),
+/// The body of the create dialog: kind, hint, name, Cancel / Create.
+fn create_dialog(
+    app: &mut AulosApp,
+    _window: &mut Window,
+    cx: &mut Context<AulosApp>,
+) -> AnyElement {
+    let pal = app.pal;
+    let Some(form) = app.views.playlists.create.as_ref() else {
+        return div().into_any_element();
+    };
+    let (smart, ready) = (form.smart, !form.input.field.text(cx).trim().is_empty());
+    let this = cx.entity();
+    let submit_this = this.clone();
+    let hint = if smart {
+        aulos_core::fl!("playlists-create-hint-smart")
+    } else {
+        aulos_core::fl!("playlists-create-hint-plain")
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(dp(10.0))
+        .child(
+            div()
+                .text_size(dp(17.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(pal.text)
+                .child(aulos_core::fl!("playlists-new")),
+        )
+        .child(
+            Segmented::new(
+                "playlists-create-kind",
+                [
+                    Seg::from(aulos_core::fl!("playlists-kind-playlist").as_str()),
+                    Seg::from(aulos_core::fl!("playlists-kind-smart-label").as_str()),
+                ],
+                usize::from(smart),
+            )
+            .height(28.0)
+            .on_change(move |kind, _, cx| {
+                this.update(cx, |app, cx| {
+                    if let Some(form) = app.views.playlists.create.as_mut() {
+                        form.smart = kind == 1;
+                    }
+                    cx.notify();
+                });
+            }),
+        )
+        .child(div().text_size(dp(12.5)).text_color(pal.text_2).child(hint))
+        .child(
+            TextField::new(&form.input.field)
+                .placeholder(aulos_core::fl!("playlists-name-placeholder"))
+                .on_submit(move |window, cx| {
+                    submit_this.update(cx, |app, cx| submit_create(app, window, cx));
+                }),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .justify_end()
+                .gap(dp(8.0))
+                .child(
+                    Pill::new(
+                        "playlists-create-cancel",
+                        aulos_core::fl!("playlists-cancel"),
+                        PillKind::Ghost,
+                    )
+                    .height(32.0)
+                    .on_click(cx.listener(|app, _, _, cx| app.close_dialog(cx))),
+                )
+                .child(
+                    Pill::new(
+                        "playlists-create-submit",
+                        aulos_core::fl!("playlists-create"),
+                        PillKind::Primary,
+                    )
+                    .height(32.0)
+                    .enabled(ready)
+                    .on_click(cx.listener(|app, _, window, cx| submit_create(app, window, cx))),
+                ),
+        )
+        .into_any_element()
 }
 
-fn dialogs(ctx: &egui::Context, pal: Palette, st: &mut State, out: &mut Out) {
-    let fresh = std::mem::take(&mut st.dialog_fresh);
-    let Some(dialog) = st.dialog.as_mut() else {
+fn submit_create(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosApp>) {
+    let Some(form) = app.views.playlists.create.as_ref() else {
         return;
     };
-    let frame = Frame::NONE
-        .fill(pal.surface_1)
-        .stroke(Stroke::new(1.0, pal.stroke_strong))
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::same(20))
-        .shadow(egui::epaint::Shadow {
-            offset: [0, 16],
-            blur: 40,
-            spread: 0,
-            color: Color32::BLACK.alpha(0.5),
-        });
-    let modal = Modal::new(Id::unique("playlists-dialog"))
-        .frame(frame)
-        .show(ctx, |ui| {
-            ui.set_width(380.0);
-            ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
-            match dialog {
-                Dialog::Create { name, smart } => {
-                    ui.label(
-                        RichText::new(aulos_core::fl!("playlists-new"))
-                            .font(theme::semibold(17.0))
-                            .color(pal.text),
-                    );
-                    let mut kind = usize::from(*smart);
-                    if segmented(
-                        ui,
-                        &mut kind,
-                        &[
-                            &aulos_core::fl!("playlists-kind-playlist"),
-                            &aulos_core::fl!("playlists-kind-smart-label"),
-                        ],
-                        28.0,
-                    ) {
-                        *smart = kind == 1;
-                    }
-                    let hint = if *smart {
-                        aulos_core::fl!("playlists-create-hint-smart")
-                    } else {
-                        aulos_core::fl!("playlists-create-hint-plain")
-                    };
-                    ui.label(
-                        RichText::new(hint)
-                            .font(theme::regular(12.5))
-                            .color(pal.text_2),
-                    );
-                    let field = text_field(
-                        ui,
-                        name,
-                        &aulos_core::fl!("playlists-name-placeholder"),
-                        340.0,
-                    );
-                    if fresh {
-                        field.request_focus();
-                    }
-                    let ready = !name.trim().is_empty();
-                    let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    let mut end = DialogEnd::Open;
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if pill_button_enabled(
-                            ui,
-                            &aulos_core::fl!("playlists-create"),
-                            None,
-                            PillKind::Primary,
-                            32.0,
-                            0.0,
-                            ready,
-                        )
-                        .clicked()
-                            || (enter && ready)
-                        {
-                            let name = name.trim().to_owned();
-                            end = DialogEnd::Confirm(if *smart {
-                                Act::CreateSmart(name)
-                            } else {
-                                Act::CreatePlain(name)
-                            });
-                        }
-                        if pill_button(
-                            ui,
-                            &aulos_core::fl!("playlists-cancel"),
-                            None,
-                            PillKind::Ghost,
-                            32.0,
-                            0.0,
-                        )
-                        .clicked()
-                        {
-                            end = DialogEnd::Close;
-                        }
-                    });
-                    end
-                }
-                Dialog::Rename { id, name } => {
-                    ui.label(
-                        RichText::new(aulos_core::fl!("playlists-rename-title"))
-                            .font(theme::semibold(17.0))
-                            .color(pal.text),
-                    );
-                    let field = text_field(
-                        ui,
-                        name,
-                        &aulos_core::fl!("playlists-name-placeholder"),
-                        340.0,
-                    );
-                    if fresh {
-                        field.request_focus();
-                    }
-                    let ready = !name.trim().is_empty();
-                    let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    let mut end = DialogEnd::Open;
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if pill_button_enabled(
-                            ui,
-                            &aulos_core::fl!("rename-playlist"),
-                            None,
-                            PillKind::Primary,
-                            32.0,
-                            0.0,
-                            ready,
-                        )
-                        .clicked()
-                            || (enter && ready)
-                        {
-                            end =
-                                DialogEnd::Confirm(Act::Rename(id.clone(), name.trim().to_owned()));
-                        }
-                        if pill_button(
-                            ui,
-                            &aulos_core::fl!("playlists-cancel"),
-                            None,
-                            PillKind::Ghost,
-                            32.0,
-                            0.0,
-                        )
-                        .clicked()
-                        {
-                            end = DialogEnd::Close;
-                        }
-                    });
-                    end
-                }
-                Dialog::Delete { sel, name } => {
-                    ui.label(
-                        RichText::new(aulos_core::fl!(
-                            "playlists-delete-title",
-                            name = name.as_str()
-                        ))
-                        .font(theme::semibold(17.0))
-                        .color(pal.text),
-                    );
-                    ui.label(
-                        RichText::new(aulos_core::fl!("playlists-delete-body"))
-                            .font(theme::regular(13.0))
-                            .color(pal.text_2),
-                    );
-                    let mut end = DialogEnd::Open;
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if pill_button(
-                            ui,
-                            &aulos_core::fl!("delete-playlist"),
-                            Some(regular::TRASH),
-                            PillKind::Danger,
-                            32.0,
-                            0.0,
-                        )
-                        .clicked()
-                        {
-                            end = DialogEnd::Confirm(Act::Delete(sel.clone()));
-                        }
-                        if pill_button(
-                            ui,
-                            &aulos_core::fl!("playlists-cancel"),
-                            None,
-                            PillKind::Ghost,
-                            32.0,
-                            0.0,
-                        )
-                        .clicked()
-                        {
-                            end = DialogEnd::Close;
-                        }
-                    });
-                    end
-                }
-            }
-        });
-    let end = if modal.should_close() {
-        DialogEnd::Close
+    let name = form.input.field.text(cx).trim().to_owned();
+    if name.is_empty() {
+        return;
+    }
+    let smart = form.smart;
+    app.close_dialog(cx);
+    app.views.playlists.create = None;
+    if smart {
+        app.session.playlists.new_smart_playlist();
+        if let Some(ed) = &mut app.session.playlists.smart_playlist_editor {
+            ed.set_name(name);
+        }
+        cx.notify();
     } else {
-        modal.inner
+        let effect = app.session.create_playlist(name.clone());
+        app.run(effect, cx);
+        app.views.playlists.select_new = Some((false, name, Instant::now()));
+    }
+}
+
+fn open_rename(app: &mut AulosApp, sel: &Sel, window: &mut Window, cx: &mut Context<AulosApp>) {
+    let Sel::Plain(id) = sel else { return };
+    let Some(name) = app
+        .session
+        .playlists
+        .playlists
+        .iter()
+        .find(|p| p.id == *id)
+        .map(|p| p.name.clone())
+    else {
+        return;
     };
-    match end {
-        DialogEnd::Open => {}
-        DialogEnd::Close => st.dialog = None,
-        DialogEnd::Confirm(act) => {
-            st.dialog = None;
-            out.acts.push(act);
-        }
+    let id = id.clone();
+    app.prompt(
+        aulos_core::fl!("playlists-rename-title"),
+        aulos_core::fl!("playlists-editor-name"),
+        aulos_core::fl!("playlists-name-placeholder"),
+        aulos_core::fl!("rename-playlist"),
+        move |app, new_name, _, cx| {
+            let new_name = new_name.trim().to_owned();
+            if let Some(idx) = playlist_index(app, &id)
+                && !new_name.is_empty()
+            {
+                let effect = app.session.rename_playlist(idx, new_name);
+                app.run(effect, cx);
+            }
+        },
+        window,
+        cx,
+    );
+    if let Some(crate::overlay::Dialog::Prompt(d)) = app.overlays.dialog.as_ref() {
+        d.input.set_text(&name, cx);
     }
 }
 
-// ---------------------------------------------------------------------------
-// Applying what the frame asked for
-// ---------------------------------------------------------------------------
-
-fn apply(app: &mut App, out: Out) {
-    if let Some(menu) = out.menu {
-        menus::apply(app, menu);
-    }
-    for act in out.acts {
-        match act {
-            Act::Select(sel) => {
-                let mut st = std::mem::take(&mut app.views.playlists);
-                select_with(app, &mut st, sel);
-                st.detail = true;
-                app.views.playlists = st;
-            }
-            Act::BeginCreate => begin_create(app),
-            Act::ClearSearch => app.clear_search(),
-            Act::Import => spawn_import(app),
-            Act::Play { sel, shuffle, from } => play(app, &sel, shuffle, from),
-            Act::EditRules(id) => {
-                if let Some(idx) = app
-                    .session
-                    .playlists
-                    .smart_playlists
-                    .iter()
-                    .position(|p| p.id == id)
-                {
-                    app.session.playlists.edit_smart_playlist(idx);
-                }
-            }
-            Act::SaveRules => {
-                let info = app
-                    .session
-                    .playlists
-                    .smart_playlist_editor
-                    .as_ref()
-                    .map(|e| {
-                        (
-                            e.playlist.id == 0,
-                            e.playlist.name.clone(),
-                            e.errors.is_empty(),
-                        )
-                    });
-                let effect = app.session.playlists.save_smart_editor();
-                app.run(effect);
-                if let Some((true, name, true)) = info {
-                    let born = app.ctx.input(|i| i.time);
-                    app.views.playlists.select_new = Some((true, name, born));
-                }
-            }
-            Act::CancelRules => app.session.playlists.cancel_smart_editor(),
-            Act::Export(sel) => export(app, &sel),
-            Act::OpenRename(sel) => {
-                if let Sel::Plain(id) = &sel
-                    && let Some(p) = app.session.playlists.playlists.iter().find(|p| p.id == *id)
-                {
-                    let dialog = Dialog::Rename {
-                        id: id.clone(),
-                        name: p.name.clone(),
-                    };
-                    app.views.playlists.dialog = Some(dialog);
-                    app.views.playlists.dialog_fresh = true;
-                }
-            }
-            Act::OpenDelete(sel) => {
-                let name = resolve(app, &sel).map(|c| c.name().to_owned());
-                if let Some(name) = name {
-                    app.views.playlists.dialog = Some(Dialog::Delete { sel, name });
-                }
-            }
-            Act::CreatePlain(name) => {
-                let effect = app.session.create_playlist(name.clone());
-                app.run(effect);
-                let born = app.ctx.input(|i| i.time);
-                app.views.playlists.select_new = Some((false, name, born));
-            }
-            Act::CreateSmart(name) => {
-                app.session.playlists.new_smart_playlist();
-                if let Some(ed) = &mut app.session.playlists.smart_playlist_editor {
-                    ed.set_name(name);
-                }
-            }
-            Act::Rename(id, name) => {
-                if let Some(idx) = app
-                    .session
-                    .playlists
-                    .playlists
-                    .iter()
-                    .position(|p| p.id == id)
-                {
-                    let effect = app.session.rename_playlist(idx, name);
-                    app.run(effect);
-                }
-            }
-            Act::Delete(sel) => delete(app, &sel),
-            Act::Rate { track, stars } => app.rate(&track, stars),
-            Act::RemoveTrack { id, index } => {
-                if let Some(idx) = playlist_index(app, &id) {
-                    let effect = app.session.remove_track_from_playlist(idx, index);
-                    app.run(effect);
-                }
-            }
-            Act::MoveTrack { id, from, to } => {
-                if let Some(idx) = playlist_index(app, &id) {
-                    let effect = app.session.move_playlist_track(idx, from, to);
-                    app.run(effect);
-                }
-            }
-        }
-    }
+fn open_delete(app: &mut AulosApp, sel: &Sel, window: &mut Window, cx: &mut Context<AulosApp>) {
+    let Some(name) = resolve(app, sel).map(|c| c.name().to_owned()) else {
+        return;
+    };
+    let sel = sel.clone();
+    app.confirm(
+        aulos_core::fl!("playlists-delete-title", name = name.as_str()),
+        aulos_core::fl!("playlists-delete-body"),
+        aulos_core::fl!("delete-playlist"),
+        true,
+        move |app, _, cx| delete(app, &sel, cx),
+        window,
+        cx,
+    );
 }
 
-fn playlist_index(app: &App, id: &str) -> Option<usize> {
+// ---------------------------------------------------------------------------
+// What the controls do
+// ---------------------------------------------------------------------------
+
+fn playlist_index(app: &AulosApp, id: &str) -> Option<usize> {
     app.session
         .playlists
         .playlists
         .iter()
         .position(|p| p.id == id)
+}
+
+fn edit_rules(app: &mut AulosApp, id: i64, cx: &mut Context<AulosApp>) {
+    if let Some(idx) = app
+        .session
+        .playlists
+        .smart_playlists
+        .iter()
+        .position(|p| p.id == id)
+    {
+        app.session.playlists.edit_smart_playlist(idx);
+        cx.notify();
+    }
+}
+
+fn save_rules(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
+    let info = app
+        .session
+        .playlists
+        .smart_playlist_editor
+        .as_ref()
+        .map(|e| {
+            (
+                e.playlist.id == 0,
+                e.playlist.name.clone(),
+                e.errors.is_empty(),
+            )
+        });
+    let effect = app.session.playlists.save_smart_editor();
+    app.run(effect, cx);
+    if let Some((true, name, true)) = info {
+        app.views.playlists.select_new = Some((true, name, Instant::now()));
+    }
 }
 
 enum Source {
@@ -2113,7 +2144,13 @@ enum Source {
     Resolve(usize),
 }
 
-fn play(app: &mut App, sel: &Sel, shuffle: bool, from: Option<usize>) {
+fn play(
+    app: &mut AulosApp,
+    sel: &Sel,
+    shuffle: bool,
+    from: Option<usize>,
+    cx: &mut Context<AulosApp>,
+) {
     let source = match resolve(app, sel) {
         Some(Cur::Plain(p)) => Some(Source::Tracks(p.tracks.clone())),
         Some(Cur::Smart(p)) => {
@@ -2138,36 +2175,29 @@ fn play(app: &mut App, sel: &Sel, shuffle: bool, from: Option<usize>) {
                 return;
             }
             if shuffle {
-                home::play_shuffled(app, tracks);
+                home::play_shuffled(app, tracks, cx);
             } else {
                 let update = app.session.play_tracks(tracks, from.unwrap_or(0));
-                app.run(update);
+                app.run(update, cx);
             }
         }
         Some(Source::Resolve(idx)) => {
             if shuffle && !app.session.config.config.shuffle {
-                let update = app.session.toggle_shuffle();
-                app.run(update);
+                app.toggle_shuffle(cx);
             }
             let effect = app.session.playlists.resolve_smart_playlist(idx);
-            app.run(effect);
+            app.run(effect, cx);
         }
         None => {}
     }
 }
 
-fn delete(app: &mut App, sel: &Sel) {
+fn delete(app: &mut AulosApp, sel: &Sel, cx: &mut Context<AulosApp>) {
     match sel {
         Sel::Plain(id) => {
-            if let Some(idx) = app
-                .session
-                .playlists
-                .playlists
-                .iter()
-                .position(|p| p.id == *id)
-            {
+            if let Some(idx) = playlist_index(app, id) {
                 let effect = app.session.delete_playlist(idx);
-                app.run(effect);
+                app.run(effect, cx);
             }
         }
         Sel::Smart(id) => {
@@ -2179,7 +2209,7 @@ fn delete(app: &mut App, sel: &Sel) {
                 .position(|p| p.id == *id)
                 .and_then(|idx| app.session.playlists.delete_smart_playlist(idx));
             if let Some(effect) = effect {
-                app.run(effect);
+                app.run(effect, cx);
             }
         }
     }
@@ -2188,44 +2218,42 @@ fn delete(app: &mut App, sel: &Sel) {
         st.sel = None;
         st.row_sel = None;
     }
+    cx.notify();
 }
 
 // ---------------------------------------------------------------------------
 // Playlist files
 // ---------------------------------------------------------------------------
 
-fn io_sender(app: &mut App) -> mpsc::Sender<IoMsg> {
-    let io = app.views.playlists.io.get_or_insert_with(|| {
-        let (tx, rx) = mpsc::channel();
-        Io { tx, rx }
-    });
-    io.tx.clone()
-}
-
-fn spawn_import(app: &mut App) {
-    let tx = io_sender(app);
-    let ctx = app.wake.clone();
-    app.handle.spawn(async move {
-        let _ = tx.send(IoMsg::Picked(pick_playlist_files().await));
-        ctx.request_repaint();
-    });
-}
-
-fn export(app: &mut App, sel: &Sel) {
-    let found = match sel {
-        Sel::Plain(id) => app
-            .session
-            .playlists
-            .playlists
+/// "Import": picks playlist files and imports them.
+fn import(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
+    let filter = Filter::new(
+        aulos_core::fl!("playlists-filter-import"),
+        aulos_core::library::m3u::PLAYLIST_EXTENSIONS
             .iter()
-            .position(|p| p.id == *id)
-            .map(|idx| {
-                if app.session.playlists.playlist_tracks(idx).is_none() {
-                    None
-                } else {
-                    app.session.playlists.export_tracks(idx)
-                }
-            }),
+            .copied(),
+    );
+    app.pick_files(
+        aulos_core::fl!("playlists-import-dialog-title"),
+        Some(filter),
+        cx,
+        |app, paths, cx| {
+            let effect = aulos_core::session::import_playlist_files(paths);
+            app.run(effect, cx);
+        },
+    );
+}
+
+/// "Export": asks where to save, then writes the playlist as an M3U file.
+fn export(app: &mut AulosApp, sel: &Sel, cx: &mut Context<AulosApp>) {
+    let found: Option<Option<(String, ExportSource)>> = match sel {
+        Sel::Plain(id) => playlist_index(app, id).map(|idx| {
+            if app.session.playlists.playlist_tracks(idx).is_none() {
+                None
+            } else {
+                app.session.playlists.export_tracks(idx)
+            }
+        }),
         Sel::Smart(id) => app
             .session
             .playlists
@@ -2236,101 +2264,107 @@ fn export(app: &mut App, sel: &Sel) {
     };
     let Some(found) = found else { return };
     let Some((name, source)) = found else {
-        app.toast(aulos_core::fl!("playlists-export-empty"));
+        app.toast(aulos_core::fl!("playlists-export-empty"), cx);
         return;
     };
-    let relative = app.session.config.config.m3u_relative_paths;
-    let tx = io_sender(app);
-    let ctx = app.wake.clone();
-    app.handle.spawn(async move {
-        let result = export_flow(&name, source, relative).await;
-        let _ = tx.send(IoMsg::Exported(result));
-        ctx.request_repaint();
-    });
-}
-
-fn poll_io(app: &mut App, st: &mut State) {
-    let Some(io) = &st.io else { return };
-    let msgs: Vec<IoMsg> = io.rx.try_iter().collect();
-    for msg in msgs {
-        match msg {
-            IoMsg::Picked(paths) => {
-                if !paths.is_empty() {
-                    let effect = aulos_core::session::import_playlist_files(paths);
-                    app.run(effect);
-                }
-            }
-            IoMsg::Exported(Ok(Some(outcome))) => {
-                let file = outcome
-                    .path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let text = if outcome.skipped > 0 {
-                    aulos_core::fl!(
-                        "playlists-export-done-skipped",
-                        count = outcome.written,
-                        file = file.as_str(),
-                        skipped = outcome.skipped
-                    )
-                } else {
-                    aulos_core::fl!(
-                        "playlists-export-done",
-                        count = outcome.written,
-                        file = file.as_str()
-                    )
-                };
-                app.toast(text);
-            }
-            IoMsg::Exported(Ok(None)) => {}
-            IoMsg::Exported(Err(reason)) => app.toast_error(aulos_core::fl!(
-                "playlists-export-failed",
-                reason = reason.as_str()
-            )),
-        }
-    }
-}
-
-async fn export_flow(
-    name: &str,
-    source: ExportSource,
-    relative: bool,
-) -> Result<Option<ExportOutcome>, String> {
+    // A staged file (Android) is written away from where it ends up: entries relative to it
+    // would point nowhere.
+    let relative =
+        app.session.config.config.m3u_relative_paths && !crate::dialogs::SAVES_ARE_STAGED;
     let default_name = format!(
         "{}.m3u8",
-        aulos_core::library::playlist_io::sanitize_file_name(name)
+        aulos_core::library::playlist_io::sanitize_file_name(&name)
     );
-    let filter_name = aulos_core::fl!("playlists-filter-m3u");
-    let filter = Filter::new(&filter_name, ["m3u8", "m3u"]);
-    let Some(mut path) = dialogs::save_file(
-        &aulos_core::fl!("playlists-export-dialog-title"),
-        &default_name,
-        Some(&filter),
-    )
-    .await
-    else {
-        return Ok(None);
-    };
-    if path.extension().is_none() {
-        path.set_extension("m3u8");
-    }
-    aulos_core::session::export_playlist(source, path, relative)
-        .await
-        .map(Some)
+    let filter = Filter::new(aulos_core::fl!("playlists-filter-m3u"), ["m3u8", "m3u"]);
+    app.save_file(
+        aulos_core::fl!("playlists-export-dialog-title"),
+        default_name,
+        Some(filter),
+        cx,
+        move |_, mut path, cx| {
+            if path.extension().is_none() {
+                path.set_extension("m3u8");
+            }
+            cx.spawn(async move |this, cx| {
+                let result =
+                    aulos_core::session::export_playlist(source, path.clone(), relative).await;
+                // The file may be a staged copy of the document the user chose.
+                let result = match result {
+                    Ok(outcome) => crate::dialogs::commit_save(&path).await.map(|()| outcome),
+                    Err(reason) => Err(reason),
+                };
+                this.update(cx, |app, cx| match result {
+                    Ok(outcome) => {
+                        let file = outcome
+                            .path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        let text = if outcome.skipped > 0 {
+                            aulos_core::fl!(
+                                "playlists-export-done-skipped",
+                                count = outcome.written,
+                                file = file.as_str(),
+                                skipped = outcome.skipped
+                            )
+                        } else {
+                            aulos_core::fl!(
+                                "playlists-export-done",
+                                count = outcome.written,
+                                file = file.as_str()
+                            )
+                        };
+                        app.toast(text, cx);
+                    }
+                    Err(reason) => app.toast_error(
+                        aulos_core::fl!("playlists-export-failed", reason = reason.as_str()),
+                        cx,
+                    ),
+                })
+                .ok();
+            })
+            .detach();
+        },
+    );
 }
 
-/// The playlist files the user picked; empty when the dialog was cancelled.
-async fn pick_playlist_files() -> Vec<PathBuf> {
-    let filter_name = aulos_core::fl!("playlists-filter-import");
-    let filter = Filter::new(
-        &filter_name,
-        aulos_core::library::m3u::PLAYLIST_EXTENSIONS
-            .iter()
-            .copied(),
-    );
-    dialogs::pick_files(
-        &aulos_core::fl!("playlists-import-dialog-title"),
-        Some(&filter),
-    )
-    .await
+// ---------------------------------------------------------------------------
+// Keyboard
+// ---------------------------------------------------------------------------
+
+/// Up / Down move the track selection, Enter plays from it (no text field has focus).
+pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {
+    let Some(sel) = app.views.playlists.sel.clone() else {
+        return;
+    };
+    let n = shown_tracks(app).map_or(0, <[Track]>::len);
+    if n == 0 {
+        return;
+    }
+    let st = &mut app.views.playlists;
+    match key {
+        PageKey::Up | PageKey::Down => {
+            let next = match (key, st.row_sel) {
+                (PageKey::Down, None) => 0,
+                (PageKey::Down, Some(i)) => (i + 1).min(n - 1),
+                (_, None) => n - 1,
+                (_, Some(i)) => i.saturating_sub(1),
+            };
+            st.row_sel = Some(next);
+            let editor = usize::from(matches!(
+                (&sel, &app.session.playlists.smart_playlist_editor),
+                (Sel::Smart(id), Some(e)) if e.playlist.id == *id
+            ));
+            app.views
+                .playlists
+                .list
+                .scroll_to_reveal_item(1 + editor + next);
+            cx.notify();
+        }
+        PageKey::Confirm => {
+            if let Some(i) = app.views.playlists.row_sel {
+                play(app, &sel, false, Some(i), cx);
+            }
+        }
+    }
 }

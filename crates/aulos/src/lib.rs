@@ -1,126 +1,131 @@
-//! Aulos: an egui player on top of `aulos-core`. All behaviour lives in the
-//! core [`Session`](aulos_core::session::Session); this crate runs the
-//! effects and background streams it hands out on a [`Spawner`] (a tokio
-//! runtime natively, the browser's event loop on the web), feeds every
-//! resulting event back into it from `App::logic`, and paints the result.
+//! Aulos on gpui-ce: a music player on top of `aulos-core`. All behaviour lives in the core
+//! [`Session`](aulos_core::session::Session); this crate runs the effects and streams it hands
+//! out on a [`Spawner`](aulos_core::task::Spawner) and draws the result with gpui-ce.
 //!
-//! Entry points: a desktop window (`eframe::run_native`) and, on
-//! `wasm32`, a canvas in a web page (`eframe::WebRunner`), built with Trunk; and, on Android, `android_main` (see
-//! `android/`), built into a `cdylib` by `cargo apk`.
+//! Entry points: [`run`] for the desktop binary (`main.rs`). Android (a `cdylib` activity, see
+//! `android/`) and the browser (`wasm32`, built with Trunk) add theirs next to it.
+
+// The shared infrastructure is ahead of the pages that use it: the widget kit and the
+// `AulosApp` helpers are called as pages are ported.
+#![allow(dead_code)]
 
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(ui)]
 mod app;
+#[cfg(ui)]
+mod art;
+#[cfg(ui)]
 mod dialogs;
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(ui)]
+mod fonts;
+#[cfg(ui)]
 mod host;
-#[cfg(target_arch = "wasm32")]
+#[cfg(ui)]
 mod media_session;
-mod smoke;
+#[cfg(ui)]
+mod nav;
+#[cfg(ui)]
+mod notify;
+#[cfg(ui)]
+mod overlay;
+#[cfg(ui)]
+mod route;
+#[cfg(ui)]
+mod shortcuts;
+#[cfg(ui)]
 mod theme;
+#[cfg(ui)]
+mod toast;
+#[cfg(ui)]
+mod topmost;
+#[cfg(ui)]
 mod tray;
+#[cfg(ui)]
 mod views;
-#[cfg(feature = "visualizer")]
+#[cfg(ui)]
 mod viz;
-mod wake;
+#[cfg(ui)]
 mod widgets;
 
-/// Caps glibc's per-thread malloc arenas and returns freed memory sooner:
-/// decode bursts otherwise leave hundreds of MB resident.
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
-fn tune_allocator() {
-    unsafe extern "C" {
-        fn mallopt(param: i32, value: i32) -> i32;
-    }
-    const M_TRIM_THRESHOLD: i32 = -1;
-    const M_MMAP_THRESHOLD: i32 = -3;
-    const M_ARENA_MAX: i32 = -8;
-    // SAFETY: plain glibc tunables, called before any other thread exists.
-    unsafe {
-        mallopt(M_ARENA_MAX, 2);
-        mallopt(M_TRIM_THRESHOLD, 128 * 1024);
-        mallopt(M_MMAP_THRESHOLD, 256 * 1024);
-    }
-}
+/// The desktop entry: logging, the tokio runtime behind the session's effects, then the window.
+#[cfg(desktop)]
+pub fn run() {
+    use std::time::Duration;
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-pub fn run() -> eframe::Result {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    tune_allocator();
-    // Single-threaded here; the mixers then show "Aulos" and its icon.
+    use aulos_core::task::Spawner;
+    use gpui::{App, AppContext, TitlebarOptions, WindowOptions, px, size};
+    use gpui_platform::application;
+    use tracing_subscriber::EnvFilter;
+
     aulos_core::desktop::stream_identity::apply();
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_env_filter(
+            EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new("info,wgpu=warn,naga=warn,zbus=warn")),
+        )
         .init();
     aulos_core::i18n::init_from_system();
     aulos_core::online::transport::install();
 
-    // Files from "Open With" (`Exec=aulos %U`) or the command line. A running
-    // instance takes them over, so a second player never starts.
-    let open_paths = aulos_core::desktop::open_args::from_env();
-    if !open_paths.is_empty()
-        && aulos_core::desktop::open_args::hand_off_to_running_instance(&open_paths)
-    {
-        return Ok(());
-    }
-
-    // `Session::bootstrap` builds providers that need a runtime handle; the
-    // guard keeps one entered on this (the UI) thread.
+    // The session's background work (library scan, covers, providers) runs on tokio.
     let runtime = tokio::runtime::Builder::new_multi_thread()
-        // The async work is I/O; CPU-bound work uses the blocking pool.
         .worker_threads(2)
         .enable_all()
+        .thread_name("aulos-rt")
         .build()
         .expect("tokio runtime");
-    let result = host::run(&runtime, open_paths);
-    // Dropping the runtime would wait for running scan/convert/tag jobs, so
-    // closing the window would leave the process hanging.
-    runtime.shutdown_timeout(RUNTIME_SHUTDOWN);
-    result
+    let guard = runtime.enter();
+    let spawner = Spawner::new(runtime.handle().clone());
+
+    application().run(move |cx: &mut App| {
+        app::setup(cx);
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+        let options = WindowOptions {
+            titlebar: Some(TitlebarOptions {
+                title: Some("Aulos".into()),
+                ..Default::default()
+            }),
+            window_bounds: Some(host::initial_bounds(cx)),
+            // Small enough for the mini player (360 x 176 dp); saved geometry is still clamped to
+            // `host::MIN_WINDOW_SIZE` so a restart never reopens at mini size.
+            window_min_size: Some(size(px(360.0), px(176.0))),
+            app_id: Some("aulos".into()),
+            ..Default::default()
+        };
+        cx.open_window(options, |window, cx| {
+            cx.new(|cx| app::AulosApp::new(spawner, window, cx))
+        })
+        .expect("open window");
+        cx.activate(true);
+    });
+
+    drop(guard);
+    runtime.shutdown_timeout(Duration::from_millis(500));
 }
 
-/// Smallest window the layout is designed for (logical points).
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-const MIN_WINDOW_SIZE: [f32; 2] = [420.0, 190.0];
-
-/// How long closing the app waits for blocking jobs before abandoning them.
-#[cfg(not(target_arch = "wasm32"))]
-const RUNTIME_SHUTDOWN: std::time::Duration = std::time::Duration::from_millis(500);
-
-#[cfg(not(target_arch = "wasm32"))]
-/// Default wgpu setup (restricted to `backends` when given) with small memory blocks (`MemoryHints::MemoryUsage`):
-/// about 160 MB less shared GPU memory than the performance default.
-fn low_memory_wgpu(
-    backends: Option<eframe::wgpu::Backends>,
-) -> eframe::egui_wgpu::WgpuConfiguration {
-    use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup};
-    let mut config = WgpuConfiguration::default();
-    if let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup {
-        if let Some(backends) = backends {
-            setup.instance_descriptor.backends = backends;
-        }
-        let previous = setup.device_descriptor.clone();
-        setup.device_descriptor = std::sync::Arc::new(move |adapter| {
-            let mut descriptor = previous(adapter);
-            descriptor.memory_hints = eframe::wgpu::MemoryHints::MemoryUsage;
-            descriptor
-        });
-    }
-    config
-}
-
-/// The `<canvas>` of `index.html` the app paints on.
-#[cfg(target_arch = "wasm32")]
-const CANVAS_ID: &str = "aulos_canvas";
-
-/// The web entry: logs to the browser console, then starts the app on the
-/// canvas of the page. The page's loading text is replaced by the error when
-/// start-up fails (no WebGL/WebGPU, say).
+/// The browser entry: logs to the console, restores what the page keeps (the library database,
+/// the music folders), then opens the one window on the page's
+/// canvas. gpui-ce appends its own `<canvas>` to the body and drives it from the browser's
+/// event loop, so this returns while the app runs.
+///
+/// The page's loading text is replaced by the reason when the browser has neither WebGPU nor
+/// WebGL2 (gpui-ce would draw its own message under it and never start the app).
 #[cfg(target_arch = "wasm32")]
 pub fn run_web() {
+    use aulos_core::task::Spawner;
+    use gpui::{App, AppContext, WindowOptions};
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
-    tracing_subscriber::registry()
+
+    // `try_init`: the subscriber also takes over `log` records (gpui's), and gpui's own console
+    // logger then simply does not get installed.
+    let _ = tracing_subscriber::registry()
         .with(tracing_subscriber::filter::LevelFilter::INFO)
         .with(
             tracing_subscriber::fmt::layer()
@@ -128,49 +133,56 @@ pub fn run_web() {
                 .without_time()
                 .with_writer(tracing_web::MakeWebConsoleWriter::new()),
         )
-        .init();
+        .try_init();
+    gpui_platform::web_init();
     aulos_core::i18n::init_from_system();
 
     wasm_bindgen_futures::spawn_local(async {
-        use wasm_bindgen::JsCast;
-        // The saved library and music folders come back before the session
-        // opens its database.
-        aulos_core::web_fs::init().await;
-        // So do the presets the user imported for the visualizer.
-        #[cfg(feature = "visualizer")]
-        aulos_core::visualizer::source::restore().await;
-        let document = web_sys::window()
+        let loading = web_sys::window()
             .and_then(|window| window.document())
-            .expect("a page with a document");
-        let canvas = document
-            .get_element_by_id(CANVAS_ID)
-            .and_then(|element| element.dyn_into::<web_sys::HtmlCanvasElement>().ok())
-            .expect("the page has the canvas of index.html");
-        let started = eframe::WebRunner::new()
-            .start(
-                canvas,
-                eframe::WebOptions::default(),
-                Box::new(|cc| {
-                    Ok(Box::new(app::App::new(
-                        cc,
-                        aulos_core::task::Spawner::browser(),
-                    )))
-                }),
-            )
-            .await;
-        let loading = document.get_element_by_id("loading");
-        match started {
-            Ok(()) => {
-                if let Some(loading) = loading {
-                    loading.remove();
-                }
+            .and_then(|document| document.get_element_by_id("loading"));
+        if !web::has_graphics() {
+            tracing::error!("Aulos failed to start: no WebGPU and no WebGL2");
+            if let Some(loading) = loading {
+                loading.set_inner_html(&aulos_core::fl!("app-web-start-failed"));
             }
-            Err(error) => {
-                tracing::error!("Aulos failed to start: {error:?}");
-                if let Some(loading) = loading {
-                    loading.set_inner_html(&aulos_core::fl!("app-web-start-failed"));
-                }
-            }
+            return;
         }
+        // The saved library and music folders come back before the session opens its database.
+        aulos_core::web_fs::init().await;
+
+        gpui_platform::application().run(move |cx: &mut App| {
+            app::setup(cx);
+            cx.open_window(WindowOptions::default(), |window, cx| {
+                cx.new(|cx| app::AulosApp::new(Spawner::browser(), window, cx))
+            })
+            .expect("open the window");
+            cx.activate(true);
+            if let Some(loading) = loading {
+                loading.remove();
+            }
+        });
     });
+}
+
+/// Browser-only helpers of the entry.
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use wasm_bindgen::JsCast;
+
+    /// Whether the browser can draw at all: WebGPU, or a WebGL2 context on a scratch canvas.
+    pub(super) fn has_graphics() -> bool {
+        let Some(window) = web_sys::window() else {
+            return false;
+        };
+        let webgpu = js_sys::Reflect::get(&window.navigator(), &"gpu".into())
+            .is_ok_and(|gpu| !gpu.is_undefined() && !gpu.is_null());
+        webgpu
+            || window
+                .document()
+                .and_then(|document| document.create_element("canvas").ok())
+                .and_then(|canvas| canvas.dyn_into::<web_sys::HtmlCanvasElement>().ok())
+                .and_then(|canvas| canvas.get_context("webgl2").ok().flatten())
+                .is_some()
+    }
 }

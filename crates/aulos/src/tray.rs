@@ -141,17 +141,21 @@ mod imp {
     /// The app icon as an ARGB32 (network byte order) SNI pixmap, so the
     /// icon shows without being installed in a theme.
     fn icon_pixmap() -> Vec<Icon> {
-        let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png"))
-        else {
+        let Ok(icon) = image::load_from_memory_with_format(
+            include_bytes!("../../aulos/assets/icon-256.png"),
+            image::ImageFormat::Png,
+        ) else {
             return Vec::new();
         };
-        let mut data = icon.rgba;
+        let icon = icon.into_rgba8();
+        let (width, height) = icon.dimensions();
+        let mut data = icon.into_raw();
         for px in data.as_chunks_mut::<4>().0 {
             px.rotate_right(1); // RGBA -> ARGB
         }
         vec![Icon {
-            width: icon.width as i32,
-            height: icon.height as i32,
+            width: width as i32,
+            height: height as i32,
             data,
         }]
     }
