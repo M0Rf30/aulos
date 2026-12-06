@@ -81,6 +81,10 @@ impl Viz {
         &self.settings
     }
 
+    pub fn no_gpu(&self) -> bool {
+        false
+    }
+
     pub fn preset_count(&self) -> usize {
         0
     }
