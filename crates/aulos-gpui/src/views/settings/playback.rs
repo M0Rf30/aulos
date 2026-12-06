@@ -1,0 +1,592 @@
+//! The Playback and Equalizer sections.
+
+use aulos_core::autoeq;
+use aulos_core::config::{AutoPlayMode, ReplayGainMode};
+use gpui::{
+    Context, Div, ElementId, FontWeight, InteractiveElement, ParentElement,
+    StatefulInteractiveElement, Styled, div,
+};
+
+use super::controls::{Env, heading, note, section, seg_row, select_row, slider_row, toggle_row};
+use crate::app::AulosApp;
+use crate::overlay::{Menu, MenuAnchor, MenuItem};
+use crate::theme::{FONT_MONO, dp};
+use crate::widgets::{AnchorProbe, Icon, Pill, PillKind, TextField, icon};
+
+/// Most genre suggestions listed by the party-mode "+ Genre" menu.
+const MAX_GENRE_SUGGESTIONS: usize = 60;
+
+const REPLAY_GAIN: [ReplayGainMode; 4] = [
+    ReplayGainMode::Off,
+    ReplayGainMode::Track,
+    ReplayGainMode::Album,
+    ReplayGainMode::Auto,
+];
+
+const AUTO_PLAY: [AutoPlayMode; 3] = [
+    AutoPlayMode::Off,
+    AutoPlayMode::Random,
+    AutoPlayMode::Similar,
+];
+
+fn replay_gain_label(mode: ReplayGainMode) -> String {
+    match mode {
+        ReplayGainMode::Off => aulos_core::fl!("replay-gain-off"),
+        ReplayGainMode::Track => aulos_core::fl!("replay-gain-track"),
+        ReplayGainMode::Album => aulos_core::fl!("replay-gain-album"),
+        ReplayGainMode::Auto => aulos_core::fl!("replay-gain-auto"),
+    }
+}
+
+fn auto_play_label(mode: AutoPlayMode) -> String {
+    match mode {
+        AutoPlayMode::Off => aulos_core::fl!("auto-play-off"),
+        AutoPlayMode::Random => aulos_core::fl!("auto-play-random"),
+        AutoPlayMode::Similar => aulos_core::fl!("auto-play-similar"),
+    }
+}
+
+/// Crossfade length picked by the slider at fraction `f` (0 to 12 s in half-second steps).
+pub fn crossfade_of(f: f32) -> f32 {
+    (f * 12.0 * 2.0).round() / 2.0
+}
+
+/// Fade length picked by the slider at fraction `f` (0 to the maximum in tenths of a second).
+pub fn fade_of(f: f32) -> f32 {
+    let max = playcore::fade::MAX_FADE_SECS;
+    (f * max * 10.0).round() / 10.0
+}
+
+/// Pre-amp gain in dB picked by the slider at fraction `f` (-20 to +10 dB in half-dB steps).
+pub fn preamp_of(f: f32) -> f32 {
+    ((f * 30.0 - 20.0) * 2.0).round() / 2.0
+}
+
+/// Band gain in dB picked at fraction `f` from the top of the band (+12 to -12 dB).
+pub fn band_of(f: f32) -> f32 {
+    ((12.0 - f * 24.0) * 2.0).round() / 2.0
+}
+
+pub fn view(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
+    let cfg = &app.session.config.config;
+    let (gapless, stop_after, crossfade, fade, replay, auto, party) = (
+        cfg.gapless,
+        cfg.stop_after_current,
+        cfg.crossfade_duration_secs,
+        cfg.fade_duration_secs,
+        cfg.replay_gain_mode,
+        cfg.auto_play_mode,
+        cfg.party_mode,
+    );
+    let max_fade = playcore::fade::MAX_FADE_SECS;
+    env.f
+        .crossfade
+        .update(cx, |s, cx| s.set_value(crossfade / 12.0, cx));
+    env.f
+        .fade
+        .update(cx, |s, cx| s.set_value(fade / max_fade, cx));
+
+    let secs_label = |v: f32| {
+        if v < 0.05 {
+            aulos_core::fl!("settings-off")
+        } else {
+            aulos_core::fl!("settings-seconds", value = format!("{v:.1}"))
+        }
+    };
+    let replay_at = REPLAY_GAIN.iter().position(|m| *m == replay).unwrap_or(0);
+    let auto_at = AUTO_PLAY.iter().position(|m| *m == auto).unwrap_or(0);
+
+    section(heading(env, aulos_core::fl!("settings-playback"), "").mb(dp(6.0)))
+        .child(toggle_row(
+            env,
+            "set-gapless",
+            aulos_core::fl!("settings-gapless-title"),
+            aulos_core::fl!("settings-gapless-desc"),
+            false,
+            gapless,
+            |app, on, _, _| app.session.set_gapless(on),
+        ))
+        .child(toggle_row(
+            env,
+            "set-stop-after",
+            aulos_core::fl!("settings-stop-after-title"),
+            aulos_core::fl!("settings-stop-after-desc"),
+            false,
+            stop_after,
+            |app, on, _, _| app.session.set_stop_after_each_track(on),
+        ))
+        .child(slider_row(
+            env,
+            aulos_core::fl!("settings-crossfade-title"),
+            aulos_core::fl!("settings-crossfade-desc"),
+            &env.f.crossfade,
+            secs_label(crossfade),
+        ))
+        .child(slider_row(
+            env,
+            aulos_core::fl!("settings-fade-title"),
+            aulos_core::fl!("settings-fade-desc"),
+            &env.f.fade,
+            secs_label(fade),
+        ))
+        .child(seg_row(
+            env,
+            "replaygain",
+            "ReplayGain",
+            aulos_core::fl!("settings-replaygain-desc"),
+            REPLAY_GAIN.iter().map(|m| replay_gain_label(*m)).collect(),
+            replay_at,
+            |app, i, _, cx| {
+                let effect = app.session.set_replay_gain_mode(REPLAY_GAIN[i]);
+                app.run(effect, cx);
+                app.session.config.save();
+            },
+        ))
+        .child(seg_row(
+            env,
+            "autoplay",
+            aulos_core::fl!("settings-autoplay-title"),
+            aulos_core::fl!("settings-autoplay-desc"),
+            AUTO_PLAY.iter().map(|m| auto_play_label(*m)).collect(),
+            auto_at,
+            |app, i, _, _| {
+                app.session.set_auto_play_mode(AUTO_PLAY[i]);
+                app.session.config.save();
+            },
+        ))
+        .child(toggle_row(
+            env,
+            "set-party",
+            aulos_core::fl!("settings-party-title"),
+            aulos_core::fl!("settings-party-desc"),
+            false,
+            party,
+            |app, on, _, cx| {
+                let update = app.session.set_party_mode(on);
+                app.run(update, cx);
+                app.session.config.save();
+            },
+        ))
+        .child(party_genres(app, env, cx))
+}
+
+fn party_genres(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
+    let pal = env.pal;
+    let picked = app.session.config.config.party_genres.clone();
+    let mut chips = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(dp(6.0))
+        .mt(dp(10.0));
+    for (i, genre) in picked.iter().enumerate() {
+        let genre_for_click = genre.clone();
+        chips = chips.child(
+            div()
+                .id(("party-genre", i))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(dp(6.0))
+                .h(dp(26.0))
+                .pl(dp(10.0))
+                .pr(dp(8.0))
+                .rounded(dp(13.0))
+                .bg(pal.surface_sel)
+                .hover(move |s| s.bg(pal.surface_hi))
+                .cursor_pointer()
+                .text_size(dp(12.5))
+                .text_color(pal.text)
+                .child(genre.clone())
+                .child(icon(Icon::X, 11.0, false, pal.text_3))
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.session.toggle_party_genre(genre_for_click.clone());
+                    app.session.config.save();
+                    cx.notify();
+                })),
+        );
+    }
+    let probe = AnchorProbe::new();
+    let probe_for_click = probe.clone();
+    let add = div()
+        .id("party-genre-add")
+        .relative()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(6.0))
+        .h(dp(26.0))
+        .pl(dp(10.0))
+        .pr(dp(10.0))
+        .rounded(dp(13.0))
+        .border_1()
+        .border_color(pal.stroke_strong)
+        .hover(move |s| s.border_color(pal.text_3))
+        .cursor_pointer()
+        .text_size(dp(12.5))
+        .text_color(pal.text_2)
+        .child(probe.element())
+        .child(icon(Icon::Plus, 11.0, false, pal.text_2))
+        .child(aulos_core::fl!("genre-label"))
+        .on_click(cx.listener(move |app, _, window, cx| {
+            let picked = &app.session.config.config.party_genres;
+            let genres: Vec<String> = app
+                .session
+                .library
+                .genres
+                .iter()
+                .filter(|g| !picked.contains(g))
+                .take(MAX_GENRE_SUGGESTIONS)
+                .cloned()
+                .collect();
+            let mut menu = Menu::new().width(200.0);
+            if genres.is_empty() {
+                menu = menu.item(
+                    MenuItem::new(None, aulos_core::fl!("settings-party-no-more-genres"))
+                        .enabled(false),
+                );
+            }
+            for genre in genres {
+                menu = menu.item(MenuItem::new(None, genre.clone()).on_select(
+                    move |app, _, cx| {
+                        app.session.toggle_party_genre(genre);
+                        app.session.config.save();
+                        cx.notify();
+                    },
+                ));
+            }
+            app.open_menu(
+                menu,
+                MenuAnchor::Below(probe_for_click.bounds()),
+                window,
+                cx,
+            );
+        }));
+    chips = chips.child(add);
+    chips
+}
+
+// ----------------------------------------------------------------- equalizer
+
+const EQ_FREQS: [&str; 10] = [
+    "31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k",
+];
+
+pub fn equalizer(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
+    let pal = env.pal;
+    let cfg = &app.session.config.config;
+    let (enabled, preamp) = (cfg.equalizer_enabled, cfg.equalizer_preamp);
+    let bands: Vec<f32> = cfg.equalizer_bands.clone();
+
+    let names: Vec<String> = app
+        .session
+        .equalizer
+        .all_presets
+        .iter()
+        .map(|p| p.name.clone())
+        .collect();
+    let active = app.session.equalizer.active_preset_name.clone();
+    let dirty = app.session.equalizer.dirty;
+    let current = match (&active, dirty) {
+        (Some(n), false) => n.clone(),
+        (Some(n), true) => aulos_core::fl!("settings-eq-modified", name = n.as_str()),
+        (None, _) => aulos_core::fl!("settings-eq-custom"),
+    };
+
+    env.f
+        .preamp
+        .update(cx, |s, cx| s.set_value((preamp + 20.0) / 30.0, cx));
+    let band_fill = if enabled { env.accent.fill } else { pal.text_3 };
+    let mut band_row = div().w_full().h(dp(150.0)).mt(dp(14.0)).flex().flex_row();
+    for (i, label) in EQ_FREQS.iter().enumerate() {
+        let gain = bands.get(i).copied().unwrap_or(0.0);
+        let slider = env.f.bands[i].clone();
+        slider.update(cx, |s, cx| {
+            s.set_value((12.0 - gain) / 24.0, cx);
+            s.set_colors(band_fill, pal.text, pal.track, pal.stroke_strong, cx);
+        });
+        band_row = band_row.child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(
+                    div()
+                        .h(dp(16.0))
+                        .font_family(FONT_MONO)
+                        .text_size(dp(10.5))
+                        .text_color(pal.text_2)
+                        .child(format!("{gain:+.0}")),
+                )
+                .child(div().flex_1().w_full().child(slider))
+                .child(
+                    div()
+                        .h(dp(16.0))
+                        .font_family(FONT_MONO)
+                        .text_size(dp(10.5))
+                        .text_color(pal.text_3)
+                        .child(*label),
+                ),
+        );
+    }
+
+    let custom_active = active
+        .as_deref()
+        .is_some_and(|n| !app.session.equalizer.preset_manager.is_builtin_name(n));
+    let mut actions = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(dp(8.0))
+        .mt(dp(12.0))
+        .child(
+            Pill::new(
+                "eq-reset",
+                aulos_core::fl!("settings-eq-reset-flat"),
+                PillKind::Secondary,
+            )
+            .icon(Icon::ArrowClockwise)
+            .height(28.0)
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.session.eq_reset();
+                app.session.config.save();
+                cx.notify();
+            })),
+        );
+    if custom_active {
+        actions = actions
+            .child(
+                Pill::new(
+                    "eq-save",
+                    aulos_core::fl!("settings-eq-save-preset"),
+                    PillKind::Secondary,
+                )
+                .height(28.0)
+                .enabled(dirty)
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.session.eq_save_preset();
+                    cx.notify();
+                })),
+            )
+            .child(
+                Pill::new(
+                    "eq-delete",
+                    aulos_core::fl!("settings-eq-delete-preset"),
+                    PillKind::Danger,
+                )
+                .icon(Icon::Trash)
+                .height(28.0)
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.session.eq_delete_preset();
+                    app.session.config.save();
+                    cx.notify();
+                })),
+            );
+    }
+
+    let typed = env.f.eq_name.text(cx);
+    let name = typed.trim().to_owned();
+    let eq_name = env.f.eq_name.clone();
+    let save_as = Pill::new(
+        "eq-save-as",
+        aulos_core::fl!("settings-eq-save-as"),
+        PillKind::Secondary,
+    )
+    .height(28.0)
+    .enabled(!name.is_empty())
+    .on_click(cx.listener(move |app, _, _, cx| {
+        eq_name.clear(cx);
+        app.session.eq_save_preset_as(name.clone());
+        app.session.config.save();
+        cx.notify();
+    }));
+    let names_for_pick = names.clone();
+
+    section(
+        heading(
+            env,
+            aulos_core::fl!("equalizer"),
+            aulos_core::fl!("settings-eq-note"),
+        )
+        .mb(dp(6.0)),
+    )
+    .child(toggle_row(
+        env,
+        "set-eq-enabled",
+        aulos_core::fl!("equalizer"),
+        aulos_core::fl!("settings-eq-enabled-desc"),
+        false,
+        enabled,
+        |app, on, _, _| {
+            app.session.eq_set_enabled(on);
+            app.session.config.save();
+        },
+    ))
+    .child(select_row(
+        env,
+        "eq-preset",
+        aulos_core::fl!("equalizer-section-preset"),
+        aulos_core::fl!("settings-eq-preset-desc"),
+        current,
+        names,
+        move |app, i, _, _| {
+            app.session.eq_select_preset(names_for_pick[i].clone());
+            app.session.config.save();
+        },
+    ))
+    .child(slider_row(
+        env,
+        aulos_core::fl!("equalizer-section-preamp"),
+        aulos_core::fl!("settings-eq-preamp-desc"),
+        &env.f.preamp,
+        aulos_core::fl!("equalizer-preamp-value", db = format!("{preamp:+.1}")),
+    ))
+    .child(band_row)
+    .child(actions)
+    .child(
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(dp(8.0))
+            .mt(dp(8.0))
+            .child(
+                div().w(dp(220.0)).child(
+                    TextField::new(&env.f.eq_name)
+                        .placeholder(aulos_core::fl!("settings-eq-name-hint")),
+                ),
+            )
+            .child(save_as),
+    )
+    .child(autoeq_picker(app, env, cx))
+}
+
+fn autoeq_picker(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
+    let pal = env.pal;
+    let mut sec = div().flex().flex_col().mt(dp(14.0)).child(
+        div()
+            .text_size(dp(13.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(pal.text)
+            .child(aulos_core::fl!("settings-autoeq-title")),
+    );
+    sec = sec.child(note(env, aulos_core::fl!("settings-autoeq-desc")).text_color(pal.text_2));
+    sec = sec.child(div().h(dp(8.0)));
+    let loading = app.session.equalizer.autoeq_loading;
+    let loaded = !app.session.equalizer.autoeq_profiles.is_empty();
+    if !loaded {
+        let label = if loading {
+            aulos_core::fl!("settings-autoeq-loading-list")
+        } else {
+            aulos_core::fl!("settings-autoeq-load-list")
+        };
+        return sec.child(
+            div().flex().flex_row().child(
+                Pill::new("autoeq-load", label, PillKind::Secondary)
+                    .icon(Icon::DownloadSimple)
+                    .height(28.0)
+                    .enabled(!loading)
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        let effect = app.session.fetch_autoeq_index();
+                        app.run(effect, cx);
+                    })),
+            ),
+        );
+    }
+    let search = env.f.eq_search.text(cx);
+    let total = app.session.equalizer.autoeq_profiles.len();
+    let st = &mut app.views.settings;
+    let stale = !matches!(&st.eq_results, Some((q, n, _)) if *q == search && *n == total);
+    if stale {
+        let found =
+            autoeq::search_profiles(&app.session.equalizer.autoeq_profiles, &search).map(|r| {
+                r.iter()
+                    .take(9)
+                    .map(|p| (p.name.clone(), p.source.clone(), p.path.clone()))
+                    .collect()
+            });
+        st.eq_results = Some((search, total, found));
+    }
+    sec = sec.child(
+        div().w(dp(260.0)).child(
+            TextField::new(&env.f.eq_search)
+                .placeholder(aulos_core::fl!("settings-autoeq-search-hint")),
+        ),
+    );
+    let results = st.eq_results.as_ref().and_then(|(_, _, r)| r.clone());
+    if let Some(results) = results {
+        let mut list = div().flex().flex_col().mt(dp(6.0));
+        if results.is_empty() {
+            list = list.child(note(env, aulos_core::fl!("settings-autoeq-no-match")));
+        }
+        for (i, (name, source, path)) in results.iter().take(8).enumerate() {
+            let path = path.clone();
+            list = list.child(
+                div()
+                    .id(ElementId::from(("autoeq-result", i)))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(dp(12.0))
+                    .h(dp(28.0))
+                    .px(dp(8.0))
+                    .rounded(dp(6.0))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(pal.hover))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(dp(13.0))
+                            .text_color(pal.text_1)
+                            .child(name.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .max_w(dp(150.0))
+                            .truncate()
+                            .text_size(dp(12.0))
+                            .text_color(pal.text_3)
+                            .child(source.clone()),
+                    )
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        let effect = app.session.fetch_autoeq_profile(path.clone());
+                        app.run(effect, cx);
+                        app.session.config.save();
+                        app.toast(aulos_core::fl!("settings-autoeq-applying"), cx);
+                    })),
+            );
+        }
+        if results.len() > 8 {
+            list = list.child(note(env, aulos_core::fl!("settings-autoeq-keep-typing")));
+        }
+        sec = sec.child(list);
+    }
+    sec
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slider_fractions_snap_to_the_setting_steps() {
+        assert_eq!(crossfade_of(0.0), 0.0);
+        assert_eq!(crossfade_of(1.0), 12.0);
+        assert_eq!(crossfade_of(0.5 / 12.0 * 0.9), 0.5);
+        assert_eq!(preamp_of(0.0), -20.0);
+        assert_eq!(preamp_of(1.0), 10.0);
+        assert_eq!(preamp_of(2.0 / 3.0), 0.0);
+        assert_eq!(band_of(0.0), 12.0);
+        assert_eq!(band_of(0.5), 0.0);
+        assert_eq!(band_of(1.0), -12.0);
+        let max = playcore::fade::MAX_FADE_SECS;
+        assert_eq!(fade_of(1.0), (max * 10.0).round() / 10.0);
+    }
+}

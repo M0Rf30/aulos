@@ -1,46 +1,444 @@
-//! The settings page (port of `crates/aulos/src/views/settings.rs`): not ported yet, it shows the
-//! placeholder. Replace the body of `render`; keep the `State`/`enter`/`render`/`on_key` shape
-//! (see the convention in `views/mod.rs` and `PORTING.md`).
+//! The settings page: a section list (with search) on the left, the sections themselves in a
+//! scroll area on the right. Every control reads and writes the real config through the session.
+//! Compact widths show the section list or one section under a back row.
 
-use gpui::{AnyElement, Context, Window};
+mod controls;
+mod library;
+mod misc;
+mod playback;
+mod scrobbling;
+mod sources;
+
+use aulos_core::online::scrobble::import::ImportOutcome;
+use aulos_core::online::scrobble::loved::{LovedSyncPlan, plan_sync};
+use aulos_core::online::scrobble::{ScrobbleMessage, Service};
+use aulos_core::settings_search::{SearchQuery, keywords};
+use futures::StreamExt;
+use futures::channel::mpsc::{UnboundedSender, unbounded};
+use gpui::{
+    AnyElement, AppContext as _, ColorExt as _, Context, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, ScrollHandle, StatefulInteractiveElement, Styled, Subscription,
+    Task, Window, div,
+};
+use gpui_ce_elements::editable_text::TextChanged;
 
 use super::PageKey;
 use crate::app::AulosApp;
 use crate::route::Route;
+use crate::theme::{FONT_MONO, dp};
+use crate::widgets::{
+    AxisEvent, AxisSlider, BackRow, EmptyState, Icon, InputField, SecretField, TextField, icon,
+};
+use controls::Env;
+
+/// Widest the settings column grows.
+const CONTENT_MAX_W: f32 = 700.0;
+/// Gap between the section list and the settings column.
+const COLUMN_GAP: f32 = 28.0;
+/// Gap between sections.
+const SECTION_GAP: f32 = 26.0;
+
+// ------------------------------------------------------------------ sections
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sec {
+    Library,
+    Sources,
+    Playback,
+    Equalizer,
+    Scrobbling,
+    Online,
+    Tagger,
+    Appearance,
+    Startup,
+    Desktop,
+    Experimental,
+    About,
+}
+
+const SECTIONS: [Sec; 12] = [
+    Sec::Library,
+    Sec::Sources,
+    Sec::Playback,
+    Sec::Equalizer,
+    Sec::Scrobbling,
+    Sec::Online,
+    Sec::Tagger,
+    Sec::Appearance,
+    Sec::Startup,
+    Sec::Desktop,
+    Sec::Experimental,
+    Sec::About,
+];
+
+/// Splits a localized `a | b | c` list of search terms.
+fn terms(list: &str) -> Vec<String> {
+    list.split('|')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+impl Sec {
+    fn label(self) -> String {
+        match self {
+            Sec::Library => aulos_core::fl!("settings-library"),
+            Sec::Sources => aulos_core::fl!("settings-sec-sources"),
+            Sec::Playback => aulos_core::fl!("settings-playback"),
+            Sec::Equalizer => aulos_core::fl!("equalizer"),
+            Sec::Scrobbling => aulos_core::fl!("scrobbling"),
+            Sec::Online => aulos_core::fl!("settings-sec-online"),
+            Sec::Tagger => aulos_core::fl!("settings-sec-tagger"),
+            Sec::Appearance => aulos_core::fl!("settings-appearance"),
+            Sec::Startup => aulos_core::fl!("settings-sec-startup"),
+            Sec::Desktop => aulos_core::fl!("settings-sec-desktop"),
+            Sec::Experimental => aulos_core::fl!("settings-experimental"),
+            Sec::About => aulos_core::fl!("settings-about"),
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Sec::Library => Icon::FolderSimple,
+            Sec::Sources => Icon::HardDrives,
+            Sec::Playback => Icon::PlayCircle,
+            Sec::Equalizer => Icon::SlidersHorizontal,
+            Sec::Scrobbling => Icon::Broadcast,
+            Sec::Online => Icon::Globe,
+            Sec::Tagger => Icon::Key,
+            Sec::Appearance => Icon::PaintBrush,
+            Sec::Startup => Icon::House,
+            Sec::Desktop => Icon::Moon,
+            Sec::Experimental => Icon::Flask,
+            Sec::About => Icon::Info,
+        }
+    }
+
+    /// Everything the search box matches this section against.
+    fn keywords(self) -> Vec<String> {
+        match self {
+            Sec::Library => [
+                keywords::library(),
+                keywords::artist_tags(),
+                keywords::compilations(),
+                keywords::playlists(),
+                terms(&aulos_core::fl!("settings-kw-library")),
+            ]
+            .concat(),
+            Sec::Sources => terms(&aulos_core::fl!("settings-kw-sources")),
+            Sec::Playback => [
+                keywords::playback(),
+                keywords::playback_extras(),
+                terms(&aulos_core::fl!("settings-kw-playback")),
+            ]
+            .concat(),
+            Sec::Equalizer => terms(&aulos_core::fl!("settings-kw-equalizer")),
+            Sec::Scrobbling => terms(&aulos_core::fl!("settings-kw-scrobbling")),
+            Sec::Online => [
+                keywords::artist_info(),
+                terms(&aulos_core::fl!("settings-kw-online")),
+            ]
+            .concat(),
+            Sec::Tagger => [
+                keywords::tagger(),
+                terms(&aulos_core::fl!("settings-kw-tagger")),
+            ]
+            .concat(),
+            Sec::Appearance => [
+                keywords::appearance(),
+                terms(&aulos_core::fl!("settings-kw-appearance")),
+            ]
+            .concat(),
+            Sec::Startup => [
+                keywords::startup(),
+                terms(&aulos_core::fl!("settings-kw-startup")),
+            ]
+            .concat(),
+            Sec::Desktop => [
+                keywords::desktop(),
+                terms(&aulos_core::fl!("settings-kw-desktop")),
+            ]
+            .concat(),
+            Sec::Experimental => keywords::experimental(),
+            Sec::About => [
+                keywords::about(),
+                terms(&aulos_core::fl!("settings-kw-about")),
+            ]
+            .concat(),
+        }
+    }
+}
+
+// --------------------------------------------------------------------- state
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Mpd = 0,
+    Subsonic = 1,
+}
+
+/// A server card whose editor is open (or whose connection test is running).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CardRef {
+    kind: Kind,
+    index: usize,
+}
+
+/// Last AutoEQ search: query, index size, and the (name, source, path) of the first nine
+/// matches (`None` while the query is too short).
+type EqResults = (String, usize, Option<Vec<(String, String, String)>>);
+
+/// The text fields and sliders of the page (handles only; cloning is cheap).
+#[derive(Clone)]
+pub struct Fields {
+    search: InputField,
+    path: InputField,
+    delimiters: InputField,
+    eq_name: InputField,
+    eq_search: InputField,
+    acoustid_app: InputField,
+    display_name: InputField,
+    lastfm_key: InputField,
+    ed_name: InputField,
+    ed_a: InputField,
+    ed_b: InputField,
+    acoustid_user: SecretField,
+    lb_token: SecretField,
+    lastfm_secret: SecretField,
+    ed_password: SecretField,
+    crossfade: gpui::Entity<AxisSlider>,
+    fade: gpui::Entity<AxisSlider>,
+    preamp: gpui::Entity<AxisSlider>,
+    bands: Vec<gpui::Entity<AxisSlider>>,
+}
 
 /// UI-only state of the page.
 #[derive(Default)]
 pub struct State {
-    /// The open section (the settings tabs), by index.
-    pub section: usize,
-    /// The Subsonic server being edited, by source index.
-    pub subsonic_edit: Option<usize>,
+    fields: Option<Fields>,
+    _subs: Vec<Subscription>,
+    scrobble_tx: Option<UnboundedSender<ScrobbleMessage>>,
+    _scrobble_task: Option<Task<()>>,
+    query: String,
+    parsed: SearchQuery,
+    parsed_for: Option<String>,
+    keywords: Vec<Vec<String>>,
+    /// Per section: how many of its strings match the query (0: hidden while searching).
+    hits: Vec<usize>,
+    current: usize,
+    /// Compact layout: the sections list is showing (`false`) or one section.
+    open: bool,
+    scroll_to: Option<usize>,
+    scroll: ScrollHandle,
+    /// The section index of each scroll child of the last frame.
+    shown: Vec<usize>,
+    folders: library::FolderCache,
+    picking_folder: bool,
+    edit: Option<CardRef>,
+    edit_error: Option<String>,
+    testing: Vec<CardRef>,
+    eq_results: Option<EqResults>,
 }
 
-/// The route was entered: start whatever loading the page needs.
-pub fn enter(_app: &mut AulosApp, _cx: &mut Context<AulosApp>) {}
+impl State {
+    fn ensure_search(&mut self) {
+        if self.keywords.is_empty() {
+            self.keywords = SECTIONS.iter().map(|s| s.keywords()).collect();
+        }
+        if self.parsed_for.as_deref() == Some(self.query.as_str())
+            && self.hits.len() == SECTIONS.len()
+        {
+            return;
+        }
+        self.parsed = SearchQuery::new(&self.query);
+        self.hits = self
+            .keywords
+            .iter()
+            .map(|kw| {
+                if self.parsed.is_empty() {
+                    1
+                } else if self.parsed.matches(kw) {
+                    kw.iter()
+                        .filter(|k| self.parsed.matches(&[k.as_str()]))
+                        .count()
+                        .max(1)
+                } else {
+                    0
+                }
+            })
+            .collect();
+        self.parsed_for = Some(self.query.clone());
+    }
+}
+
+/// Width of the section list in dp.
+fn nav_width(app: &AulosApp) -> f32 {
+    if app.narrow() { 190.0 } else { 220.0 }
+}
+
+/// Creates the fields and wires the sliders and the fields that persist while typing.
+fn ensure_fields(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
+    if app.views.settings.fields.is_some() {
+        return;
+    }
+    let pal = app.pal;
+    let slider = |id: &str, cx: &mut Context<AulosApp>| {
+        let id = id.to_owned();
+        cx.new(move |_| AxisSlider::horizontal(id, pal.text_1, pal.text, pal.track))
+    };
+    let f = Fields {
+        search: InputField::new(cx),
+        path: InputField::new(cx),
+        delimiters: InputField::new(cx),
+        eq_name: InputField::new(cx),
+        eq_search: InputField::new(cx),
+        acoustid_app: InputField::new(cx),
+        display_name: InputField::new(cx),
+        lastfm_key: InputField::new(cx),
+        ed_name: InputField::new(cx),
+        ed_a: InputField::new(cx),
+        ed_b: InputField::new(cx),
+        acoustid_user: SecretField::new(cx),
+        lb_token: SecretField::new(cx),
+        lastfm_secret: SecretField::new(cx),
+        ed_password: SecretField::new(cx),
+        crossfade: slider("crossfade", cx),
+        fade: slider("fade", cx),
+        preamp: slider("preamp", cx),
+        bands: (0..10usize)
+            .map(|i| {
+                cx.new(move |_| {
+                    AxisSlider::band(
+                        ("eq-band", i),
+                        pal.text_1,
+                        pal.text,
+                        pal.track,
+                        pal.stroke_strong,
+                    )
+                })
+            })
+            .collect(),
+    };
+    let cfg = &app.session.config.config;
+    f.acoustid_app.set_text(&cfg.acoustid_api_key, cx);
+    f.display_name.set_text(&cfg.user_name, cx);
+    let sc = &app.session.playback.scrobble;
+    f.lastfm_key.set_text(&sc.lastfm_key_input, cx);
+    f.lastfm_secret.set_text(&sc.lastfm_secret_input, cx);
+    f.lb_token.set_text(&sc.lb_token_input, cx);
+
+    let mut subs = Vec::new();
+    subs.push(cx.subscribe(&f.crossfade, |app, _, ev: &AxisEvent, cx| {
+        let frac = match ev {
+            AxisEvent::Moved(f) => *f,
+            AxisEvent::Reset => 0.0,
+        };
+        let effect = app.session.set_crossfade(playback::crossfade_of(frac));
+        app.run(effect, cx);
+        app.session.config.save();
+        cx.notify();
+    }));
+    subs.push(cx.subscribe(&f.fade, |app, _, ev: &AxisEvent, cx| {
+        let frac = match ev {
+            AxisEvent::Moved(f) => *f,
+            AxisEvent::Reset => 0.0,
+        };
+        app.session.set_fade_duration(playback::fade_of(frac));
+        app.session.config.save();
+        cx.notify();
+    }));
+    subs.push(cx.subscribe(&f.preamp, |app, _, ev: &AxisEvent, cx| {
+        let db = match ev {
+            AxisEvent::Moved(f) => playback::preamp_of(*f),
+            AxisEvent::Reset => 0.0,
+        };
+        app.session.eq_set_preamp(db);
+        app.session.config.save();
+        cx.notify();
+    }));
+    for (i, band) in f.bands.iter().enumerate() {
+        subs.push(cx.subscribe(band, move |app, _, ev: &AxisEvent, cx| {
+            let db = match ev {
+                AxisEvent::Moved(f) => playback::band_of(*f),
+                AxisEvent::Reset => 0.0,
+            };
+            app.session.eq_set_band(i, db);
+            app.session.config.save();
+            cx.notify();
+        }));
+    }
+    let acoustid = f.acoustid_app.clone();
+    subs.push(cx.subscribe(
+        &f.acoustid_app.state(),
+        move |app, _, _: &TextChanged, cx| {
+            let text = acoustid.text(cx);
+            if app.session.config.config.acoustid_api_key != text {
+                app.session.config.config.acoustid_api_key = text;
+                app.session.config.save();
+            }
+        },
+    ));
+    let name = f.display_name.clone();
+    subs.push(cx.subscribe(
+        &f.display_name.state(),
+        move |app, _, _: &TextChanged, cx| {
+            let text = name.text(cx);
+            if app.session.config.config.user_name != text {
+                app.session.set_user_name(&text);
+            }
+        },
+    ));
+    for field in [&f.search, &f.eq_search, &f.eq_name] {
+        subs.push(cx.subscribe(&field.state(), |_, _, _: &TextChanged, cx| cx.notify()));
+    }
+    let st = &mut app.views.settings;
+    st.fields = Some(f);
+    st._subs = subs;
+}
+
+/// Called when the route is entered: start loading what the page needs.
+pub fn enter(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
+    ensure_fields(app, cx);
+    let delimiters = app.session.config.config.artist_tag_delimiters.join(" | ");
+    let st = &mut app.views.settings;
+    st.edit = None;
+    st.edit_error = None;
+    st.open = false;
+    if let Some(f) = st.fields.clone() {
+        f.delimiters.set_text(&delimiters, cx);
+    }
+    let genres = app.session.load_genres();
+    app.run(genres, cx);
+}
+
+/// Opens the `n`-th section.
+pub fn open_section(app: &mut AulosApp, n: usize, cx: &mut Context<AulosApp>) {
+    app.navigate(Route::Settings, cx);
+    let st = &mut app.views.settings;
+    st.current = n.min(SECTIONS.len() - 1);
+    st.scroll_to = Some(st.current);
+    st.open = true;
+    cx.notify();
+}
+
+/// Opens the editor of the `index`-th Subsonic server card.
+pub fn open_subsonic_editor(app: &mut AulosApp, index: usize, cx: &mut Context<AulosApp>) {
+    open_section(app, 1, cx);
+    sources::open_editor(
+        app,
+        CardRef {
+            kind: Kind::Subsonic,
+            index,
+        },
+        cx,
+    );
+}
 
 /// Up / Down / Enter while no text field has focus.
 pub fn on_key(_app: &mut AulosApp, _key: PageKey, _cx: &mut Context<AulosApp>) {}
 
-pub fn render(app: &mut AulosApp, _window: &mut Window, _cx: &mut Context<AulosApp>) -> AnyElement {
-    let route = Route::Settings;
-    super::placeholder::render(app, &route)
-}
-
-/// Shows section `n` of the page (the egui `open_section`).
-pub fn open_section(app: &mut AulosApp, n: usize, cx: &mut Context<AulosApp>) {
-    app.views.settings.section = n;
-    app.navigate(Route::Settings, cx);
-}
-
-/// Opens the editor of Subsonic source `index`.
-pub fn open_subsonic_editor(app: &mut AulosApp, index: usize, cx: &mut Context<AulosApp>) {
-    app.views.settings.subsonic_edit = Some(index);
-    open_section(app, 1, cx);
-}
-
-/// Per-frame work driven by session events (extension point; nothing on the stub).
+/// Scrobble messages arrive through the channel task; nothing to poll.
 pub fn pump(_app: &mut AulosApp, _cx: &mut Context<AulosApp>) {}
 
 /// Folders only wait for a permission grant on Android/macOS sandboxes: a desktop no-op.
@@ -48,3 +446,352 @@ pub fn allow_pending_folders(_app: &mut AulosApp, _cx: &mut Context<AulosApp>) {
 
 /// See [`allow_pending_folders`]: nothing to warn about on desktop.
 pub fn notify_folders_needing_access(_app: &mut AulosApp, _cx: &mut Context<AulosApp>) {}
+
+// ----------------------------------------------------------------- scrobbling
+
+/// The sender feeding off-thread scrobble results back into [`scrobble_update`].
+fn scrobble_sender(
+    app: &mut AulosApp,
+    cx: &mut Context<AulosApp>,
+) -> UnboundedSender<ScrobbleMessage> {
+    if let Some(tx) = &app.views.settings.scrobble_tx {
+        return tx.clone();
+    }
+    let (tx, mut rx) = unbounded::<ScrobbleMessage>();
+    let task = cx.spawn(async move |this, cx| {
+        while let Some(msg) = rx.next().await {
+            if this
+                .update(cx, |app, cx| scrobble_update(app, msg, cx))
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+    let st = &mut app.views.settings;
+    st.scrobble_tx = Some(tx.clone());
+    st._scrobble_task = Some(task);
+    tx
+}
+
+fn scrobble_update(app: &mut AulosApp, msg: ScrobbleMessage, cx: &mut Context<AulosApp>) {
+    if let ScrobbleMessage::LovedFetched(Ok(loved)) = &msg {
+        apply_loved(app, loved, cx);
+        cx.notify();
+        return;
+    }
+    let import_done = match &msg {
+        ScrobbleMessage::ImportDone(service, res) => Some((*service, res.clone())),
+        _ => None,
+    };
+    let affects_suggestions = matches!(
+        msg,
+        ScrobbleMessage::SetOnlineSuggestions(_)
+            | ScrobbleMessage::LbValidated(_)
+            | ScrobbleMessage::AuthCompleted(..)
+            | ScrobbleMessage::Disconnect(_)
+            | ScrobbleMessage::SaveLastFmKeys
+    );
+    let (effect, changed) = app
+        .session
+        .playback
+        .scrobble
+        .update(msg, &mut app.session.config.config);
+    if changed {
+        app.session.config.save();
+    }
+    let tx = scrobble_sender(app, cx);
+    let _ = effect.spawn(&app.spawner, move |m| {
+        let _ = tx.unbounded_send(m);
+    });
+    if changed && affects_suggestions {
+        let similar = app.session.load_similar();
+        app.run(similar, cx);
+    }
+    if let Some((service, res)) = import_done {
+        finish_import(app, service, res, cx);
+    }
+    cx.notify();
+}
+
+fn finish_import(
+    app: &mut AulosApp,
+    service: Service,
+    res: Result<ImportOutcome, String>,
+    cx: &mut Context<AulosApp>,
+) {
+    let name = service.display_name();
+    match res {
+        Err(message) => app.toast_error(
+            aulos_core::fl!("settings-import-failed", service = name, reason = message),
+            cx,
+        ),
+        Ok(out) => {
+            if let Some(message) = &out.error {
+                app.toast_error(
+                    aulos_core::fl!(
+                        "settings-import-failed",
+                        service = name,
+                        reason = message.as_str()
+                    ),
+                    cx,
+                );
+            } else if out.cancelled {
+                app.toast(
+                    aulos_core::fl!("settings-import-cancelled", service = name),
+                    cx,
+                );
+            } else {
+                app.toast(
+                    aulos_core::fl!(
+                        "settings-import-done",
+                        count = out.progress.imported,
+                        service = name
+                    ),
+                    cx,
+                );
+            }
+            if out.progress.imported > 0 {
+                let home = app.session.load_home(true);
+                app.run(home, cx);
+            }
+        }
+    }
+}
+
+/// Two-way sync with Last.fm's loved tracks.
+fn apply_loved(app: &mut AulosApp, loved: &[(String, String)], cx: &mut Context<AulosApp>) {
+    let LovedSyncPlan {
+        to_favorite,
+        to_love,
+    } = plan_sync(&app.session.library.tracks, loved);
+    let (added, pushed) = (to_favorite.len(), to_love.len());
+    for (artist, title) in to_love {
+        app.session.playback.scrobble.love_bulk(artist, title);
+    }
+    for track in to_favorite {
+        // These toggles come from Last.fm itself; don't echo them back.
+        app.session
+            .playback
+            .scrobble
+            .suppress_next_love(track.key());
+        app.toggle_favorite(&track, cx);
+    }
+    app.session.playback.scrobble.finish_sync(aulos_core::fl!(
+        "settings-loved-synced",
+        added = added,
+        pushed = pushed
+    ));
+}
+
+// --------------------------------------------------------------------- render
+
+pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
+    let _ = window;
+    ensure_fields(app, cx);
+    app.views.settings.ensure_search();
+    let pal = app.pal;
+    let pad = app.page_pad();
+    let f = app.views.settings.fields.clone().expect("fields exist");
+    let query = f.search.text(cx);
+    if app.views.settings.query != query {
+        app.views.settings.query = query;
+        app.views.settings.ensure_search();
+    }
+    // The scroll area's colours follow the theme.
+    for s in [&f.crossfade, &f.fade, &f.preamp] {
+        s.update(cx, |s, cx| {
+            s.set_colors(pal.text_1, pal.text, pal.track, pal.track, cx)
+        });
+    }
+    let compact = app.compact();
+    let root = div()
+        .id("settings-page")
+        .size_full()
+        .flex()
+        .flex_col()
+        .pl(dp(pad))
+        .pt(dp(4.0));
+
+    if compact {
+        if !app.views.settings.open {
+            return root.pr(dp(pad)).child(nav(app, &f, cx)).into_any_element();
+        }
+        let content = content(app, &f, cx);
+        return root
+            .child(div().ml(dp(-8.0)).child(
+                BackRow::new("settings-back", aulos_core::fl!("settings")).on_click(cx.listener(
+                    |app, _, _, cx| {
+                        app.views.settings.open = false;
+                        cx.notify();
+                    },
+                )),
+            ))
+            .child(content)
+            .into_any_element();
+    }
+    let nav_w = nav_width(app);
+    root.flex_row()
+        .child(
+            div()
+                .w(dp(nav_w))
+                .flex_none()
+                .h_full()
+                .flex()
+                .flex_col()
+                .child(nav(app, &f, cx)),
+        )
+        .child(div().w(dp(COLUMN_GAP)).flex_none())
+        .child(content(app, &f, cx))
+        .into_any_element()
+}
+
+fn nav(app: &mut AulosApp, f: &Fields, cx: &mut Context<AulosApp>) -> impl IntoElement {
+    let pal = app.pal;
+    let compact = app.compact();
+    let row_h = if compact {
+        crate::theme::size::TOUCH
+    } else {
+        30.0
+    };
+    let st = &app.views.settings;
+    let searching = !st.parsed.is_empty();
+    let mut list = div()
+        .id("settings-nav")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap(dp(2.0));
+    for (i, sec) in SECTIONS.iter().enumerate() {
+        let hit = st.hits.get(i).copied().unwrap_or(0);
+        let miss = searching && hit == 0;
+        let on = i == st.current && !searching;
+        let fade = if miss { 0.38 } else { 1.0 };
+        let fg = (if on { pal.text } else { pal.text_2 }).opacity(fade);
+        let mut item = div()
+            .id(("settings-nav-item", i))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(dp(10.0))
+            .h(dp(row_h))
+            .px(dp(10.0))
+            .rounded(dp(6.0))
+            .text_size(dp(13.0))
+            .text_color(fg)
+            .child(icon(sec.icon(), 15.0, false, fg))
+            .child(div().flex_1().min_w_0().truncate().child(sec.label()));
+        if on {
+            item = item.bg(pal.surface_sel);
+        }
+        if searching && !miss {
+            item = item.child(
+                div()
+                    .flex_none()
+                    .font_family(FONT_MONO)
+                    .text_size(dp(10.5))
+                    .text_color(pal.text_3)
+                    .child(hit.to_string()),
+            );
+        }
+        if !miss {
+            item = item
+                .cursor_pointer()
+                .hover(move |s| if on { s } else { s.bg(pal.text.opacity(0.05)) })
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    let st = &mut app.views.settings;
+                    st.scroll_to = Some(i);
+                    st.current = i;
+                    st.open = true;
+                    cx.notify();
+                }));
+        }
+        list = list.child(item);
+    }
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .text_size(dp(26.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(pal.text)
+                .mb(dp(10.0))
+                .child(aulos_core::fl!("settings")),
+        )
+        .child(
+            div().mb(dp(8.0)).child(
+                TextField::new(&f.search)
+                    .placeholder(aulos_core::fl!("settings-search-placeholder"))
+                    .leading(Icon::MagnifyingGlass),
+            ),
+        )
+        .child(list)
+}
+
+fn content(app: &mut AulosApp, f: &Fields, cx: &mut Context<AulosApp>) -> AnyElement {
+    let env = Env::new(app, f.clone(), cx);
+    let st = &app.views.settings;
+    let visible: Vec<usize> = (0..SECTIONS.len())
+        .filter(|i| st.hits.get(*i).copied().unwrap_or(0) > 0)
+        .collect();
+    let searching = !st.parsed.is_empty();
+    let scroll = st.scroll.clone();
+    if let Some(target) = st.scroll_to
+        && let Some(at) = visible.iter().position(|i| *i == target)
+    {
+        scroll.scroll_to_top_of_item(at);
+        app.views.settings.scroll_to = None;
+    } else if !searching && !app.views.settings.shown.is_empty() {
+        let top = scroll.top_item();
+        if let Some(i) = app.views.settings.shown.get(top) {
+            app.views.settings.current = *i;
+        }
+    }
+
+    let mut col = div()
+        .id("settings-scroll")
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .overflow_y_scroll()
+        .track_scroll(&scroll)
+        .flex()
+        .flex_col();
+    if visible.is_empty() {
+        col = col.child(EmptyState::new(
+            Icon::MagnifyingGlass,
+            aulos_core::fl!("settings-no-match-title"),
+            aulos_core::fl!("settings-no-match-hint"),
+        ));
+    }
+    for i in &visible {
+        let body = match SECTIONS[*i] {
+            Sec::Library => library::view(app, &env, cx),
+            Sec::Sources => sources::view(app, &env, cx),
+            Sec::Playback => playback::view(app, &env, cx),
+            Sec::Equalizer => playback::equalizer(app, &env, cx),
+            Sec::Scrobbling => scrobbling::view(app, &env, cx),
+            Sec::Online => misc::online(app, &env, cx),
+            Sec::Tagger => misc::tagger(app, &env, cx),
+            Sec::Appearance => misc::appearance(app, &env, cx),
+            Sec::Startup => misc::startup(app, &env, cx),
+            Sec::Desktop => misc::desktop(app, &env, cx),
+            Sec::Experimental => misc::experimental(app, &env, cx),
+            Sec::About => misc::about(app, &env, cx),
+        };
+        col = col.child(
+            div()
+                .w(dp(env.width))
+                .flex_none()
+                .pb(dp(SECTION_GAP))
+                .child(body),
+        );
+    }
+    app.views.settings.shown = visible;
+    col.child(div().h(dp(32.0)).flex_none()).into_any_element()
+}

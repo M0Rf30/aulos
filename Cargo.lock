@@ -885,6 +885,7 @@ dependencies = [
  "lactea",
  "lactea-host",
  "log",
+ "playcore",
  "rfd",
  "tokio",
  "tracing-subscriber",
