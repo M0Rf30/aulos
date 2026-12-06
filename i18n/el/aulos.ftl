@@ -868,6 +868,7 @@ home-shuffle-everything = Τυχαία αναπαραγωγή όλων
 home-browse-albums = Περιήγηση στα άλμπουμ
 home-see-all = Εμφάνιση όλων
 home-open-on-site = Άνοιγμα του { $name } στο { $site }
+home-link-not-https = Από εδώ μπορούν να ανοίξουν μόνο ασφαλείς σύνδεσμοι https://.
 home-favourites = Αγαπημένα
 home-favourites-of-month = Αγαπημένα: { $month }
 home-song-count =
@@ -1155,6 +1156,7 @@ settings-import-done =
 settings-loved-synced = Συγχρονίστηκαν τα αγαπημένα κομμάτια: { $added } προστέθηκαν εδώ, { $pushed } στάλθηκαν στο Last.fm
 settings-pick-folder-title = Επιλογή φακέλου μουσικής
 settings-add-folder-failed = Δεν ήταν δυνατή η προσθήκη του φακέλου: { $reason }
+settings-folder-access-denied = Δεν δόθηκε πρόσβαση στον φάκελο
 settings-folders-need-access-subject = Φάκελοι μουσικής
 settings-folders-need-access-suffix = χρειάζονται την άδειά σας για να διαβαστούν ξανά
 settings-folders-repick-notice = Επιλέξτε ξανά τον φάκελο μουσικής στις Ρυθμίσεις › Βιβλιοθήκη για να παίξουν τα αρχεία σας
@@ -1347,6 +1349,8 @@ settings-tint-title = Χρωματισμός της διεπαφής με το �
 settings-tint-desc = Το χρώμα έμφασης ακολουθεί το κυρίαρχο χρώμα του άλμπουμ που παίζει.
 settings-reduce-motion-title = Μείωση κίνησης
 settings-reduce-motion-desc = Απενεργοποιεί τις σταδιακές αλλαγές, τις ολισθήσεις και άλλα κινούμενα εφέ της διεπαφής.
+settings-home-rows-wheel-title = Κύλιση των σειρών της αρχικής με τον τροχό του ποντικιού
+settings-home-rows-wheel-desc = Ανενεργό: ο τροχός κυλά τη σελίδα και οι σειρές μετακινούνται με τα βέλη τους, ένα trackpad ή έναν οριζόντιο τροχό.
 settings-ui-scale-title = Μέγεθος διεπαφής
 settings-ui-scale-desc = Κλιμακώνει ολόκληρο το παράθυρο. Τα Ctrl + = / Ctrl + − / Ctrl + 0 το αλλάζουν οπουδήποτε.
 
@@ -1578,6 +1582,7 @@ widgets-column-rating = ΒΑΘΜΟΛΟΓΙΑ
 ## notices
 tagger-ui-add-files-failed = Δεν ήταν δυνατή η προσθήκη των αρχείων: { $error }
 tagger-ui-add-image-failed = Δεν ήταν δυνατή η προσθήκη της εικόνας: { $error }
+tagger-ui-job-failed = Μια εργασία παρασκηνίου σταμάτησε απροσδόκητα. Δοκιμάστε ξανά.
 tagger-ui-scan-unrecognised = Το AcoustID δεν αναγνώρισε αρκετά από αυτά τα αρχεία για να επιλέξει κυκλοφορία.
 tagger-ui-submitted =
     { $count ->

@@ -843,6 +843,7 @@ home-shuffle-everything = 全部随机播放
 home-browse-albums = 浏览专辑
 home-see-all = 查看全部
 home-open-on-site = 在 { $site } 上打开 { $name }
+home-link-not-https = 此处只能打开安全的 https:// 链接。
 home-favourites = 收藏
 home-favourites-of-month = { $month }的收藏
 home-song-count =
@@ -1117,6 +1118,7 @@ settings-import-done =
 settings-loved-synced = 已同步喜欢的曲目：此处新增 { $added } 首，向 Last.fm 发送 { $pushed } 首
 settings-pick-folder-title = 选择音乐目录
 settings-add-folder-failed = 无法添加文件夹：{ $reason }
+settings-folder-access-denied = 未获得文件夹访问权限
 settings-folders-need-access-subject = 音乐文件夹
 settings-folders-need-access-suffix = 需要你的授权才能再次读取
 settings-folders-repick-notice = 请在 设置 › 音乐库 中重新选择音乐文件夹以播放你的文件
@@ -1305,6 +1307,8 @@ settings-tint-title = 用封面颜色为界面着色
 settings-tint-desc = 强调色会跟随当前播放专辑的主色调。
 settings-reduce-motion-title = 减少动态效果
 settings-reduce-motion-desc = 关闭淡入淡出、滑动及其他界面动画。
+settings-home-rows-wheel-title = 用鼠标滚轮滚动主页的行
+settings-home-rows-wheel-desc = 关闭后：滚轮滚动页面，行可通过箭头、触控板或横向滚轮移动。
 settings-ui-scale-title = 界面大小
 settings-ui-scale-desc = 缩放整个窗口。在任何位置都可用 Ctrl + = / Ctrl + − / Ctrl + 0 调整。
 
@@ -1530,6 +1534,7 @@ widgets-column-rating = 评分
 ## notices
 tagger-ui-add-files-failed = 无法添加文件：{ $error }
 tagger-ui-add-image-failed = 无法添加图片：{ $error }
+tagger-ui-job-failed = 后台任务意外停止。请重试。
 tagger-ui-scan-unrecognised = AcoustID 未能识别足够多的文件，无法选定发行版。
 tagger-ui-submitted =
     { $count ->

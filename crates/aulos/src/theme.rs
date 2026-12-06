@@ -13,14 +13,7 @@ pub fn dp(v: f32) -> Rems {
 
 /// Spacing scale (dp).
 pub mod sp {
-    pub const S1: f32 = 2.0;
-    pub const S2: f32 = 4.0;
-    pub const S3: f32 = 6.0;
-    pub const S4: f32 = 8.0;
-    pub const S5: f32 = 10.0;
-    pub const S6: f32 = 12.0;
     pub const S7: f32 = 16.0;
-    pub const S8: f32 = 20.0;
     pub const S9: f32 = 24.0;
     pub const S10: f32 = 32.0;
 }
@@ -32,7 +25,6 @@ pub mod radius {
     pub const MD: f32 = 8.0;
     pub const LG: f32 = 10.0;
     pub const XL: f32 = 12.0;
-    pub const FULL: f32 = 999.0;
 }
 
 /// Layout sizes (dp).
@@ -51,13 +43,10 @@ pub mod size {
     pub const TOUCH: f32 = 44.0;
     /// The layout never gets narrower than this: zoom is capped to fit.
     pub const MIN_WIDTH: f32 = 320.0;
-    /// Width of a side sheet (queue, properties).
-    pub const SHEET: f32 = 360.0;
 }
 
 /// Animation durations (seconds).
 pub mod motion {
-    pub const HOVER: f32 = 0.08;
     pub const ACCENT: f32 = 0.40;
     pub const TOAST_LIFE: f32 = 5.0;
     pub const PANEL: f32 = 0.18;

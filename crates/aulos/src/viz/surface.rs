@@ -118,14 +118,13 @@ impl Backend for Surface {
         _window: &mut Window,
         engine: &mut lactea::Engine,
         clock: lactea::FrameClock,
-    ) -> Result<(), String> {
+    ) {
         let mut enc = self
             .context
             .device()
             .create_command_encoder(&Default::default());
         engine.render(&mut enc, self.target.view(), clock);
         self.context.queue().submit(Some(enc.finish()));
-        Ok(())
     }
 
     /// `size_full` is required: the surface otherwise lays out at zero size.

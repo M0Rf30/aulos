@@ -24,7 +24,6 @@ use gpui::{
 };
 
 use super::badge::quality_badge;
-use super::drag::{RowDrag, draggable};
 use super::icon::{Icon, icon};
 use crate::theme::{Accent, FONT_MONO, Palette, Quality, WidthClass, dp, radius, size};
 
@@ -260,7 +259,6 @@ pub struct TrackRow {
     height: f32,
     current: bool,
     selected: bool,
-    drag: Option<RowDrag>,
     on_click: Option<ClickHandler>,
     on_favorite: Option<ClickHandler>,
     on_rate: Option<RateHandler>,
@@ -293,7 +291,6 @@ impl TrackRow {
             height: ROW_HEIGHT,
             current: false,
             selected: false,
-            drag: None,
             on_click: None,
             on_favorite: None,
             on_rate: None,
@@ -315,12 +312,6 @@ impl TrackRow {
 
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
-        self
-    }
-
-    /// Makes the row draggable (queue / playlist reordering).
-    pub fn drag(mut self, drag: RowDrag) -> Self {
-        self.drag = Some(drag);
         self
     }
 
@@ -533,9 +524,6 @@ impl RenderOnce for TrackRow {
         if let Some(h) = self.on_context_menu {
             row = row.on_mouse_down(MouseButton::Right, move |e, window, cx| h(e, window, cx));
         }
-        match self.drag {
-            Some(drag) => draggable(row, drag),
-            None => row.into_any_element(),
-        }
+        row.into_any_element()
     }
 }

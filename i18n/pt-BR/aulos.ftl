@@ -868,6 +868,7 @@ home-shuffle-everything = Embaralhar tudo
 home-browse-albums = Explorar álbuns
 home-see-all = Ver tudo
 home-open-on-site = Abrir { $name } em { $site }
+home-link-not-https = Daqui só é possível abrir links seguros https://.
 home-favourites = Favoritos
 home-favourites-of-month = Favoritos de { $month }
 home-song-count =
@@ -1156,6 +1157,7 @@ settings-import-done =
 settings-loved-synced = Faixas curtidas sincronizadas: { $added } adicionadas aqui, { $pushed } enviadas ao Last.fm
 settings-pick-folder-title = Selecionar diretório de música
 settings-add-folder-failed = Não foi possível adicionar a pasta: { $reason }
+settings-folder-access-denied = O acesso à pasta não foi concedido
 settings-folders-need-access-subject = Pastas de música
 settings-folders-need-access-suffix = precisam da sua permissão para serem lidas novamente
 settings-folders-repick-notice = Escolha sua pasta de música novamente em Configurações › Biblioteca para tocar seus arquivos
@@ -1349,6 +1351,8 @@ settings-tint-title = Tingir a interface com a cor da capa
 settings-tint-desc = O destaque acompanha a cor dominante do álbum em reprodução.
 settings-reduce-motion-title = Reduzir movimento
 settings-reduce-motion-desc = Desativa fades, deslizamentos e outras animações da interface.
+settings-home-rows-wheel-title = Rolar as linhas do início com a roda do mouse
+settings-home-rows-wheel-desc = Desativado: a roda rola a página, e as linhas se movem com suas setas, um trackpad ou uma roda horizontal.
 settings-ui-scale-title = Tamanho da interface
 settings-ui-scale-desc = Dimensiona a janela inteira. Ctrl + = / Ctrl + − / Ctrl + 0 alteram em qualquer lugar.
 
@@ -1580,6 +1584,7 @@ widgets-column-rating = AVALIAÇÃO
 ## notices
 tagger-ui-add-files-failed = Não foi possível adicionar os arquivos: { $error }
 tagger-ui-add-image-failed = Não foi possível adicionar a imagem: { $error }
+tagger-ui-job-failed = Uma tarefa em segundo plano parou inesperadamente. Tente novamente.
 tagger-ui-scan-unrecognised = O AcoustID não reconheceu arquivos suficientes para escolher um lançamento.
 tagger-ui-submitted =
     { $count ->

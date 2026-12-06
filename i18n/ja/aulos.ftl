@@ -768,6 +768,7 @@ home-shuffle-everything = すべてシャッフル
 home-browse-albums = アルバムを見る
 home-see-all = すべて表示
 home-open-on-site = { $site } で { $name } を開く
+home-link-not-https = ここからは安全な https:// のリンクのみ開けます。
 home-favourites = お気に入り
 home-favourites-of-month = { $month }のお気に入り
 home-song-count = { $count } 曲
@@ -1015,6 +1016,7 @@ settings-import-done = { $service } から { $count } 件の再生をインポ�
 settings-loved-synced = 「お気に入り」トラックを同期しました: ここに { $added } 件追加、Last.fm に { $pushed } 件送信
 settings-pick-folder-title = ミュージックディレクトリを選択
 settings-add-folder-failed = フォルダーを追加できませんでした: { $reason }
+settings-folder-access-denied = フォルダへのアクセスが許可されませんでした
 settings-folders-need-access-subject = ミュージックフォルダー
 settings-folders-need-access-suffix = は、再度読み取るために許可が必要です
 settings-folders-repick-notice = ファイルを再生するには、設定 › ライブラリでミュージックフォルダーをもう一度選択してください
@@ -1191,6 +1193,8 @@ settings-tint-title = カバーの色でインターフェースを色付け
 settings-tint-desc = アクセントカラーが、再生中のアルバムの主要な色に追従します。
 settings-reduce-motion-title = アニメーションを減らす
 settings-reduce-motion-desc = フェード、スライドなどのインターフェースアニメーションをオフにします。
+settings-home-rows-wheel-title = ホームの行をマウスホイールでスクロール
+settings-home-rows-wheel-desc = オフ：ホイールはページをスクロールし、行は矢印、トラックパッド、横方向のホイールで動かします。
 settings-ui-scale-title = インターフェースのサイズ
 settings-ui-scale-desc = ウィンドウ全体を拡大縮小します。Ctrl + = / Ctrl + − / Ctrl + 0 でどこからでも変更できます。
 
@@ -1398,6 +1402,7 @@ widgets-column-rating = 評価
 ## notices
 tagger-ui-add-files-failed = ファイルを追加できませんでした: { $error }
 tagger-ui-add-image-failed = 画像を追加できませんでした: { $error }
+tagger-ui-job-failed = バックグラウンドのタスクが予期せず停止しました。もう一度お試しください。
 tagger-ui-scan-unrecognised = AcoustID はこれらのファイルを十分に認識できず、リリースを選べませんでした。
 tagger-ui-submitted = { $count } 件のフィンガープリントを送信しました。
 tagger-ui-submit-partial = { $ok } 件を送信、{ $failed } 件は失敗しました。

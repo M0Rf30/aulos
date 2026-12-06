@@ -372,8 +372,7 @@ fn fetch_wikipedia_bio(
     parse_wikipedia_extract(&body)
 }
 
-/// A dedicated blocking client (distinct from `crate::app::HTTP_CLIENT`)
-/// so every request here carries an identifying User-Agent, as public
+/// A dedicated blocking client, so every request here carries an identifying User-Agent, as public
 /// APIs like Wikipedia's ask for.
 fn http_client() -> &'static crate::http::blocking::Client {
     static CLIENT: std::sync::LazyLock<crate::http::blocking::Client> =

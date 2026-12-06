@@ -5,7 +5,6 @@ use std::sync::Arc;
 use gpui::{Context, Window};
 
 use crate::app::AulosApp;
-use crate::overlay::Sheet;
 use crate::route::Route;
 use crate::views;
 
@@ -133,10 +132,5 @@ impl AulosApp {
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar_collapsed = !self.sidebar_collapsed;
         cx.notify();
-    }
-
-    /// The sheet that is open on this layout, if any.
-    pub fn open_sheet_kind(&self) -> Option<Sheet> {
-        self.sheet
     }
 }

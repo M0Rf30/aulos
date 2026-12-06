@@ -53,6 +53,8 @@ struct Seen {
     /// The width the box had at the last frame (dp is derived by the caller's rem size).
     bounds: Cell<Bounds<Pixels>>,
     since: Cell<Instant>,
+    /// When the wake-up timer of the current hold fires; renders during the hold leave it be.
+    wake_at: Cell<Option<Instant>>,
     text: std::cell::RefCell<SharedString>,
 }
 
@@ -127,6 +129,7 @@ impl RenderOnce for Marquee {
             Rc::new(Seen {
                 bounds: Cell::default(),
                 since: Cell::new(Instant::now()),
+                wake_at: Cell::new(None),
                 text: Default::default(),
             })
         });
@@ -191,13 +194,17 @@ impl RenderOnce for Marquee {
         };
         if t < PAUSE {
             // Nothing moves while it holds: wake up when the hold ends.
-            let wake = PAUSE - t;
-            window
-                .spawn(cx, async move |cx| {
-                    cx.background_executor().timer(wake).await;
-                    cx.update(|window, _| window.refresh()).ok();
-                })
-                .detach();
+            let now = Instant::now();
+            if seen.wake_at.get().is_none_or(|at| at <= now) {
+                let wake = PAUSE - t;
+                seen.wake_at.set(Some(now + wake));
+                window
+                    .spawn(cx, async move |cx| {
+                        cx.background_executor().timer(wake).await;
+                        cx.update(|window, _| window.refresh()).ok();
+                    })
+                    .detach();
+            }
         } else {
             window.request_animation_frame();
         }

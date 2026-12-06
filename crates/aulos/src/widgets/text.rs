@@ -26,16 +26,6 @@ pub fn page_title(text: impl Into<String>, color: Rgba) -> Div {
         .child(text.into())
 }
 
-/// A section heading (18 dp semibold).
-pub fn heading(text: impl Into<String>, color: Rgba) -> Div {
-    div()
-        .truncate()
-        .text_size(dp(18.0))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(color)
-        .child(text.into())
-}
-
 /// A small upper-case label over a group (`LIBRARY`, `LISTEN`): 10.5 dp semibold, spaced.
 pub fn caps_label(text: impl Into<String>, color: Rgba) -> Div {
     div()

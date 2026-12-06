@@ -66,7 +66,7 @@ impl CoverThumb {
     /// The straight RGBA pixels as `(width, height, pixels)`.
     #[must_use]
     pub fn decode(&self) -> Option<(u32, u32, Vec<u8>)> {
-        let img = image::load_from_memory(&self.encoded).ok()?.into_rgba8();
+        let img = super::cover_art::decode_limited(&self.encoded)?.into_rgba8();
         let (w, h) = img.dimensions();
         Some((w, h, img.into_raw()))
     }

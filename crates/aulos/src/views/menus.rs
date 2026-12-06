@@ -1,7 +1,7 @@
 //! The context menus of albums, tracks, artists and genres, and what their rows do.
 //!
 //! Open one from a page with the builders here and `ContextMenuExt::on_context_menu` (see
-//! `widgets/popup.rs` and `PORTING.md`):
+//! `widgets/popup.rs`):
 //! ```ignore
 //! let album = album.clone();
 //! row.on_context_menu(cx.entity(), move |app, _| menus::album_menu(app, &album))

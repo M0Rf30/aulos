@@ -966,6 +966,7 @@ home-shuffle-everything = Zamíchat vše
 home-browse-albums = Procházet alba
 home-see-all = Zobrazit vše
 home-open-on-site = Otevřít { $name } na { $site }
+home-link-not-https = Odsud lze otevřít jen zabezpečené odkazy https://.
 home-favourites = Oblíbené
 home-favourites-of-month = Oblíbené za { $month }
 home-song-count =
@@ -1279,6 +1280,7 @@ settings-import-done =
 settings-loved-synced = Oblíbené skladby synchronizovány: { $added } přidáno sem, { $pushed } odesláno do Last.fm
 settings-pick-folder-title = Vyberte hudební adresář
 settings-add-folder-failed = Složku se nepodařilo přidat: { $reason }
+settings-folder-access-denied = Přístup ke složce nebyl udělen
 settings-folders-need-access-subject = Složky s hudbou
 settings-folders-need-access-suffix = potřebují vaše oprávnění, aby je bylo možné znovu číst
 settings-folders-repick-notice = Pro přehrávání souborů vyberte složku s hudbou znovu v Nastavení › Knihovna
@@ -1479,6 +1481,8 @@ settings-tint-title = Podbarvit rozhraní barvou obalu
 settings-tint-desc = Zvýrazňovací barva se řídí dominantní barvou přehrávaného alba.
 settings-reduce-motion-title = Omezit pohyb
 settings-reduce-motion-desc = Vypne prolínání, posuny a další animace rozhraní.
+settings-home-rows-wheel-title = Posouvat řady na domovské stránce kolečkem myši
+settings-home-rows-wheel-desc = Vypnuto: kolečko posouvá stránku a řady se pohybují šipkami, touchpadem nebo vodorovným kolečkem.
 settings-ui-scale-title = Velikost rozhraní
 settings-ui-scale-desc = Změní měřítko celého okna. Ctrl + = / Ctrl + − / Ctrl + 0 jej změní kdekoli.
 
@@ -1722,6 +1726,7 @@ widgets-column-rating = HODNOCENÍ
 ## notices
 tagger-ui-add-files-failed = Soubory se nepodařilo přidat: { $error }
 tagger-ui-add-image-failed = Obrázek se nepodařilo přidat: { $error }
+tagger-ui-job-failed = Úloha na pozadí se neočekávaně zastavila. Zkuste to znovu.
 tagger-ui-scan-unrecognised = AcoustID nerozpoznal dostatek těchto souborů, aby mohl vybrat vydání.
 tagger-ui-submitted =
     { $count ->

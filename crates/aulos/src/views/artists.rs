@@ -27,8 +27,6 @@ use crate::widgets::{
 
 /// Height of the tinted hero gradient on detail pages.
 pub const HERO_HEIGHT: f32 = 274.0;
-/// Height of a cover track row (genre and artist detail).
-pub const COVER_ROW_HEIGHT: f32 = 44.0;
 
 const GRID_MIN: f32 = 132.0;
 const GRID_GAP_X: f32 = 20.0;
@@ -219,7 +217,7 @@ fn browse(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
             .child(skeleton_grid(app, cx))
             .into_any_element()
     } else if count == 0 {
-        empty(app, favourites_only, &query, cx)
+        empty(favourites_only, &query, cx)
     } else if list {
         list_body(app, rows, count, cx)
     } else {
@@ -255,13 +253,7 @@ fn set_split(app: &mut AulosApp, split: bool, cx: &mut Context<AulosApp>) {
 }
 
 /// Empty / no-result state of the artists page.
-fn empty(
-    app: &AulosApp,
-    favourites_only: bool,
-    query: &str,
-    cx: &mut Context<AulosApp>,
-) -> AnyElement {
-    let _ = app;
+fn empty(favourites_only: bool, query: &str, cx: &mut Context<AulosApp>) -> AnyElement {
     if !query.is_empty() {
         EmptyState::new(
             Icon::Microphone,

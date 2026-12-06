@@ -3,7 +3,7 @@
 
 //! The tag editor's state and every transition on it that doesn't need I/O.
 //!
-//! The page logic (`crate::app::tagger_page`) asks the state for work
+//! The page logic asks the state for work
 //! (`begin_*` methods return the job to run), runs it off the UI thread,
 //! and hands each result back through the matching `finish_*` method. Every
 //! piece of async work carries an id the state checks, so a result that
@@ -1517,6 +1517,55 @@ impl TaggerState {
             hits: Vec::new(),
         });
         Some(ScanStart { generation, files })
+    }
+
+    /// Resets every job in flight after a background job was lost (its
+    /// result will never arrive) so the controls re-enable, and shows
+    /// `error`. Results still on their way are dropped.
+    pub fn abort_jobs(&mut self, error: &str) {
+        self.load_generation += 1;
+        self.loading = 0;
+        self.in_flight.clear();
+        self.select_paths.clear();
+        self.select_known.clear();
+        self.replace_selection = false;
+        self.pending_action = None;
+
+        self.cancel_scan();
+
+        if self.submit.take().is_some() {
+            for file in &mut self.files {
+                if file.submission == SubmissionState::Pending {
+                    file.submission = SubmissionState::Failed(error.to_owned());
+                }
+            }
+        }
+
+        if self.save.take().is_some() {
+            for file in &mut self.files {
+                if file.status == FileStatus::Saving {
+                    file.status = FileStatus::Modified;
+                }
+            }
+        }
+
+        let ids = [self.request_id(), self.request_id(), self.request_id()];
+        if let Some(lookup) = &mut self.lookup {
+            lookup.search_request = ids[0];
+            lookup.release_request = ids[1];
+            lookup.cover_request = ids[2];
+            if lookup.candidates.is_loading() {
+                lookup.candidates = Remote::Failed(error.to_owned());
+            }
+            if lookup.release.is_loading() {
+                lookup.release = Remote::Failed(error.to_owned());
+            }
+            if lookup.cover.is_loading() {
+                lookup.cover = Remote::Failed(error.to_owned());
+            }
+        }
+
+        self.set_notice(true, error);
     }
 
     /// Abandons the running scan; results still on their way are dropped.

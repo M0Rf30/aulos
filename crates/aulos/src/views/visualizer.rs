@@ -170,6 +170,11 @@ impl VisualizerView {
         self.viz.settings().clone()
     }
 
+    /// The frames [`Self::close`] released, to drop from the window's atlas.
+    pub fn take_stale(&mut self) -> Vec<Arc<gpui::RenderImage>> {
+        self.viz.take_stale()
+    }
+
     /// Whether the view or its search field holds the keyboard focus.
     pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
         self.focus.is_focused(window) || self.field.is_focused(window, cx)

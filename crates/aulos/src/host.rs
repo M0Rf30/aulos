@@ -17,9 +17,11 @@ use crate::app::{AulosApp, Incoming};
 use crate::tray::{self, TrayCommand, TrayEvent, TrayIcon};
 
 /// Smallest window restored from the settings (the window's own minimum size).
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))] // the browser sizes the canvas
 pub const MIN_WINDOW_SIZE: [f32; 2] = [480.0, 400.0];
 
 /// Window size of a first launch.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 const DEFAULT_SIZE: [f32; 2] = [1180.0, 760.0];
 
 /// How long the window geometry must stay unchanged before it is saved: a drag-resize costs
@@ -80,6 +82,7 @@ pub struct HostState {
 }
 
 /// Where and how big the first window opens: the saved geometry, else a centred default.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub fn initial_bounds(cx: &gpui::App) -> WindowBounds {
     let saved = Config::load()
         .window
@@ -128,6 +131,13 @@ impl AulosApp {
         });
         let weak = cx.weak_entity();
         self.host.subscriptions = vec![
+            // Every way out (quit action, tray, MPRIS, the last window closing) ends in
+            // `cx.quit()`: write the geometry and the debounced settings before the process goes.
+            cx.on_app_quit(|app, _| {
+                app.flush_geometry();
+                app.session.config.flush();
+                async {}
+            }),
             cx.observe_window_bounds(window, |app, window, cx| {
                 app.track_window_geometry(window, cx);
             }),
@@ -153,7 +163,6 @@ impl AulosApp {
     pub(crate) fn quit_app(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.host.quitting = true;
         self.track_window_geometry(window, cx);
-        self.flush_geometry();
         cx.quit();
     }
 
@@ -173,7 +182,6 @@ impl AulosApp {
             }
             CloseOutcome::Close => {
                 self.track_window_geometry(window, cx);
-                self.flush_geometry();
                 true
             }
         }
@@ -400,7 +408,12 @@ impl AulosApp {
         if cfg!(any(target_os = "android", target_arch = "wasm32")) {
             return;
         }
-        if self.host.window_hidden || !window.is_visible() || window.is_fullscreen() {
+        // The mini player's size is not the window's: the size to come back to is `mini.saved`.
+        if self.views.mini.on
+            || self.host.window_hidden
+            || !window.is_visible()
+            || window.is_fullscreen()
+        {
             return;
         }
         let (bounds, maximized) = match window.window_bounds() {

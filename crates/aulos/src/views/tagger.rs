@@ -58,6 +58,8 @@ struct Synced {
 /// UI-only state of the page.
 pub struct State {
     thumbs: ThumbCache<Arc<RenderImage>>,
+    /// Every image in `thumbs`, to free from the window's atlas when the editor empties.
+    thumb_images: Vec<Arc<RenderImage>>,
     /// The files filter.
     filter: Option<InputField>,
     /// The file the last plain click landed on; shift-click extends from it.
@@ -73,12 +75,15 @@ pub struct State {
     unmatched: HashSet<FileId>,
     /// Text inputs that follow editor state, by id.
     inputs: HashMap<String, Synced>,
+    /// Ids of the inputs the last frame drew; the others are dropped at the next one.
+    drawn: HashSet<String>,
 }
 
 impl Default for State {
     fn default() -> Self {
         Self {
             thumbs: ThumbCache::default(),
+            thumb_images: Vec::new(),
             filter: None,
             anchor: None,
             add_open: false,
@@ -87,6 +92,7 @@ impl Default for State {
             items: Vec::new(),
             unmatched: HashSet::new(),
             inputs: HashMap::new(),
+            drawn: HashSet::new(),
         }
     }
 }
@@ -191,6 +197,7 @@ fn input(
     want: String,
     cx: &mut Context<AulosApp>,
 ) -> InputField {
+    app.views.tagger.drawn.insert(id.to_owned());
     if !app.views.tagger.inputs.contains_key(id) {
         let field = InputField::new(cx);
         field.set_text(&want, cx);
@@ -227,10 +234,25 @@ fn input(
     field
 }
 
+/// Frees what the editor no longer shows: the inputs of rows the last frame did not draw, and
+/// every thumbnail once the editor is empty.
+fn release_stale(app: &mut AulosApp, window: &mut Window) {
+    let st = &mut app.views.tagger;
+    let drawn = std::mem::take(&mut st.drawn);
+    st.inputs.retain(|id, _| drawn.contains(id));
+    if app.session.tagger.is_empty() && !st.thumb_images.is_empty() {
+        for image in st.thumb_images.drain(..) {
+            window.drop_image(image).ok();
+        }
+        st.thumbs = ThumbCache::default();
+    }
+}
+
 // ---------------------------------------------------------------- page
 
 pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
     ensure_filter(app, cx);
+    release_stale(app, window);
     jobs::decode_thumbs(app, cx);
     let facts = Facts::compute(&app.session.tagger);
 

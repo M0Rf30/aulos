@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Version of what the tag and format parsers extract from a file or a
@@ -70,6 +70,9 @@ fn mark_schema_ready(path: &Path) {
         .insert(path.to_path_buf());
 }
 
+/// The newest `PRAGMA user_version` [`LibraryDb::run_migration`] knows.
+const LATEST_SCHEMA_VERSION: u32 = 18;
+
 /// The music library database.
 pub struct LibraryDb {
     pub(super) conn: Connection,
@@ -92,6 +95,15 @@ impl LibraryDb {
         let mut conn = Connection::open(db_path).map_err(|e| format!("DB open error: {e}"))?;
         Self::configure_connection(&mut conn)?;
         if already_initialised {
+            return Ok(Self { conn });
+        }
+        // One first open at a time: two connections running the migration
+        // chain together could both pass a `column_exists` check and the
+        // second `ALTER TABLE ADD COLUMN` would fail. The second waits, then
+        // finds the schema ready.
+        static INIT_LOCK: Mutex<()> = Mutex::new(());
+        let _init = INIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if backing_present && schema_is_ready(db_path) {
             return Ok(Self { conn });
         }
         conn.execute_batch(SCHEMA_BASE)
@@ -159,6 +171,13 @@ impl LibraryDb {
             .conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .map_err(|e| format!("Migration version error: {e}"))?;
+
+        if version > LATEST_SCHEMA_VERSION {
+            return Err(format!(
+                "The library database (schema {version}) is from a newer Aulos \
+                 (this one knows schema {LATEST_SCHEMA_VERSION})"
+            ));
+        }
 
         if version < 1 {
             let has_provider = self.column_exists("tracks", "provider")?;

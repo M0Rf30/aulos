@@ -235,7 +235,7 @@ impl SessionUpdate {
         }
     }
 
-    fn notice(notice: SessionNotice) -> Self {
+    pub(super) fn notice(notice: SessionNotice) -> Self {
         Self {
             notices: vec![notice],
             ..Self::none()
@@ -430,6 +430,7 @@ impl Session {
         Effect::batch([
             scan.into_session(),
             stored.into_session(),
+            self.resolve_server_passwords().into_session(),
             self.config.startup_checks().into_session(),
         ])
     }
@@ -716,16 +717,7 @@ impl Session {
                 self.apply_properties_event(event);
                 SessionUpdate::none()
             }
-            SessionEvent::Provider(event) => match self.providers.apply_event(event) {
-                Some((provider, reason)) => {
-                    SessionUpdate::notice(SessionNotice::ProviderConnectFailed {
-                        provider,
-                        reason,
-                        unauthorized: true,
-                    })
-                }
-                None => SessionUpdate::none(),
-            },
+            SessionEvent::Provider(event) => self.apply_provider_event(event),
             SessionEvent::Convert(event) => self.convert.apply_event(event).into(),
             SessionEvent::ArtistInfo(outcome) => {
                 let mut update = SessionUpdate::none();

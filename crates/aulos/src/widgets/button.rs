@@ -178,67 +178,6 @@ impl RenderOnce for IconButton {
     }
 }
 
-/// A pill-shaped button with a label, in the colours `fill` and `ink` (the accent for the
-/// main action of a page). See [`Pill`] for the themed kinds.
-#[derive(IntoElement)]
-pub struct Button {
-    id: ElementId,
-    label: SharedString,
-    fill: Rgba,
-    ink: Rgba,
-    on_click: Option<ClickHandler>,
-}
-
-impl Button {
-    pub fn new(
-        id: impl Into<ElementId>,
-        label: impl Into<SharedString>,
-        fill: Rgba,
-        ink: Rgba,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            label: label.into(),
-            fill,
-            ink,
-            on_click: None,
-        }
-    }
-
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Box::new(handler));
-        self
-    }
-}
-
-impl RenderOnce for Button {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        let base = div()
-            .id(self.id)
-            .flex()
-            .items_center()
-            .justify_center()
-            .h(dp(34.0))
-            .px(dp(16.0))
-            .rounded(dp(17.0))
-            .bg(self.fill)
-            .text_color(self.ink)
-            .font_family(FONT)
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_size(dp(13.5))
-            .cursor_pointer()
-            .hover(|s| s.opacity(0.88))
-            .child(self.label);
-        match self.on_click {
-            Some(handler) => base.on_click(handler),
-            None => base,
-        }
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PillKind {
     /// Inverse (text-coloured) fill.

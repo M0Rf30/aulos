@@ -22,13 +22,12 @@
 //! pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>);
 //! ```
 //!
-//! Sheets (`queue`, `properties`) have `State`, `enter` and a `render` that draws the sheet body
-//! including `chrome::sheet_header`. Overlays (`overlays`, `menus`, `toasts`) are the shared
-//! layers described in `PORTING.md`. A page that serves several routes (`albums` also draws
-//! `Route::Album(key)`) reads `app.route`.
+//! Sheets (`queue`, `properties`) have a `render` that draws the sheet body including
+//! `chrome::sheet_header`. Overlays (`overlays`, `menus`, `toasts`) are the shared layers. A page
+//! that serves several routes (`albums` also draws `Route::Album(key)`) reads `app.route`.
 //!
 //! The dispatch lives here: [`enter`], [`render_page`] and [`on_key`]. Nothing outside the page's
-//! own module should need to change when a page is ported.
+//! own module should need to change when a page is added.
 
 pub mod albums;
 pub mod artists;
@@ -42,7 +41,6 @@ pub mod menus;
 pub mod mini;
 pub mod now_bar;
 pub mod overlays;
-pub mod placeholder;
 pub mod playlists;
 pub mod podcasts;
 pub mod properties;
@@ -90,7 +88,6 @@ pub struct State {
     pub converter: converter::State,
     pub settings: settings::State,
     pub queue: queue::State,
-    pub properties: properties::State,
     pub expanded: expanded::State,
     pub mini: mini::State,
     pub chrome: chrome::State,

@@ -4,8 +4,8 @@
 //! `on_drop::<RowDrag>`. [`DragPreview`] is the floating label under the pointer.
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    AnyElement, App, AppContext as _, Context, IntoElement, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, Window, div,
 };
 
 use crate::theme::{FONT, ThemeExt, dp, radius};

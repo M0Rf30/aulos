@@ -868,6 +868,7 @@ home-shuffle-everything = Mmescola tutto
 home-browse-albums = Sfuoglia l'album
 home-see-all = Vere tutto
 home-open-on-site = Arape { $name } ncopp'a { $site }
+home-link-not-https = Da cca se ponno arapì sulamente link sicuri https://.
 home-favourites = Preferite
 home-favourites-of-month = Preferite 'e { $month }
 home-song-count =
@@ -1155,6 +1156,7 @@ settings-import-done =
 settings-loved-synced = Tracce 'mpiettate sincronizzate: { $added } aggiunte ccà, { $pushed } mannate a Last.fm
 settings-pick-folder-title = Seleziona 'a cartella d' â museca
 settings-add-folder-failed = Nun s'è pututa aggiungere 'a cartella: { $reason }
+settings-folder-access-denied = L'accesso â cartella nun è stato cuncesso
 settings-folders-need-access-subject = 'E cartelle 'e museca
 settings-folders-need-access-suffix = hanno bisogno d' 'o permesso tujo pe se leggere n'ata vota
 settings-folders-repick-notice = Scegli n'ata vota 'a cartella 'e museca dint' a Mpostazione › Libbreria pe sunà 'e file tuoje
@@ -1347,6 +1349,8 @@ settings-tint-title = Culurea 'a nterfaccia cu 'o colore d' â copertina
 settings-tint-desc = L'accento segue 'o colore predominante d' 'album ca sona.
 settings-reduce-motion-title = Riduce 'e muvimiente
 settings-reduce-motion-desc = Stuta dissolvenze, scurrimiente e ate animazione d' â nterfaccia.
+settings-home-rows-wheel-title = Scorre 'e file d' 'a home cu 'a rotella d' 'o mouse
+settings-home-rows-wheel-desc = Stutato: 'a rotella scorre 'a paggena e 'e file se movono cu 'e frecce, 'o trackpad o na rotella orizzontale.
 settings-ui-scale-title = Grannezza d' â nterfaccia
 settings-ui-scale-desc = Scala tutta 'a fenesta. Ctrl + = / Ctrl + − / Ctrl + 0 'a cagnano 'n quaisiasi pizzo.
 
@@ -1578,6 +1582,7 @@ widgets-column-rating = VOTO
 ## notices
 tagger-ui-add-files-failed = Nun s'è pututo aggiungere 'e file: { $error }
 tagger-ui-add-image-failed = Nun s'è pututa aggiungere 'a mmagine: { $error }
+tagger-ui-job-failed = Nu cumpito 'n background s'è fermato 'e botto. Riprova.
 tagger-ui-scan-unrecognised = AcoustID nun ha ricanusciuto abbastanza file pe sceglie na release.
 tagger-ui-submitted =
     { $count ->

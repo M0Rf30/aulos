@@ -966,6 +966,7 @@ home-shuffle-everything = Перемішати все
 home-browse-albums = Переглянути альбоми
 home-see-all = Показати все
 home-open-on-site = Відкрити { $name } на { $site }
+home-link-not-https = Звідси можна відкривати лише захищені посилання https://.
 home-favourites = Улюблені
 home-favourites-of-month = Улюблені за { $month }
 home-song-count =
@@ -1279,6 +1280,7 @@ settings-import-done =
 settings-loved-synced = Улюблені композиції синхронізовано: тут додано { $added }, у Last.fm надіслано { $pushed }
 settings-pick-folder-title = Виберіть теку з музикою
 settings-add-folder-failed = Не вдалося додати теку: { $reason }
+settings-folder-access-denied = Доступ до теки не надано
 settings-folders-need-access-subject = Теки з музикою
 settings-folders-need-access-suffix = потребують вашого дозволу на повторне читання
 settings-folders-repick-notice = Виберіть теку з музикою знову в Налаштування › Бібліотека, щоб відтворювати файли
@@ -1479,6 +1481,8 @@ settings-tint-title = Тонувати інтерфейс кольором об�
 settings-tint-desc = Акцентний колір слідує за домінантним кольором альбому, що грає.
 settings-reduce-motion-title = Зменшити рух
 settings-reduce-motion-desc = Вимикає згасання, ковзання та інші анімації інтерфейсу.
+settings-home-rows-wheel-title = Прокручувати ряди на головній колесом миші
+settings-home-rows-wheel-desc = Вимк.: колесо прокручує сторінку, а ряди рухаються стрілками, трекпадом або горизонтальним колесом.
 settings-ui-scale-title = Розмір інтерфейсу
 settings-ui-scale-desc = Масштабує все вікно. Ctrl + = / Ctrl + − / Ctrl + 0 змінюють його будь-де.
 
@@ -1722,6 +1726,7 @@ widgets-column-rating = ОЦІНКА
 ## notices
 tagger-ui-add-files-failed = Не вдалося додати файли: { $error }
 tagger-ui-add-image-failed = Не вдалося додати зображення: { $error }
+tagger-ui-job-failed = Фонове завдання неочікувано зупинилося. Спробуйте ще раз.
 tagger-ui-scan-unrecognised = AcoustID не розпізнав достатньо цих файлів, щоб вибрати реліз.
 tagger-ui-submitted =
     { $count ->

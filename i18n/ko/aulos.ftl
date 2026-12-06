@@ -840,6 +840,7 @@ home-shuffle-everything = 전체 셔플
 home-browse-albums = 앨범 둘러보기
 home-see-all = 모두 보기
 home-open-on-site = { $site }에서 { $name } 열기
+home-link-not-https = 여기서는 보안 https:// 링크만 열 수 있습니다.
 home-favourites = 즐겨찾기
 home-favourites-of-month = { $month } 즐겨찾기
 home-song-count =
@@ -1096,6 +1097,7 @@ settings-import-done =
 settings-loved-synced = 좋아요 표시한 트랙 동기화 완료: 여기에 { $added }개 추가, Last.fm으로 { $pushed }개 전송
 settings-pick-folder-title = 음악 디렉터리 선택
 settings-add-folder-failed = 폴더를 추가할 수 없습니다: { $reason }
+settings-folder-access-denied = 폴더 접근이 허용되지 않았습니다
 settings-folders-need-access-subject = 음악 폴더
 settings-folders-need-access-suffix = 을(를) 다시 읽으려면 권한이 필요합니다
 settings-folders-repick-notice = 파일을 재생하려면 설정 › 라이브러리에서 음악 폴더를 다시 선택하세요
@@ -1281,6 +1283,8 @@ settings-tint-title = 커버 색상으로 인터페이스 물들이기
 settings-tint-desc = 강조 색이 재생 중인 앨범의 주 색상을 따릅니다.
 settings-reduce-motion-title = 동작 줄이기
 settings-reduce-motion-desc = 페이드, 슬라이드 등 인터페이스 애니메이션을 끕니다.
+settings-home-rows-wheel-title = 마우스 휠로 홈 행 스크롤
+settings-home-rows-wheel-desc = 끄면 휠은 페이지를 스크롤하고, 행은 화살표, 트랙패드 또는 가로 휠로 움직입니다.
 settings-ui-scale-title = 인터페이스 크기
 settings-ui-scale-desc = 창 전체의 크기를 조절합니다. Ctrl + = / Ctrl + − / Ctrl + 0으로 어디서든 변경할 수 있습니다.
 
@@ -1506,6 +1510,7 @@ widgets-column-rating = 평점
 ## notices
 tagger-ui-add-files-failed = 파일을 추가할 수 없습니다: { $error }
 tagger-ui-add-image-failed = 이미지를 추가할 수 없습니다: { $error }
+tagger-ui-job-failed = 백그라운드 작업이 예기치 않게 중단되었습니다. 다시 시도하세요.
 tagger-ui-scan-unrecognised = AcoustID가 이 파일들 중 릴리스를 고를 만큼 충분히 인식하지 못했습니다.
 tagger-ui-submitted =
     { $count ->

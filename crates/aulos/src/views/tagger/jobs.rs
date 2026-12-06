@@ -3,6 +3,7 @@
 //! (`aulos_core::tagger::work`, on the app's tokio runtime) and feeds their events back.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use aulos_core::online::{acoustid, musicbrainz};
 use aulos_core::tagger::edit::PICTURE_KINDS;
@@ -27,8 +28,20 @@ where
         let _ = tx.send(job.await);
     });
     cx.spawn(async move |this, cx| {
-        if let Ok(event) = rx.await {
-            this.update(cx, |app, cx| handle_event(app, event, cx)).ok();
+        match rx.await {
+            Ok(event) => {
+                this.update(cx, |app, cx| handle_event(app, event, cx)).ok();
+            }
+            // The job panicked and never sent its result: release what waits for it.
+            Err(_) => {
+                this.update(cx, |app, cx| {
+                    app.session
+                        .tagger
+                        .abort_jobs(&aulos_core::fl!("tagger-ui-job-failed"));
+                    cx.notify();
+                })
+                .ok();
+            }
         }
     })
     .detach();
@@ -229,6 +242,9 @@ fn apply_event(app: &mut AulosApp, event: TaggerEvent, cx: &mut Context<AulosApp
         }
         E::ThumbDecoded { hash, pixels } => {
             let image = pixels.and_then(|(w, h, rgba)| render_image(w, h, rgba));
+            if let Some(image) = &image {
+                app.views.tagger.thumb_images.push(Arc::clone(image));
+            }
             app.views.tagger.thumbs.insert(hash, image);
         }
         E::SearchFinished { request, result } => app.session.tagger.finish_search(request, result),

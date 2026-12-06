@@ -144,18 +144,3 @@ pub fn skeleton(id: impl Into<ElementId>, width: Option<f32>, height: f32, cx: &
         )
         .into_any_element()
 }
-
-/// A centred spinner-less "loading" line: icon + text.
-pub fn loading_state(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
-    let p = cx.pal();
-    div()
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(dp(8.0))
-        .text_size(dp(13.0))
-        .text_color(p.text_2)
-        .child(icon(Icon::CircleNotch, 16.0, false, p.text_2))
-        .child(text.into())
-}

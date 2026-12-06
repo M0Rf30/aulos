@@ -36,7 +36,7 @@ target_sdk=34
 
 # cargo-apk uses the greatest build-tools directory name.
 # shellcheck disable=SC2012
-tools="$sdk/build-tools/$(ls -1 "$sdk/build-tools" | LC_ALL=C sort | tail -1)"
+tools="$sdk/build-tools/$(ls -1 "$sdk/build-tools" | LC_ALL=C sort -V | tail -1)"
 android_jar="$sdk/platforms/android-$target_sdk/android.jar"
 
 [ -f "$dir/AndroidManifest.xml" ] || {

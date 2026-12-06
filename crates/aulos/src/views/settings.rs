@@ -438,9 +438,6 @@ pub fn open_subsonic_editor(app: &mut AulosApp, index: usize, cx: &mut Context<A
 /// Up / Down / Enter while no text field has focus.
 pub fn on_key(_app: &mut AulosApp, _key: PageKey, _cx: &mut Context<AulosApp>) {}
 
-/// Scrobble messages arrive through the channel task; nothing to poll.
-pub fn pump(_app: &mut AulosApp, _cx: &mut Context<AulosApp>) {}
-
 /// Whether the files of a music folder can be read right now. Only the browser ever lacks
 /// access (see `aulos_core::web_fs`).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -480,12 +477,7 @@ fn pending_permission(app: &AulosApp) -> Vec<std::path::PathBuf> {
 
 /// Asks the browser for access to `paths` (one click, so one gesture, grants all of them), then
 /// rescans so what was granted shows up.
-pub fn allow_folders(
-    app: &mut AulosApp,
-    paths: Vec<std::path::PathBuf>,
-    cx: &mut Context<AulosApp>,
-) {
-    let _ = app;
+pub fn allow_folders(paths: Vec<std::path::PathBuf>, cx: &mut Context<AulosApp>) {
     cx.spawn(async move |this, cx| {
         let mut result = Ok(());
         for path in paths {
@@ -509,7 +501,7 @@ pub fn allow_folders(
 pub fn allow_pending_folders(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     let pending = pending_permission(app);
     if !pending.is_empty() {
-        allow_folders(app, pending, cx);
+        allow_folders(pending, cx);
     }
 }
 
@@ -679,8 +671,7 @@ fn apply_loved(app: &mut AulosApp, loved: &[(String, String)], cx: &mut Context<
 
 // --------------------------------------------------------------------- render
 
-pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
-    let _ = window;
+pub fn render(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
     ensure_fields(app, cx);
     app.views.settings.ensure_search();
     let pal = app.pal;

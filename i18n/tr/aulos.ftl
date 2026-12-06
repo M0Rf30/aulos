@@ -868,6 +868,7 @@ home-shuffle-everything = Her şeyi karıştır
 home-browse-albums = Albümlere göz at
 home-see-all = Tümünü gör
 home-open-on-site = { $name } kaynağını { $site } sitesinde aç
+home-link-not-https = Buradan yalnızca güvenli https:// bağlantıları açılabilir.
 home-favourites = Favoriler
 home-favourites-of-month = { $month } ayının favorileri
 home-song-count =
@@ -1155,6 +1156,7 @@ settings-import-done =
 settings-loved-synced = Sevilen parçalar eşitlendi: buraya { $added } eklendi, Last.fm'e { $pushed } gönderildi
 settings-pick-folder-title = Müzik Dizinini Seçin
 settings-add-folder-failed = Klasör eklenemedi: { $reason }
+settings-folder-access-denied = Klasör erişimi verilmedi
 settings-folders-need-access-subject = Müzik klasörleri
 settings-folders-need-access-suffix = yeniden okunmak için izninize ihtiyaç duyuyor
 settings-folders-repick-notice = Dosyalarınızı oynatmak için Ayarlar › Kitaplık'tan müzik klasörünüzü yeniden seçin
@@ -1347,6 +1349,8 @@ settings-tint-title = Arayüzü kapak rengiyle renklendir
 settings-tint-desc = Vurgu rengi, çalan albümün baskın rengini izler.
 settings-reduce-motion-title = Hareketi azalt
 settings-reduce-motion-desc = Geçişleri, kaydırmaları ve diğer arayüz animasyonlarını kapatır.
+settings-home-rows-wheel-title = Ana sayfadaki satırları fare tekerleğiyle kaydır
+settings-home-rows-wheel-desc = Kapalı: tekerlek sayfayı kaydırır, satırlar oklarıyla, bir dokunmatik yüzeyle veya yatay bir tekerlekle hareket eder.
 settings-ui-scale-title = Arayüz boyutu
 settings-ui-scale-desc = Pencerenin tamamını ölçekler. Ctrl + = / Ctrl + − / Ctrl + 0 her yerde değiştirir.
 
@@ -1578,6 +1582,7 @@ widgets-column-rating = PUAN
 ## notices
 tagger-ui-add-files-failed = Dosyalar eklenemedi: { $error }
 tagger-ui-add-image-failed = Resim eklenemedi: { $error }
+tagger-ui-job-failed = Bir arka plan görevi beklenmedik biçimde durdu. Tekrar deneyin.
 tagger-ui-scan-unrecognised = AcoustID, bir sürüm seçmeye yetecek kadar dosyayı tanıyamadı.
 tagger-ui-submitted =
     { $count ->

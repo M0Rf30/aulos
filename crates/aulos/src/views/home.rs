@@ -15,6 +15,7 @@ use aulos_core::library::{CoverArt, Track};
 use aulos_core::session::SourceInfo;
 use chrono::{Datelike, Timelike};
 use gpui::ColorExt as _;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, ElementId, FontWeight, InteractiveElement, IntoElement,
     ParentElement, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
@@ -690,6 +691,7 @@ fn shelf(
                 .on_click(scroll(1.0, handle.clone())),
         );
     let id: SharedString = format!("shelf-{}", head.id).into();
+    let wheel_scrolls = app.session.config.config.wheel_scrolls_home_rows;
     div()
         .flex()
         .flex_col()
@@ -702,6 +704,9 @@ fn shelf(
                 .flex_row()
                 .gap(dp(CARD_GAP))
                 .overflow_x_scroll()
+                // gpui turns the vertical wheel into sideways scrolling on a row that only
+                // scrolls sideways; restricted to its axis, the wheel scrolls the page instead.
+                .when(!wheel_scrolls, |row| row.restrict_scroll_to_axis())
                 .track_scroll(&handle)
                 .children(cards),
         )
@@ -906,14 +911,20 @@ fn artist_card(
                 site = site
             )))
             .on_click(cx.listener(move |app, _, _, cx| {
-                if url.starts_with("https://")
-                    && let Err(error) = aulos_core::desktop::browser::open_in_browser(&url)
-                {
+                if !url_has_scheme(&url, "https") {
+                    app.toast_error(aulos_core::fl!("home-link-not-https"), cx);
+                } else if let Err(error) = aulos_core::desktop::browser::open_in_browser(&url) {
                     app.toast_error(error, cx);
                 }
             }))
             .into_any_element(),
     }
+}
+
+/// Whether `url` starts with `scheme://`, whatever the case of the scheme.
+pub(super) fn url_has_scheme(url: &str, scheme: &str) -> bool {
+    url.split_once("://")
+        .is_some_and(|(head, _)| head.eq_ignore_ascii_case(scheme))
 }
 
 // -- favourites and decades -----------------------------------------------------------------

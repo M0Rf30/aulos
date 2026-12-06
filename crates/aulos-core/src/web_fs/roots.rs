@@ -378,16 +378,35 @@ async fn choose_files(accept: Option<&str>) -> Result<Option<Vec<File>>, String>
     body.append_child(&input).map_err(|e| describe(&e))?;
 
     let answer = js_sys::Promise::new(&mut |resolve, _| {
+        // Resolves with whatever the input holds: empty means nothing was picked.
         let picked = {
             let input = input.clone();
             let resolve = resolve.clone();
-            Closure::once_into_js(move || {
+            Closure::<dyn FnMut()>::new(move || {
                 let files = input.files().map_or_else(Array::new, |list| {
                     (0..list.length()).filter_map(|i| list.item(i)).collect()
                 });
                 let _ = resolve.call1(&JsValue::NULL, &files);
             })
         };
+        // Not every browser fires `cancel` on a file input: when the window gets the focus
+        // back and no `change` follows within a few seconds, the dialog is over.
+        if let Some(window) = web_sys::window() {
+            let settle = {
+                let picked = picked.as_ref().clone();
+                let window = window.clone();
+                Closure::<dyn FnMut()>::new(move || {
+                    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
+                        picked.unchecked_ref(),
+                        3000,
+                    );
+                })
+            };
+            let _ =
+                window.add_event_listener_with_callback("focus", settle.as_ref().unchecked_ref());
+            settle.forget();
+        }
+        let picked = picked.into_js_value();
         let cancelled = Closure::once_into_js(move || {
             let _ = resolve.call1(&JsValue::NULL, &JsValue::NULL);
         });

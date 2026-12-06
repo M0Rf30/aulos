@@ -966,6 +966,7 @@ home-shuffle-everything = Перемешать всё
 home-browse-albums = Обзор альбомов
 home-see-all = Показать все
 home-open-on-site = Открыть { $name } на { $site }
+home-link-not-https = Отсюда можно открывать только защищённые ссылки https://.
 home-favourites = Избранное
 home-favourites-of-month = Избранное: { $month }
 home-song-count =
@@ -1279,6 +1280,7 @@ settings-import-done =
 settings-loved-synced = Любимые треки синхронизированы: добавлено здесь — { $added }, отправлено в Last.fm — { $pushed }
 settings-pick-folder-title = Выберите папку с музыкой
 settings-add-folder-failed = Не удалось добавить папку: { $reason }
+settings-folder-access-denied = Доступ к папке не предоставлен
 settings-folders-need-access-subject = Папкам с музыкой
 settings-folders-need-access-suffix = нужно ваше разрешение, чтобы прочитать их снова
 settings-folders-repick-notice = Выберите папку с музыкой заново в «Настройки › Медиатека», чтобы воспроизводить ваши файлы
@@ -1479,6 +1481,8 @@ settings-tint-title = Подкрашивать интерфейс цветом �
 settings-tint-desc = Акцентный цвет следует за основным цветом играющего альбома.
 settings-reduce-motion-title = Уменьшить анимацию
 settings-reduce-motion-desc = Отключает плавные появления, скольжения и другие анимации интерфейса.
+settings-home-rows-wheel-title = Прокручивать ряды на главной колесом мыши
+settings-home-rows-wheel-desc = Выкл.: колесо прокручивает страницу, а ряды двигаются стрелками, трекпадом или горизонтальным колесом.
 settings-ui-scale-title = Размер интерфейса
 settings-ui-scale-desc = Масштабирует всё окно. Ctrl + = / Ctrl + − / Ctrl + 0 меняют его в любом месте.
 
@@ -1722,6 +1726,7 @@ widgets-column-rating = РЕЙТИНГ
 ## notices
 tagger-ui-add-files-failed = Не удалось добавить файлы: { $error }
 tagger-ui-add-image-failed = Не удалось добавить изображение: { $error }
+tagger-ui-job-failed = Фоновая задача неожиданно остановилась. Попробуйте ещё раз.
 tagger-ui-scan-unrecognised = AcoustID не распознал достаточно этих файлов, чтобы выбрать релиз.
 tagger-ui-submitted =
     { $count ->

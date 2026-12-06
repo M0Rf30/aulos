@@ -40,61 +40,77 @@ fn with_activity<T>(
     }))
 }
 
-/// How long the first launch waits for the audio permission dialog.
-const PERMISSION_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+/// The permission that makes the shared Music folder readable.
+fn audio_permission_name(env: &mut Env) -> jni::errors::Result<&'static str> {
+    let sdk = env
+        .get_static_field(
+            jni_str!("android/os/Build$VERSION"),
+            jni_str!("SDK_INT"),
+            jni_sig!("I"),
+        )?
+        .i()?;
+    Ok(if sdk >= 33 {
+        "android.permission.READ_MEDIA_AUDIO"
+    } else {
+        "android.permission.READ_EXTERNAL_STORAGE"
+    })
+}
 
-/// Makes sure the shared Music folder is readable: when the audio permission
-/// is missing, asks for it, and on the first launch waits (at most
-/// [`PERMISSION_WAIT`]) so the first library scan already sees the files.
-/// Any JNI failure only means the user grants it in the system settings.
-fn ensure_audio_permission(base: Option<&std::path::Path>) {
-    let asked = base.map(|b| b.join("permission_asked"));
-    let first_time = asked.as_ref().is_some_and(|f| !f.exists());
-    let result = with_activity(|env, activity| {
-        let sdk = env
-            .get_static_field(
-                jni_str!("android/os/Build$VERSION"),
-                jni_str!("SDK_INT"),
-                jni_sig!("I"),
+/// Whether the audio permission is granted. A JNI failure counts as granted: nothing can be
+/// done about it, and the user can still grant it in the system settings.
+fn audio_permission_granted() -> bool {
+    with_activity(|env, activity| {
+        let permission = env.new_string(audio_permission_name(env)?)?;
+        Ok(env
+            .call_method(
+                activity,
+                jni_str!("checkSelfPermission"),
+                jni_sig!("(Ljava/lang/String;)I"),
+                &[JValue::Object(&permission)],
             )?
-            .i()?;
-        let name = if sdk >= 33 {
-            "android.permission.READ_MEDIA_AUDIO"
-        } else {
-            "android.permission.READ_EXTERNAL_STORAGE"
-        };
-        let permission = env.new_string(name)?;
-        let granted = |env: &mut Env| -> jni::errors::Result<bool> {
-            Ok(env
-                .call_method(
-                    activity,
-                    jni_str!("checkSelfPermission"),
-                    jni_sig!("(Ljava/lang/String;)I"),
-                    &[JValue::Object(&permission)],
-                )?
-                .i()?
-                == 0)
-        };
-        if granted(env)? {
-            return Ok(());
-        }
-        request_permission(env, activity, &permission, 1)?;
-        if !first_time {
-            return Ok(());
-        }
-        let deadline = std::time::Instant::now() + PERMISSION_WAIT;
-        while std::time::Instant::now() < deadline && !granted(env)? {
-            std::thread::sleep(std::time::Duration::from_millis(200));
-        }
-        Ok(())
+            .i()?
+            == 0)
+    })
+    .is_none_or(|granted| granted.unwrap_or(true))
+}
+
+/// Asks for the audio permission when it is missing, without waiting for the answer: the
+/// dialog must not hold up the window ([`rescan_when_audio_granted`] picks the answer up).
+/// Returns whether it is already granted.
+fn request_audio_permission() -> bool {
+    if audio_permission_granted() {
+        return true;
+    }
+    let result = with_activity(|env, activity| {
+        let permission = env.new_string(audio_permission_name(env)?)?;
+        request_permission(env, activity, &permission, 1)
     });
-    let Some(result) = result else { return };
-    if let Err(error) = result {
+    if let Some(Err(error)) = result {
         tracing::warn!("audio permission request failed: {error}");
     }
-    if let Some(file) = asked {
-        let _ = std::fs::write(file, b"");
-    }
+    false
+}
+
+/// Scans the library once the audio permission is granted (the first scan found nothing to
+/// read); gives up after a minute.
+fn rescan_when_audio_granted(window: gpui::WindowHandle<crate::app::AulosApp>, cx: &mut gpui::App) {
+    cx.spawn(async move |cx| {
+        for _ in 0..60 {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(1))
+                .await;
+            if audio_permission_granted() {
+                window
+                    .update(cx, |app, _, cx| {
+                        let reload = app.session.scan_library();
+                        app.run(reload, cx);
+                    })
+                    .ok();
+                return;
+            }
+        }
+    })
+    .detach();
 }
 
 /// `activity.requestPermissions(new String[] { permission }, code)`.
@@ -454,7 +470,7 @@ fn android_main(android: AndroidApp) {
             // A relaunch reuses the process, whose subscriber is already set.
             .ok();
     }
-    ensure_audio_permission(base.as_deref());
+    let audio_granted = request_audio_permission();
     aulos_core::desktop::browser::set_url_opener(open_url);
     storage::install();
     install_presets(&android);
@@ -478,10 +494,23 @@ fn android_main(android: AndroidApp) {
                 }
             })
             .detach();
-            cx.open_window(gpui::WindowOptions::default(), |window, cx| {
-                cx.new(|cx| crate::app::AulosApp::new(spawner, window, cx))
+            let window = cx
+                .open_window(gpui::WindowOptions::default(), |window, cx| {
+                    cx.new(|cx| crate::app::AulosApp::new(spawner, window, cx))
+                })
+                .expect("open window");
+            // The activity can go away without the app's own quit path: write the settings
+            // (the debounced writer thread would not be waited for) before the process ends.
+            cx.on_app_quit(move |cx| {
+                let flushed = window.update(cx, |app, _, _| app.session.config.flush());
+                async move {
+                    drop(flushed);
+                }
             })
-            .expect("open window");
+            .detach();
+            if !audio_granted {
+                rescan_when_audio_granted(window, cx);
+            }
             cx.activate(true);
         });
     }

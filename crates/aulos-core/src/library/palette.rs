@@ -282,7 +282,7 @@ fn lightness_penalty(l: f32) -> f32 {
 /// chromatic pixels (solid black, solid white, or gray) leaves every
 /// bucket empty and this returns `None`.
 pub fn extract(image_bytes: &[u8]) -> Option<Accent> {
-    let img = image::load_from_memory(image_bytes).ok()?;
+    let img = super::cover_art::decode_limited(image_bytes)?;
     let small = img
         .resize_exact(32, 32, image::imageops::FilterType::Triangle)
         .to_rgba8();

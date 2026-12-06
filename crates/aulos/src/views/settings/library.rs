@@ -63,13 +63,26 @@ pub fn pick_folder(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     cx.spawn(async move |this, cx| {
         let picked =
             crate::dialogs::pick_music_folder(&aulos_core::fl!("settings-pick-folder-title")).await;
+        // Reading the folder can hang on a stalled network mount: probe it off the UI thread.
+        let probed = match picked {
+            Ok(Some(path)) => {
+                let probe = path.clone();
+                let readable = cx
+                    .background_executor()
+                    .spawn(async move { std::fs::read_dir(probe).map(drop) })
+                    .await;
+                Ok(Some((path, readable)))
+            }
+            Ok(None) => Ok(None),
+            Err(reason) => Err(reason),
+        };
         this.update(cx, |app, cx| {
             app.views.settings.picking_folder = false;
-            match picked {
+            match probed {
                 // A folder the portal handed back but that cannot be read is no library folder
                 // (a browser folder is a virtual path, readable only through `web_fs`).
-                Ok(Some(path)) => match std::fs::read_dir(&path) {
-                    Ok(_) => add_folder(app, path, cx),
+                Ok(Some((path, readable))) => match readable {
+                    Ok(()) => add_folder(app, path, cx),
                     Err(_) if cfg!(target_arch = "wasm32") => add_folder(app, path, cx),
                     Err(e) => app.toast_error(
                         aulos_core::fl!("settings-add-folder-failed", reason = e.to_string()),
@@ -176,7 +189,7 @@ pub fn view(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
                 Access::Granted => rescan(app, cx),
                 Access::NeedsPermission => {
                     if let Some(path) = folder.clone() {
-                        super::allow_folders(app, vec![path], cx);
+                        super::allow_folders(vec![path], cx);
                     }
                 }
                 Access::NeedsRepick => pick_folder(app, cx),

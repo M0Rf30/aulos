@@ -868,6 +868,7 @@ home-shuffle-everything = Shuffle everything
 home-browse-albums = Browse albums
 home-see-all = See all
 home-open-on-site = Open { $name } on { $site }
+home-link-not-https = Only secure https:// links can be opened from here.
 home-favourites = Favourites
 home-favourites-of-month = Favourites of { $month }
 home-song-count =
@@ -1155,6 +1156,7 @@ settings-import-done =
 settings-loved-synced = Synced loved tracks: { $added } added here, { $pushed } sent to Last.fm
 settings-pick-folder-title = Select Music Directory
 settings-add-folder-failed = Could not add the folder: { $reason }
+settings-folder-access-denied = Folder access was not granted
 settings-folders-need-access-subject = Music folders
 settings-folders-need-access-suffix = need your permission to be read again
 settings-folders-repick-notice = Pick your music folder again in Settings › Library to play your files
@@ -1347,6 +1349,8 @@ settings-tint-title = Tint the interface with cover colour
 settings-tint-desc = The accent follows the dominant colour of the playing album.
 settings-reduce-motion-title = Reduce motion
 settings-reduce-motion-desc = Turns off fades, slides and other interface animations.
+settings-home-rows-wheel-title = Scroll home rows with the mouse wheel
+settings-home-rows-wheel-desc = Off: the wheel scrolls the page, and the rows move with their arrows, a trackpad or a horizontal wheel.
 settings-ui-scale-title = Interface size
 settings-ui-scale-desc = Scales the whole window. Ctrl + = / Ctrl + − / Ctrl + 0 change it anywhere.
 
@@ -1578,6 +1582,7 @@ widgets-column-rating = RATING
 ## notices
 tagger-ui-add-files-failed = Couldn't add the files: { $error }
 tagger-ui-add-image-failed = Couldn't add the image: { $error }
+tagger-ui-job-failed = A background task stopped unexpectedly. Try again.
 tagger-ui-scan-unrecognised = AcoustID didn't recognise enough of these files to pick a release.
 tagger-ui-submitted =
     { $count ->
