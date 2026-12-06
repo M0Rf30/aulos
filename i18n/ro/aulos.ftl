@@ -1795,3 +1795,15 @@ tray-quit = Ieși
 tagger-submission-incomplete = Trimitere incompletă: unele cereri AcoustID au eșuat
 tagger-submission-batch-size-zero = Trimitere eșuată: AcoustID a respins cererea ca fiind prea mare
 tagger-submission-too-many-retries = Trimitere eșuată: renunțare după prea multe încercări
+
+# Phone layout
+sidebar-library = Bibliotecă
+toolbar-sort = Sortează
+toolbar-view-grid = Vizualizare grilă
+toolbar-view-list = Vizualizare listă
+sort-duration = Durată
+search-empty-title = Caută în muzica ta
+search-empty-body = Găsește albume, artiști și melodii în biblioteca ta.
+search-no-results-title = Niciun rezultat
+search-no-results-body = Nimic nu se potrivește cu „{ $query }”.
+notification-permission-context = Permite notificările pentru a controla redarea de pe ecranul de blocare și din panoul de notificări.

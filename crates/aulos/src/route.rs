@@ -24,6 +24,8 @@ pub enum Route {
     Tagger,
     Converter,
     Settings,
+    /// The phone layout's search destination (the desktop searches from the toolbar).
+    Search,
 }
 
 impl Route {
@@ -58,6 +60,7 @@ impl Route {
             Self::Tagger => "tagger",
             Self::Converter => "convert",
             Self::Settings => "settings",
+            Self::Search => "search",
         }
     }
 
@@ -76,6 +79,7 @@ impl Route {
             "tagger" => Self::Tagger,
             "convert" => Self::Converter,
             "settings" => Self::Settings,
+            "search" => Self::Search,
             _ => return None,
         })
     }
@@ -105,6 +109,7 @@ impl Route {
             Self::Tagger => aulos_core::fl!("sidebar-tag-editor"),
             Self::Converter => aulos_core::fl!("sidebar-converter"),
             Self::Settings => aulos_core::fl!("sidebar-settings"),
+            Self::Search => aulos_core::fl!("search"),
             Self::Album(_) | Self::Artist(_) | Self::Genre(_) => unreachable!("root() resolves"),
         }
     }
@@ -123,6 +128,7 @@ impl Route {
             Self::Tagger => Icon::Tag,
             Self::Converter => Icon::ArrowsLeftRight,
             Self::Settings => Icon::GearSix,
+            Self::Search => Icon::MagnifyingGlass,
             Self::Album(_) | Self::Artist(_) | Self::Genre(_) => unreachable!("root() resolves"),
         }
     }
@@ -170,6 +176,40 @@ pub const LIBRARY: [Route; 7] = [
     Route::Playlists,
 ];
 
+/// The pages behind the phone layout's Library tab, as the chips of its hub.
+pub const LIBRARY_HUB: [Route; 5] = [
+    Route::Albums,
+    Route::Artists,
+    Route::Songs,
+    Route::Genres,
+    Route::Folders,
+];
+
+impl Route {
+    /// The phone layout's tab bar destination this route belongs to (Home, Library, Search,
+    /// Playlists); `None` for pages reached from the overflow menu.
+    pub fn tab(&self) -> Option<Tab> {
+        match self.root() {
+            Self::Home => Some(Tab::Home),
+            Self::Albums | Self::Artists | Self::Songs | Self::Genres | Self::Folders => {
+                Some(Tab::Library)
+            }
+            Self::Search => Some(Tab::Search),
+            Self::Playlists => Some(Tab::Playlists),
+            _ => None,
+        }
+    }
+}
+
+/// A destination of the phone layout's tab bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Home,
+    Library,
+    Search,
+    Playlists,
+}
+
 /// The sidebar's listen group, in order.
 pub const LISTEN: [Route; 2] = [Route::Podcasts, Route::Radio];
 
@@ -202,6 +242,11 @@ impl History {
         self.stack.push(route);
         self.at += 1;
         true
+    }
+
+    /// Makes `route` the current page without adding a step (a Library chip switch).
+    pub fn replace(&mut self, route: Route) {
+        self.stack[self.at] = route;
     }
 
     pub fn can_go_back(&self) -> bool {

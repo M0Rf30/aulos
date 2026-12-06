@@ -3127,8 +3127,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_mobile"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a1d3851dba337d09aa5e0a0ba1f0a68459f87b0948280addf2544bab3c869c2"
+source = "git+https://github.com/M0Rf30/gpui-ce?rev=95c4afa554ed8f0d071a19b88fd3affc04af5a03#95c4afa554ed8f0d071a19b88fd3affc04af5a03"
 dependencies = [
  "accesskit",
  "accesskit_android",
@@ -3290,7 +3289,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/M0Rf30/gpui-ce?rev=76bf96d0caab46b6ea944d718b50d3bbe8b04265#76bf96d0caab46b6ea944d718b50d3bbe8b04265"
+source = "git+https://github.com/M0Rf30/gpui-ce?rev=95c4afa554ed8f0d071a19b88fd3affc04af5a03#95c4afa554ed8f0d071a19b88fd3affc04af5a03"
 dependencies = [
  "anyhow",
  "etagere",
@@ -6987,7 +6986,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.4.15",
- "windows-sys 0.59.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -10305,15 +10304,6 @@ name = "windows-sys"
 version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
-dependencies = [
- "windows-targets 0.52.6",
-]
-
-[[package]]
-name = "windows-sys"
-version = "0.59.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
 dependencies = [
  "windows-targets 0.52.6",
 ]

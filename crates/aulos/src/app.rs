@@ -10,6 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 use web_time::Instant;
 
 use aulos_core::library::covers::CoverThumb;
@@ -66,6 +67,8 @@ pub struct AulosApp {
     pub(crate) tx: UnboundedSender<Incoming>,
     /// Background streams of the session (the playback tick, …), by key.
     streams: HashMap<BackgroundKey, TaskHandle>,
+    /// The playback position carried between the session's ticks (see `position.rs`).
+    pub(crate) clock: crate::position::PositionClock,
 
     // -- look ----------------------------------------------------------------------------
     pub pal: Palette,
@@ -79,6 +82,8 @@ pub struct AulosApp {
     /// Layout width in dp (the window's width divided by the zoom) and its class.
     pub width: f32,
     pub class: WidthClass,
+    /// Android's font scale (1.0 elsewhere) and when it was read; see `AulosApp::sync_window`.
+    pub(crate) font_scale: (f32, Option<Instant>),
 
     // -- navigation ----------------------------------------------------------------------
     pub route: Route,
@@ -118,9 +123,11 @@ pub struct AulosApp {
 
 impl AulosApp {
     pub fn new(spawner: Spawner, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let launched = Instant::now();
         // Thumbnails at the physical size of a grid card (256 px at 1x).
         CoverThumb::set_max_dim((256.0 * window.scale_factor()).round().clamp(128.0, 640.0) as u32);
         let (session, init_errors) = Session::bootstrap();
+        crate::framestats::startup("Session::bootstrap", launched, false);
         let config = &session.config.config;
         let pal = Palette::new(is_dark(config.theme_mode, window));
         let accent = Accent::from_cover(None, &pal);
@@ -186,6 +193,7 @@ impl AulosApp {
             spawner,
             tx,
             streams: HashMap::new(),
+            clock: crate::position::PositionClock::new(),
             pal,
             accent,
             accent_from: accent,
@@ -195,6 +203,7 @@ impl AulosApp {
             cover_tint: None,
             width: 1180.0,
             class: WidthClass::Expanded,
+            font_scale: (1.0, None),
             route: start_route.clone(),
             history: History::new(start_route.clone()),
             sheet: None,
@@ -220,8 +229,10 @@ impl AulosApp {
             _subscriptions: subscriptions,
         };
         // Library scan and the stored library load.
+        let stage = Instant::now();
         let start = app.session.start();
         app.run(start, cx);
+        crate::framestats::startup("Session::start", stage, false);
         app.enter(start_route, cx);
         for (name, reason) in &init_errors {
             log::warn!("source {name} did not start: {reason}");
@@ -230,6 +241,18 @@ impl AulosApp {
         views::settings::notify_folders_needing_access(&mut app, cx);
         window.focus(&app.focus, cx);
         app.attach_window(window, cx);
+        crate::framestats::startup("AulosApp::new", launched, true);
+
+        if crate::framestats::enabled() {
+            // Reports idle windows too (the probe only reports when a frame is drawn).
+            cx.spawn(async move |_, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_secs(5)).await;
+                    crate::framestats::flush();
+                }
+            })
+            .detach();
+        }
 
         // Session events and app results arrive from other threads; apply them in batches on
         // the UI thread.
@@ -280,6 +303,7 @@ impl AulosApp {
         views::menus::resolve_pending(self, cx);
         views::tagger::pump(self, cx);
         self.sync_streams();
+        self.sync_position_driver(cx);
         cx.notify();
     }
 
@@ -309,13 +333,12 @@ impl AulosApp {
             self.covers.clear_photos();
         }
         for photo in changes.artist_photos {
-            if let Some(image) = crate::widgets::render_image(photo.width, photo.height, photo.rgba)
-            {
+            if let Some(image) = crate::widgets::bgra_image(photo.width, photo.height, photo.bgra) {
                 self.covers.add_photo(photo.name, image);
             }
         }
         for icon in changes.online_icons {
-            if let Some(image) = crate::widgets::render_image(icon.width, icon.height, icon.rgba) {
+            if let Some(image) = crate::widgets::bgra_image(icon.width, icon.height, icon.bgra) {
                 self.covers.add_icon(icon.url, image);
             }
         }
@@ -326,8 +349,19 @@ impl AulosApp {
             self.session.set_seeking(false);
         }
         self.sync_streams();
+        self.sync_position_driver(cx);
         #[cfg(target_os = "android")]
-        crate::android::media::sync(&mut self.session);
+        if crate::android::media::sync(&mut self.session) {
+            self.toast(aulos_core::fl!("notification-permission-context"), cx);
+            // Let the explanation show before the system dialog covers it.
+            cx.spawn(async move |_, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(2500))
+                    .await;
+                crate::android::request_notification_permission();
+            })
+            .detach();
+        }
         cx.notify();
     }
 
@@ -443,6 +477,11 @@ impl Focusable for AulosApp {
 
 impl Render for AulosApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let timed = crate::framestats::enabled();
+        if timed {
+            crate::framestats::begin_render();
+        }
+        self.note_viewport(window);
         for old in self.covers.take_stale() {
             window.drop_image(old).ok();
         }
@@ -498,11 +537,24 @@ impl Render for AulosApp {
                 MouseButton::Navigate(NavigationDirection::Forward),
                 cx.listener(|app, _, _, cx| app.go_forward(cx)),
             );
-        self.install_actions(root, cx)
+        let root = self
+            .install_actions(root, cx)
             .child(body)
             .children(views::overlays::render(self, window, cx))
             .children(render_menu(self, window, cx))
-            .child(views::toasts::render(self, cx))
+            .child(views::toasts::render(self, window, cx))
+            .into_any_element();
+        if timed {
+            let expanded = if self.views.expanded.open {
+                "+expanded"
+            } else {
+                ""
+            };
+            crate::framestats::probe(root, format!("{}{expanded}", self.route.key()))
+                .into_any_element()
+        } else {
+            root
+        }
     }
 }
 

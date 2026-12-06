@@ -371,38 +371,52 @@ impl RenderOnce for Chip {
             (gpui::rgba(0x00000000), p.text_1, p.stroke)
         };
         let selected = self.selected;
-        let base = div()
-            .id(self.id)
+        let touch = cfg!(target_os = "android") || super::gesture::touch_ui();
+        let visual = div()
             .flex()
             .flex_none()
             .items_center()
             .gap(dp(4.0))
-            .h(dp(28.0))
-            .px(dp(12.0))
-            .rounded(dp(14.0))
+            .h(dp(if touch { 36.0 } else { 28.0 }))
+            .px(dp(if touch { 16.0 } else { 12.0 }))
+            .rounded(dp(if touch { 18.0 } else { 14.0 }))
             .bg(bg)
             .border_1()
             .border_color(bd)
             .text_color(fg)
             .font_family(FONT)
             .font_weight(FontWeight::MEDIUM)
-            .text_size(dp(13.0))
+            .text_size(dp(if touch { 14.0 } else { 13.0 }))
             .whitespace_nowrap()
-            .cursor_pointer()
-            .hover(move |s| {
-                if selected {
-                    s
-                } else {
-                    s.bg(p.hover)
-                        .border_color(p.stroke_strong)
-                        .text_color(p.text)
-                }
-            })
             .child(self.label)
             .children(self.trailing.map(|i| icon(i, 12.0, false, fg)));
+        if touch {
+            // The chip is 36 dp tall; the 48 dp row around it is what takes the finger.
+            let base = div()
+                .id(self.id)
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(dp(crate::theme::size::TOUCH))
+                .cursor_pointer()
+                .child(visual);
+            return match self.on_click {
+                Some(handler) => base.on_click(handler).into_any_element(),
+                None => base.into_any_element(),
+            };
+        }
+        let base = visual.id(self.id).cursor_pointer().hover(move |s| {
+            if selected {
+                s
+            } else {
+                s.bg(p.hover)
+                    .border_color(p.stroke_strong)
+                    .text_color(p.text)
+            }
+        });
         match self.on_click {
-            Some(handler) => base.on_click(handler),
-            None => base,
+            Some(handler) => base.on_click(handler).into_any_element(),
+            None => base.into_any_element(),
         }
     }
 }

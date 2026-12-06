@@ -91,7 +91,7 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
     let fraction = if duration.is_zero() {
         0.0
     } else {
-        (app.session.playback.position.as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0)
+        (app.shown_position().as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0)
     };
     seek.update(cx, |s, cx| {
         s.set_colors(fill, gpui::rgb(0xffffff).opacity(0.16), cx);

@@ -178,6 +178,10 @@ impl CoverArt {
     /// window width.
     pub const EXPANDED_COVER_MAX_DIM: u32 = 960;
 
+    /// Largest side (px) of an artist photo, whatever the pixel density: 512 px also packs four to
+    /// a 1024 px GPU atlas texture, where 640 px took one texture (4 MiB) per photo.
+    pub const ARTIST_PHOTO_CAP_DIM: u32 = 512;
+
     /// Max side length (px) for podcast/radio favicons, which are
     /// rendered small (list rows / avatar-sized) and rarely larger than
     /// this to begin with.
@@ -241,6 +245,16 @@ impl CoverArt {
         let (w, h) = blurred.dimensions();
 
         Some((w, h, blurred.into_raw()))
+    }
+
+    /// [`Self::decode_thumbnail`] with the pixels in BGRA order, the layout gpui's `RenderImage`
+    /// wants, so the UI thread can wrap them without touching every pixel.
+    pub fn decode_thumbnail_bgra(bytes: &[u8], max_dim: u32) -> Option<(u32, u32, Vec<u8>)> {
+        let (w, h, mut pixels) = Self::decode_thumbnail(bytes, max_dim)?;
+        for px in pixels.as_chunks_mut::<4>().0 {
+            px.swap(0, 2);
+        }
+        Some((w, h, pixels))
     }
 
     /// Generate a colored circle avatar with initials for an artist name.

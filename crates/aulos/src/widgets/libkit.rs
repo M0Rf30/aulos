@@ -10,17 +10,18 @@ use aulos_core::library::quality::AudioQuality;
 use gpui::ColorExt as _;
 use gpui::{
     AnyElement, ClickEvent, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, ParentElement, PathBuilder, Rgba, Stateful,
+    MouseButton, ParentElement, PathBuilder, Pixels, Point, Rgba, Stateful,
     StatefulInteractiveElement, Styled, Window, canvas, div, linear_color_stop, linear_gradient,
     point, px,
 };
 
 use super::badge::quality_badge;
 use super::icon::{Icon, icon};
-use super::track_row::{Columns, TrackRow};
+use super::popup::ContextMenuExt;
+use super::track_row::{Columns, Phone, TrackRow};
 use crate::app::AulosApp;
 use crate::overlay::{Menu, MenuAnchor};
-use crate::theme::{Accent, FONT_MONO, Palette, Quality, dp, radius};
+use crate::theme::{Accent, FONT_MONO, FiguresExt, Palette, Quality, dp, radius};
 use crate::views::menus;
 
 /// The tier badge of an album (`None` when unknown).
@@ -34,23 +35,30 @@ pub fn quality_of(quality: AudioQuality) -> Option<Quality> {
     }
 }
 
-/// The page title (26 dp semibold) with a 13 dp mono count next to it, baseline aligned.
-pub fn title_count(title: impl Into<String>, count: Option<String>, pal: Palette) -> Div {
+/// The page title (26 dp semibold) with a 13 dp count next to it, baseline aligned. On the
+/// phone layout the toolbar carries the title (the Library chip names the page), so only the
+/// count is left, in tabular figures.
+pub fn title_count(
+    title: impl Into<String>,
+    count: Option<String>,
+    pal: Palette,
+    compact: bool,
+) -> Div {
     div()
         .flex()
         .flex_row()
         .items_baseline()
         .gap(dp(10.0))
-        .child(
+        .children((!compact).then(|| {
             div()
                 .text_size(dp(26.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(pal.text)
-                .child(title.into()),
-        )
+                .child(title.into())
+        }))
         .children(count.map(|count| {
             div()
-                .font_family(FONT_MONO)
+                .figures(compact)
                 .text_size(dp(13.0))
                 .text_color(pal.text_3)
                 .child(count)
@@ -309,6 +317,30 @@ pub fn scanning_banner(app: &AulosApp, idle_text: &str) -> AnyElement {
         .into_any_element()
 }
 
+/// The phone layout's 48 dp "⋮" of a list row: opens `menu` (a bottom sheet on phones).
+pub fn phone_more(
+    id: impl Into<ElementId>,
+    pal: Palette,
+    cx: &mut Context<AulosApp>,
+    menu: impl Fn(&mut AulosApp) -> Menu + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(dp(crate::theme::size::TOUCH))
+        .rounded(dp(crate::theme::size::TOUCH / 2.0))
+        .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
+            let menu = menu(app);
+            app.open_menu(menu, MenuAnchor::At(event.position()), window, cx);
+        }))
+        .child(icon(Icon::DotsThreeVertical, 22.0, false, pal.text_2))
+}
+
 /// The key of the playing track, for `Track::has_key` comparisons.
 pub fn current_key(app: &AulosApp) -> Option<String> {
     app.session.playback.current_track.as_ref().map(|t| t.key())
@@ -320,7 +352,7 @@ type RowClick = dyn Fn(&mut AulosApp, &ClickEvent, &mut Window, &mut Context<Aul
 /// `track`; `on_click` decides what a click on the row does (usually select + play).
 #[allow(clippy::too_many_arguments)]
 pub fn track_row(
-    app: &AulosApp,
+    app: &mut AulosApp,
     cx: &mut Context<AulosApp>,
     id: impl Into<ElementId>,
     track: &Arc<Track>,
@@ -356,8 +388,7 @@ pub fn track_row(
     };
     let context = {
         let (track, this) = (track.clone(), this);
-        move |event: &MouseDownEvent, window: &mut Window, cx: &mut gpui::App| {
-            let at = event.position;
+        move |at: Point<Pixels>, window: &mut Window, cx: &mut gpui::App| {
             this.update(cx, |app, cx| {
                 let menu = menus::track_menu(app, &track, None);
                 app.open_menu(menu, MenuAnchor::At(at), window, cx);
@@ -366,8 +397,36 @@ pub fn track_row(
         }
     };
     let on_click: Box<RowClick> = Box::new(on_click);
-    TrackRow::new(id, track, number, cols, app.pal, app.accent)
-        .height(height)
+    let phone = app.compact().then(|| {
+        let pal = app.pal;
+        let (thumb, subtitle) = match cols.phone {
+            Phone::Cover => {
+                let key = track.cover_key();
+                let image = app.covers.thumb(&key, &app.session.library.covers, cx);
+                let thumb = super::cover::cover(
+                    image,
+                    super::track_row::PHONE_THUMB,
+                    radius::XS,
+                    &key,
+                    pal,
+                );
+                let subtitle = match (track.artist.is_empty(), track.album.is_empty()) {
+                    (false, false) => format!("{} \u{00B7} {}", track.artist, track.album),
+                    (true, _) => track.album.clone(),
+                    (_, true) => track.artist.clone(),
+                };
+                (Some(thumb.into_any_element()), subtitle)
+            }
+            Phone::Numbered => (None, track.artist.clone()),
+        };
+        (thumb, subtitle)
+    });
+    let row = TrackRow::new(id, track, number, cols, app.pal, app.accent);
+    let row = match phone {
+        Some((thumb, subtitle)) => row.phone(thumb, subtitle),
+        None => row,
+    };
+    row.height(height)
         .current(current)
         .selected(selected)
         .on_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
@@ -534,13 +593,8 @@ pub fn cover_track_row(
     row.on_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
         on_click(app, event, window, cx);
     }))
-    .on_mouse_down(MouseButton::Right, move |event, window, cx| {
-        let at = event.position;
-        this.update(cx, |app, cx| {
-            let menu = menus::track_menu(app, &menu_track, None);
-            app.open_menu(menu, MenuAnchor::At(at), window, cx);
-        });
-        cx.stop_propagation();
+    .on_context_menu_rounded(this, radius::SM, move |app, _| {
+        menus::track_menu(app, &menu_track, None)
     })
 }
 

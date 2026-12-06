@@ -44,11 +44,11 @@ impl Session {
                 let icon =
                     crate::online::fetch_icon(url.clone())
                         .await
-                        .map(|(width, height, rgba)| OnlineIcon {
+                        .map(|(width, height, bgra)| OnlineIcon {
                             url: url.clone(),
                             width,
                             height,
-                            rgba,
+                            bgra,
                         });
                 SessionEvent::IconLoaded { url, icon }
             })

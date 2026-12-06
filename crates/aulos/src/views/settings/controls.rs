@@ -111,7 +111,7 @@ pub fn row(
         div()
             .min_w_0()
             .truncate()
-            .text_size(dp(13.0))
+            .text_size(dp(if env.compact { 15.0 } else { 13.0 }))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(pal.text)
             .child(title),
@@ -142,7 +142,12 @@ pub fn row(
         .gap(dp(2.0))
         .child(head);
     if !desc.is_empty() {
-        text = text.child(div().text_size(dp(12.0)).text_color(pal.text_2).child(desc));
+        text = text.child(
+            div()
+                .text_size(dp(if env.compact { 13.0 } else { 12.0 }))
+                .text_color(pal.text_2)
+                .child(desc),
+        );
     }
     let control = div()
         .flex()
@@ -167,7 +172,7 @@ pub fn row(
         base.flex_row()
             .items_center()
             .gap(dp(16.0))
-            .min_h(dp(30.0 + pad * 2.0))
+            .min_h(dp(if env.compact { 56.0 } else { 30.0 + pad * 2.0 }))
             .child(text)
             .child(control)
     }

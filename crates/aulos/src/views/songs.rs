@@ -28,6 +28,18 @@ pub struct State {
     scroll: UniformListScrollHandle,
 }
 
+/// The column the list is sorted by.
+pub fn sorted(app: &AulosApp) -> SortField {
+    app.views.songs.sort.unwrap_or(SortField::Title)
+}
+
+/// Sorts the list by `field` (the column header on desktop, the toolbar's sort menu on phones).
+pub fn set_sort(app: &mut AulosApp, field: SortField, cx: &mut Context<AulosApp>) {
+    app.views.songs.sort = Some(field);
+    app.session.sort_tracks(field);
+    cx.notify();
+}
+
 pub fn enter(_app: &mut AulosApp, _cx: &mut Context<AulosApp>) {}
 
 /// `13 d 6 h`, `2 h 44 m`, `5 m`.
@@ -78,10 +90,10 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
         PillKind::Primary,
     )
     .icon(Icon::Shuffle)
-    .height(30.0)
+    .height(if app.compact() { 40.0 } else { 30.0 })
     .enabled(has_tracks)
     .on_click(cx.listener(|app, _, _, cx| {
-        let tracks = aulos_core::library::owned_tracks(&app.session.library.tracks);
+        let tracks = app.session.library.tracks.clone();
         home::play_shuffled(app, tracks, cx);
     }));
     let head = div()
@@ -93,7 +105,12 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
         .px(dp(pad))
         .pt(dp(4.0))
         .pb(dp(14.0))
-        .child(title_count(aulos_core::fl!("songs"), count_text, pal))
+        .child(title_count(
+            aulos_core::fl!("songs"),
+            count_text,
+            pal,
+            app.compact(),
+        ))
         .child(shuffle);
 
     let body: AnyElement = if count == 0 {
@@ -125,16 +142,11 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
     } else {
         let cols = Columns::songs(app.class);
         let height = row_height(app.compact());
-        let sorted = app.views.songs.sort.unwrap_or(SortField::Title);
         let this = cx.entity();
         let header = TrackHeader::new(cols, aulos_core::fl!("songs-column-number"), pal)
-            .sorted(Some(sorted))
+            .sorted(Some(sorted(app)))
             .on_sort(move |field, _, cx| {
-                this.update(cx, |app, cx| {
-                    app.views.songs.sort = Some(field);
-                    app.session.sort_tracks(field);
-                    cx.notify();
-                });
+                this.update(cx, |app, cx| set_sort(app, field, cx));
             });
         let list = uniform_list(
             "songs-list",
@@ -174,7 +186,7 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
             .size_full()
             .flex()
             .flex_col()
-            .child(div().px(dp(pad)).flex_none().child(header))
+            .children((!app.compact()).then(|| div().px(dp(pad)).flex_none().child(header)))
             .child(list)
             .into_any_element()
     };
@@ -189,7 +201,7 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
 }
 
 /// Plays visible row `i`.
-fn play_at(app: &mut AulosApp, i: usize, cx: &mut Context<AulosApp>) {
+pub(crate) fn play_at(app: &mut AulosApp, i: usize, cx: &mut Context<AulosApp>) {
     let real = app.session.library.track_index(i);
     let update = app.session.play_library_track(real);
     app.run(update, cx);

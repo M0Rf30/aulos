@@ -17,10 +17,10 @@ use gpui::{
 
 use super::PageKey;
 use crate::app::AulosApp;
-use crate::theme::{FONT_MONO, dp, radius};
+use crate::theme::{FONT_MONO, FiguresExt, dp, radius};
 use crate::widgets::{
-    Columns, EmptyState, HEADER_HEIGHT, Icon, Pill, PillKind, TrackHeader, current_key, icon,
-    row_height, skeleton, track_row,
+    Columns, EmptyState, HEADER_HEIGHT, Icon, Phone, Pill, PillKind, TrackHeader, current_key,
+    icon, row_height, skeleton, track_row,
 };
 
 const TREE_ROW_H: f32 = 28.0;
@@ -103,11 +103,12 @@ pub fn render(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosAp
         .flex_none()
         .px(dp(pad))
         .pt(dp(4.0))
-        .pb(dp(14.0))
+        .pb(dp(if app.compact() { 4.0 } else { 14.0 }))
         .text_size(dp(26.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(pal.text)
-        .child(aulos_core::fl!("folders"));
+        // The Library chip names the page on a phone.
+        .children((!app.compact()).then(|| aulos_core::fl!("folders")));
     let body: AnyElement = if !has_tracks {
         if app.session.library.scanning {
             loading(app, cx)
@@ -496,6 +497,7 @@ fn listing(app: &mut AulosApp, current: &Path, cx: &mut Context<AulosApp>) -> An
         album: !app.compact(),
         quality: !app.compact(),
         rating: !app.narrow(),
+        phone: Phone::Cover,
     };
     let height = row_height(app.compact());
     let total = dirs.len() + direct.len();
@@ -545,7 +547,7 @@ fn listing(app: &mut AulosApp, current: &Path, cx: &mut Context<AulosApp>) -> An
         .size_full()
         .flex()
         .flex_col()
-        .child(header)
+        .children((!app.compact()).then_some(header))
         .child(list)
         .into_any_element()
 }
@@ -558,6 +560,7 @@ fn dir_row(
     height: f32,
 ) -> AnyElement {
     let pal = app.pal;
+    let compact = app.compact();
     let count = app.views.folders.folder.tree().track_count_in(dir, true);
     let open = dir.to_path_buf();
     div()
@@ -578,13 +581,18 @@ fn dir_row(
             open_dir(app, open.clone());
             cx.notify();
         }))
-        .child(icon(Icon::FolderSimple, 16.0, true, pal.text_2))
+        .child(icon(
+            Icon::FolderSimple,
+            if compact { 22.0 } else { 16.0 },
+            true,
+            pal.text_2,
+        ))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(dp(13.0))
+                .text_size(dp(if compact { 16.0 } else { 13.0 }))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(pal.text)
                 .child(dir_label(dir)),
@@ -592,8 +600,8 @@ fn dir_row(
         .child(
             div()
                 .flex_none()
-                .font_family(FONT_MONO)
-                .text_size(dp(11.5))
+                .figures(compact)
+                .text_size(dp(if compact { 13.0 } else { 11.5 }))
                 .text_color(pal.text_2)
                 .child(aulos_core::fl!("folders-song-count", count = count)),
         )

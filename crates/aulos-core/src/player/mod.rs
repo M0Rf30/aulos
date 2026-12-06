@@ -40,6 +40,7 @@ pub use eq_source::EqController;
 use local_backend::LocalBackend;
 use mpd_backend::MpdBackend;
 use queue::{PlayQueue, PreviousAction};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Represents the current playback state.
@@ -395,7 +396,7 @@ impl Player {
     /// (respecting the current shuffle setting), and start playing it.
     pub fn set_queue(
         &mut self,
-        tracks: Vec<Track>,
+        tracks: Vec<impl Into<Arc<Track>>>,
         start_index: usize,
     ) -> Result<Option<Track>, String> {
         self.queue.set(tracks, start_index);
@@ -415,7 +416,10 @@ impl Player {
     /// Append tracks to the end of the queue. If the queue was empty,
     /// starts playing the first of them immediately (an empty "add to
     /// queue" would otherwise queue tracks nothing could ever reach).
-    pub fn queue_append(&mut self, tracks: Vec<Track>) -> Result<Option<Track>, String> {
+    pub fn queue_append(
+        &mut self,
+        tracks: Vec<impl Into<Arc<Track>>>,
+    ) -> Result<Option<Track>, String> {
         let was_empty = self.queue.is_empty();
         self.queue.append(tracks);
         if was_empty {
@@ -427,7 +431,10 @@ impl Player {
 
     /// Insert tracks right after the currently-playing entry. If the queue
     /// was empty, starts playing the first of them immediately.
-    pub fn queue_insert_next(&mut self, tracks: Vec<Track>) -> Result<Option<Track>, String> {
+    pub fn queue_insert_next(
+        &mut self,
+        tracks: Vec<impl Into<Arc<Track>>>,
+    ) -> Result<Option<Track>, String> {
         let was_empty = self.queue.is_empty();
         self.queue.insert_next(tracks);
         if was_empty {
@@ -502,7 +509,7 @@ impl Player {
     }
 
     /// The full queue in PLAY order (shuffle already applied).
-    pub fn queue(&self) -> &[Track] {
+    pub fn queue(&self) -> &[Arc<Track>] {
         self.queue.order()
     }
 

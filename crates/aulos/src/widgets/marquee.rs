@@ -20,6 +20,11 @@ const GAP: f32 = 36.0;
 const SPEED: f32 = 32.0;
 /// How long the text holds at the start before each pass.
 const PAUSE: Duration = Duration::from_millis(1200);
+/// How many times the text scrolls past before it rests: a frame per vsync for as long as a
+/// song plays would keep the GPU, and the battery, busy for a label.
+const PASSES: u32 = 2;
+/// The longest a text keeps scrolling (a very long one gets a single pass).
+const MAX_ANIMATED: Duration = Duration::from_secs(20);
 /// Width of the faded edges, in dp.
 const FADE: f32 = 14.0;
 
@@ -185,14 +190,23 @@ impl RenderOnce for Marquee {
                 .into_any_element();
         }
         let cycle = Duration::from_secs_f32((full + GAP) / SPEED);
-        let t = seen.since.get().elapsed();
-        let t = Duration::from_secs_f64(t.as_secs_f64() % (cycle + PAUSE).as_secs_f64());
-        let offset = if t < PAUSE {
+        let period = (cycle + PAUSE).as_secs_f64();
+        let elapsed = seen.since.get().elapsed().as_secs_f64();
+        // After the last pass the text rests at its start (the end of a pass looks the same),
+        // so a title that stays on screen stops asking for a frame every vsync.
+        let passes = (MAX_ANIMATED.as_secs_f64() / period)
+            .floor()
+            .clamp(1.0, f64::from(PASSES));
+        let resting = elapsed >= period * passes;
+        let t = Duration::from_secs_f64(elapsed % period);
+        let offset = if resting || t < PAUSE {
             0.0
         } else {
             (t - PAUSE).as_secs_f32() * SPEED
         };
-        if t < PAUSE {
+        if resting {
+            // Nothing is scheduled: a new text restarts the passes.
+        } else if t < PAUSE {
             // Nothing moves while it holds: wake up when the hold ends.
             let now = Instant::now();
             if seen.wake_at.get().is_none_or(|at| at <= now) {

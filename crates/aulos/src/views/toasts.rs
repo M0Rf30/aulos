@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt, AnyElement, Context, FontWeight, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, StatefulInteractiveElement, Styled, div,
+    MouseButton, ParentElement, StatefulInteractiveElement, Styled, Window, div,
 };
 
 use crate::app::AulosApp;
@@ -132,13 +132,15 @@ fn pill(toast: &Toast, app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement
     .into_any_element()
 }
 
-pub fn render(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
+pub fn render(app: &AulosApp, window: &Window, cx: &mut Context<AulosApp>) -> AnyElement {
     let toasts = &app.overlays.toasts;
+    // The stack sits above the now bar, which itself sits above the system navigation.
+    let bottom = window.insets().effective().bottom.max(gpui::px(0.0));
     div()
         .absolute()
         .left_0()
         .right_0()
-        .bottom(dp(size::NOW_BAR + 16.0))
+        .bottom(dp(size::NOW_BAR + 16.0).to_pixels(window.rem_size()) + bottom)
         .flex()
         .flex_col()
         .items_center()

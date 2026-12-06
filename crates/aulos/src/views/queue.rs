@@ -7,20 +7,29 @@ use std::rc::Rc;
 
 use aulos_core::format::format_duration_coarse;
 use aulos_core::player::queue::{QueueGroup, QueueOrigin};
+use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, Context, DragMoveEvent, FontWeight, InteractiveElement, IntoElement, ListAlignment,
-    ListState, MouseButton, ParentElement, StatefulInteractiveElement, Styled, Window, div, list,
-    px,
+    AnyElement, ColorExt, Context, DragMoveEvent, FontWeight, InteractiveElement, IntoElement,
+    ListAlignment, ListState, MouseButton, ParentElement, StatefulInteractiveElement, Styled,
+    Window, div, list, px,
 };
 
+use super::chrome::Tween;
 use super::menus;
 use crate::app::AulosApp;
 use crate::theme::{FONT_MONO, dp, radius};
-use crate::widgets::{EmptyState, Icon, Pill, PillKind, RowDrag, cover, draggable, icon, tip};
+use crate::widgets::gesture::{self, Axis, PanPhase, Swipe};
+use crate::widgets::{
+    EmptyState, Icon, Pill, PillKind, RowDrag, TouchReorder, cover, draggable, icon, tip,
+};
 
 const FOOTER_H: f32 = 52.0;
 const NOW_H: f32 = 56.0;
 const ROW_H: f32 = 46.0;
+/// The row on touch layouts: a comfortable finger target.
+const TOUCH_ROW_H: f32 = 56.0;
+/// A sideways drag this far (dp) removes the row on release.
+const REMOVE_DIST: f32 = 110.0;
 /// Height of a group heading (`PLAYING NEXT`, `FROM <ALBUM>`…).
 const GROUP_H: f32 = 28.0;
 /// The list name of a queue row's drag (so a playlist row dropped here is not a reorder).
@@ -30,6 +39,11 @@ const DRAG_LIST: &str = "queue";
 pub struct State {
     list: ListState,
     sig: u64,
+    /// Touch reordering through the rows' grips.
+    reorder: TouchReorder,
+    /// The row being swiped away (queue index) and how far (dp) it is drawn from its place.
+    swipe: Option<usize>,
+    swipe_x: Tween,
 }
 
 impl Default for State {
@@ -37,7 +51,39 @@ impl Default for State {
         Self {
             list: ListState::new(0, ListAlignment::Top, px(400.0)),
             sig: 0,
+            reorder: TouchReorder::default(),
+            swipe: None,
+            swipe_x: Tween::new(0.0, true),
         }
+    }
+}
+
+impl AulosApp {
+    /// A sideways drag on an upcoming row: it follows the finger, and past [`REMOVE_DIST`] (or a
+    /// quick flick) letting go removes it; otherwise it slides back.
+    fn swipe_queue_row(&mut self, abs: usize, update: &gesture::PanUpdate, cx: &mut Context<Self>) {
+        let settle = self.settle_secs();
+        let state = &mut self.views.queue;
+        match update.phase {
+            PanPhase::Started | PanPhase::Moved => {
+                state.swipe = Some(abs);
+                state.swipe_x.set(update.total.x, 0.0);
+            }
+            PanPhase::Ended(release) => {
+                let flick = matches!(release.swipe(), Some(Swipe::Left | Swipe::Right))
+                    && release.total.x.abs() >= 72.0;
+                if release.total.x.abs() >= REMOVE_DIST || flick {
+                    state.swipe = None;
+                    state.swipe_x.set(0.0, 0.0);
+                    let update = self.session.queue_remove(abs);
+                    self.run(update, cx);
+                } else {
+                    state.swipe_x.set(0.0, settle);
+                }
+            }
+            PanPhase::Cancelled => state.swipe_x.set(0.0, settle),
+        }
+        cx.notify();
     }
 }
 
@@ -124,7 +170,7 @@ fn group_title(group: &QueueGroup, context_label: Option<&str>) -> String {
 }
 
 /// The whole sheet body, header included.
-pub fn render(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
+pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
     let pal = app.pal;
     let player = app.session.playback.player.as_ref();
     let queue = player.map_or(&[][..], |p| p.queue());
@@ -202,12 +248,23 @@ pub fn render(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosAp
         .size_full()
     };
     let scroller = state.list.clone();
+    if state.swipe_x.active() {
+        window.request_animation_frame();
+    } else if state.swipe.is_some() && state.swipe_x.value() == 0.0 {
+        state.swipe = None;
+    }
+    let reorder = state.reorder.clone();
+    reorder.begin_frame();
+    reorder.tick(window, |distance| scroller.scroll_by(distance));
+    let scroller = state.list.clone();
     sheet = sheet.child(
         div()
             .id("queue-rows")
+            .relative()
             .flex_1()
             .min_h_0()
             .pt(dp(8.0))
+            .child(reorder.viewport_probe())
             .on_drag_move::<RowDrag>(cx.listener(
                 move |_app, event: &DragMoveEvent<RowDrag>, window, cx| {
                     if event.drag(cx).list != DRAG_LIST {
@@ -394,14 +451,26 @@ fn up_row(app: &mut AulosApp, abs: usize, cx: &mut Context<AulosApp>) -> AnyElem
     let image = app.covers.thumb(&key, &app.session.library.covers, cx);
     let this = cx.entity();
     let drop_this = this.clone();
+    let swipe_this = this.clone();
 
+    // Touch has no hover: the grip and the remove button are always there, and finger-sized.
+    let touch = app.compact() || gesture::touch_ui();
+    let reorder = app.views.queue.reorder.clone();
+    let swipe_dx = if touch && app.views.queue.swipe == Some(abs) {
+        app.views.queue.swipe_x.value()
+    } else {
+        0.0
+    };
+    let lifted = reorder.from() == Some(abs);
+    let target = reorder.over().filter(|_| !lifted);
+    let move_this = this.clone();
     let remove = div()
         .id(("queue-remove", abs))
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .size(dp(24.0))
+        .size(dp(if touch { 36.0 } else { 24.0 }))
         .rounded(dp(radius::SM))
         .cursor_pointer()
         .tooltip(tip(aulos_core::fl!("remove")))
@@ -412,30 +481,65 @@ fn up_row(app: &mut AulosApp, abs: usize, cx: &mut Context<AulosApp>) -> AnyElem
         }))
         .child(
             div()
-                .invisible()
-                .group_hover("queue-row", |s| s.visible())
+                .when(!touch, |d| {
+                    d.invisible().group_hover("queue-row", |s| s.visible())
+                })
                 .child(icon(Icon::X, 13.0, false, pal.text_3)),
         );
     let grip = div()
+        .relative()
+        .flex()
         .flex_none()
-        .w(dp(14.0))
-        .invisible()
-        .group_hover("queue-row", |s| s.visible())
-        .child(icon(Icon::DotsSixVertical, 14.0, false, pal.text_3));
+        .items_center()
+        .justify_center()
+        .h_full()
+        .w(dp(if touch { 28.0 } else { 14.0 }))
+        .child(
+            div()
+                .when(!touch, |d| {
+                    d.invisible().group_hover("queue-row", |s| s.visible())
+                })
+                .child(icon(Icon::DotsSixVertical, 14.0, false, pal.text_3)),
+        )
+        .child(reorder.handle("queue-grip", abs, move |from, slot, _, cx| {
+            if let Some(to) = super::drop_target(from, slot) {
+                move_this.update(cx, |app, cx| {
+                    app.session.queue_move(from, to);
+                    cx.notify();
+                });
+            }
+        }));
 
     let row = div()
         .id(("queue-row", abs))
         .group("queue-row")
+        .relative()
         .flex()
         .flex_row()
         .items_center()
         .gap(dp(10.0))
-        .h(dp(ROW_H))
+        .h(dp(if touch { TOUCH_ROW_H } else { ROW_H }))
+        .relative()
+        .left(dp(swipe_dx))
         .pl(dp(10.0))
         .pr(dp(6.0))
         .rounded(dp(radius::SM))
         .cursor_pointer()
         .hover(move |s| s.bg(pal.seg_sel))
+        .when(lifted, |d| d.opacity(0.45))
+        .when_some(target, |d, over| {
+            // The finger is over this row: a line on the side the lifted row would land.
+            let from = reorder.from().unwrap_or(over);
+            if over != abs {
+                return d;
+            }
+            let d = d.border_color(accent.fill);
+            if from > abs {
+                d.border_t_2()
+            } else {
+                d.border_b_2()
+            }
+        })
         .drag_over::<RowDrag>(move |s, drag, _, _| {
             if drag.list != DRAG_LIST || drag.from == abs {
                 return s;
@@ -466,6 +570,7 @@ fn up_row(app: &mut AulosApp, abs: usize, cx: &mut Context<AulosApp>) -> AnyElem
             app.run(update, cx);
         }))
         .child(grip)
+        .child(reorder.row_probe(abs))
         .child(cover(image, 36.0, 4.0, &key, pal))
         .child(
             div()
@@ -496,10 +601,38 @@ fn up_row(app: &mut AulosApp, abs: usize, cx: &mut Context<AulosApp>) -> AnyElem
                 .text_color(pal.text_2)
                 .child(track.duration_string()),
         )
-        .child(remove);
+        .child(remove)
+        .when(touch, |d| {
+            d.child(gesture::pan_zone(
+                ("queue-swipe", abs),
+                Some(Axis::Horizontal),
+                |_| true,
+                move |update, _, cx| {
+                    swipe_this.update(cx, |app, cx| app.swipe_queue_row(abs, update, cx));
+                },
+            ))
+        });
 
+    // Under a row pulled sideways: what letting go does.
+    let backdrop = div()
+        .absolute()
+        .top_0()
+        .left(dp(8.0))
+        .right(dp(8.0))
+        .h(dp(TOUCH_ROW_H))
+        .rounded(dp(radius::SM))
+        .bg(pal.danger.opacity(0.85))
+        .flex()
+        .flex_row()
+        .items_center()
+        .px(dp(18.0))
+        .when(swipe_dx > 0.0, |d| d.justify_start())
+        .when(swipe_dx <= 0.0, |d| d.justify_end())
+        .child(icon(Icon::TrashSimple, 20.0, false, gpui::rgb(0xffffff)));
     div()
+        .relative()
         .px(dp(8.0))
+        .when(swipe_dx != 0.0, |d| d.child(backdrop))
         .child(draggable(
             row,
             RowDrag {

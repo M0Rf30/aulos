@@ -16,6 +16,9 @@ use crate::widgets::render_image;
 /// The interface zoom steps (Ctrl+= / Ctrl+-).
 pub const UI_SCALE_STEPS: [f32; 8] = [0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
 
+/// The narrowest layout the system font scale may squeeze the window into, in dp.
+const FONT_MIN_WIDTH: f32 = 260.0;
+
 /// The expanded cover is drawn up to this many dp wide.
 const EXPANDED_COVER_DP: f32 = 480.0;
 
@@ -195,6 +198,13 @@ impl AulosApp {
         if px_width > 0.0 {
             zoom = zoom.min(px_width / size::MIN_WIDTH);
         }
+        // The system font size scales the whole layout the same way (text, icons and targets
+        // grow together), up to 2x and while the layout stays at least FONT_MIN_WIDTH dp wide.
+        let mut font = self.system_font_scale().clamp(0.85, 2.0);
+        if px_width > 0.0 {
+            font = font.min((px_width / (zoom * FONT_MIN_WIDTH)).max(1.0));
+        }
+        zoom *= font;
         let rem = REM * zoom;
         if (f32::from(window.rem_size()) - rem).abs() > 1e-3 {
             window.set_rem_size(px(rem));
@@ -212,6 +222,21 @@ impl AulosApp {
             self.invalidate_art();
         }
         self.update_art(cx);
+    }
+
+    /// Android's `Configuration.fontScale`, re-read at most once a second (JNI); 1.0 elsewhere.
+    fn system_font_scale(&mut self) -> f32 {
+        #[cfg(target_os = "android")]
+        {
+            let stale = self
+                .font_scale
+                .1
+                .is_none_or(|at| at.elapsed() > Duration::from_secs(1));
+            if stale {
+                self.font_scale = (crate::android::font_scale(), Some(Instant::now()));
+            }
+        }
+        self.font_scale.0
     }
 
     // -- language --------------------------------------------------------------------------

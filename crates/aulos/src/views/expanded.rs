@@ -19,8 +19,9 @@ use gpui::{
 use super::chrome::{Tween, window_height};
 use super::menus;
 use crate::app::AulosApp;
-use crate::overlay::{MenuAnchor, Sheet};
+use crate::overlay::{Menu, MenuAnchor, MenuItem, Sheet};
 use crate::theme::{FONT_MONO, Quality, dp, motion};
+use crate::widgets::gesture::{self, Axis, PanPhase, PanUpdate, Swipe};
 use crate::widgets::{
     AnchorProbe, Icon, IconButton, Marquee, Pill, PillKind, RatingStars, Slider, SliderEvent,
     cover, quality_badge, tag_badge, text_width,
@@ -57,7 +58,11 @@ pub struct State {
     pub open: bool,
     /// The right column shows lyrics (else the queue).
     pub show_lyrics: bool,
+    /// Phone layout: the lyrics replace the cover.
+    lyrics_open: bool,
     slide: Tween,
+    /// How far (dp) the cover is dragged sideways by a skip swipe.
+    cover_x: Tween,
     /// The track whose lyrics were looked up.
     lyrics_for: Option<(i64, String)>,
     lyric_cur: Option<usize>,
@@ -82,7 +87,9 @@ impl Default for State {
         Self {
             open: false,
             show_lyrics: true,
+            lyrics_open: false,
             slide: Tween::new(0.0, true),
+            cover_x: Tween::new(0.0, true),
             lyrics_for: None,
             lyric_cur: None,
             online_asked: false,
@@ -109,7 +116,7 @@ impl State {
     }
 
     pub fn sliding(&self) -> bool {
-        self.slide.active()
+        self.slide.active() || self.cover_x.active()
     }
 
     /// Keeps the art that was just replaced for the crossfade; frees the images it outlives.
@@ -173,6 +180,90 @@ impl AulosApp {
         state.slide.set(if on { 1.0 } else { 0.0 }, secs);
         cx.notify();
     }
+
+    /// A touch pull on the view: the sheet follows the finger down; past
+    /// [`gesture::DISMISS_DIST`] (or on a downward flick) letting go closes it, else it springs
+    /// back. `height` is the view's height in dp.
+    pub fn pull_expanded(&mut self, update: &PanUpdate, height: f32, cx: &mut Context<Self>) {
+        let settle = self.settle_secs();
+        let state = &mut self.views.expanded;
+        match update.phase {
+            PanPhase::Started | PanPhase::Moved => {
+                let pull = update.total.y.clamp(0.0, height);
+                state.slide.set(1.0 - pull / height.max(1.0), 0.0);
+            }
+            PanPhase::Ended(release) => {
+                let dismiss = gesture::should_dismiss(
+                    release.total.y,
+                    release.velocity.y,
+                    gesture::DISMISS_DIST,
+                );
+                log::debug!(
+                    target: "aulos::touch",
+                    "expanded pull released at {:.0}dp, {:.0}dp/s: {}",
+                    release.total.y,
+                    release.velocity.y,
+                    if dismiss { "dismiss" } else { "spring back" }
+                );
+                if dismiss {
+                    self.set_expanded(false, cx);
+                    return;
+                }
+                state.slide.set(1.0, settle);
+            }
+            PanPhase::Cancelled => state.slide.set(1.0, settle),
+        }
+        cx.notify();
+    }
+
+    /// A touch swipe on the cover: it follows the finger; a swipe left skips to the next track,
+    /// right to the previous one, and the cover settles back either way. `reach` is how far (dp)
+    /// it may be drawn from the middle.
+    pub fn swipe_cover(&mut self, update: &PanUpdate, reach: f32, cx: &mut Context<Self>) {
+        let settle = self.settle_secs();
+        let state = &mut self.views.expanded;
+        match update.phase {
+            PanPhase::Started | PanPhase::Moved => {
+                state
+                    .cover_x
+                    .set(gesture::cover_follow(update.total.x, reach), 0.0);
+            }
+            PanPhase::Ended(release) => {
+                state.cover_x.set(0.0, settle);
+                let swipe = release.swipe();
+                log::debug!(target: "aulos::touch", "expanded cover released: {swipe:?}");
+                match swipe {
+                    Some(Swipe::Left) => self.next_track(cx),
+                    Some(Swipe::Right) => self.previous_track(cx),
+                    _ => {}
+                }
+            }
+            PanPhase::Cancelled => state.cover_x.set(0.0, settle),
+        }
+        cx.notify();
+    }
+
+    /// How long a gesture takes to settle (nothing under reduced motion).
+    pub(super) fn settle_secs(&self) -> f32 {
+        if self.session.config.config.reduce_motion {
+            0.0
+        } else {
+            gesture::SETTLE_SECS
+        }
+    }
+}
+
+/// The invisible zone that pulls the view down by a touch drag; it covers its parent.
+fn pull_zone(key: &'static str, height: f32, cx: &mut Context<AulosApp>) -> AnyElement {
+    let this = cx.entity();
+    gesture::pan_zone(
+        key,
+        Some(Axis::Vertical),
+        |total| total.y > 0.0,
+        move |update, _, cx| {
+            this.update(cx, |app, cx| app.pull_expanded(update, height, cx));
+        },
+    )
 }
 
 // -- shared with the mini player ---------------------------------------------------------------
@@ -348,7 +439,7 @@ pub(super) fn progress(app: &AulosApp, cx: &App, seek: &Entity<Slider>) -> Progr
     let track = app.session.playback.current_track.as_ref();
     let live = track.is_some_and(Track::is_live_stream);
     let duration = track.map_or(Duration::ZERO, |t| t.duration);
-    let position = app.session.playback.position;
+    let position = app.shown_position();
     let slider = seek.read(cx);
     let frac = if slider.dragging() {
         slider.value()
@@ -432,7 +523,7 @@ fn sync_sliders(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
         .map_or((Duration::ZERO, false), |t| {
             (t.duration, t.is_live_stream())
         });
-    let position = app.session.playback.position;
+    let position = app.shown_position();
     let fraction = if duration.is_zero() {
         0.0
     } else {
@@ -479,7 +570,29 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
         .occlude()
         .overflow_hidden()
         .child(back);
-    root = root.child(header(app, track.as_ref(), width, cx));
+    // Touch: pull down to close. The phone layout's whole view is the handle (its lyrics keep
+    // the touch for themselves); wider layouts keep the lyrics and the queue (which scroll
+    // vertically) out of it and use the header and the left column.
+    let phone = width < 760.0;
+    if phone {
+        root = root
+            .child(pull_zone("pull", height, cx))
+            .child(phone_header(app, track.as_ref(), cx));
+    } else {
+        root = root.child(header(app, track.as_ref(), width, cx));
+        root = root.child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .w_full()
+                .h(dp(HEADER_H))
+                .child(pull_zone("pull-header", height, cx)),
+        );
+    }
+    if app.views.expanded.sliding() {
+        window.request_animation_frame();
+    }
     let Some(track) = track else {
         return root
             .child(
@@ -505,7 +618,12 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
         .lyrics_for
         .as_ref()
         .is_some_and(|(id, src)| *id == track.id && *src == track.source_uri);
-    if state.show_lyrics && !known {
+    let wants_lyrics = if phone {
+        state.lyrics_open
+    } else {
+        state.show_lyrics
+    };
+    if wants_lyrics && !known {
         state.lyrics_for = Some((track.id, track.source_uri.clone()));
         state.lyric_cur = None;
         state.online_asked = false;
@@ -515,7 +633,10 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
         }
     }
 
-    let pad = if width < 760.0 { 24.0 } else { 56.0 };
+    if phone {
+        return phone_view(app, window, root, &track, width, height, cx);
+    }
+    let pad = 56.0;
     let body_w = width - 2.0 * pad;
     let body_h = (height - HEADER_H - 32.0).max(0.0);
     let mut body = div()
@@ -527,14 +648,19 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
         .flex()
         .flex_row()
         .gap(dp(48.0));
-    if width < 760.0 {
-        body = body.child(left_column(app, window, &track, body_w, body_h + 24.0, cx));
-    } else {
-        let col_w = (body_w - 48.0) / 2.0;
-        body = body
-            .child(left_column(app, window, &track, col_w, body_h + 24.0, cx))
-            .child(right_column(app, window, &track, col_w, body_h, cx));
-    }
+    let col_w = (body_w - 48.0) / 2.0;
+    body = body
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .w(dp(col_w))
+                .h_full()
+                .child(pull_zone("pull-left", height, cx)),
+        )
+        .child(left_column(app, window, &track, col_w, body_h + 24.0, cx))
+        .child(right_column(app, window, &track, col_w, body_h, cx));
     root.child(body).into_any_element()
 }
 
@@ -731,6 +857,81 @@ fn header(
     root.into_any_element()
 }
 
+/// The big cover: crossfading from the previous one, following a sideways swipe (a skip), and
+/// a double tap favourites the track.
+fn cover_view(
+    app: &mut AulosApp,
+    window: &mut Window,
+    track: &Track,
+    cover_size: f32,
+    cx: &mut Context<AulosApp>,
+) -> gpui::Stateful<gpui::Div> {
+    let pal = app.pal;
+    // Cover, crossfading from the previous one.
+    let key = track.cover_key();
+    let large = app.cover_large.clone();
+    let thumb = app.covers.thumb(&key, &app.session.library.covers, cx);
+    let image = match (large, thumb) {
+        (Some(large), _) => Some(gpui::ImageSource::from(large)),
+        (None, Some(thumb)) => Some(gpui::ImageSource::from(thumb)),
+        (None, None) => None,
+    };
+    let t = app.views.expanded.fade(motion::CROSSFADE);
+    if t < 1.0 {
+        window.request_animation_frame();
+    }
+    let mut art = cover(image, cover_size, 10.0, &key, pal);
+    if let (Some(prev), true) = (app.views.expanded.prev_cover.clone(), t < 1.0) {
+        art = art.child(fill_image(prev, 1.0 - t));
+    }
+    let cover_x = app.views.expanded.cover_x.value();
+    let swipe = {
+        let this = cx.entity();
+        let reach = cover_size * 0.5;
+        gesture::pan_zone(
+            "cover-swipe",
+            Some(Axis::Horizontal),
+            |_| true,
+            move |update, _, cx| {
+                this.update(cx, |app, cx| app.swipe_cover(update, reach, cx));
+            },
+        )
+    };
+    div()
+        .id("expanded-cover")
+        .relative()
+        .left(dp(cover_x))
+        .flex_none()
+        .rounded(dp(10.0))
+        .shadow(vec![if app.compact() {
+            // A big blurred shadow is a heavy fill on a phone GPU; a tight one reads the same.
+            BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.35).into(),
+                offset: point(px(0.0), px(8.0)),
+                blur_radius: px(16.0),
+                spread_radius: px(0.0),
+                inset: false,
+            }
+        } else {
+            BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.55).into(),
+                offset: point(px(0.0), px(30.0)),
+                blur_radius: px(60.0),
+                spread_radius: px(0.0),
+                inset: false,
+            }
+        }])
+        .on_click(cx.listener(|app, event: &gpui::ClickEvent, _, cx| {
+            if event.click_count() == 2
+                && let Some(track) = app.session.playback.current_track.clone()
+            {
+                app.toggle_favorite(&track, cx);
+            }
+        }))
+        .child(art)
+        .child(swipe)
+}
+
 fn left_column(
     app: &mut AulosApp,
     window: &mut Window,
@@ -750,42 +951,7 @@ fn left_column(
     let total = cover_size + 22.0 + INFO_H + extra;
     let top = ((col_h - total) / 2.0).max(0.0);
 
-    // Cover, crossfading from the previous one.
-    let key = track.cover_key();
-    let large = app.cover_large.clone();
-    let thumb = app.covers.thumb(&key, &app.session.library.covers, cx);
-    let image = match (large, thumb) {
-        (Some(large), _) => Some(gpui::ImageSource::from(large)),
-        (None, Some(thumb)) => Some(gpui::ImageSource::from(thumb)),
-        (None, None) => None,
-    };
-    let t = app.views.expanded.fade(motion::CROSSFADE);
-    if t < 1.0 {
-        window.request_animation_frame();
-    }
-    let mut art = cover(image, cover_size, 10.0, &key, pal);
-    if let (Some(prev), true) = (app.views.expanded.prev_cover.clone(), t < 1.0) {
-        art = art.child(fill_image(prev, 1.0 - t));
-    }
-    let art = div()
-        .id("expanded-cover")
-        .flex_none()
-        .rounded(dp(10.0))
-        .shadow(vec![BoxShadow {
-            color: gpui::hsla(0.0, 0.0, 0.0, 0.55).into(),
-            offset: point(px(0.0), px(30.0)),
-            blur_radius: px(60.0),
-            spread_radius: px(0.0),
-            inset: false,
-        }])
-        .on_click(cx.listener(|app, event: &gpui::ClickEvent, _, cx| {
-            if event.click_count() == 2
-                && let Some(track) = app.session.playback.current_track.clone()
-            {
-                app.toggle_favorite(&track, cx);
-            }
-        }))
-        .child(art);
+    let art = cover_view(app, window, track, cover_size, cx);
 
     // Title block.
     let fav = app
@@ -984,6 +1150,497 @@ fn left_column(
                 .child(div().h(dp(22.0)))
                 .child(info),
         )
+        .into_any_element()
+}
+
+// -- the phone layout ----------------------------------------------------------------------------
+
+const PHONE_HEADER_H: f32 = 56.0;
+/// The docked "Up next" strip at the bottom edge.
+const PEEK_H: f32 = 88.0;
+const PHONE_PAD: f32 = 24.0;
+/// Finger-sized hit area of the buttons.
+const HIT: f32 = 48.0;
+
+/// The top bar of the phone layout: collapse, "Playing from <album>", and the track's menu.
+fn phone_header(app: &AulosApp, track: Option<&Track>, cx: &mut Context<AulosApp>) -> AnyElement {
+    let collapse = IconButton::new("expanded-collapse", Icon::CaretDown, hex(SUB), white(0.12))
+        .size(HIT, 26.0)
+        .tip(aulos_core::fl!("expanded-collapse-tip"))
+        .on_click(cx.listener(|app, _, _, cx| app.set_expanded(false, cx)));
+    let mut root = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .w_full()
+        .h(dp(PHONE_HEADER_H))
+        .child(
+            div()
+                .absolute()
+                .top(dp((PHONE_HEADER_H - HIT) / 2.0))
+                .left(dp(8.0))
+                .child(collapse),
+        );
+    let Some(track) = track else {
+        return root.into_any_element();
+    };
+    let heading = if track.album.is_empty() {
+        aulos_core::fl!("expanded-heading-now-playing")
+    } else {
+        aulos_core::fl!("expanded-heading-album")
+    };
+    let reduce = app.session.config.config.reduce_motion;
+    let mut center = div()
+        .absolute()
+        .top(dp(8.0))
+        .left(dp(8.0 + HIT + 4.0))
+        .right(dp(8.0 + HIT + 4.0))
+        .flex()
+        .flex_col()
+        .items_center()
+        .child(
+            div()
+                .h(dp(14.0))
+                .max_w_full()
+                .truncate()
+                .text_size(dp(10.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(hex(CAPTION))
+                .child(heading.to_uppercase()),
+        );
+    if !track.album.is_empty() {
+        center = center.child(
+            div().mt(dp(4.0)).w_full().flex().justify_center().child(
+                div().max_w_full().child(
+                    Marquee::new(("expanded-album", 0usize), track.album.clone())
+                        .size(14.0, 20.0)
+                        .weight(FontWeight::SEMIBOLD)
+                        .color(gpui::rgb(0xffffff))
+                        .bg(rgba(6, 18, 24, 0.7))
+                        .reduce_motion(reduce)
+                        .centered(),
+                ),
+            ),
+        );
+    }
+    let menu_track = track.clone();
+    let more = IconButton::new("expanded-more", Icon::DotsThree, hex(SUB), white(0.12))
+        .size(HIT, 26.0)
+        .tip(aulos_core::fl!("expanded-more"))
+        .on_click(cx.listener(move |app, _, window, cx| {
+            let mut menu = menus::track_menu(
+                app,
+                &menu_track,
+                Some(aulos_core::player::party::stop_after_flag()),
+            );
+            if crate::viz::SUPPORTED {
+                menu = menu.separator().action(
+                    Icon::Waveform,
+                    aulos_core::fl!("viz-toggle"),
+                    |app, _, cx| {
+                        app.set_expanded(false, cx);
+                        app.set_visualizer(true, cx);
+                    },
+                );
+            }
+            app.open_menu(menu, MenuAnchor::At(point(px(0.0), px(0.0))), window, cx);
+        }));
+    root = root.child(center).child(
+        div()
+            .absolute()
+            .top(dp((PHONE_HEADER_H - HIT) / 2.0))
+            .right(dp(8.0))
+            .child(more),
+    );
+    root.into_any_element()
+}
+
+/// The phone's now-playing page: cover (or lyrics), title, seek, transport and a row of secondary
+/// actions in the lower half, and the "Up next" strip docked at the bottom edge.
+fn phone_view(
+    app: &mut AulosApp,
+    window: &mut Window,
+    root: gpui::Stateful<gpui::Div>,
+    track: &Track,
+    width: f32,
+    height: f32,
+    cx: &mut Context<AulosApp>,
+) -> AnyElement {
+    let accent = app.accent;
+    let body_w = width - 2.0 * PHONE_PAD;
+    let fav = app
+        .session
+        .library
+        .favorite_state(Some(track), &track.key())
+        .unwrap_or(track.is_favorite);
+    let reduce = app.session.config.config.reduce_motion;
+    let lyrics_open = app.views.expanded.lyrics_open;
+
+    // Title (one or two lines), artist line and the heart.
+    let text_w = body_w - HIT - 4.0;
+    let two_rows = text_width(window, &track.title, 24.0, FontWeight::SEMIBOLD, false) > text_w;
+    let title_h = if two_rows { 58.0 } else { 30.0 };
+    let info_h = title_h + 26.0;
+    let heart_track = track.clone();
+    let heart = IconButton::new(
+        "expanded-heart",
+        Icon::Heart,
+        if fav { accent.fill } else { hex(SUB) },
+        white(0.12),
+    )
+    .size(HIT, 26.0)
+    .tip(if fav {
+        aulos_core::fl!("favorite-remove")
+    } else {
+        aulos_core::fl!("favorite-add")
+    })
+    .when(fav, IconButton::filled)
+    .on_click(cx.listener(move |app, _, _, cx| app.toggle_favorite(&heart_track, cx)));
+    let info = div()
+        .flex_none()
+        .flex()
+        .flex_row()
+        .items_start()
+        .w_full()
+        .h(dp(info_h))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .h(dp(title_h))
+                        .line_height(dp(29.0))
+                        .text_size(dp(24.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(gpui::rgb(0xffffff))
+                        .line_clamp(2)
+                        .child(track.title.clone()),
+                )
+                .child(
+                    div().mt(dp(2.0)).child(
+                        Marquee::new(("expanded-sub", 0usize), subtitle(track))
+                            .size(15.0, 22.0)
+                            .color(hex(SUB))
+                            .bg(rgba(6, 14, 18, 0.9))
+                            .reduce_motion(reduce),
+                    ),
+                ),
+        )
+        .child(
+            div()
+                .flex_none()
+                .mt(dp(if two_rows { 4.0 } else { 0.0 }))
+                .child(heart),
+        );
+
+    // Seek bar and times.
+    let seek = app.views.expanded.seek.clone();
+    let prog = seek.as_ref().map(|s| progress(app, cx, s));
+    let (elapsed, remaining) = prog.map(|p| (p.elapsed, p.remaining)).unwrap_or_default();
+    let seek_block = div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .w_full()
+        .child(div().h(dp(28.0)).flex().items_center().children(seek))
+        .child(
+            div()
+                .h(dp(16.0))
+                .flex()
+                .flex_row()
+                .justify_between()
+                .font_family(FONT_MONO)
+                .text_size(dp(12.0))
+                .text_color(hex(SUB))
+                .child(elapsed)
+                .child(remaining),
+        );
+
+    let style = TransportStyle {
+        side: HIT,
+        side_icon: 22.0,
+        skip: 56.0,
+        skip_icon: 28.0,
+        disc: 72.0,
+        disc_icon: 32.0,
+        gap: None,
+        halo: false,
+    };
+    let transport = transport_row(app, "expanded-transport", &style, cx);
+    let secondary = secondary_row(app, track, cx);
+
+    // What is left of the page is the cover's.
+    const SECONDARY_H: f32 = HIT;
+    let fixed = info_h + 12.0 + 44.0 + 8.0 + 72.0 + 8.0 + SECONDARY_H + 16.0;
+    let slot_h = (height - PHONE_HEADER_H - PEEK_H - fixed).max(96.0);
+    let cover_size = body_w.min(slot_h - 8.0).max(96.0);
+    let slot = div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .w_full()
+        .h(dp(slot_h));
+    let slot = if lyrics_open {
+        // The lyrics scroll on their own: they keep the touch from the page's pull.
+        slot.child(
+            div()
+                .id("expanded-lyrics-slot")
+                .size_full()
+                .occlude()
+                .rounded(dp(12.0))
+                .bg(gpui::black().opacity(0.22))
+                .child(lyrics_view(app, window, track, cx)),
+        )
+    } else {
+        slot.child(cover_view(app, window, track, cover_size, cx))
+    };
+
+    let body = div()
+        .absolute()
+        .top(dp(PHONE_HEADER_H))
+        .left(dp(PHONE_PAD))
+        .w(dp(body_w))
+        .bottom(dp(PEEK_H))
+        .flex()
+        .flex_col()
+        .child(slot)
+        .child(div().h(dp(12.0)).flex_none())
+        .child(info)
+        .child(seek_block)
+        .child(div().h(dp(8.0)).flex_none())
+        .child(transport)
+        .child(div().h(dp(8.0)).flex_none())
+        .child(secondary);
+    root.child(body)
+        .child(up_next_peek(app, cx))
+        .into_any_element()
+}
+
+/// Volume, lyrics, rating and queue: one 48 dp row. While the volume is open the row is the
+/// volume control instead.
+fn secondary_row(app: &AulosApp, track: &Track, cx: &mut Context<AulosApp>) -> AnyElement {
+    let accent = app.accent;
+    let volume = app.current_volume();
+    let muted = volume <= 0.001;
+    let speaker = if muted {
+        Icon::SpeakerX
+    } else if volume < 0.4 {
+        Icon::SpeakerLow
+    } else {
+        Icon::SpeakerHigh
+    };
+    let speaker_color = if muted { app.pal.danger } else { hex(SUB) };
+    let volume_open = app.views.expanded.volume_open;
+    let button = |id: &'static str, glyph: Icon, color: Rgba| {
+        IconButton::new(id, glyph, color, white(0.12))
+            .size(HIT, 26.0)
+            .filled()
+    };
+    let row = div()
+        .flex_none()
+        .flex()
+        .flex_row()
+        .items_center()
+        .w_full()
+        .h(dp(HIT));
+    if volume_open {
+        return row
+            .gap(dp(8.0))
+            .child(
+                button("expanded-mute", speaker, speaker_color)
+                    .tip(if muted {
+                        aulos_core::fl!("expanded-unmute")
+                    } else {
+                        aulos_core::fl!("expanded-mute")
+                    })
+                    .on_click(cx.listener(|app, _, _, cx| app.toggle_mute(cx))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .children(app.views.expanded.volume.clone()),
+            )
+            .child(
+                button("expanded-volume-close", Icon::Check, hex(SUB)).on_click(cx.listener(
+                    |app, _, _, cx| {
+                        app.views.expanded.volume_open = false;
+                        cx.notify();
+                    },
+                )),
+            )
+            .into_any_element();
+    }
+    let lyrics_open = app.views.expanded.lyrics_open;
+    let rating = track.rating.unwrap_or(0);
+    let rate_track = track.clone();
+    row.justify_between()
+        .child(
+            button("expanded-volume-open", speaker, speaker_color)
+                .tip(aulos_core::fl!("volume"))
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.views.expanded.volume_open = true;
+                    cx.notify();
+                })),
+        )
+        .child(
+            button(
+                "expanded-lyrics",
+                Icon::MicrophoneStage,
+                if lyrics_open { accent.fill } else { hex(SUB) },
+            )
+            .tip(aulos_core::fl!("lyrics"))
+            .when(lyrics_open, IconButton::filled)
+            .on_click(cx.listener(|app, _, _, cx| {
+                let state = &mut app.views.expanded;
+                state.lyrics_open = !state.lyrics_open;
+                cx.notify();
+            })),
+        )
+        .child(
+            button(
+                "expanded-rate",
+                Icon::Star,
+                if rating > 0 { accent.fill } else { hex(SUB) },
+            )
+            .tip(aulos_core::fl!("rate-track"))
+            .when(rating > 0, IconButton::filled)
+            .on_click(cx.listener(move |app, _, window, cx| {
+                let mut menu = Menu::new();
+                menu.entries
+                    .push(crate::overlay::MenuEntry::Heading(aulos_core::fl!(
+                        "rate-track"
+                    )));
+                for stars in (0..=5u8).rev() {
+                    let label = format!(
+                        "{}{}",
+                        "\u{2605}".repeat(usize::from(stars)),
+                        "\u{2606}".repeat(usize::from(5 - stars))
+                    );
+                    let track = rate_track.clone();
+                    menu = menu.item(
+                        MenuItem::new(None, label)
+                            .checked(stars == rating)
+                            .on_select(move |app, _, cx| app.rate(&track, stars, cx)),
+                    );
+                }
+                app.open_menu(menu, MenuAnchor::At(point(px(0.0), px(0.0))), window, cx);
+            })),
+        )
+        .child(
+            button("expanded-queue", Icon::Queue, hex(SUB))
+                .tip(aulos_core::fl!("nowbar-queue"))
+                .on_click(cx.listener(|app, _, _, cx| app.toggle_sheet(Sheet::Queue, cx))),
+        )
+        .into_any_element()
+}
+
+/// The docked "Up next" strip: the next title and the queue position; a tap or a pull upwards
+/// opens the queue sheet.
+fn up_next_peek(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
+    let (next, position, total) = match app.session.playback.player.as_ref() {
+        Some(p) => {
+            let queue = p.queue();
+            let index = p.queue_index();
+            (queue.get(index + 1).cloned(), index + 1, queue.len())
+        }
+        None => (None, 0, 0),
+    };
+    let this = cx.entity();
+    let swipe = gesture::pan_zone(
+        "peek-swipe",
+        Some(Axis::Vertical),
+        |total| total.y < 0.0,
+        move |update, _, cx| {
+            if let PanPhase::Ended(release) = update.phase
+                && (release.swipe() == Some(Swipe::Up) || release.total.y <= -48.0)
+            {
+                log::debug!(target: "aulos::touch", "up-next peek pulled open");
+                this.update(cx, |app, cx| app.open_sheet(Sheet::Queue, cx));
+            }
+        },
+    );
+    div()
+        .id("expanded-peek")
+        .absolute()
+        .bottom_0()
+        .left_0()
+        .w_full()
+        .h(dp(PEEK_H))
+        .rounded_tl(dp(16.0))
+        .rounded_tr(dp(16.0))
+        .bg(gpui::black().opacity(0.34))
+        .on_click(cx.listener(|app, _, _, cx| app.open_sheet(Sheet::Queue, cx)))
+        .child(
+            div()
+                .absolute()
+                .top(dp(8.0))
+                .left_0()
+                .w_full()
+                .flex()
+                .justify_center()
+                .child(div().w(dp(36.0)).h(dp(4.0)).rounded(dp(2.0)).bg(white(0.4))),
+        )
+        .child(
+            div()
+                .absolute()
+                .top(dp(22.0))
+                .left(dp(PHONE_PAD))
+                .right(dp(PHONE_PAD))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(dp(12.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .h(dp(14.0))
+                                .text_size(dp(10.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(hex(CAPTION))
+                                .child(aulos_core::fl!("expanded-up-next").to_uppercase()),
+                        )
+                        .child(
+                            div()
+                                .mt(dp(2.0))
+                                .h(dp(22.0))
+                                .truncate()
+                                .text_size(dp(15.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(gpui::rgb(0xffffff))
+                                .child(match &next {
+                                    Some(t) => t.title.clone(),
+                                    None => aulos_core::fl!("expanded-nothing-queued"),
+                                }),
+                        )
+                        .child(
+                            div()
+                                .h(dp(16.0))
+                                .truncate()
+                                .text_size(dp(12.0))
+                                .text_color(hex(CAPTION))
+                                .children(next.as_ref().map(|t| t.artist.clone())),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .font_family(FONT_MONO)
+                        .text_size(dp(12.0))
+                        .text_color(hex(CAPTION))
+                        .child(format!("{position}/{total}")),
+                ),
+        )
+        .child(swipe)
         .into_any_element()
 }
 
@@ -1260,7 +1917,7 @@ fn lyrics_view(
     track: &Track,
     cx: &mut Context<AulosApp>,
 ) -> AnyElement {
-    let pos_ms = app.session.playback.position.as_millis() as u64;
+    let pos_ms = app.shown_position().as_millis() as u64;
     let duration_ms = track.duration.as_millis() as u64;
     let loading = app.session.playback.lyrics_loading;
     let searched = app.views.expanded.online_asked;

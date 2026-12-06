@@ -21,14 +21,14 @@ pub const ARTIST_INFO_CONCURRENCY: usize = 2;
 /// once*, not how many get queued).
 const MAX_PER_VISIT: usize = 40;
 
-/// A fetched artist photo: decoded RGBA pixels, ready for the UI to turn into
+/// A fetched artist photo: decoded BGRA pixels, ready for the UI to turn into
 /// an image handle.
 #[derive(Debug, Clone)]
 pub struct ArtistPhoto {
     pub name: String,
     pub width: u32,
     pub height: u32,
-    pub rgba: Vec<u8>,
+    pub bgra: Vec<u8>,
 }
 
 /// Artist biographies and the bookkeeping around fetching them. (The photos
@@ -77,11 +77,11 @@ impl ArtistInfoState {
             self.bios.insert(outcome.name.clone(), bio);
             resolved = true;
         }
-        let photo = outcome.image.map(|(width, height, rgba)| ArtistPhoto {
+        let photo = outcome.image.map(|(width, height, bgra)| ArtistPhoto {
             name: outcome.name.clone(),
             width,
             height,
-            rgba,
+            bgra,
         });
         resolved |= photo.is_some();
         if photo.is_some() {

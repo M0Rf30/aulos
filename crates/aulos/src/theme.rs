@@ -38,9 +38,11 @@ pub mod size {
     pub const NOW_BAR: f32 = 76.0;
     pub const TOOLBAR: f32 = 56.0;
     pub const MINI_BAR: f32 = 64.0;
-    pub const TAB_BAR: f32 = 56.0;
+    pub const TAB_BAR: f32 = 80.0;
     /// Smallest hit target on touch.
-    pub const TOUCH: f32 = 44.0;
+    pub const TOUCH: f32 = 48.0;
+    /// A two-line track row on the phone layout.
+    pub const TRACK_ROW_COMPACT: f32 = 64.0;
     /// The layout never gets narrower than this: zoom is capped to fit.
     pub const MIN_WIDTH: f32 = 320.0;
 }
@@ -82,6 +84,24 @@ impl WidthClass {
 /// Font families (registered in `fonts.rs`).
 pub const FONT: &str = "Geist";
 pub const FONT_MONO: &str = "Geist Mono";
+
+/// Times and counts: the mono face on desktop, tabular figures of the UI font on the phone
+/// layout (letter-spaced mono reads as noise at 11-12 dp).
+pub trait FiguresExt: gpui::Styled + Sized {
+    fn figures(self, compact: bool) -> Self {
+        if compact {
+            self.font_family(FONT)
+                .font_features(gpui::FontFeatures(std::sync::Arc::new(vec![(
+                    "tnum".to_owned(),
+                    1,
+                )])))
+        } else {
+            self.font_family(FONT_MONO)
+        }
+    }
+}
+
+impl<T: gpui::Styled + Sized> FiguresExt for T {}
 
 /// Neutral colours of one theme.
 #[derive(Clone, Copy, Debug)]
@@ -152,7 +172,7 @@ impl Palette {
             text_1: pick(0xD6D2CA, 0x3B3833),
             text_15: pick(0xC2BDB4, 0x3B3833),
             text_2: pick(0xA8A39A, 0x5E5A53),
-            text_3: pick(0x888378, 0x77726A),
+            text_3: pick(0x888378, 0x6B665E),
             text_4: pick(0x6A665F, 0x8F8A81),
             text_5: pick(0x4A4642, 0xBDB8AF),
             reed: pick(0xE07A5F, 0xB4543C),

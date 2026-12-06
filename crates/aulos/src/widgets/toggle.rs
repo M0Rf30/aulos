@@ -36,8 +36,8 @@ impl RenderOnce for Toggle {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (p, a) = (cx.pal(), cx.accent());
         let on = self.on;
-        let el = div()
-            .id(self.id)
+        let touch = cfg!(target_os = "android") || super::gesture::touch_ui();
+        let track = div()
             .relative()
             .flex_none()
             .w(dp(34.0))
@@ -53,6 +53,20 @@ impl RenderOnce for Toggle {
                     .rounded(dp(7.0))
                     .bg(if on { a.on_fill } else { p.text_1 }),
             );
+        // On touch the 34 x 20 switch sits in a 48 dp square that takes the tap.
+        let el = if touch {
+            div()
+                .id(self.id)
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .w(dp(48.0))
+                .h(dp(48.0))
+                .child(track)
+        } else {
+            track.id(self.id)
+        };
         let el = el
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());

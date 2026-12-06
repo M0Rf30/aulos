@@ -56,7 +56,7 @@ pub struct OnlineIcon {
     pub url: String,
     pub width: u32,
     pub height: u32,
-    pub rgba: Vec<u8>,
+    pub bgra: Vec<u8>,
 }
 
 /// Every asynchronous result and tick the session understands; see the
@@ -1033,7 +1033,7 @@ mod tests {
                 url: "u".into(),
                 width: 1,
                 height: 1,
-                rgba: vec![0; 4],
+                bgra: vec![0; 4],
             }),
         });
         assert_eq!(loaded.changes.online_icons.len(), 1);

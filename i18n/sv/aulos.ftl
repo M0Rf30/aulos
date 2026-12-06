@@ -1709,3 +1709,15 @@ tray-quit = Avsluta
 tagger-submission-incomplete = Inskickningen är ofullständig: vissa AcoustID-förfrågningar misslyckades
 tagger-submission-batch-size-zero = Inskickningen misslyckades: AcoustID avvisade förfrågan som för stor
 tagger-submission-too-many-retries = Inskickningen misslyckades: gav upp efter för många försök
+
+# Phone layout
+sidebar-library = Bibliotek
+toolbar-sort = Sortera
+toolbar-view-grid = Rutnätsvy
+toolbar-view-list = Listvy
+sort-duration = Längd
+search-empty-title = Sök i din musik
+search-empty-body = Hitta album, artister och låtar i ditt bibliotek.
+search-no-results-title = Inga resultat
+search-no-results-body = Inget matchar ”{ $query }”.
+notification-permission-context = Tillåt aviseringar för att styra uppspelningen från låsskärmen och aviseringspanelen.

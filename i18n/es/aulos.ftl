@@ -1709,3 +1709,15 @@ tray-quit = Salir
 tagger-submission-incomplete = Envío incompleto: algunas solicitudes a AcoustID fallaron
 tagger-submission-batch-size-zero = Envío fallido: AcoustID rechazó la solicitud por ser demasiado grande
 tagger-submission-too-many-retries = Envío fallido: se renunció tras demasiados intentos
+
+# Phone layout
+sidebar-library = Biblioteca
+toolbar-sort = Ordenar
+toolbar-view-grid = Vista de cuadrícula
+toolbar-view-list = Vista de lista
+sort-duration = Duración
+search-empty-title = Busca tu música
+search-empty-body = Encuentra álbumes, artistas y canciones de tu biblioteca.
+search-no-results-title = Sin resultados
+search-no-results-body = Nada coincide con «{ $query }».
+notification-permission-context = Permite las notificaciones para controlar la reproducción desde la pantalla de bloqueo y el panel de notificaciones.

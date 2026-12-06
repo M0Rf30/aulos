@@ -1865,3 +1865,15 @@ tray-quit = Ukončit
 tagger-submission-incomplete = Odeslání neúplné: některé požadavky AcoustID selhaly
 tagger-submission-batch-size-zero = Odeslání se nezdařilo: AcoustID požadavek odmítl jako příliš velký
 tagger-submission-too-many-retries = Odeslání se nezdařilo: vzdáno po příliš mnoha pokusech
+
+# Phone layout
+sidebar-library = Knihovna
+toolbar-sort = Řadit
+toolbar-view-grid = Zobrazení mřížky
+toolbar-view-list = Zobrazení seznamu
+sort-duration = Délka
+search-empty-title = Hledejte ve své hudbě
+search-empty-body = Najděte alba, interprety a skladby ve své knihovně.
+search-no-results-title = Žádné výsledky
+search-no-results-body = Nic neodpovídá „{ $query }“.
+notification-permission-context = Povolte oznámení, abyste mohli ovládat přehrávání z obrazovky uzamčení a oznamovacího panelu.

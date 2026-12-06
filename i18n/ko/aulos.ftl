@@ -1631,3 +1631,15 @@ tray-quit = 종료
 tagger-submission-incomplete = 제출이 완료되지 않았습니다. 일부 AcoustID 요청이 실패했습니다
 tagger-submission-batch-size-zero = 제출 실패: AcoustID가 요청이 너무 크다며 거부했습니다
 tagger-submission-too-many-retries = 제출 실패: 너무 많이 시도한 후 중단했습니다
+
+# Phone layout
+sidebar-library = 라이브러리
+toolbar-sort = 정렬
+toolbar-view-grid = 격자 보기
+toolbar-view-list = 목록 보기
+sort-duration = 길이
+search-empty-title = 음악 검색
+search-empty-body = 라이브러리에서 앨범, 아티스트, 곡을 찾아보세요.
+search-no-results-title = 결과 없음
+search-no-results-body = “{ $query }”와(과) 일치하는 항목이 없습니다.
+notification-permission-context = 잠금 화면과 알림 창에서 재생을 제어하려면 알림을 허용하세요.

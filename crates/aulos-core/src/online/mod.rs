@@ -76,7 +76,7 @@ pub(crate) fn request_error(what: &str, url: &str, error: reqwest::Error) -> Str
 /// Largest icon / artwork body [`fetch_icon`] accepts.
 const ICON_MAX_BYTES: u64 = 8 * 1024 * 1024;
 
-/// Fetches a podcast artwork / station favicon URL and decodes it into RGBA
+/// Fetches a podcast artwork / station favicon URL and decodes it into BGRA
 /// pixels at most [`ONLINE_ICON_MAX_DIM`](crate::library::CoverArt::ONLINE_ICON_MAX_DIM)
 /// on a side. The fetch is async; the decode is CPU work and runs on the
 /// blocking pool, off the async reactor.
@@ -84,7 +84,7 @@ pub async fn fetch_icon(url: String) -> Option<(u32, u32, Vec<u8>)> {
     let response = http().get(&url).send().await.ok()?;
     let bytes = read_capped_response(response, ICON_MAX_BYTES).await.ok()?;
     crate::task::spawn_blocking(move || {
-        crate::library::CoverArt::decode_thumbnail(
+        crate::library::CoverArt::decode_thumbnail_bgra(
             &bytes,
             crate::library::CoverArt::ONLINE_ICON_MAX_DIM,
         )

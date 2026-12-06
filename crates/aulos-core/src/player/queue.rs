@@ -17,7 +17,7 @@
 //! - `unshuffled`: the canonical (never-shuffled) track order — what
 //!   turning shuffle back off restores.
 //! - `order`: the actual current PLAY order (materialized, so
-//!   `Player::queue()` can still hand back a plain `&[Track]`). Identical
+//!   `Player::queue()` can still hand back a plain slice). Identical
 //!   in content and sequence to `unshuffled` whenever `shuffle` is `false`.
 //! - `origin`: same length as `order`; `origin[i]` is the index into
 //!   `unshuffled` that `order[i]` corresponds to. Lets `set_shuffle(false)`
@@ -39,6 +39,7 @@ use crate::config::RepeatMode;
 use crate::fl;
 use crate::format::format_duration_coarse;
 use crate::library::Track;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Restart the current track instead of moving to the previous one when
@@ -98,8 +99,10 @@ pub struct QueueGroup {
 /// un-shuffling), and repeat mode.
 #[derive(Debug, Clone)]
 pub struct PlayQueue {
-    unshuffled: Vec<Track>,
-    order: Vec<Track>,
+    /// Shared with the library: queueing the whole library is a pointer copy per entry,
+    /// not a deep copy of every tag string.
+    unshuffled: Vec<Arc<Track>>,
+    order: Vec<Arc<Track>>,
     /// `origin[i]` = index into `unshuffled` that `order[i]` came from.
     origin: Vec<usize>,
     /// `kinds[c]` = why `unshuffled[c]` is queued; same length as
@@ -156,17 +159,17 @@ impl PlayQueue {
 
     /// The currently-playing (or about-to-play) track.
     pub fn current(&self) -> Option<&Track> {
-        self.order.get(self.index)
+        self.order.get(self.index).map(|t| &**t)
     }
 
     /// The full queue in PLAY order (shuffle already applied).
-    pub fn order(&self) -> &[Track] {
+    pub fn order(&self) -> &[Arc<Track>] {
         &self.order
     }
 
     /// Track at a given PLAY-order position.
     pub fn get(&self, play_idx: usize) -> Option<&Track> {
-        self.order.get(play_idx)
+        self.order.get(play_idx).map(|t| &**t)
     }
 
     /// Whether shuffle is currently enabled.
@@ -243,14 +246,15 @@ impl PlayQueue {
             .iter_mut()
             .chain(self.order.iter_mut())
             .filter(|t| &*t.provider_id == provider_id && t.has_key(track_id))
-            .for_each(&mut f);
+            .for_each(|t| f(Arc::make_mut(t)));
     }
 
     /// Replace the queue with `tracks`, positioned at `start` (clamped to
     /// the last valid index). If shuffle is currently enabled, the new
     /// queue is immediately shuffled with the `start` entry pinned as the
     /// current one.
-    pub fn set(&mut self, tracks: Vec<Track>, start: usize) {
+    pub fn set(&mut self, tracks: Vec<impl Into<Arc<Track>>>, start: usize) {
+        let tracks: Vec<Arc<Track>> = tracks.into_iter().map(Into::into).collect();
         self.context_label = common_album(&tracks);
         self.kinds = vec![QueueOrigin::Context; tracks.len()];
         self.unshuffled = tracks.clone();
@@ -269,7 +273,8 @@ impl PlayQueue {
     /// Append tracks to the end of the queue (both play order and
     /// canonical order — appending has one unambiguous meaning regardless
     /// of shuffle state).
-    pub fn append(&mut self, new: Vec<Track>) {
+    pub fn append(&mut self, new: Vec<impl Into<Arc<Track>>>) {
+        let new: Vec<Arc<Track>> = new.into_iter().map(Into::into).collect();
         if new.is_empty() {
             return;
         }
@@ -284,7 +289,8 @@ impl PlayQueue {
     /// Insert tracks right after the currently-playing entry in PLAY
     /// order. Falls back to [`Self::append`] when the queue is empty (no
     /// "current" to insert after).
-    pub fn insert_next(&mut self, new: Vec<Track>) {
+    pub fn insert_next(&mut self, new: Vec<impl Into<Arc<Track>>>) {
+        let new: Vec<Arc<Track>> = new.into_iter().map(Into::into).collect();
         if new.is_empty() {
             return;
         }
@@ -322,7 +328,7 @@ impl PlayQueue {
             return None;
         }
         let was_current = play_idx == self.index;
-        let removed = self.order.remove(play_idx);
+        let removed = Arc::unwrap_or_clone(self.order.remove(play_idx));
         let canonical_idx = self.origin.remove(play_idx);
         self.unshuffled.remove(canonical_idx);
         self.kinds.remove(canonical_idx);
@@ -348,7 +354,7 @@ impl PlayQueue {
                 });
             }
         }
-        let new_current = self.order.get(self.index).cloned();
+        let new_current = self.order.get(self.index).map(|t| Track::clone(t));
         Some(RemoveOutcome {
             removed,
             was_current,
@@ -430,18 +436,18 @@ impl PlayQueue {
             return None;
         }
         if auto && self.repeat == RepeatMode::One {
-            return self.order.get(self.index).cloned();
+            return self.order.get(self.index).map(|t| Track::clone(t));
         }
         let len = self.order.len();
         if self.index + 1 < len {
             self.index += 1;
-            return self.order.get(self.index).cloned();
+            return self.order.get(self.index).map(|t| Track::clone(t));
         }
         self.index = 0;
         if self.repeat == RepeatMode::None {
             None
         } else {
-            self.order.first().cloned()
+            self.order.first().map(|t| Track::clone(t))
         }
     }
 
@@ -453,15 +459,15 @@ impl PlayQueue {
             return None;
         }
         if self.repeat == RepeatMode::One {
-            return self.order.get(self.index);
+            return self.order.get(self.index).map(|t| &**t);
         }
         let len = self.order.len();
         if self.index + 1 < len {
-            self.order.get(self.index + 1)
+            self.order.get(self.index + 1).map(|t| &**t)
         } else if self.repeat == RepeatMode::None {
             None
         } else {
-            self.order.first()
+            self.order.first().map(|t| &**t)
         }
     }
 
@@ -482,8 +488,7 @@ impl PlayQueue {
                 self.index = self.order.len() - 1;
                 self.order
                     .get(self.index)
-                    .cloned()
-                    .map(PreviousAction::Track)
+                    .map(|t| PreviousAction::Track(Track::clone(t)))
             } else {
                 Some(PreviousAction::Restart)
             };
@@ -491,8 +496,7 @@ impl PlayQueue {
         self.index -= 1;
         self.order
             .get(self.index)
-            .cloned()
-            .map(PreviousAction::Track)
+            .map(|t| PreviousAction::Track(Track::clone(t)))
     }
 
     // -- Shuffle / repeat toggles --
@@ -541,7 +545,7 @@ impl PlayQueue {
 }
 
 /// The album every non-empty-album track of `tracks` shares, if any.
-fn common_album(tracks: &[Track]) -> Option<String> {
+fn common_album(tracks: &[Arc<Track>]) -> Option<String> {
     let first = tracks.first()?.album.as_str();
     (!first.is_empty() && tracks.iter().all(|t| t.album == first)).then(|| first.to_owned())
 }
@@ -684,6 +688,28 @@ mod tests {
         q.order().iter().map(|t| t.id).collect()
     }
 
+    // -- sharing with the library --
+
+    /// Queueing library tracks shares them (no deep copy of the tags), and an in-queue edit
+    /// leaves the library's copy alone.
+    #[test]
+    fn queued_library_tracks_are_shared_until_edited() {
+        let library: Vec<Arc<Track>> = (1..=3).map(|id| Arc::new(track(id))).collect();
+        let mut q = PlayQueue::new();
+        q.set(library.clone(), 0);
+        assert!(
+            q.order()
+                .iter()
+                .zip(&library)
+                .all(|(queued, lib)| Arc::ptr_eq(queued, lib))
+        );
+        let key = library[1].id.to_string();
+        q.update_tracks("local", &key, |t| t.rating = Some(5));
+        assert_eq!(q.get(1).and_then(|t| t.rating), Some(5));
+        assert_eq!(library[1].rating, None);
+        assert!(Arc::ptr_eq(&q.order()[0], &library[0]));
+    }
+
     // -- in-place updates --
 
     /// Issue #38: a rating given while playing must still be there after
@@ -734,7 +760,7 @@ mod tests {
     #[test]
     fn set_on_empty_queue_then_populate() {
         let mut q = PlayQueue::new();
-        q.set(Vec::new(), 0);
+        q.set(Vec::<Track>::new(), 0);
         assert!(q.is_empty());
         q.append(tracks(&[1]));
         assert_eq!(ids(&q), vec![1]);

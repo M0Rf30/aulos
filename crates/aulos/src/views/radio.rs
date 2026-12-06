@@ -267,6 +267,12 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
                 cx.notify();
             })),
         );
+    // Title, tabs and the add button wrap onto a second line on a phone instead of clipping.
+    let header = if app.compact() {
+        header.flex_wrap().gap_y(dp(8.0))
+    } else {
+        header
+    };
 
     let mut page = div()
         .size_full()

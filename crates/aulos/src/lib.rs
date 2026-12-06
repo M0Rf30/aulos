@@ -16,6 +16,10 @@ mod dialogs;
 #[cfg(ui)]
 mod fonts;
 #[cfg(ui)]
+mod framestats;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod heap;
+#[cfg(ui)]
 mod host;
 #[cfg(ui)]
 mod media_session;
@@ -25,6 +29,8 @@ mod nav;
 mod notify;
 #[cfg(ui)]
 mod overlay;
+#[cfg(ui)]
+mod position;
 #[cfg(ui)]
 mod route;
 #[cfg(ui)]
@@ -54,7 +60,16 @@ pub fn run() {
     use gpui_platform::application;
     use tracing_subscriber::EnvFilter;
 
+    // zbus (behind the file dialogs and the tray) keeps a tokio runtime of its own for its
+    // blocking calls and sizes it to every core; two workers are plenty. Our own runtime below
+    // sets its size explicitly.
+    if std::env::var_os("TOKIO_WORKER_THREADS").is_none() {
+        // SAFETY: first statement of `run`, before this process starts any thread.
+        unsafe { std::env::set_var("TOKIO_WORKER_THREADS", "2") };
+    }
     aulos_core::desktop::stream_identity::apply();
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    heap::limit_arenas();
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env()

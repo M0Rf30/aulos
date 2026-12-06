@@ -1709,3 +1709,15 @@ tray-quit = Çık
 tagger-submission-incomplete = Gönderim tamamlanamadı: bazı AcoustID istekleri başarısız oldu
 tagger-submission-batch-size-zero = Gönderim başarısız: AcoustID isteği çok büyük olduğu için reddetti
 tagger-submission-too-many-retries = Gönderim başarısız: çok fazla denemeden sonra vazgeçildi
+
+# Phone layout
+sidebar-library = Kitaplık
+toolbar-sort = Sırala
+toolbar-view-grid = Izgara görünümü
+toolbar-view-list = Liste görünümü
+sort-duration = Süre
+search-empty-title = Müziğinde ara
+search-empty-body = Kitaplığındaki albümleri, sanatçıları ve şarkıları bul.
+search-no-results-title = Sonuç yok
+search-no-results-body = “{ $query }” ile eşleşen bir şey yok.
+notification-permission-context = Kilit ekranından ve bildirim panelinden oynatmayı denetlemek için bildirimlere izin ver.

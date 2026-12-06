@@ -1710,3 +1710,15 @@ tray-quit = Esci
 tagger-submission-incomplete = Invio incompleto: alcune richieste ad AcoustID sono fallite
 tagger-submission-batch-size-zero = Invio non riuscito: AcoustID ha rifiutato la richiesta perché troppo grande
 tagger-submission-too-many-retries = Invio non riuscito: rinuncia dopo troppi tentativi
+
+# Phone layout
+sidebar-library = Libreria
+toolbar-sort = Ordina
+toolbar-view-grid = Vista a griglia
+toolbar-view-list = Vista a elenco
+sort-duration = Durata
+search-empty-title = Cerca nella tua musica
+search-empty-body = Trova album, artisti e brani nella tua libreria.
+search-no-results-title = Nessun risultato
+search-no-results-body = Nessuna corrispondenza per “{ $query }”.
+notification-permission-context = Consenti le notifiche per controllare la riproduzione dalla schermata di blocco e dalla tendina delle notifiche.

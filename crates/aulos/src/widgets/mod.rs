@@ -7,6 +7,7 @@ mod bar;
 mod button;
 mod cover;
 mod drag;
+pub mod gesture;
 mod icon;
 mod input;
 mod libkit;
@@ -16,6 +17,7 @@ mod popup;
 mod rating;
 mod secret;
 mod select;
+pub mod sheet;
 mod slider;
 mod states;
 mod text;
@@ -28,9 +30,10 @@ pub use badge::{keycap, quality_badge, tag_badge};
 pub use bar::progress_bar;
 pub use button::{BackRow, Chip, IconButton, Pill, PillKind};
 pub use cover::{
-    CoverCache, avatar_tile, cover, placeholder, render_image, seed_colors, tilt, tilt_box_scale,
+    CoverCache, avatar_tile, bgra_image, cover, placeholder, render_image, seed_colors, tilt,
+    tilt_box_scale,
 };
-pub use drag::{RowDrag, draggable};
+pub use drag::{RowDrag, TouchReorder, draggable};
 pub use icon::{Icon, icon};
 pub use input::{
     EditMenuRequest, InputCancel, InputField, OpenEditMenu, TextField,
@@ -38,7 +41,8 @@ pub use input::{
 };
 pub use libkit::{
     avatar, brand_mark, cover_scrim, cover_track_row, current_key, diagonal, hero_gradient,
-    more_trigger, play_disc, quality_of, scanning_banner, section_title, title_count, track_row,
+    more_trigger, phone_more, play_disc, quality_of, scanning_banner, section_title, title_count,
+    track_row,
 };
 pub use list::uniform_rows;
 pub use marquee::{Marquee, text_width};
@@ -51,4 +55,4 @@ pub use states::{EmptyState, skeleton};
 pub use text::{caps_label, ellipsis, mono, page_title};
 pub use toggle::Toggle;
 pub use tooltip::tip;
-pub use track_row::{Columns, HEADER_HEIGHT, TrackHeader, row_height};
+pub use track_row::{Columns, HEADER_HEIGHT, Phone, TrackHeader, row_height};

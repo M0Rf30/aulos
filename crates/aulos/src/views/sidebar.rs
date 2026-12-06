@@ -55,6 +55,10 @@ fn progress(app: &AulosApp) -> f32 {
 
 /// The width the sidebar takes right now, in dp.
 pub fn width(app: &AulosApp) -> f32 {
+    // The phone layout has no sidebar: pages get the whole window.
+    if app.compact() {
+        return 0.0;
+    }
     size::SIDEBAR + (size::RAIL - size::SIDEBAR) * progress(app)
 }
 
