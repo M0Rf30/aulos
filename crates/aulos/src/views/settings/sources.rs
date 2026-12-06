@@ -827,12 +827,14 @@ fn tls_row(env: &Env, accept: bool, index: usize) -> Div {
         .items_center()
         .gap(dp(10.0))
         .child(
-            Toggle::new("accept-invalid-certs", accept).on_change(env.act(move |app, on, _, cx| {
-                if let Some(s) = app.session.providers.subsonic_edit_states.get_mut(index) {
-                    s.accept_invalid_certs = on;
-                }
-                cx.notify();
-            })),
+            Toggle::new("accept-invalid-certs", accept).on_change(env.act(
+                move |app, on, _, cx| {
+                    if let Some(s) = app.session.providers.subsonic_edit_states.get_mut(index) {
+                        s.accept_invalid_certs = on;
+                    }
+                    cx.notify();
+                },
+            )),
         )
         .child(
             div()

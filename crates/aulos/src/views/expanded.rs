@@ -638,7 +638,8 @@ fn header(
     }
 
     let buttons = usize::from(crate::viz::SUPPORTED)
-        + usize::from(AulosApp::mini_supported()) + usize::from(narrow);
+        + usize::from(AulosApp::mini_supported())
+        + usize::from(narrow);
     let side = 20.0
         + buttons as f32 * 40.0
         + if with_volume {

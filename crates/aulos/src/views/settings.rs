@@ -521,7 +521,10 @@ pub fn notify_folders_needing_access(app: &mut AulosApp, cx: &mut Context<AulosA
             Icon::FolderSimple,
             "",
             aulos_core::fl!("settings-folders-need-access-subject"),
-            format!(" {}", aulos_core::fl!("settings-folders-need-access-suffix")),
+            format!(
+                " {}",
+                aulos_core::fl!("settings-folders-need-access-suffix")
+            ),
             Some(crate::toast::ToastAction::AllowMusicFolders),
             cx,
         );
