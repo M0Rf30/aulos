@@ -111,7 +111,24 @@ fn convert_file(job: &ConvertJob, source: &Path) -> Result<u64, ConvertError> {
         keep_front_cover(tags);
         write_output_tags(&out_path, tags);
     }
-    Ok(file_len(&out_path))
+    let len = file_len(&out_path);
+    deliver(job, &out_path)?;
+    Ok(len)
+}
+
+/// Hands the finished `out_path` to the platform's output staging (see
+/// [`super::OutputStaging`]), if there is one; its failure fails the job and leaves nothing
+/// behind.
+fn deliver(job: &ConvertJob, out_path: &Path) -> Result<(), ConvertError> {
+    let Some(staging) = super::STAGING.get() else {
+        return Ok(());
+    };
+    staging
+        .deliver(&settings(job).out_dir, out_path)
+        .map_err(|reason| {
+            let _ = std::fs::remove_file(out_path);
+            ConvertError::Io(std::io::Error::other(reason))
+        })
 }
 
 /// Size of `path` in bytes; 0 if it can't be read.
@@ -208,6 +225,7 @@ fn cue_split(job: &ConvertJob) -> Result<u64, ConvertError> {
             },
         );
         total_bytes += file_len(&out_path);
+        deliver(job, &out_path)?;
     }
     Ok(total_bytes)
 }

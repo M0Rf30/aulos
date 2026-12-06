@@ -5,6 +5,7 @@
 //! `NativeActivity`, whose glue calls [`android_main`] on its own thread.
 
 pub mod media;
+pub mod storage;
 
 use android_activity::AndroidApp;
 use jni::objects::{JObject, JString, JValue};
@@ -455,6 +456,7 @@ fn android_main(android: AndroidApp) {
     }
     ensure_audio_permission(base.as_deref());
     aulos_core::desktop::browser::set_url_opener(open_url);
+    storage::install();
     install_presets(&android);
     aulos_core::i18n::init_from_system();
     aulos_core::online::transport::install();

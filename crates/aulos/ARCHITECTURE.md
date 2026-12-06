@@ -86,8 +86,9 @@ app.toast(text, cx); app.toast_error(text, cx);
 app.toast_rich(Icon::.., prefix, subject, suffix, Some(ToastAction::RestoreStation(station)), cx);
 ```
 Add a toast action by extending `ToastAction` (`toast.rs`) and `toasts::run_action`.
-File dialogs (xdg portal): `app.pick_folder(title, cx, |app, path, cx| ..)`, `pick_file`, `pick_files`
-(`Option<dialogs::Filter>`), `save_file(title, name, filter, cx, done)`.
+File dialogs (xdg portal; Android: the Storage Access Framework, `android/storage.rs` and `Storage.java`): `app.pick_folder(title, cx, |app, path, cx| ..)`, `pick_file`, `pick_files`
+(`Option<dialogs::Filter>`), `save_file(title, name, filter, cx, done)`. On Android a saved file is staged: after writing it, call
+`dialogs::commit_save(&path)` (a no-op elsewhere).
 Text fields: `InputField::new(cx)` stored in the page `State`; draw `TextField::new(&field)
 .placeholder(..).leading(Icon::..).on_submit(|window, cx| ..)`; read `field.text(cx)`,
 `set_text`, `clear`, `focus(window, cx)`; observe edits by subscribing to

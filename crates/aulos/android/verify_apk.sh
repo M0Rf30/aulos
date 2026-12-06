@@ -9,7 +9,9 @@
 #
 # * the manifest launches dev.gpui.mobile.GpuiInputActivity and declares the media service;
 # * classes.dex (the media service) and classes2.dex (the activity) are in it;
-# * the activity's dex has the methods gpui_ce_mobile calls (gpuiShowKeyboard, ...);
+# * the activity's dex has the methods gpui_ce_mobile calls (gpuiShowKeyboard, ...), forwards
+#   activity results, and has the Storage Access Framework helper the file dialogs use
+#   (io.github.m0rf30.aulos.Storage);
 # * every native library exports what Java binds by name (nativeInsets, nativeIme) and what
 #   android-activity starts from (ANativeActivity_onCreate), so an UnsatisfiedLinkError cannot
 #   hide until the first keyboard.
@@ -45,9 +47,11 @@ done
 unzip -p "$apk" classes2.dex > "$work/classes2.dex"
 dump=$("$tools/dexdump" "$work/classes2.dex")
 for method in gpuiShowKeyboard gpuiHideKeyboard gpuiResetComposition gpuiUpdateInputSnapshot \
-  nativeInsets nativeIme; do
+  nativeInsets nativeIme onActivityResult start redirectDir commitFile commitSave nativeResult; do
   grep -q "name *: '$method'" <<<"$dump" || fail "classes2.dex has no $method"
 done
+grep -q "Class descriptor *: 'Lio/github/m0rf30/aulos/Storage;'" <<<"$dump" ||
+  fail "classes2.dex has no io.github.m0rf30.aulos.Storage"
 
 mapfile -t libs < <(grep -E '^lib/[^/]+/lib.*\.so$' <<<"$listing")
 [ "${#libs[@]}" -gt 0 ] || fail "no native library in the APK"

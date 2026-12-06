@@ -5,6 +5,7 @@ package dev.gpui.mobile;
 
 import android.app.NativeActivity;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Insets;
@@ -90,6 +91,14 @@ public class GpuiInputActivity extends NativeActivity {
             reportInsets(insets);
             return view.onApplyWindowInsets(insets);
         });
+    }
+
+    /** The file, folder and save dialogs of {@link io.github.m0rf30.aulos.Storage}. */
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (!io.github.m0rf30.aulos.Storage.onActivityResult(this, requestCode, resultCode, data)) {
+            super.onActivityResult(requestCode, resultCode, data);
+        }
     }
 
     /** The home screen, not the end of the app: playback goes on in the background. */

@@ -2267,7 +2267,10 @@ fn export(app: &mut AulosApp, sel: &Sel, cx: &mut Context<AulosApp>) {
         app.toast(aulos_core::fl!("playlists-export-empty"), cx);
         return;
     };
-    let relative = app.session.config.config.m3u_relative_paths;
+    // A staged file (Android) is written away from where it ends up: entries relative to it
+    // would point nowhere.
+    let relative =
+        app.session.config.config.m3u_relative_paths && !crate::dialogs::SAVES_ARE_STAGED;
     let default_name = format!(
         "{}.m3u8",
         aulos_core::library::playlist_io::sanitize_file_name(&name)
@@ -2283,7 +2286,13 @@ fn export(app: &mut AulosApp, sel: &Sel, cx: &mut Context<AulosApp>) {
                 path.set_extension("m3u8");
             }
             cx.spawn(async move |this, cx| {
-                let result = aulos_core::session::export_playlist(source, path, relative).await;
+                let result =
+                    aulos_core::session::export_playlist(source, path.clone(), relative).await;
+                // The file may be a staged copy of the document the user chose.
+                let result = match result {
+                    Ok(outcome) => crate::dialogs::commit_save(&path).await.map(|()| outcome),
+                    Err(reason) => Err(reason),
+                };
                 this.update(cx, |app, cx| match result {
                     Ok(outcome) => {
                         let file = outcome

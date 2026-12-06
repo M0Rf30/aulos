@@ -462,6 +462,29 @@ pub fn finished_batch(jobs: &[ConvertJob]) -> Option<(usize, usize)> {
     Some((counts.done, counts.failed))
 }
 
+/// Where converter output goes when its folder cannot be written by path (Android's scoped
+/// storage lets an app create files by path only in some places; other folders it reaches
+/// through a grant that needs the platform's file API). Installed once by the platform
+/// ([`set_output_staging`]); a desktop build installs none and writes where it is told to.
+pub trait OutputStaging: Send + Sync + 'static {
+    /// A scratch directory to write to instead of `out_dir`, or `None` when files can be
+    /// written to `out_dir` itself. Blocking.
+    fn stage(&self, out_dir: &Path) -> Option<PathBuf>;
+
+    /// Called for every finished output `file`, tags included, below `staged_dir` (a directory
+    /// [`stage`](Self::stage) returned, or the real output folder when it returned `None`, which
+    /// then needs nothing done): moves it to its place under the folder the staging stands in
+    /// for. Blocking.
+    fn deliver(&self, staged_dir: &Path, file: &Path) -> Result<(), String>;
+}
+
+static STAGING: std::sync::OnceLock<Box<dyn OutputStaging>> = std::sync::OnceLock::new();
+
+/// Installs the platform's [`OutputStaging`]; `false` when one is installed already.
+pub fn set_output_staging(staging: impl OutputStaging) -> bool {
+    STAGING.set(Box::new(staging)).is_ok()
+}
+
 /// Number of conversion jobs allowed to run concurrently: the system's
 /// available parallelism, clamped to a sane range so a single-core box
 /// still gets one and a many-core one doesn't oversubscribe the disk/CPU
@@ -490,10 +513,18 @@ pub struct JobReport {
 /// otherwise.
 pub async fn run_job(job: ConvertJob) -> JobReport {
     let id = job.id;
-    let (state, output_bytes) = crate::task::spawn_blocking(move || match pipeline::run(&job) {
-        Ok(bytes) => (JobState::Done, bytes),
-        Err(ConvertError::Cancelled) => (JobState::Cancelled, 0),
-        Err(e) => (JobState::Failed(e.to_string()), 0),
+    let (state, output_bytes) = crate::task::spawn_blocking(move || {
+        let mut job = job;
+        if let (Some(staging), Some(settings)) = (STAGING.get(), job.settings.as_mut())
+            && let Some(staged) = staging.stage(&settings.out_dir)
+        {
+            settings.out_dir = staged;
+        }
+        match pipeline::run(&job) {
+            Ok(bytes) => (JobState::Done, bytes),
+            Err(ConvertError::Cancelled) => (JobState::Cancelled, 0),
+            Err(e) => (JobState::Failed(e.to_string()), 0),
+        }
     })
     .await
     .unwrap_or_else(|e| (JobState::Failed(format!("job panicked: {e}")), 0));
