@@ -118,7 +118,7 @@ jobs:
         run: cargo clippy --target wasm32-unknown-unknown -p aulos --locked -- -D warnings
 
       # The page itself: the same trunk build pages.yml deploys (index.html, wasm-bindgen glue,
-      # the wasm bundle), without the wasm-opt pass.
+      # the optimized wasm bundle).
       - name: Install trunk
         uses: taiki-e/install-action@v2
         with:
@@ -126,7 +126,7 @@ jobs:
 
       - name: Build web app
         working-directory: crates/aulos
-        run: trunk build
+        run: trunk build --release
 
   # The app is also meant to build as an Android APK (NativeActivity, `cargo apk`).
   # Ubuntu runners ship the SDK and NDK; cargo-apk signs with the debug key.
