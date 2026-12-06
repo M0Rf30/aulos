@@ -1,235 +1,179 @@
-//! Albums: a virtualised grid of covers, and the track list of the album that was opened.
+//! The albums page (grid / list) and the album detail route.
 
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 
+use aulos_core::config::ViewMode;
+use aulos_core::format::format_duration;
 use aulos_core::library::Album;
+use aulos_core::library::album_filter::{AlbumFilter, AlbumFilterCache};
+use aulos_core::library::queue_source::QueueSource;
+use aulos_core::library::release_kind::ReleaseKind;
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div, uniform_list,
+    AnyElement, ClickEvent, Context, ElementId, FontWeight, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, ScrollHandle, Stateful, StatefulInteractiveElement, Styled,
+    UniformListScrollHandle, Window, div, point, px, relative, uniform_list,
 };
 
 use super::{PageKey, menus};
 use crate::app::AulosApp;
+use crate::overlay::{CustomDialog, Menu, MenuAnchor};
 use crate::route::Route;
-use crate::theme::{FONT_MONO, dp, radius, sp};
-use crate::widgets::{Button, ContextMenuExt, Icon, IconButton, ListRow, cover};
+use crate::theme::{FONT_MONO, Palette, dp, radius};
+use crate::widgets::{
+    AnchorProbe, Chip, Columns, ContextMenuExt, EmptyState, Icon, Pill, PillKind, TrackHeader,
+    brand_mark, cover, cover_scrim, current_key, icon, keycap, more_trigger, play_disc,
+    quality_badge, quality_of, scanning_banner, skeleton, title_count, track_row,
+};
 
-const MIN_CARD: f32 = 148.0;
-const GAP_X: f32 = 20.0;
-const GAP_Y: f32 = 24.0;
+pub const MIN_CARD: f32 = 148.0;
+pub const GRID_GAP_X: f32 = 20.0;
+pub const GRID_GAP_Y: f32 = 24.0;
 /// Space under a card's cover: gap, title line, artist line.
-const CARD_TEXT: f32 = 9.0 + 18.0 + 17.0;
-const PAD: f32 = sp::S10;
-const BADGE_INSET: f32 = 8.0;
+pub const CARD_TEXT_H: f32 = 9.0 + 18.0 + 17.0;
+const LIST_ROW_H: f32 = 52.0;
+const LIST_HEADER_H: f32 = 32.0;
 
-/// UI-only state: the grid's scroll position and the highlighted track of an open album.
 #[derive(Default)]
 pub struct State {
+    filter: AlbumFilter,
+    cache: AlbumFilterCache,
+    /// Cached `(cover_key, index in library.albums)` of the open album.
+    detail: Option<(String, usize)>,
+    /// `Track::key` of the selected track in the album detail.
+    selected: Option<String>,
     grid_scroll: UniformListScrollHandle,
-    selected_track: usize,
+    list_scroll: UniformListScrollHandle,
+    detail_scroll: ScrollHandle,
 }
 
 pub fn enter(app: &mut AulosApp, _cx: &mut Context<AulosApp>) {
-    app.views.albums.selected_track = 0;
+    app.views.albums.selected = None;
+    app.views
+        .albums
+        .detail_scroll
+        .set_offset(point(px(0.0), px(0.0)));
 }
 
-/// Up / Down move the highlighted track of an open album, Enter plays from it.
-pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {
-    let Route::Album(cover_key) = app.route.clone() else {
-        return;
-    };
-    let count = app
-        .session
-        .library
-        .albums
-        .iter()
-        .find(|a| a.cover_key == cover_key)
-        .map_or(0, |a| a.tracks.len());
-    let state = &mut app.views.albums;
-    match key {
-        PageKey::Up => state.selected_track = state.selected_track.saturating_sub(1),
-        PageKey::Down => {
-            state.selected_track = (state.selected_track + 1).min(count.saturating_sub(1))
-        }
-        PageKey::Confirm => {
-            let start = state.selected_track;
-            app.play_album(&cover_key, start, cx);
-        }
+/// The name shown for an album; untagged files have none.
+pub fn album_title(name: &str) -> String {
+    if name.trim().is_empty() {
+        aulos_core::fl!("unknown-album")
+    } else {
+        name.to_owned()
     }
-    cx.notify();
+}
+
+pub fn year_suffix(year: u32) -> String {
+    if year > 0 {
+        format!(" · {year}")
+    } else {
+        String::new()
+    }
+}
+
+pub fn columns_for(width: f32) -> usize {
+    (((width + GRID_GAP_X) / (MIN_CARD + GRID_GAP_X)).floor() as usize).max(1)
+}
+
+pub fn card_width(width: f32, cols: usize) -> f32 {
+    ((width - GRID_GAP_X * (cols as f32 - 1.0)) / cols as f32).max(40.0)
+}
+
+/// Width of the page's content column in dp.
+fn content_width(app: &AulosApp) -> f32 {
+    (app.width - super::sidebar::width(app) - 2.0 * app.page_pad()).max(MIN_CARD)
 }
 
 pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
-    let page = div().flex_1().min_w_0().h_full().flex().flex_col();
-    if let Route::Album(key) = app.route.clone() {
-        let album = app
-            .session
-            .library
-            .albums
-            .iter()
-            .find(|a| a.cover_key == key)
-            .cloned();
-        return match album {
-            Some(album) => page.child(detail(app, album, cx)).into_any_element(),
-            None => {
-                app.navigate(Route::Albums, cx);
-                page.child(grid(app, window, cx)).into_any_element()
-            }
-        };
+    match app.route.clone() {
+        Route::Album(key) => detail(app, &key, cx),
+        _ => list_page(app, window, cx),
     }
-    page.child(grid(app, window, cx)).into_any_element()
 }
 
-fn heading(app: &AulosApp, title: String, count: Option<usize>) -> impl IntoElement {
-    let pal = app.pal;
-    div()
-        .flex()
-        .items_baseline()
-        .gap(dp(sp::S6))
-        .px(dp(PAD))
-        .pt(dp(sp::S9))
-        .pb(dp(sp::S7))
-        .child(
-            div()
-                .text_size(dp(26.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(title),
-        )
-        .children(count.map(|n| {
-            div()
-                .font_family(FONT_MONO)
-                .text_size(dp(13.0))
-                .text_color(pal.text_3)
-                .child(n.to_string())
-        }))
-}
+// ---------------------------------------------------------------------------
+// Album cards
+// ---------------------------------------------------------------------------
 
-fn grid(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
-    let pal = app.pal;
-    let total = app.session.library.visible_albums().len();
-    let head = heading(app, aulos_core::fl!("albums"), (total > 0).then_some(total));
-    if total == 0 {
-        let (title, body) = if app.session.library.scanning {
-            (aulos_core::fl!("albums-scanning"), String::new())
-        } else {
-            (
-                aulos_core::fl!("albums-empty-title"),
-                aulos_core::fl!("albums-empty-body"),
-            )
-        };
-        return div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(head)
-            .child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(dp(sp::S4))
-                    .child(
-                        div()
-                            .text_size(dp(18.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(title),
-                    )
-                    .child(div().text_color(pal.text_3).child(body)),
-            )
-            .into_any_element();
-    }
-
-    let avail = (app.width - super::sidebar::width(app) - 2.0 * PAD).max(MIN_CARD);
-    let cols = (((avail + GAP_X) / (MIN_CARD + GAP_X)).floor() as usize).max(1);
-    let card = (avail - GAP_X * (cols - 1) as f32) / cols as f32;
-    let row_height = card + CARD_TEXT + GAP_Y;
-    let rows = total.div_ceil(cols);
-
-    let list = uniform_list(
-        "albums-grid",
-        rows,
-        cx.processor(move |app, range: Range<usize>, _window, cx| {
-            range
-                .map(|row| {
-                    let mut line = div()
-                        .flex()
-                        .flex_row()
-                        .gap(dp(GAP_X))
-                        .h(dp(row_height))
-                        .flex_none();
-                    for index in row * cols..((row + 1) * cols).min(total) {
-                        let album = Arc::clone(&app.session.library.visible_albums()[index]);
-                        line = line.child(album_card(app, index, &album, card, cx));
-                    }
-                    line
-                })
-                .collect::<Vec<_>>()
-        }),
-    )
-    .track_scroll(&app.views.albums.grid_scroll)
-    .flex_1()
-    .px(dp(PAD));
-    div()
-        .size_full()
-        .flex()
-        .flex_col()
-        .child(head)
-        .child(list)
-        .into_any_element()
-}
-
-fn album_card(
+/// A grid card: cover with hover play / "…" and the playing marks, name and artist. A click
+/// opens the album.
+pub fn album_card(
     app: &mut AulosApp,
-    index: usize,
-    album: &Album,
-    width: f32,
     cx: &mut Context<AulosApp>,
-) -> impl IntoElement {
+    id: impl Into<ElementId>,
+    album: &Arc<Album>,
+    width: f32,
+) -> Stateful<gpui::Div> {
     let pal = app.pal;
     let accent = app.accent;
-    let playing = app.now_playing_key().as_deref() == Some(album.cover_key.as_str());
-    let image = app
-        .covers
-        .thumb(&album.cover_key, &app.session.library.covers, cx);
     let key = album.cover_key.clone();
-    let mut art = cover(image, width, radius::MD, &album.cover_key, pal);
+    let playing = app.now_playing_key().as_deref() == Some(key.as_str());
+    let image = app.covers.thumb(&key, &app.session.library.covers, cx);
+    let touch = app.compact();
+    let mut art = cover(image, width, radius::MD, &key, pal);
+    art = art.child(cover_scrim("card", radius::MD));
     if playing {
-        art = art.child(
-            div()
-                .absolute()
-                .size_full()
-                .rounded(dp(radius::MD))
-                .border_2()
-                .border_color(accent.fill),
-        );
-        art = art.child(
-            div()
-                .absolute()
-                .top(dp(BADGE_INSET))
-                .left(dp(BADGE_INSET))
-                .px(dp(sp::S3))
-                .h(dp(20.0))
-                .flex()
-                .items_center()
-                .rounded(dp(10.0))
-                .bg(accent.fill)
-                .text_color(accent.on_fill)
-                .text_size(dp(11.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(aulos_core::fl!("albums-playing-badge")),
-        );
+        art = art
+            .child(
+                div()
+                    .absolute()
+                    .size_full()
+                    .rounded(dp(radius::MD))
+                    .border_2()
+                    .border_color(accent.fill),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(dp(8.0))
+                    .bottom(dp(8.0))
+                    .h(dp(24.0))
+                    .px(dp(9.0))
+                    .flex()
+                    .items_center()
+                    .gap(dp(5.0))
+                    .rounded(dp(12.0))
+                    .bg(gpui::rgba(0x0F0E0DCC))
+                    .text_size(dp(11.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(accent.fill)
+                    .child(icon(Icon::SpeakerHigh, 12.0, false, accent.fill))
+                    .child(aulos_core::fl!("albums-playing-badge")),
+            );
     }
-    let subtitle = if album.year > 0 {
-        format!("{} · {}", album.artist, album.year)
+    let play_key = key.clone();
+    art = art.child(
+        play_disc(
+            "play",
+            "card",
+            40.0,
+            touch,
+            pal,
+            cx.listener(move |app, _: &ClickEvent, _, cx| app.play_album(&play_key, 0, cx)),
+        )
+        .right(dp(10.0))
+        .bottom(dp(10.0)),
+    );
+    let menu_album = album.clone();
+    art = art.child(more_trigger("more", "card", 22.0, cx, move |app| {
+        menus::album_menu(app, &menu_album)
+    }));
+
+    let quality = quality_of(album.quality);
+    let title_color = if playing {
+        accent.text
+    } else if album.name.trim().is_empty() {
+        pal.text_3
     } else {
-        album.artist.clone()
+        pal.text
     };
+    let open_key = key.clone();
     let menu_album = album.clone();
     div()
-        .id(("album", index))
+        .id(id)
+        .group("card")
         .flex()
         .flex_col()
         .flex_none()
@@ -239,7 +183,7 @@ fn album_card(
             menus::album_menu(app, &menu_album)
         })
         .on_click(cx.listener(move |app, _, _, cx| {
-            app.navigate(Route::Album(key.clone()), cx);
+            app.navigate(Route::Album(open_key.clone()), cx);
         }))
         .child(art)
         .child(
@@ -247,162 +191,1191 @@ fn album_card(
                 .mt(dp(9.0))
                 .h(dp(18.0))
                 .truncate()
+                .text_size(dp(13.5))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(album.name.clone()),
+                .text_color(title_color)
+                .child(album_title(&album.name)),
         )
         .child(
             div()
                 .h(dp(17.0))
-                .truncate()
-                .text_size(dp(12.5))
-                .text_color(pal.text_2)
-                .child(subtitle),
-        )
-}
-
-fn detail(app: &mut AulosApp, album: Arc<Album>, cx: &mut Context<AulosApp>) -> AnyElement {
-    let pal = app.pal;
-    let accent = app.accent;
-    let image = app
-        .covers
-        .thumb(&album.cover_key, &app.session.library.covers, cx);
-    let current = app
-        .session
-        .playback
-        .current_track
-        .as_ref()
-        .map(|t| (t.provider_id.clone(), t.source_uri.clone()));
-    let selected = app.views.albums.selected_track;
-    let play_key = album.cover_key.clone();
-
-    let facts = [
-        (!album.artist.is_empty()).then(|| album.artist.clone()),
-        (album.year > 0).then(|| album.year.to_string()),
-        Some(aulos_core::fl!(
-            "albums-song-count",
-            count = album.tracks.len()
-        )),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" · ");
-
-    let header = div()
-        .flex()
-        .items_end()
-        .gap(dp(sp::S9))
-        .px(dp(PAD))
-        .pb(dp(sp::S9))
-        .child(cover(image, 160.0, radius::MD, &album.cover_key, pal))
-        .child(
-            div()
                 .flex()
-                .flex_col()
-                .items_start()
-                .min_w_0()
-                .gap(dp(sp::S4))
-                .child(
-                    div()
-                        .text_size(dp(26.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(album.name.clone()),
-                )
-                .child(div().text_color(pal.text_2).child(facts))
-                .child(
-                    div().pt(dp(sp::S4)).child(
-                        Button::new(
-                            "album-play",
-                            aulos_core::fl!("nowbar-play"),
-                            accent.fill,
-                            accent.on_fill,
-                        )
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            let start = app.views.albums.selected_track;
-                            app.play_album(&play_key, start, cx);
-                        })),
-                    ),
-                ),
-        );
-
-    let mut rows = div().flex().flex_col().px(dp(PAD)).pb(dp(sp::S9));
-    for (i, track) in album.tracks.iter().enumerate() {
-        let is_current = current
-            .as_ref()
-            .is_some_and(|(p, u)| *p == track.provider_id && *u == track.source_uri);
-        let bg = if is_current {
-            Some(accent.row_tint)
-        } else if i == selected {
-            Some(pal.row_sel)
-        } else {
-            None
-        };
-        let key = album.cover_key.clone();
-        rows = rows.child(
-            ListRow::new(("track", i), 44.0, pal.hover)
-                .selected(bg)
-                .on_click(cx.listener(move |app, event: &ClickEvent, _, cx| {
-                    app.views.albums.selected_track = i;
-                    if event.click_count() >= 2 {
-                        app.play_album(&key, i, cx);
-                    } else {
-                        cx.notify();
-                    }
-                }))
-                .child(
-                    div()
-                        .w(dp(32.0))
-                        .flex_none()
-                        .text_right()
-                        .font_family(FONT_MONO)
-                        .text_size(dp(12.5))
-                        .text_color(pal.text_3)
-                        .child(if track.track_number > 0 {
-                            track.track_number.to_string()
-                        } else {
-                            String::new()
-                        }),
-                )
+                .items_center()
+                .gap(dp(6.0))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(if is_current { accent.text } else { pal.text })
-                        .child(track.title.clone()),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .font_family(FONT_MONO)
                         .text_size(dp(12.5))
-                        .text_color(pal.text_3)
-                        .child(aulos_core::format::format_duration(
-                            track.duration.as_secs(),
-                        )),
-                ),
-        );
+                        .text_color(pal.text_2)
+                        .child(format!("{}{}", album.artist, year_suffix(album.year))),
+                )
+                .children(quality.map(|q| quality_badge(q, pal))),
+        )
+}
+
+// ---------------------------------------------------------------------------
+// The page
+// ---------------------------------------------------------------------------
+
+fn list_page(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pal = app.pal;
+    let pad = app.page_pad();
+    let library = &app.session.library;
+    let total = library.albums.len();
+    let scanning = library.scanning;
+    let query = library.search_query().trim().to_owned();
+    let searching = !query.is_empty();
+
+    let title_only = |count: String| {
+        div().flex_none().px(dp(pad)).pt(dp(4.0)).child(title_count(
+            aulos_core::fl!("albums"),
+            Some(count),
+            pal,
+        ))
+    };
+
+    if total == 0 {
+        let body = if scanning {
+            loading_state(app, cx)
+        } else {
+            library_empty_state(app, cx)
+        };
+        return div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(title_only("0".into()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .px(dp(pad))
+                    .pt(dp(16.0))
+                    .child(body),
+            )
+            .into_any_element();
     }
 
+    let (visible, decades, genres) = {
+        let lib = &app.session.library;
+        app.views.albums.cache.get(
+            lib.visible_epoch(),
+            &app.views.albums.filter,
+            lib.visible_albums(),
+        )
+    };
+    let mut head = div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .px(dp(pad))
+        .pt(dp(4.0))
+        .pb(dp(9.0))
+        .child(title_count(
+            aulos_core::fl!("albums"),
+            Some(visible.len().to_string()),
+            pal,
+        ))
+        .child(div().h(dp(17.0)))
+        .child(filter_chips(app, &decades, &genres, cx));
+    if searching {
+        head = head.child(div().h(dp(10.0))).child(search_banner(
+            app,
+            visible.len(),
+            total,
+            &query,
+            cx,
+        ));
+    }
+    if scanning {
+        head = head
+            .child(div().h(dp(12.0)))
+            .child(scanning_banner(app, &aulos_core::fl!("albums-scanning")));
+    }
+
+    let body: AnyElement = if visible.is_empty() {
+        let (title, text, button) = if searching {
+            (
+                aulos_core::fl!("albums-no-match-search-title"),
+                aulos_core::fl!("albums-no-match-search-body"),
+                aulos_core::fl!("albums-no-match-search-clear"),
+            )
+        } else {
+            (
+                aulos_core::fl!("albums-no-match-filters-title"),
+                aulos_core::fl!("albums-no-match-filters-body"),
+                aulos_core::fl!("albums-no-match-filters-clear"),
+            )
+        };
+        EmptyState::new(Icon::VinylRecord, title, text)
+            .action(
+                Pill::new("albums-no-match-clear", button, PillKind::Secondary).on_click(
+                    cx.listener(move |app, _, window, cx| {
+                        if searching {
+                            app.clear_search(window, cx);
+                        } else {
+                            app.views.albums.filter = AlbumFilter::default();
+                            cx.notify();
+                        }
+                    }),
+                ),
+            )
+            .into_any_element()
+    } else {
+        match app.session.config.config.albums_view_mode {
+            ViewMode::Grid => grid(app, visible, cx),
+            ViewMode::List => list(app, visible, cx),
+        }
+    };
     div()
         .size_full()
         .flex()
         .flex_col()
-        .child(
-            div().px(dp(PAD - 8.0)).pt(dp(sp::S6)).pb(dp(sp::S6)).child(
-                IconButton::new("album-back", Icon::CaretLeft, pal.text_2, pal.hover)
-                    .on_click(cx.listener(|app, _, _, cx| app.go_back(cx))),
+        .child(head)
+        .child(div().flex_1().min_h_0().child(body))
+        .into_any_element()
+}
+
+fn filter_chips(
+    app: &AulosApp,
+    decades: &Arc<Vec<u32>>,
+    genres: &Arc<Vec<String>>,
+    cx: &mut Context<AulosApp>,
+) -> AnyElement {
+    let pal = app.pal;
+    let filter = &app.views.albums.filter;
+    let kinds: [(String, Option<ReleaseKind>); 6] = [
+        (aulos_core::fl!("albums-filter-all"), None),
+        (aulos_core::fl!("albums"), Some(ReleaseKind::Album)),
+        (aulos_core::fl!("albums-filter-eps"), Some(ReleaseKind::Ep)),
+        (
+            aulos_core::fl!("albums-filter-singles"),
+            Some(ReleaseKind::Single),
+        ),
+        (
+            aulos_core::fl!("albums-filter-compilations"),
+            Some(ReleaseKind::Compilation),
+        ),
+        (
+            aulos_core::fl!("albums-filter-live"),
+            Some(ReleaseKind::Live),
+        ),
+    ];
+    let mut row = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(dp(6.0));
+    for (i, (label, kind)) in kinds.into_iter().enumerate() {
+        row = row.child(
+            Chip::new(("kind", i), label, filter.kind == kind).on_click(cx.listener(
+                move |app, _, _, cx| {
+                    app.views.albums.filter.set_kind(kind);
+                    cx.notify();
+                },
+            )),
+        );
+    }
+    let separator = || div().w(dp(1.0)).h(dp(18.0)).mx(dp(4.0)).bg(pal.stroke);
+    if !decades.is_empty() {
+        let current = filter.decade;
+        let label = match current {
+            Some(d) => format!("{d}s"),
+            None => aulos_core::fl!("albums-filter-decade"),
+        };
+        let probe = AnchorProbe::new();
+        let trigger = probe.clone();
+        let decades = decades.clone();
+        row = row.child(separator()).child(
+            div().relative().child(probe.element()).child(
+                Chip::new("decade", label, current.is_some())
+                    .trailing(Icon::CaretDown)
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        let mut menu = Menu::new().width(140.0).item(
+                            crate::overlay::MenuItem::new(
+                                None,
+                                aulos_core::fl!("albums-filter-any-decade"),
+                            )
+                            .checked(current.is_none())
+                            .on_select(|app, _, cx| {
+                                app.views.albums.filter.set_decade(None);
+                                cx.notify();
+                            }),
+                        );
+                        for &d in decades.iter().rev() {
+                            menu = menu.item(
+                                crate::overlay::MenuItem::new(None, format!("{d}s"))
+                                    .checked(current == Some(d))
+                                    .on_select(move |app, _, cx| {
+                                        app.views.albums.filter.set_decade(Some(d));
+                                        cx.notify();
+                                    }),
+                            );
+                        }
+                        app.open_menu(menu, MenuAnchor::Below(trigger.bounds()), window, cx);
+                    })),
             ),
+        );
+    }
+    if !genres.is_empty() {
+        let current = filter.genre.clone();
+        let label = current
+            .clone()
+            .unwrap_or_else(|| aulos_core::fl!("genre-label"));
+        let genres = genres.clone();
+        row = row.child(
+            Chip::new("genre", label, current.is_some())
+                .trailing(Icon::CaretDown)
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    open_genre_picker(app, genres.clone(), window, cx);
+                })),
+        );
+    }
+    row = row.child(
+        Chip::new(
+            "favourites",
+            aulos_core::fl!("albums-filter-favourites"),
+            filter.favourites,
         )
-        .child(header)
+        .on_click(cx.listener(|app, _, _, cx| {
+            let on = app.views.albums.filter.favourites;
+            app.views.albums.filter.set_favourites(!on);
+            cx.notify();
+        })),
+    );
+    row.into_any_element()
+}
+
+/// The genre chip's list: a dialog, because a library can have far more genres than a menu fits.
+fn open_genre_picker(
+    app: &mut AulosApp,
+    genres: Arc<Vec<String>>,
+    window: &mut Window,
+    cx: &mut Context<AulosApp>,
+) {
+    let body: crate::overlay::DialogBody = Rc::new(move |app, _window, cx| {
+        let pal = app.pal;
+        let current = app.views.albums.filter.genre.clone();
+        let option = |id: ElementId,
+                      label: String,
+                      on: bool,
+                      value: Option<String>,
+                      cx: &mut Context<AulosApp>| {
+            div()
+                .id(id)
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .h(dp(30.0))
+                .px(dp(10.0))
+                .rounded(dp(radius::SM))
+                .cursor_pointer()
+                .text_size(dp(13.0))
+                .text_color(if on { pal.text } else { pal.text_1 })
+                .when_selected(on, pal)
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.views.albums.filter.set_genre(value.clone());
+                    app.close_dialog(cx);
+                }))
+                .child(div().truncate().child(label))
+                .children(on.then(|| icon(Icon::Check, 14.0, false, pal.text_2)))
+        };
+        let mut list = div()
+            .id("genre-picker-list")
+            .flex()
+            .flex_col()
+            .max_h(dp(360.0))
+            .overflow_y_scroll()
+            .child(option(
+                "genre-any".into(),
+                aulos_core::fl!("albums-filter-any-genre"),
+                current.is_none(),
+                None,
+                cx,
+            ));
+        for (i, genre) in genres.iter().enumerate() {
+            let on = current
+                .as_deref()
+                .is_some_and(|c| c.eq_ignore_ascii_case(genre));
+            list = list.child(option(
+                ("genre", i).into(),
+                genre.clone(),
+                on,
+                Some(genre.clone()),
+                cx,
+            ));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(dp(10.0))
+            .child(
+                div()
+                    .text_size(dp(15.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(aulos_core::fl!("genre-label")),
+            )
+            .child(list)
+            .into_any_element()
+    });
+    app.open_dialog(CustomDialog { width: 300.0, body }, window, cx);
+}
+
+/// Tiny extension: a selected-row background.
+trait SelectedBg: Styled + InteractiveElement + Sized {
+    fn when_selected(self, on: bool, pal: Palette) -> Self;
+}
+
+impl SelectedBg for Stateful<gpui::Div> {
+    fn when_selected(self, on: bool, pal: Palette) -> Self {
+        if on {
+            self.bg(pal.row_sel)
+        } else {
+            self.hover(move |s| s.bg(pal.hover))
+        }
+    }
+}
+
+fn search_banner(
+    app: &AulosApp,
+    matches: usize,
+    total: usize,
+    query: &str,
+    cx: &mut Context<AulosApp>,
+) -> AnyElement {
+    let pal = app.pal;
+    let artists = app.session.library.visible_artists().len();
+    let songs = app.session.library.visible_tracks().len();
+    let link = |id: &'static str, text: String, route: Route, cx: &mut Context<AulosApp>| {
+        div()
+            .id(id)
+            .cursor_pointer()
+            .text_size(dp(13.0))
+            .text_color(pal.text_1)
+            .underline()
+            .child(text)
+            .on_click(cx.listener(move |app, _, _, cx| app.navigate(route.clone(), cx)))
+    };
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(dp(8.0))
+        .text_size(dp(13.0))
         .child(
             div()
-                .id("album-tracks")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(rows),
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(pal.text)
+                .child(matches.to_string()),
+        )
+        .child(div().text_color(pal.text_2).child(aulos_core::fl!(
+            "albums-search-match-summary",
+            total = total,
+            query = query
+        )))
+        .child(div().text_color(pal.text_5).child("·"))
+        .child(link(
+            "search-artists",
+            aulos_core::fl!("albums-search-artist-count", count = artists),
+            Route::Artists,
+            cx,
+        ))
+        .child(link(
+            "search-songs",
+            aulos_core::fl!("albums-search-song-count", count = songs),
+            Route::Songs,
+            cx,
+        ))
+        .child(div().flex_1())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(dp(8.0))
+                .text_color(pal.text_2)
+                .child(aulos_core::fl!("albums-search-clears"))
+                .child(keycap("Esc", pal)),
         )
         .into_any_element()
+}
+
+fn loading_state(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
+    let width = content_width(app);
+    let cols = columns_for(width);
+    let card = card_width(width, cols);
+    let rows = 3;
+    let mut grid = div().flex().flex_col().gap(dp(GRID_GAP_Y));
+    for r in 0..rows {
+        let mut line = div().flex().flex_row().gap(dp(GRID_GAP_X));
+        for c in 0..cols {
+            let n = r * cols + c;
+            line = line.child(
+                div()
+                    .w(dp(card))
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap(dp(8.0))
+                    .child(div().w(dp(card)).h(dp(card)).child(skeleton(
+                        ("alb-sk", n),
+                        None,
+                        card,
+                        cx,
+                    )))
+                    .child(
+                        div()
+                            .w(relative(0.78))
+                            .child(skeleton(("alb-sk-t", n), None, 11.0, cx)),
+                    )
+                    .child(div().w(relative(0.52)).child(skeleton(
+                        ("alb-sk-a", n),
+                        None,
+                        10.0,
+                        cx,
+                    ))),
+            );
+        }
+        grid = grid.child(line);
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap(dp(16.0))
+        .child(scanning_banner(app, &aulos_core::fl!("albums-scanning")))
+        .child(grid)
+        .into_any_element()
+}
+
+/// The empty-library state with the brand bars and the two ways to get music in.
+fn library_empty_state(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pal = app.pal;
+    let go = |id: &'static str,
+              label: String,
+              glyph: Icon,
+              kind: PillKind,
+              w: f32,
+              cx: &mut Context<AulosApp>| {
+        Pill::new(id, label, kind)
+            .icon(glyph)
+            .height(34.0)
+            .min_width(w)
+            .on_click(cx.listener(|app, _, _, cx| app.navigate(Route::Settings, cx)))
+    };
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(dp(8.0))
+        .child(brand_mark(pal))
+        .child(div().h(dp(16.0)))
+        .child(
+            div()
+                .text_size(dp(21.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(pal.text)
+                .child(aulos_core::fl!("albums-empty-title")),
+        )
+        .child(
+            div()
+                .max_w(dp(440.0))
+                .text_size(dp(14.0))
+                .text_color(pal.text_2)
+                .text_center()
+                .child(aulos_core::fl!("albums-empty-body")),
+        )
+        .child(div().h(dp(6.0)))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .gap(dp(8.0))
+                .child(go(
+                    "albums-add-folder",
+                    aulos_core::fl!("albums-empty-add-folder"),
+                    Icon::FolderPlus,
+                    PillKind::Accent,
+                    170.0,
+                    cx,
+                ))
+                .child(go(
+                    "albums-connect",
+                    aulos_core::fl!("albums-empty-connect-server"),
+                    Icon::Plug,
+                    PillKind::Secondary,
+                    190.0,
+                    cx,
+                )),
+        )
+        .into_any_element()
+}
+
+fn grid(app: &mut AulosApp, visible: Arc<Vec<usize>>, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pad = app.page_pad();
+    let width = content_width(app);
+    let cols = columns_for(width);
+    let card = card_width(width, cols);
+    let row_height = card + CARD_TEXT_H + GRID_GAP_Y;
+    let total = visible.len();
+    let rows = total.div_ceil(cols);
+    uniform_list(
+        "albums-grid",
+        rows,
+        cx.processor(move |app, range: Range<usize>, _window, cx| {
+            range
+                .map(|row| {
+                    let mut line = div()
+                        .flex()
+                        .flex_row()
+                        .gap(dp(GRID_GAP_X))
+                        .h(dp(row_height))
+                        .flex_none();
+                    for slot in row * cols..((row + 1) * cols).min(total) {
+                        let vi = visible[slot];
+                        let Some(album) = app.session.library.visible_albums().get(vi).cloned()
+                        else {
+                            continue;
+                        };
+                        line = line.child(album_card(app, cx, ("album", slot), &album, card));
+                    }
+                    line
+                })
+                .collect::<Vec<_>>()
+        }),
+    )
+    .track_scroll(&app.views.albums.grid_scroll)
+    .size_full()
+    .px(dp(pad))
+    .into_any_element()
+}
+
+/// Column widths of the list view; the album column takes the rest.
+struct ListCols;
+
+impl ListCols {
+    const GAP: f32 = 14.0;
+    const YEAR: f32 = 56.0;
+    const KIND: f32 = 90.0;
+    const TRACKS: f32 = 56.0;
+    const LENGTH: f32 = 64.0;
+    const QUALITY: f32 = 60.0;
+}
+
+/// A fixed-width cell.
+fn cell(w: f32) -> gpui::Div {
+    div().flex_none().w(dp(w)).truncate()
+}
+
+fn list_header(app: &AulosApp) -> AnyElement {
+    let pal = app.pal;
+    let pad = app.page_pad();
+    let narrow = app.narrow();
+    let caps = |text: String, w: f32, right: bool| {
+        let mut c = cell(w)
+            .text_size(dp(11.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(pal.text_3)
+            .child(text.to_uppercase());
+        if right {
+            c = c.text_right();
+        }
+        c
+    };
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .flex_none()
+        .h(dp(LIST_HEADER_H))
+        .mx(dp(pad))
+        .px(dp(10.0))
+        .gap(dp(ListCols::GAP))
+        .border_b_1()
+        .border_color(pal.stroke)
+        .child(div().flex_none().w(dp(44.0)))
+        .child(
+            div()
+                .flex_1()
+                .min_w(dp(40.0))
+                .text_size(dp(11.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(pal.text_3)
+                .child(aulos_core::fl!("albums-column-album").to_uppercase()),
+        )
+        .child(caps(
+            aulos_core::fl!("albums-column-year"),
+            ListCols::YEAR,
+            false,
+        ))
+        .children(
+            (!narrow).then(|| caps(aulos_core::fl!("albums-column-kind"), ListCols::KIND, false)),
+        )
+        .child(caps(
+            aulos_core::fl!("albums-column-tracks"),
+            ListCols::TRACKS,
+            true,
+        ))
+        .child(caps(
+            aulos_core::fl!("albums-column-length"),
+            ListCols::LENGTH,
+            true,
+        ))
+        .child(caps(
+            aulos_core::fl!("albums-column-quality"),
+            ListCols::QUALITY,
+            false,
+        ))
+        .into_any_element()
+}
+
+fn list(app: &mut AulosApp, visible: Arc<Vec<usize>>, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pad = app.page_pad();
+    let narrow = app.narrow();
+    let total = visible.len();
+    let header = list_header(app);
+    let rows = uniform_list(
+        "albums-list",
+        total,
+        cx.processor(move |app, range: Range<usize>, _window, cx| {
+            range
+                .filter_map(|slot| {
+                    let vi = visible[slot];
+                    let album = app.session.library.visible_albums().get(vi).cloned()?;
+                    Some(album_row(app, cx, slot, &album, narrow))
+                })
+                .collect::<Vec<_>>()
+        }),
+    )
+    .track_scroll(&app.views.albums.list_scroll)
+    .flex_1()
+    .px(dp(pad));
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(header)
+        .child(rows)
+        .into_any_element()
+}
+
+fn album_row(
+    app: &mut AulosApp,
+    cx: &mut Context<AulosApp>,
+    slot: usize,
+    album: &Arc<Album>,
+    narrow: bool,
+) -> AnyElement {
+    let pal = app.pal;
+    let accent = app.accent;
+    let key = album.cover_key.clone();
+    let playing = app.now_playing_key().as_deref() == Some(key.as_str());
+    let image = app.covers.thumb(&key, &app.session.library.covers, cx);
+    let play_key = key.clone();
+    let open_key = key.clone();
+    let menu_album = album.clone();
+    let art = cover(image, 40.0, radius::XS, &key, pal)
+        .child(
+            div()
+                .absolute()
+                .size_full()
+                .invisible()
+                .group_hover("arow", |s| s.visible())
+                .bg(gpui::rgba(0x00000073)),
+        )
+        .child(
+            div()
+                .id("play")
+                .absolute()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .invisible()
+                .group_hover("arow", |s| s.visible())
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |app, _, _, cx| app.play_album(&play_key, 0, cx)))
+                .child(icon(Icon::Play, 16.0, true, gpui::rgb(0xFFFFFF))),
+        );
+    let year = if album.year > 0 {
+        album.year.to_string()
+    } else {
+        "—".to_owned()
+    };
+    let kind = if album.is_compilation() {
+        aulos_core::fl!("albums-kind-compilation")
+    } else {
+        aulos_core::fl!("albums-kind-album")
+    };
+    let mono_cell = |w: f32, text: String, right: bool| {
+        let mut c = cell(w)
+            .font_family(FONT_MONO)
+            .text_size(dp(12.0))
+            .text_color(pal.text_2)
+            .child(text);
+        if right {
+            c = c.text_right();
+        }
+        c
+    };
+    let mut row = div()
+        .id(("album-row", slot))
+        .group("arow")
+        .flex()
+        .flex_row()
+        .items_center()
+        .flex_none()
+        .h(dp(LIST_ROW_H))
+        .w_full()
+        .px(dp(10.0))
+        .gap(dp(ListCols::GAP))
+        .rounded(dp(radius::SM))
+        .cursor_pointer()
+        .on_context_menu(cx.entity(), move |app, _| {
+            menus::album_menu(app, &menu_album)
+        })
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.navigate(Route::Album(open_key.clone()), cx);
+        }))
+        .child(div().flex_none().w(dp(44.0)).child(art))
+        .child(
+            div()
+                .flex_1()
+                .min_w(dp(40.0))
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(dp(13.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(if playing { accent.text } else { pal.text })
+                        .child(album_title(&album.name)),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(dp(12.0))
+                        .text_color(pal.text_2)
+                        .child(album.artist.clone()),
+                ),
+        )
+        .child(mono_cell(ListCols::YEAR, year, false));
+    if !narrow {
+        row = row.child(
+            cell(ListCols::KIND)
+                .text_size(dp(13.0))
+                .text_color(pal.text_2)
+                .child(kind),
+        );
+    }
+    row = row
+        .child(mono_cell(
+            ListCols::TRACKS,
+            album.tracks.len().to_string(),
+            true,
+        ))
+        .child(mono_cell(
+            ListCols::LENGTH,
+            format_duration(album.total_secs),
+            true,
+        ))
+        .child(
+            div()
+                .flex_none()
+                .w(dp(ListCols::QUALITY))
+                .children(quality_of(album.quality).map(|q| quality_badge(q, pal))),
+        );
+    row = if playing {
+        row.bg(accent.row_tint)
+    } else {
+        row.hover(move |s| s.bg(pal.hover))
+    };
+    row.into_any_element()
+}
+
+// ---------------------------------------------------------------------------
+// Album detail
+// ---------------------------------------------------------------------------
+
+/// Index in `library.albums` of the album with `key` (memoised in the state).
+fn find_album(app: &mut AulosApp, key: &str) -> Option<usize> {
+    let albums = &app.session.library.albums;
+    if let Some((k, i)) = &app.views.albums.detail
+        && k == key
+        && albums.get(*i).is_some_and(|a| a.cover_key == key)
+    {
+        return Some(*i);
+    }
+    let idx = albums.iter().position(|a| a.cover_key == key)?;
+    app.views.albums.detail = Some((key.to_owned(), idx));
+    Some(idx)
+}
+
+fn duration_text(secs: u64) -> String {
+    let (h, m) = (secs / 3600, secs % 3600 / 60);
+    if h > 0 {
+        aulos_core::fl!("albums-duration-hours", hours = h, minutes = m)
+    } else {
+        aulos_core::fl!(
+            "albums-duration-minutes",
+            minutes = ((secs as f64 / 60.0).round() as u64)
+        )
+    }
+}
+
+fn detail(app: &mut AulosApp, key: &str, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pad = app.page_pad();
+    let Some(idx) = find_album(app, key) else {
+        let (title, body) = if app.session.library.scanning {
+            (
+                aulos_core::fl!("albums-detail-loading-title"),
+                aulos_core::fl!("albums-detail-loading-body"),
+            )
+        } else {
+            (
+                aulos_core::fl!("albums-detail-missing-title"),
+                aulos_core::fl!("albums-detail-missing-body"),
+            )
+        };
+        return div()
+            .size_full()
+            .px(dp(pad))
+            .child(
+                EmptyState::new(Icon::VinylRecord, title, body).action(
+                    Pill::new(
+                        "back-to-albums",
+                        aulos_core::fl!("back-to-albums"),
+                        PillKind::Secondary,
+                    )
+                    .on_click(cx.listener(|app, _, _, cx| app.navigate(Route::Albums, cx))),
+                ),
+            )
+            .into_any_element();
+    };
+    let pal = app.pal;
+    let Some(album) = app.session.library.albums.get(idx).cloned() else {
+        return div().into_any_element();
+    };
+    let current = current_key(app);
+    let selected = app.views.albums.selected.clone();
+    let cols = Columns::album_detail(app.class);
+    let height = crate::widgets::row_height(app.compact());
+
+    let mut table = div()
+        .flex()
+        .flex_col()
+        .child(TrackHeader::new(cols, "#", pal));
+    let multi_disc = album.tracks.iter().any(|t| t.disc_number > 1);
+    let mut last_disc = None;
+    for (i, track) in album.tracks.iter().enumerate() {
+        if multi_disc && last_disc != Some(track.disc_number) {
+            last_disc = Some(track.disc_number);
+            table = table.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .flex_none()
+                    .h(dp(32.0))
+                    .px(dp(12.0))
+                    .gap(dp(8.0))
+                    .text_size(dp(12.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(pal.text_2)
+                    .child(icon(Icon::VinylRecord, 14.0, false, pal.text_3))
+                    .child(aulos_core::fl!(
+                        "albums-disc",
+                        number = track.disc_number.max(1)
+                    )),
+            );
+        }
+        let number = if track.track_number > 0 {
+            track.track_number.to_string()
+        } else {
+            (i + 1).to_string()
+        };
+        let track = Arc::new(track.clone());
+        let tkey = track.key();
+        let play_key = album.cover_key.clone();
+        table = table.child(track_row(
+            app,
+            cx,
+            ("album-track", i),
+            &track,
+            number,
+            cols,
+            height,
+            current.as_deref().is_some_and(|k| track.has_key(k)),
+            selected.as_deref().is_some_and(|k| track.has_key(k)),
+            move |app, _, _, cx| {
+                app.views.albums.selected = Some(tkey.clone());
+                app.play_album(&play_key, i, cx);
+            },
+        ));
+    }
+
+    div()
+        .id("album-detail")
+        .size_full()
+        .overflow_y_scroll()
+        .track_scroll(&app.views.albums.detail_scroll)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .px(dp(pad))
+                .pt(dp(4.0))
+                .pb(dp(32.0))
+                .child(hero(app, &album, idx, cx))
+                .child(div().h(dp(24.0)))
+                .child(table),
+        )
+        .into_any_element()
+}
+
+fn hero(
+    app: &mut AulosApp,
+    album: &Arc<Album>,
+    idx: usize,
+    cx: &mut Context<AulosApp>,
+) -> AnyElement {
+    let pal = app.pal;
+    let accent = app.accent;
+    let compact = app.compact();
+    let narrow = app.narrow();
+    let size = if compact {
+        112.0
+    } else if narrow {
+        150.0
+    } else {
+        184.0
+    };
+    let image = app
+        .covers
+        .thumb(&album.cover_key, &app.session.library.covers, cx);
+    let menu_album = album.clone();
+    let art = div()
+        .id("album-hero-cover")
+        .flex_none()
+        .rounded(dp(radius::MD))
+        .when_shadow(!compact)
+        .on_context_menu(cx.entity(), move |app, _| {
+            menus::album_menu(app, &menu_album)
+        })
+        .child(cover(image, size, radius::MD, &album.cover_key, pal));
+
+    let kind = if album.is_compilation() {
+        aulos_core::fl!("albums-kind-compilation")
+    } else {
+        aulos_core::fl!("albums-kind-album")
+    };
+    let artist_text = album.artist.clone();
+    let artist_go = album.artist.clone();
+    let artist = div()
+        .id("album-hero-artist")
+        .max_w_full()
+        .truncate()
+        .text_size(dp(if compact { 14.0 } else { 15.0 }))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(pal.text_15)
+        .hover(move |s| s.text_color(accent.text))
+        .cursor_pointer()
+        .child(artist_text)
+        .on_click(cx.listener(move |app, _, _, cx| {
+            if !artist_go.is_empty() {
+                app.navigate(Route::Artist(artist_go.clone()), cx);
+            }
+        }));
+    let mut parts = Vec::new();
+    if album.year > 0 {
+        parts.push(album.year.to_string());
+    }
+    parts.push(aulos_core::fl!(
+        "albums-song-count",
+        count = album.tracks.len()
+    ));
+    parts.push(duration_text(album.total_secs));
+    let meta = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(10.0))
+        .text_size(dp(if compact { 12.5 } else { 13.0 }))
+        .text_color(pal.text_2)
+        .child(parts.join(" · "))
+        .children(quality_of(album.quality).map(|q| quality_badge(q, pal)));
+
+    let title_size = if compact {
+        22.0
+    } else if narrow {
+        28.0
+    } else {
+        34.0
+    };
+    let buttons = hero_buttons(idx, album.cover_key.clone(), cx);
+    let block = div()
+        .flex_1()
+        .min_w_0()
+        .h(dp(size))
+        .flex()
+        .flex_col()
+        .justify_end()
+        .gap(dp(2.0))
+        .child(
+            div()
+                .text_size(dp(if compact { 10.5 } else { 11.0 }))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(pal.text_3)
+                .child(kind.to_uppercase()),
+        )
+        .child(
+            div()
+                .truncate()
+                .text_size(dp(title_size))
+                .line_height(dp(title_size + 8.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(pal.text)
+                .child(album_title(&album.name)),
+        )
+        .child(artist)
+        .child(meta)
+        .children((!compact).then(|| div().mt(dp(10.0)).child(buttons)));
+    let top = div()
+        .flex()
+        .flex_row()
+        .gap(dp(if compact { 14.0 } else { 24.0 }))
+        .child(art)
+        .child(block);
+    if compact {
+        div()
+            .flex()
+            .flex_col()
+            .gap(dp(12.0))
+            .child(top)
+            .child(hero_buttons(idx, album.cover_key.clone(), cx))
+            .into_any_element()
+    } else {
+        top.into_any_element()
+    }
+}
+
+trait WhenShadow: Styled + Sized {
+    fn when_shadow(self, on: bool) -> Self;
+}
+
+impl<E: Styled + Sized> WhenShadow for E {
+    fn when_shadow(self, on: bool) -> Self {
+        if on { self.shadow_lg() } else { self }
+    }
+}
+
+/// Play / Shuffle / Play next / Add to queue.
+fn hero_buttons(idx: usize, key: String, cx: &mut Context<AulosApp>) -> AnyElement {
+    let (play_key, shuffle_key) = (key.clone(), key);
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .gap(dp(8.0))
+        .child(
+            Pill::new("hero-play", aulos_core::fl!("play"), PillKind::Primary)
+                .icon(Icon::Play)
+                .height(34.0)
+                .on_click(cx.listener(move |app, _, _, cx| app.play_album(&play_key, 0, cx))),
+        )
+        .child(
+            Pill::new(
+                "hero-shuffle",
+                aulos_core::fl!("shuffle"),
+                PillKind::Secondary,
+            )
+            .icon(Icon::Shuffle)
+            .height(34.0)
+            .on_click(cx.listener(move |app, _, _, cx| {
+                if !app.session.config.config.shuffle {
+                    app.toggle_shuffle(cx);
+                }
+                app.play_album(&shuffle_key, 0, cx);
+            })),
+        )
+        .child(
+            Pill::new(
+                "hero-next",
+                aulos_core::fl!("queue-play-next"),
+                PillKind::Secondary,
+            )
+            .icon(Icon::Queue)
+            .height(34.0)
+            .on_click(cx.listener(move |app, _, _, cx| queue_album(app, idx, true, cx))),
+        )
+        .child(
+            Pill::new(
+                "hero-add",
+                aulos_core::fl!("queue-add"),
+                PillKind::Secondary,
+            )
+            .icon(Icon::ListPlus)
+            .height(34.0)
+            .on_click(cx.listener(move |app, _, _, cx| queue_album(app, idx, false, cx))),
+        )
+        .into_any_element()
+}
+
+fn queue_album(app: &mut AulosApp, album: usize, next: bool, cx: &mut Context<AulosApp>) {
+    let update = app
+        .session
+        .queue_from(QueueSource::Album { album, track: None }, next);
+    app.run(update, cx);
+    app.toast(
+        if next {
+            aulos_core::fl!("albums-toast-playing-next")
+        } else {
+            aulos_core::fl!("albums-toast-added-to-queue")
+        },
+        cx,
+    );
+}
+
+pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {
+    let Route::Album(cover_key) = app.route.clone() else {
+        return;
+    };
+    let Some(idx) = find_album(app, &cover_key) else {
+        return;
+    };
+    let Some(album) = app.session.library.albums.get(idx) else {
+        return;
+    };
+    let tracks = &album.tracks;
+    if tracks.is_empty() {
+        return;
+    }
+    let at = app
+        .views
+        .albums
+        .selected
+        .as_deref()
+        .and_then(|k| tracks.iter().position(|t| t.has_key(k)));
+    match key {
+        PageKey::Down => {
+            let i = at.map_or(0, |i| (i + 1).min(tracks.len() - 1));
+            app.views.albums.selected = Some(tracks[i].key());
+        }
+        PageKey::Up => {
+            let i = at.map_or(0, |i| i.saturating_sub(1));
+            app.views.albums.selected = Some(tracks[i].key());
+        }
+        PageKey::Confirm => {
+            if let Some(i) = at {
+                app.play_album(&cover_key, i, cx);
+            }
+        }
+    }
+    cx.notify();
 }
