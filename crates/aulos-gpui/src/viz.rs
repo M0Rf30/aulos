@@ -60,11 +60,13 @@ impl Settings {
 }
 
 /// What the user asked of the visualizer; applied at the next frame.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Command {
     Next,
     Previous,
     ToggleLock,
+    /// Puts this preset on screen (a hard cut).
+    Load(PathBuf),
 }
 
 /// `size` limited to the render budget, snapped to multiples of 16.
@@ -271,6 +273,21 @@ impl Viz {
         self.settings.locked
     }
 
+    /// Sets the beat sensitivity (clamped to `0.0..=2.0`); heard from the next frame.
+    pub fn set_sensitivity(&mut self, sensitivity: f32) {
+        self.settings.sensitivity = sensitivity.clamp(0.0, 2.0);
+    }
+
+    /// Every preset found, in browser order.
+    pub fn entries(&self) -> &Arc<Vec<PresetEntry>> {
+        &self.entries
+    }
+
+    /// The preset on screen.
+    pub fn current(&self) -> Option<&Path> {
+        self.current.as_deref()
+    }
+
     /// The settings to remember (`preset` is what is on screen now).
     pub fn settings(&self) -> &Settings {
         &self.settings
@@ -431,6 +448,9 @@ impl Viz {
                         self.try_load(&path, true, false);
                     }
                 }
+            }
+            Command::Load(path) => {
+                self.try_load(&path, false, true);
             }
             Command::ToggleLock => {
                 self.settings.locked = !self.settings.locked;

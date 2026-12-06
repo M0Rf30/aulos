@@ -25,6 +25,10 @@ actions!(
         PreviousPreset,
         NextPreset,
         ToggleLock,
+        /// Visualizer: full screen on or off.
+        ToggleFullscreen,
+        /// Visualizer: the preset browser.
+        TogglePresetBrowser,
         Quit,
         FocusSearch,
         HistoryBack,
@@ -49,7 +53,7 @@ actions!(
 /// The key bindings of the window.
 pub fn bind(cx: &mut App) {
     let app = Some("AulosApp");
-    let viz = Some("Visualizer");
+    let viz = Some("Visualizer && !EditableText");
     // Printable keys must reach a focused text field instead.
     let typing = Some("AulosApp && !EditableText");
     cx.bind_keys([
@@ -61,6 +65,8 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("left", PreviousPreset, viz),
         KeyBinding::new("right", NextPreset, viz),
         KeyBinding::new("l", ToggleLock, viz),
+        KeyBinding::new("f", ToggleFullscreen, viz),
+        KeyBinding::new("p", TogglePresetBrowser, viz),
         KeyBinding::new("/", FocusSearch, typing),
         KeyBinding::new("ctrl-f", FocusSearch, app),
         KeyBinding::new("alt-left", HistoryBack, app),
@@ -97,7 +103,10 @@ impl AulosApp {
         } else if self.sheet.is_some() {
             self.close_sheet(cx);
         } else if self.visualizer_open {
-            self.set_visualizer(false, cx);
+            // The browser, then full screen, then the view itself.
+            if self.visualizer.update(cx, |v, cx| v.escape(window, cx)) {
+                self.set_visualizer(false, cx);
+            }
         } else if self.views.expanded.open {
             self.set_expanded(false, cx);
         } else if self.can_go_back() {
@@ -143,6 +152,13 @@ impl AulosApp {
         }))
         .on_action(cx.listener(|app, _: &ToggleLock, _, cx| {
             app.visualizer.update(cx, |v, cx| v.toggle_lock(cx));
+        }))
+        .on_action(cx.listener(|app, _: &ToggleFullscreen, window, cx| {
+            app.visualizer
+                .update(cx, |v, cx| v.toggle_fullscreen(window, cx));
+        }))
+        .on_action(cx.listener(|app, _: &TogglePresetBrowser, _, cx| {
+            app.visualizer.update(cx, |v, cx| v.toggle_browser(cx));
         }))
         .on_action(|_: &Quit, _, cx| cx.quit())
         .on_action(cx.listener(|app, _: &FocusSearch, window, cx| {

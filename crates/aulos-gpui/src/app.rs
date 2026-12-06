@@ -127,7 +127,7 @@ impl AulosApp {
         let volume = cx.new(|_| Slider::new("volume", 4.0, accent.fill, pal.track));
         let visualizer = {
             let settings = VizSettings::from_config(&session.config.config);
-            cx.new(|_| VisualizerView::new(settings, pal))
+            cx.new(|cx| VisualizerView::new(settings, pal, cx))
         };
         let search = InputField::new(cx);
         let appearance = {
@@ -157,6 +157,11 @@ impl AulosApp {
                 &visualizer,
                 |app, _, event: &VisualizerEvent, cx| match event {
                     VisualizerEvent::Close => app.set_visualizer(false, cx),
+                    VisualizerEvent::Prefs(settings) => app.session.set_visualizer_prefs(
+                        settings.locked,
+                        settings.sensitivity,
+                        settings.preset.as_deref(),
+                    ),
                 },
             ),
             cx.subscribe(
@@ -429,8 +434,10 @@ impl Render for AulosApp {
         self.sync_tray_icon(window, cx);
         let pal = cx.pal();
         let body = if self.visualizer_open {
+            views::visualizer::sync(self, cx);
             self.visualizer.clone().into_any_element()
         } else {
+            views::visualizer::release_focus(self, window, cx);
             views::chrome::render(self, window, cx)
         };
         let context = if self.visualizer_open {

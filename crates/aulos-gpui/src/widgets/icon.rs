@@ -130,6 +130,7 @@ pub enum Icon {
     Rss,
     CellSignalX,
     PictureInPicture,
+    ArrowsInSimple,
 }
 
 impl Icon {
@@ -256,6 +257,7 @@ impl Icon {
             Self::Rss => "\u{E400}",
             Self::CellSignalX => "\u{E14E}",
             Self::PictureInPicture => "\u{E64C}",
+            Self::ArrowsInSimple => "\u{E09E}",
         }
     }
 }
