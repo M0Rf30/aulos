@@ -10,7 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Instant;
+use web_time::Instant;
 
 use aulos_core::library::covers::CoverThumb;
 use aulos_core::library::palette;
@@ -437,6 +437,9 @@ impl Render for AulosApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_window(window, cx);
         self.sync_tray_icon(window, cx);
+        // The browser's media controls (the desktop backends are fed by the session itself).
+        #[cfg(target_arch = "wasm32")]
+        crate::media_session::sync(&mut self.session);
         let pal = cx.pal();
         #[cfg(target_os = "android")]
         crate::android::sync_chrome(&pal);

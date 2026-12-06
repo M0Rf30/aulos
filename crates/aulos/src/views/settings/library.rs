@@ -6,6 +6,7 @@ use aulos_core::library::artist_tags::{DEFAULT_DELIMITERS, parse_delimiters_inpu
 use gpui::{Context, Div, ParentElement, Styled, div};
 
 use super::controls::{Env, heading, note, row, section, toggle_row};
+use super::{Access, access_of};
 use crate::app::AulosApp;
 use crate::theme::dp;
 use crate::widgets::{Icon, IconButton, Pill, PillKind, TextField, icon};
@@ -47,12 +48,13 @@ fn refresh_folder_cache(app: &mut AulosApp) {
     };
 }
 
-fn rescan(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
+pub(super) fn rescan(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     let reload = app.session.scan_library();
     app.run(reload, cx);
 }
 
-/// Opens the native folder chooser; the folder picked is added and scanned.
+/// Opens the native folder chooser (the browser's, which grants access instead of handing out a
+/// path); the folder picked is added and scanned.
 pub fn pick_folder(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     if app.views.settings.picking_folder {
         return;
@@ -60,18 +62,26 @@ pub fn pick_folder(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     app.views.settings.picking_folder = true;
     cx.spawn(async move |this, cx| {
         let picked =
-            crate::dialogs::pick_folder(&aulos_core::fl!("settings-pick-folder-title")).await;
+            crate::dialogs::pick_music_folder(&aulos_core::fl!("settings-pick-folder-title")).await;
         this.update(cx, |app, cx| {
             app.views.settings.picking_folder = false;
-            if let Some(path) = picked {
-                // A folder the portal handed back but that cannot be read is no library folder.
-                match std::fs::read_dir(&path) {
+            match picked {
+                // A folder the portal handed back but that cannot be read is no library folder
+                // (a browser folder is a virtual path, readable only through `web_fs`).
+                Ok(Some(path)) => match std::fs::read_dir(&path) {
                     Ok(_) => add_folder(app, path, cx),
+                    Err(_) if cfg!(target_arch = "wasm32") => add_folder(app, path, cx),
                     Err(e) => app.toast_error(
                         aulos_core::fl!("settings-add-folder-failed", reason = e.to_string()),
                         cx,
                     ),
-                }
+                },
+                // Dismissing the dialog is not worth a toast.
+                Ok(None) => {}
+                Err(reason) => app.toast_error(
+                    aulos_core::fl!("settings-add-folder-failed", reason = reason),
+                    cx,
+                ),
             }
             cx.notify();
         })
@@ -81,7 +91,10 @@ pub fn pick_folder(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
 }
 
 fn add_folder(app: &mut AulosApp, path: PathBuf, cx: &mut Context<AulosApp>) {
-    if app.session.add_music_dir(path) {
+    let added = app.session.add_music_dir(path);
+    // In the browser a folder picked again (to hand its files back after a reload) is already
+    // listed, but still has to be read.
+    if added || cfg!(target_arch = "wasm32") {
         rescan(app, cx);
     }
 }
@@ -104,14 +117,14 @@ pub fn view(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
         .mb(dp(4.0)),
     );
 
-    let folders: Vec<(String, usize, bool)> = app
+    let folders: Vec<(String, usize, bool, Access)> = app
         .views
         .settings
         .folders
         .dirs
         .iter()
         .zip(&app.views.settings.folders.info)
-        .map(|(d, (n, ok))| (d.display().to_string(), *n, *ok))
+        .map(|(d, (n, ok))| (d.display().to_string(), *n, *ok, access_of(d)))
         .collect();
     if folders.is_empty() {
         sec = sec.child(
@@ -120,24 +133,54 @@ pub fn view(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
                 .pb(dp(8.0)),
         );
     }
-    for (i, (path, tracks, exists)) in folders.into_iter().enumerate() {
-        let (meta, color) = if exists {
-            (
+    for (i, (path, tracks, exists, access)) in folders.into_iter().enumerate() {
+        let (meta, color) = match access {
+            Access::NeedsPermission => (
+                aulos_core::fl!("settings-folder-tracks-allow", count = tracks),
+                pal.warn,
+            ),
+            Access::NeedsRepick => (
+                aulos_core::fl!("settings-folder-tracks-repick", count = tracks),
+                pal.warn,
+            ),
+            Access::Granted if exists => (
                 aulos_core::fl!("settings-folder-tracks", count = tracks),
                 pal.text_2,
-            )
-        } else {
-            (aulos_core::fl!("settings-folder-unavailable"), pal.warn)
+            ),
+            Access::Granted => (aulos_core::fl!("settings-folder-unavailable"), pal.warn),
         };
-        let rescan_button = Pill::new(
-            ("folder-rescan", i),
-            aulos_core::fl!("settings-folder-rescan"),
-            PillKind::Secondary,
-        )
-        .icon(Icon::ArrowClockwise)
-        .height(28.0)
-        .enabled(!scanning)
-        .on_click(cx.listener(|app, _, _, cx| rescan(app, cx)));
+        // What the folder needs before it can be read again: a rescan once it can be.
+        let (label, glyph, enabled) = match access {
+            Access::Granted => (
+                aulos_core::fl!("settings-folder-rescan"),
+                Icon::ArrowClockwise,
+                !scanning,
+            ),
+            Access::NeedsPermission => (
+                aulos_core::fl!("settings-folder-allow"),
+                Icon::LockKeyOpen,
+                true,
+            ),
+            Access::NeedsRepick => (
+                aulos_core::fl!("settings-folder-pick-again"),
+                Icon::FolderOpen,
+                !picking,
+            ),
+        };
+        let folder = app.views.settings.folders.dirs.get(i).cloned();
+        let rescan_button = Pill::new(("folder-rescan", i), label, PillKind::Secondary)
+            .icon(glyph)
+            .height(28.0)
+            .enabled(enabled)
+            .on_click(cx.listener(move |app, _, _, cx| match access {
+                Access::Granted => rescan(app, cx),
+                Access::NeedsPermission => {
+                    if let Some(path) = folder.clone() {
+                        super::allow_folders(app, vec![path], cx);
+                    }
+                }
+                Access::NeedsRepick => pick_folder(app, cx),
+            }));
         let remove = IconButton::new(("folder-remove", i), Icon::Trash, pal.text_3, pal.hover)
             .size(28.0, 15.0)
             .tip(aulos_core::fl!("settings-folder-remove-tip"))
@@ -213,36 +256,42 @@ pub fn view(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
         path_field.clear(cx);
         add_folder(app, typed_path.clone(), cx);
     }));
-    sec = sec.child(
-        div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap(dp(10.0))
-            .child(add_button)
+    // A page has no paths to type, and cannot watch a folder for changes.
+    let paths = cfg!(not(target_arch = "wasm32"));
+    let mut add_row = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(dp(10.0))
+        .child(add_button);
+    if paths {
+        add_row = add_row
             .child(
                 div().w(dp(240.0)).child(
                     TextField::new(&env.f.path)
                         .placeholder(aulos_core::fl!("settings-folder-path-hint")),
                 ),
             )
-            .child(add_path),
-    );
+            .child(add_path);
+    }
+    sec = sec.child(add_row);
 
-    let watch = app.session.config.config.watch_for_changes;
-    sec = sec.child(toggle_row(
-        env,
-        "set-watch",
-        aulos_core::fl!("settings-watch-title"),
-        aulos_core::fl!("settings-watch-desc"),
-        false,
-        watch,
-        |app, on, _, cx| {
-            app.session.set_watch_for_changes(on);
-            cx.notify();
-        },
-    ));
+    if paths {
+        let watch = app.session.config.config.watch_for_changes;
+        sec = sec.child(toggle_row(
+            env,
+            "set-watch",
+            aulos_core::fl!("settings-watch-title"),
+            aulos_core::fl!("settings-watch-desc"),
+            false,
+            watch,
+            |app, on, _, cx| {
+                app.session.set_watch_for_changes(on);
+                cx.notify();
+            },
+        ));
+    }
 
     // Artist tags.
     let cfg = &app.session.config.config;

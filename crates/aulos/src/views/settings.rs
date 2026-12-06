@@ -441,11 +441,101 @@ pub fn on_key(_app: &mut AulosApp, _key: PageKey, _cx: &mut Context<AulosApp>) {
 /// Scrobble messages arrive through the channel task; nothing to poll.
 pub fn pump(_app: &mut AulosApp, _cx: &mut Context<AulosApp>) {}
 
-/// Folders only wait for a permission grant on Android/macOS sandboxes: a desktop no-op.
-pub fn allow_pending_folders(_app: &mut AulosApp, _cx: &mut Context<AulosApp>) {}
+/// Whether the files of a music folder can be read right now. Only the browser ever lacks
+/// access (see `aulos_core::web_fs`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    Granted,
+    /// Saved from an earlier visit; the browser asks again on a click.
+    NeedsPermission,
+    /// Picked in a browser that cannot save folders: pick it again.
+    NeedsRepick,
+}
 
-/// See [`allow_pending_folders`]: nothing to warn about on desktop.
-pub fn notify_folders_needing_access(_app: &mut AulosApp, _cx: &mut Context<AulosApp>) {}
+pub fn access_of(dir: &std::path::Path) -> Access {
+    #[cfg(target_arch = "wasm32")]
+    match aulos_core::web_fs::status(dir) {
+        aulos_core::web_fs::RootStatus::Ready => Access::Granted,
+        aulos_core::web_fs::RootStatus::NeedsPermission => Access::NeedsPermission,
+        aulos_core::web_fs::RootStatus::NeedsRepick => Access::NeedsRepick,
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = dir;
+        Access::Granted
+    }
+}
+
+/// The music folders still waiting for the browser's permission.
+fn pending_permission(app: &AulosApp) -> Vec<std::path::PathBuf> {
+    app.session
+        .config
+        .config
+        .music_dirs
+        .iter()
+        .filter(|d| access_of(d) == Access::NeedsPermission)
+        .cloned()
+        .collect()
+}
+
+/// Asks the browser for access to `paths` (one click, so one gesture, grants all of them), then
+/// rescans so what was granted shows up.
+pub fn allow_folders(
+    app: &mut AulosApp,
+    paths: Vec<std::path::PathBuf>,
+    cx: &mut Context<AulosApp>,
+) {
+    let _ = app;
+    cx.spawn(async move |this, cx| {
+        let mut result = Ok(());
+        for path in paths {
+            if let Err(reason) = crate::dialogs::allow_music_folder(path).await {
+                result = Err(reason);
+            }
+        }
+        this.update(cx, |app, cx| {
+            if let Err(reason) = result {
+                app.toast_error(reason, cx);
+            }
+            library::rescan(app, cx);
+        })
+        .ok();
+    })
+    .detach();
+}
+
+/// Asks the browser for access to every music folder still waiting for it. A desktop build
+/// reads every folder, so there is nothing to ask for.
+pub fn allow_pending_folders(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
+    let pending = pending_permission(app);
+    if !pending.is_empty() {
+        allow_folders(app, pending, cx);
+    }
+}
+
+/// At startup: tells the user what a music folder needs before its files can be played again
+/// (the browser forgets permissions between visits).
+pub fn notify_folders_needing_access(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
+    if !pending_permission(app).is_empty() {
+        app.toast_rich(
+            Icon::FolderSimple,
+            "",
+            aulos_core::fl!("settings-folders-need-access-subject"),
+            format!(" {}", aulos_core::fl!("settings-folders-need-access-suffix")),
+            Some(crate::toast::ToastAction::AllowMusicFolders),
+            cx,
+        );
+    } else if app
+        .session
+        .config
+        .config
+        .music_dirs
+        .iter()
+        .any(|d| access_of(d) == Access::NeedsRepick)
+    {
+        app.toast(aulos_core::fl!("settings-folders-repick-notice"), cx);
+    }
+}
 
 // ----------------------------------------------------------------- scrobbling
 

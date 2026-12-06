@@ -37,9 +37,15 @@ pub struct State {
 }
 
 impl AulosApp {
+    /// Whether this platform has a mini player: a small, fixed-size desktop window, so the
+    /// browser (one canvas filling the page) does without.
+    pub const fn mini_supported() -> bool {
+        cfg!(not(target_arch = "wasm32"))
+    }
+
     /// Switches the mini player on or off.
     pub fn set_mini(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.views.mini.on == on {
+        if self.views.mini.on == on || (on && !Self::mini_supported()) {
             return;
         }
         let rem = window.rem_size();

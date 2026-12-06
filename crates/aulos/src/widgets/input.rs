@@ -64,6 +64,15 @@ pub fn bind_keys(cx: &mut App) {
         InputCancel,
         Some(DEFAULT_INPUT_CONTEXT),
     )]);
+    // The browser's clipboard cannot be read synchronously, which is all the `Paste` action
+    // does, and a handled key stops the browser's own `paste` event. Unbound, Ctrl+V reaches
+    // the page, whose paste event gpui turns into text for the focused field.
+    #[cfg(target_arch = "wasm32")]
+    cx.bind_keys([gpui::KeyBinding::new(
+        "secondary-v",
+        gpui::NoAction,
+        Some(DEFAULT_INPUT_CONTEXT),
+    )]);
 }
 
 /// The state behind one text field. Cheap to clone; all clones are the same field.

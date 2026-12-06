@@ -637,31 +637,7 @@ fn editor(app: &mut AulosApp, env: &Env, at: CardRef, cx: &mut Context<AulosApp>
                     secret_input(&f.ed_password),
                 ))
                 .child(gap())
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(dp(10.0))
-                        .child(
-                            Toggle::new("accept-invalid-certs", accept).on_change(env.act(
-                                move |app, on, _, cx| {
-                                    if let Some(s) =
-                                        app.session.providers.subsonic_edit_states.get_mut(index)
-                                    {
-                                        s.accept_invalid_certs = on;
-                                    }
-                                    cx.notify();
-                                },
-                            )),
-                        )
-                        .child(
-                            div()
-                                .text_size(dp(12.0))
-                                .text_color(pal.text_2)
-                                .child(aulos_core::fl!("settings-accept-invalid-certs")),
-                        ),
-                )
+                .child(tls_row(env, accept, index))
                 .child(gap())
                 .child(stream_quality(env, index, format, bitrate));
         }
@@ -822,4 +798,46 @@ fn stream_quality(env: &Env, index: usize, format: Option<String>, bitrate: Opti
         ))
         .child(note(env, aulos_core::fl!("settings-stream-note")).text_color(pal.text_2))
         .pb(dp(10.0))
+}
+
+/// The "accept invalid certificates" switch. `fetch` cannot skip certificate checks: in the
+/// browser the browser alone decides which certificates it trusts, so there is a note instead.
+fn tls_row(env: &Env, accept: bool, index: usize) -> Div {
+    let pal = env.pal;
+    if cfg!(target_arch = "wasm32") {
+        return div()
+            .flex()
+            .flex_col()
+            .gap(dp(6.0))
+            .text_size(dp(12.0))
+            .child(
+                div()
+                    .text_color(pal.text_2)
+                    .child(aulos_core::fl!("settings-web-tls-note")),
+            )
+            .child(
+                div()
+                    .text_color(pal.warn)
+                    .child(aulos_core::fl!("settings-web-password-note")),
+            );
+    }
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(10.0))
+        .child(
+            Toggle::new("accept-invalid-certs", accept).on_change(env.act(move |app, on, _, cx| {
+                if let Some(s) = app.session.providers.subsonic_edit_states.get_mut(index) {
+                    s.accept_invalid_certs = on;
+                }
+                cx.notify();
+            })),
+        )
+        .child(
+            div()
+                .text_size(dp(12.0))
+                .text_color(pal.text_2)
+                .child(aulos_core::fl!("settings-accept-invalid-certs")),
+        )
 }

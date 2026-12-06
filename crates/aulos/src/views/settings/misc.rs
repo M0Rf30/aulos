@@ -376,7 +376,7 @@ pub fn desktop(app: &mut AulosApp, env: &Env, _cx: &mut Context<AulosApp>) -> Di
         },
     ));
     // The tray follows the desktop builds (the egui app gates it on `tray::SUPPORTED`).
-    if cfg!(not(target_os = "android")) {
+    if cfg!(not(any(target_os = "android", target_arch = "wasm32"))) {
         sec = sec
             .child(toggle_row(
                 env,

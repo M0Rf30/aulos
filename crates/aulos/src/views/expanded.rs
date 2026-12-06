@@ -3,7 +3,7 @@
 //! or the queue on the right. It slides up over the window; `chrome::render` decides when.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use aulos_core::config::RepeatMode;
 use aulos_core::format::{format_duration, format_duration_coarse};
@@ -619,22 +619,23 @@ fn header(
                 .on_click(cx.listener(|app, _, _, cx| app.toggle_sheet(Sheet::Queue, cx))),
         );
     }
-    right = right
-        .child(
-            header_button("expanded-viz", Icon::Waveform, hex(SUB))
-                .tip(aulos_core::fl!("viz-toggle"))
-                .on_click(cx.listener(|app, _, _, cx| {
-                    app.set_expanded(false, cx);
-                    app.set_visualizer(true, cx);
-                })),
-        )
-        .child(
+    right = right.child(
+        header_button("expanded-viz", Icon::Waveform, hex(SUB))
+            .tip(aulos_core::fl!("viz-toggle"))
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.set_expanded(false, cx);
+                app.set_visualizer(true, cx);
+            })),
+    );
+    if AulosApp::mini_supported() {
+        right = right.child(
             header_button("expanded-mini", Icon::PictureInPicture, hex(SUB))
                 .tip(aulos_core::fl!("mini-player"))
                 .on_click(cx.listener(|app, _, window, cx| app.set_mini(true, window, cx))),
         );
+    }
 
-    let buttons = 2 + usize::from(narrow);
+    let buttons = 1 + usize::from(AulosApp::mini_supported()) + usize::from(narrow);
     let side = 20.0
         + buttons as f32 * 40.0
         + if with_volume {
