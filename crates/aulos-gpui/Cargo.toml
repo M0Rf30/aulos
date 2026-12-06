@@ -1,0 +1,21 @@
+[package]
+name = "aulos-gpui"
+description = "Prototype: the lactea visualizer in a gpui-ce window, on gpui's own GPU device"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+gpui = { package = "gpui-ce", version = "0.3.0", features = ["custom-gpu"] }
+gpui_platform = { package = "gpui_ce_platform", version = "0.3.0" }
+gpui_ce_wgpu = { version = "0.3.0", features = ["custom-gpu"] }
+lactea = "0.3.2"
+lactea-host = "0.3.2"
+# lactea's wgpu (31); gpui-ce's own (29) comes through `gpui_ce_wgpu::wgpu`.
+wgpu = { version = "31", default-features = false, features = ["vulkan"] }
+# Same ash as both wgpu-hal versions: turns gpui's Vulkan handles into raw values.
+ash = { version = "0.38", default-features = false }
+log = "0.4"
+env_logger = "0.11"
