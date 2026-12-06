@@ -43,7 +43,10 @@ mod topmost;
 mod tray;
 #[cfg(ui)]
 mod views;
-#[cfg(ui)]
+#[cfg(all(ui, not(target_arch = "wasm32")))]
+mod viz;
+#[cfg(target_arch = "wasm32")]
+#[path = "viz_web.rs"]
 mod viz;
 #[cfg(ui)]
 mod widgets;
@@ -110,7 +113,7 @@ pub fn run() {
 }
 
 /// The browser entry: logs to the console, restores what the page keeps (the library database,
-/// the music folders, the imported visualizer presets), then opens the one window on the page's
+/// the music folders), then opens the one window on the page's
 /// canvas. gpui-ce appends its own `<canvas>` to the body and drives it from the browser's
 /// event loop, so this returns while the app runs.
 ///
@@ -148,10 +151,8 @@ pub fn run_web() {
             }
             return;
         }
-        // The saved library and music folders come back before the session opens its database,
-        // and so do the presets the user imported for the visualizer.
+        // The saved library and music folders come back before the session opens its database.
         aulos_core::web_fs::init().await;
-        aulos_core::visualizer::source::restore().await;
 
         gpui_platform::application().run(move |cx: &mut App| {
             app::setup(cx);

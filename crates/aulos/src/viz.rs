@@ -36,6 +36,9 @@ use aulos_core::visualizer::presets::PresetEntry;
 use aulos_core::visualizer::source::{self, Textures};
 use gpui::{AnyElement, RenderImage, Window};
 
+/// Whether this build has a visualizer.
+pub const SUPPORTED: bool = true;
+
 const SAMPLE_RATE: u32 = 44_100;
 const FPS: u32 = 60;
 const PRESET_SECONDS: f64 = 30.0;

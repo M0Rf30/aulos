@@ -422,12 +422,14 @@ fn side_controls(app: &mut AulosApp, width: f32, cx: &mut Context<AulosApp>) -> 
                 app.open_sheet(Sheet::Properties, cx);
             })),
         );
-        row = row.child(
-            IconButton::ghost("visualizer", Icon::Waveform, cx)
-                .size(30.0, 16.0)
-                .tip(aulos_core::fl!("nowbar-visualizer"))
-                .on_click(cx.listener(|app, _, _, cx| app.set_visualizer(true, cx))),
-        );
+        if crate::viz::SUPPORTED {
+            row = row.child(
+                IconButton::ghost("visualizer", Icon::Waveform, cx)
+                    .size(30.0, 16.0)
+                    .tip(aulos_core::fl!("nowbar-visualizer"))
+                    .on_click(cx.listener(|app, _, _, cx| app.set_visualizer(true, cx))),
+            );
+        }
     }
     row = row.child(
         IconButton::ghost("expand", Icon::ArrowsOutSimple, cx)

@@ -91,7 +91,7 @@ jobs:
             exit 1
           fi
 
-  # The app is also meant to build for the browser (see pages.yml). Native-only
+  # The app is also meant to run in the browser (see pages.yml). Native-only
   # dependencies are gated by target, so no system packages are needed here.
   wasm:
     name: Check (wasm32)
@@ -116,6 +116,17 @@ jobs:
 
       - name: Run clippy
         run: cargo clippy --target wasm32-unknown-unknown -p aulos --locked -- -D warnings
+
+      # The page itself: the same trunk build pages.yml deploys (index.html, wasm-bindgen glue,
+      # the wasm bundle), without the wasm-opt pass.
+      - name: Install trunk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: trunk
+
+      - name: Build web app
+        working-directory: crates/aulos
+        run: trunk build
 
   # The app is also meant to build as an Android APK (NativeActivity, `cargo apk`).
   # Ubuntu runners ship the SDK and NDK; cargo-apk signs with the debug key.

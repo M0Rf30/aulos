@@ -130,6 +130,9 @@ webpki-root-certs = "1"
 
 # The browser: `wasm-bindgen` glue for timers, spawning and `localStorage`.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+# A page has no files to read at run time: embed the translations in debug builds too (`trunk
+# serve`), where rust-embed would otherwise look them up on disk.
+rust-embed = { version = "8", features = ["debug-embed"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"

@@ -619,14 +619,16 @@ fn header(
                 .on_click(cx.listener(|app, _, _, cx| app.toggle_sheet(Sheet::Queue, cx))),
         );
     }
-    right = right.child(
-        header_button("expanded-viz", Icon::Waveform, hex(SUB))
-            .tip(aulos_core::fl!("viz-toggle"))
-            .on_click(cx.listener(|app, _, _, cx| {
-                app.set_expanded(false, cx);
-                app.set_visualizer(true, cx);
-            })),
-    );
+    if crate::viz::SUPPORTED {
+        right = right.child(
+            header_button("expanded-viz", Icon::Waveform, hex(SUB))
+                .tip(aulos_core::fl!("viz-toggle"))
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.set_expanded(false, cx);
+                    app.set_visualizer(true, cx);
+                })),
+        );
+    }
     if AulosApp::mini_supported() {
         right = right.child(
             header_button("expanded-mini", Icon::PictureInPicture, hex(SUB))
@@ -635,7 +637,8 @@ fn header(
         );
     }
 
-    let buttons = 1 + usize::from(AulosApp::mini_supported()) + usize::from(narrow);
+    let buttons = usize::from(crate::viz::SUPPORTED)
+        + usize::from(AulosApp::mini_supported()) + usize::from(narrow);
     let side = 20.0
         + buttons as f32 * 40.0
         + if with_volume {

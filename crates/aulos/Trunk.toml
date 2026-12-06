@@ -8,7 +8,5 @@
 target = "index.html"
 dist = "dist"
 public_url = "/aulos/"
-# lactea visualizer (WebGPU only: on the WebGL2 fallback it reports that it cannot start).
-features = "visualizer"
 # No COOP/COEP on GitHub Pages: gpui-ce's `multithreaded` (Web Workers, shared-memory wasm)
 # is left off, so the page runs on one thread.

@@ -87,7 +87,7 @@ impl AulosApp {
     /// Opens or closes the full-window visualizer. Opening starts the capture the renderer
     /// reads; closing stops it and keeps the user's preset choices.
     pub fn set_visualizer(&mut self, open: bool, cx: &mut Context<Self>) {
-        if open == self.visualizer_open {
+        if open == self.visualizer_open || (open && !crate::viz::SUPPORTED) {
             return;
         }
         self.visualizer_open = open;
