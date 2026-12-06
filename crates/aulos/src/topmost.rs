@@ -3,6 +3,7 @@
 //! Windows, the window level on macOS. Wayland has no such request; `supported` is `false`
 //! there and the pin is not shown.
 
+#[cfg(not(desktop))]
 use gpui::Window;
 
 /// Where there is no native window to ask (Android, the browser).
