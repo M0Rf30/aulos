@@ -53,6 +53,7 @@ pub mod sidebar;
 pub mod songs;
 pub mod source_dialogs;
 pub mod sources;
+pub mod tabbar;
 pub mod tagger;
 pub mod toasts;
 pub mod toolbar;
@@ -92,6 +93,8 @@ pub struct State {
     pub properties: properties::State,
     pub expanded: expanded::State,
     pub mini: mini::State,
+    pub chrome: chrome::State,
+    pub sidebar: sidebar::State,
     pub overlays: overlays::State,
     pub menus: menus::State,
 }
@@ -101,7 +104,7 @@ pub struct State {
 /// properties sheet leaves a small gap under the toolbar); phone sheets span the width.
 pub fn sheet_extent(app: &AulosApp, sheet: Sheet) -> (f32, f32, f32) {
     if app.compact() {
-        (app.width - 16.0, 8.0, size::NOW_BAR + 8.0)
+        (app.width - 16.0, 8.0, size::MINI_BAR + size::TAB_BAR + 8.0)
     } else {
         let gap = match sheet {
             Sheet::Queue => 0.0,

@@ -3,13 +3,15 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Rgba,
-    SharedString, StatefulInteractiveElement, Styled, div,
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, PathBuilder,
+    Rgba, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, point, px,
 };
+
+use super::chrome::Tween;
 
 use crate::app::AulosApp;
 use crate::route::{LIBRARY, LISTEN, Route};
-use crate::theme::{FONT_MONO, Palette, dp, radius, size};
+use crate::theme::{FONT_MONO, Palette, dp, motion, radius, size};
 use crate::widgets::{Icon, icon, tip};
 
 /// Whether the sidebar is drawn as the icon rail.
@@ -17,13 +19,79 @@ pub fn is_rail(app: &AulosApp) -> bool {
     app.sidebar_collapsed || app.narrow()
 }
 
-/// The width the sidebar takes, in dp.
-pub fn width(app: &AulosApp) -> f32 {
-    if is_rail(app) {
-        size::RAIL
+/// The collapse animation: `0.0` is the full sidebar, `1.0` the icon rail.
+#[derive(Default)]
+pub struct State {
+    t: Option<Tween>,
+}
+
+/// Starts or advances the collapse animation for this frame; call once per frame before the
+/// layout. Asks for another frame while it runs.
+pub fn sync(app: &mut AulosApp, window: &mut Window) {
+    let target = if is_rail(app) { 1.0 } else { 0.0 };
+    let secs = if app.session.config.config.reduce_motion {
+        0.0
     } else {
-        size::SIDEBAR
+        motion::PANEL
+    };
+    let t = app
+        .views
+        .sidebar
+        .t
+        .get_or_insert_with(|| Tween::new(target, false));
+    t.set(target, secs);
+    if t.active() {
+        window.request_animation_frame();
     }
+}
+
+fn progress(app: &AulosApp) -> f32 {
+    app.views
+        .sidebar
+        .t
+        .as_ref()
+        .map_or(if is_rail(app) { 1.0 } else { 0.0 }, Tween::value)
+}
+
+/// The width the sidebar takes right now, in dp.
+pub fn width(app: &AulosApp) -> f32 {
+    size::SIDEBAR + (size::RAIL - size::SIDEBAR) * progress(app)
+}
+
+/// The mark: two bars skewed by -14 degrees, bottom-aligned, 4x18 in the accent and 4x13 in
+/// the ink colour.
+fn logo(accent: Rgba, ink: Rgba) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let scale = f32::from(window.rem_size()) / 16.0;
+            let skew = (-14.0_f32).to_radians().tan();
+            // The 18 dp box is centred in the 20 dp element, the bars 11 dp wide together.
+            let origin = bounds.origin
+                + point(
+                    (bounds.size.width - px(11.0 * scale)) / 2.0 + px(2.0 * scale),
+                    (bounds.size.height - px(18.0 * scale)) / 2.0,
+                );
+            let bar = |window: &mut Window, x: f32, h: f32, color: Rgba| {
+                let (w, base) = (4.0, 18.0);
+                let top = base - h;
+                let dx = |y: f32| skew * (y - 9.0);
+                let at = |x: f32, y: f32| origin + point(px(x * scale), px(y * scale));
+                let mut path = PathBuilder::fill();
+                path.move_to(at(x + dx(top), top));
+                path.line_to(at(x + w + dx(top), top));
+                path.line_to(at(x + w + dx(base), base));
+                path.line_to(at(x + dx(base), base));
+                path.close();
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, color);
+                }
+            };
+            bar(window, 0.0, 18.0, accent);
+            bar(window, 7.0, 13.0, ink);
+        },
+    )
+    .size(dp(20.0))
 }
 
 fn id(prefix: &str, name: &str) -> SharedString {
@@ -32,7 +100,7 @@ fn id(prefix: &str, name: &str) -> SharedString {
 
 pub fn render(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
     let pal = app.pal;
-    let rail = is_rail(app);
+    let rail = progress(app) > 0.5;
     let body = if rail {
         rail_body(app, &pal, cx)
     } else {
@@ -42,6 +110,7 @@ pub fn render(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
         .w(dp(width(app)))
         .h_full()
         .flex_none()
+        .overflow_hidden()
         .bg(pal.bg_sidebar)
         .border_r_1()
         .border_color(pal.stroke)
@@ -197,7 +266,7 @@ fn wide_body(app: &AulosApp, pal: &Palette, cx: &mut Context<AulosApp>) -> AnyEl
         .h(dp(40.0))
         .px(dp(10.0))
         .gap(dp(8.0))
-        .child(icon(Icon::VinylRecord, 20.0, true, app.accent.fill))
+        .child(logo(app.accent.fill, pal.text))
         .child(
             div()
                 .flex_1()
@@ -382,7 +451,7 @@ fn rail_body(app: &AulosApp, pal: &Palette, cx: &mut Context<AulosApp>) -> AnyEl
                 .tooltip(tip(aulos_core::fl!("sidebar-expand")))
                 .on_click(cx.listener(|app, _, _, cx| app.toggle_sidebar(cx)))
         })
-        .child(icon(Icon::VinylRecord, 20.0, true, app.accent.fill));
+        .child(logo(app.accent.fill, pal.text));
 
     let mut nav = div()
         .id("rail-nav")

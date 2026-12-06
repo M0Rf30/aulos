@@ -302,12 +302,14 @@ impl AulosApp {
             cx.notify();
             return;
         }
-        for old in [self.backdrop.take(), self.cover_large.take()]
-            .into_iter()
-            .flatten()
-        {
-            window.drop_image(old).ok();
-        }
+        // The expanded view crossfades from the art it replaces and frees it afterwards.
+        let reduce = self.session.config.config.reduce_motion;
+        self.views.expanded.keep_old_art(
+            self.backdrop.take(),
+            self.cover_large.take(),
+            reduce,
+            window,
+        );
         self.backdrop = to_image(backdrop);
         self.cover_large = to_image(large);
         self.retarget_accent(accent.map(|a| a.color), cx);

@@ -31,8 +31,21 @@ pub fn run_action(app: &mut AulosApp, id: u64, cx: &mut Context<AulosApp>) {
     cx.notify();
 }
 
+/// How long a toast takes to fade out at the end of its life.
+pub const FADE_OUT: Duration = Duration::from_millis(250);
+
+/// The opacity a toast has `age` into its `life`: it fades out over the last [`FADE_OUT`].
+pub fn fade_out(age: Duration, life: Duration) -> f32 {
+    (life.saturating_sub(age).as_secs_f32() / FADE_OUT.as_secs_f32()).clamp(0.0, 1.0)
+}
+
 fn pill(toast: &Toast, app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
     let pal = app.pal;
+    let fade_out = if app.session.config.config.reduce_motion {
+        1.0
+    } else {
+        fade_out(toast.born.elapsed(), toast.life)
+    };
     let (bg, fg) = match toast.kind {
         ToastKind::Info => (pal.text, pal.bg),
         ToastKind::Error => (pal.danger, gpui::rgb(0xffffff)),
@@ -114,7 +127,7 @@ fn pill(toast: &Toast, app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement
     .with_animation(
         ("toast-in", id),
         Animation::new(Duration::from_millis(120)),
-        |el, t| el.opacity(t),
+        move |el, t| el.opacity(t.min(fade_out)),
     )
     .into_any_element()
 }
@@ -132,4 +145,18 @@ pub fn render(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
         .gap(dp(8.0))
         .children(toasts.iter().map(|toast| pill(toast, app, cx)))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_toast_fades_out_over_the_end_of_its_life() {
+        let life = Duration::from_secs(5);
+        assert_eq!(fade_out(Duration::from_secs(1), life), 1.0);
+        assert_eq!(fade_out(Duration::from_millis(4750), life), 1.0);
+        assert!((fade_out(Duration::from_millis(4875), life) - 0.5).abs() < 1e-3);
+        assert_eq!(fade_out(Duration::from_secs(6), life), 0.0);
+    }
 }

@@ -14,6 +14,7 @@ mod input;
 mod libkit;
 mod list;
 mod list_row;
+mod marquee;
 mod popup;
 mod rating;
 mod secret;
@@ -40,6 +41,7 @@ pub use libkit::{
 };
 pub use list::uniform_rows;
 pub use list_row::ListRow;
+pub use marquee::{Marquee, text_width};
 pub use popup::{AnchorProbe, ContextMenuExt, render as render_menu};
 pub use rating::RatingStars;
 pub use secret::SecretField;

@@ -68,10 +68,9 @@ fn main() {
                 ..Default::default()
             }),
             window_bounds: Some(host::initial_bounds(cx)),
-            window_min_size: Some(size(
-                px(host::MIN_WINDOW_SIZE[0]),
-                px(host::MIN_WINDOW_SIZE[1]),
-            )),
+            // Small enough for the mini player (360 x 176 dp); saved geometry is still clamped to
+            // `host::MIN_WINDOW_SIZE` so a restart never reopens at mini size.
+            window_min_size: Some(size(px(360.0), px(176.0))),
             app_id: Some("aulos".into()),
             ..Default::default()
         };

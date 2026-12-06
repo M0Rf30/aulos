@@ -129,6 +129,7 @@ pub enum Icon {
     Prohibit,
     Rss,
     CellSignalX,
+    PictureInPicture,
 }
 
 impl Icon {
@@ -254,6 +255,7 @@ impl Icon {
             Self::Prohibit => "\u{E3DE}",
             Self::Rss => "\u{E400}",
             Self::CellSignalX => "\u{E14E}",
+            Self::PictureInPicture => "\u{E64C}",
         }
     }
 }

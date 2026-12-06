@@ -504,9 +504,18 @@ impl AulosApp {
     /// Retires expired toasts once `after` has passed.
     fn schedule_toast_expiry(&self, after: std::time::Duration, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
+            // Repaint through the fade-out at the end of the toast's life.
+            let fade = crate::views::toasts::FADE_OUT;
             cx.background_executor()
-                .timer(after + std::time::Duration::from_millis(50))
+                .timer(after.saturating_sub(fade))
                 .await;
+            let frame = std::time::Duration::from_millis(16);
+            let mut left = fade + std::time::Duration::from_millis(50);
+            while left > std::time::Duration::ZERO {
+                this.update(cx, |_, cx| cx.notify()).ok();
+                cx.background_executor().timer(frame).await;
+                left = left.saturating_sub(frame);
+            }
             this.update(cx, |app, cx| {
                 if Toast::retire(&mut app.overlays.toasts, Instant::now()) {
                     cx.notify();

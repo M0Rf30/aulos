@@ -55,6 +55,14 @@ impl RatingStars {
         self
     }
 
+    /// Colours of a rated star, an unrated one, and the hovered preview.
+    pub fn colors(mut self, on: Rgba, off: Rgba, hover: Rgba) -> Self {
+        self.on = on;
+        self.off = off;
+        self.hover = hover;
+        self
+    }
+
     pub fn backdrop(mut self, color: Rgba) -> Self {
         self.backdrop = color;
         self
