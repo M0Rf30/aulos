@@ -2,8 +2,9 @@
 # SPDX-FileCopyrightText: 2026 Gianluca Boiano
 # SPDX-License-Identifier: GPL-3.0-only
 #
-# Adds the Java side (classes.dex + its manifest <service>) to the APK that
-# `cargo apk build` just produced, then aligns and signs it again.
+# Adds the Java side to the APK that `cargo apk build` just produced, then aligns and signs it
+# again: classes.dex (the media service, see build_dex.py), classes2.dex (the activity, compiled
+# from java/ with javac and d8) and their manifest entries.
 #
 #   cargo apk build [--release] -p aulos --lib [--features visualizer]
 #   crates/aulos/android/package.sh debug|release
@@ -12,11 +13,12 @@
 # classes.dex. It leaves the generated AndroidManifest.xml and the lib/<abi>
 # tree in target/<profile>/apk, so this script repeats cargo-apk's own last
 # steps (aapt package, aapt add, zipalign, apksigner) on those files with the
-# <service> inserted and classes.dex added. The output replaces
+# <service> inserted, the activity renamed and the dex files added. The output replaces
 # target/<profile>/apk/aulos.apk, signed with the same key cargo-apk used:
 #   release: $CARGO_APK_RELEASE_KEYSTORE + $CARGO_APK_RELEASE_KEYSTORE_PASSWORD
 #   debug:   ~/.android/debug.keystore (password "android"), made by cargo-apk.
-# Needs ANDROID_HOME (or ANDROID_SDK_ROOT) with build-tools and platform 34.
+# Needs ANDROID_HOME (or ANDROID_SDK_ROOT) with build-tools and platform 34, and a JDK (javac)
+# next to the java that d8 runs on.
 set -euo pipefail
 
 profile=${1:?usage: package.sh debug|release}
@@ -46,6 +48,23 @@ android_jar="$sdk/platforms/android-$target_sdk/android.jar"
 cd "$dir"
 cp "$here/classes.dex" classes.dex
 
+# The activity: gpui_ce_mobile needs a NativeActivity subclass with the Java half of its text
+# input and insets (java/dev/gpui/mobile/GpuiInputActivity.java). It goes into a second dex.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mapfile -t sources < <(find "$here/java" -name '*.java' | LC_ALL=C sort)
+javac --release 8 -Xlint:-options -classpath "$android_jar" -d "$work/classes" "${sources[@]}"
+mapfile -t classes < <(find "$work/classes" -name '*.class' | LC_ALL=C sort)
+"$tools/d8" --release --min-api 26 --lib "$android_jar" --output "$work" "${classes[@]}"
+cp "$work/classes.dex" classes2.dex
+
+# cargo-apk declares a plain NativeActivity.
+activity='dev.gpui.mobile.GpuiInputActivity'
+if ! grep -q "android:name=\"$activity\"" AndroidManifest.xml; then
+  grep -q 'android:name="android.app.NativeActivity"' AndroidManifest.xml
+  sed -i "s#android:name=\"android.app.NativeActivity\"#android:name=\"$activity\"#" AndroidManifest.xml
+fi
+
 # The foreground service. `foregroundServiceType` is mandatory on Android 14
 # (target 34) and what the dex's `startForeground(id, notification)` relies on.
 service='<service android:name="io.github.m0rf30.aulos.MediaService" android:exported="false" android:foregroundServiceType="mediaPlayback"/>'
@@ -68,7 +87,7 @@ rm -f "$unaligned"
   ${compression[@]+"${compression[@]}"}
 # Every lib/<abi>/*.so cargo-apk copied, plus the dex.
 mapfile -t files < <(find lib -type f -name '*.so' | LC_ALL=C sort)
-"$tools/aapt" add ${compression[@]+"${compression[@]}"} "$unaligned" "${files[@]}" classes.dex
+"$tools/aapt" add ${compression[@]+"${compression[@]}"} "$unaligned" "${files[@]}" classes.dex classes2.dex
 "$tools/zipalign" -f -v 4 "$unaligned" "$apk_name.apk" > /dev/null
 
 if [ "$profile" = release ]; then

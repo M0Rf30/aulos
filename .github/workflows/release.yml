@@ -277,10 +277,11 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" >/dev/null || true
           echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/aulos.keystore"
           export CARGO_APK_RELEASE_KEYSTORE="$RUNNER_TEMP/aulos.keystore"
-          cargo apk build --release -p aulos --lib --features visualizer
-          # Adds the playback service (classes.dex + manifest <service>) and
-          # signs again with the same release key.
+          cargo apk build --release -p aulos --lib
+          # Adds the playback service (classes.dex + manifest <service>) and the
+          # activity (classes2.dex), and signs again with the same release key.
           crates/aulos/android/package.sh release
+          crates/aulos/android/verify_apk.sh target/release/apk/aulos.apk
           mkdir -p dist
           # Named after the tag so Obtainium's version detection and the other
           # assets line up.

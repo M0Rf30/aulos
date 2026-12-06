@@ -166,8 +166,11 @@ jobs:
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" >/dev/null || true
           cargo apk build -p aulos --lib
-          # Adds the playback service (classes.dex + manifest <service>).
+          # Adds the Java side: the playback service (classes.dex + manifest <service>) and
+          # the activity (classes2.dex, compiled from android/java).
           crates/aulos/android/package.sh debug
+          # No emulator here: check the APK has what the app starts from.
+          crates/aulos/android/verify_apk.sh target/debug/apk/aulos.apk
 
       - uses: actions/upload-artifact@v7
         with:
