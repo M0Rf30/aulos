@@ -2,8 +2,10 @@
 
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, Rgba, Stateful, StatefulInteractiveElement, Styled, Window, div, px,
+    RenderOnce, Rgba, Stateful, StatefulInteractiveElement, Styled, Window, div,
 };
+
+use crate::theme::dp;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -25,11 +27,11 @@ impl ListRow {
                 .flex_row()
                 .items_center()
                 .w_full()
-                .h(px(height))
+                .h(dp(height))
                 .flex_none()
-                .rounded(px(6.0))
-                .px(px(12.0))
-                .gap(px(12.0)),
+                .rounded(dp(6.0))
+                .px(dp(12.0))
+                .gap(dp(12.0)),
             selected: None,
             hover,
             on_click: None,

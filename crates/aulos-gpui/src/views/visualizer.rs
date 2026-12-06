@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 use aulos_core::player::pcm::PcmBuffer;
 use gpui::{
     Context, EventEmitter, FontWeight, InteractiveElement, IntoElement, MouseMoveEvent,
-    ParentElement, Render, Styled, Window, div, px, rgba,
+    ParentElement, Render, Styled, Window, div, rgba,
 };
 
-use crate::theme::{Palette, radius, sp};
+use crate::theme::{Palette, dp, radius, sp};
 use crate::viz::{Command, Settings, Viz};
 use crate::widgets::{Icon, IconButton};
 
@@ -128,7 +128,7 @@ impl Render for VisualizerView {
             .child(
                 div()
                     .absolute()
-                    .bottom(px(sp::S10))
+                    .bottom(dp(sp::S10))
                     .w_full()
                     .flex()
                     .justify_center()
@@ -137,9 +137,9 @@ impl Render for VisualizerView {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(sp::S4))
-                            .p(px(sp::S4))
-                            .rounded(px(radius::MD))
+                            .gap(dp(sp::S4))
+                            .p(dp(sp::S4))
+                            .rounded(dp(radius::MD))
                             .bg(rgba(0x000000A6))
                             .text_color(white)
                             .child(
@@ -148,8 +148,8 @@ impl Render for VisualizerView {
                             )
                             .child(
                                 div()
-                                    .min_w(px(220.0))
-                                    .max_w(px(420.0))
+                                    .min_w(dp(220.0))
+                                    .max_w(dp(420.0))
                                     .truncate()
                                     .text_center()
                                     .font_weight(FontWeight::MEDIUM)

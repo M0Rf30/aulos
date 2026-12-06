@@ -23,3 +23,9 @@ log = "0.4"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 futures = "0.3"
 tokio = { workspace = true, features = ["rt-multi-thread"] }
+# Text input element (selection, clipboard, IME, caret) for the search box and forms.
+gpui_ce_elements = "0.3.0"
+# Decoded cover/backdrop pixels become gpui `RenderImage` frames.
+image.workspace = true
+# Native file and folder pickers (XDG desktop portal).
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }

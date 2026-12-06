@@ -7,8 +7,10 @@ use std::rc::Rc;
 use gpui::{
     Bounds, Context, DispatchPhase, ElementId, EventEmitter, InteractiveElement, IntoElement,
     MouseButton, MouseDownEvent, ParentElement, Pixels, Render, Rgba, Styled, Window, canvas, div,
-    px, relative,
+    relative,
 };
+
+use crate::theme::dp;
 
 /// Height of the hit area, in px; the rail is thinner.
 const HIT_HEIGHT: f32 = 16.0;
@@ -107,7 +109,7 @@ impl Render for Slider {
             .flex()
             .items_center()
             .w_full()
-            .h(px(HIT_HEIGHT))
+            .h(dp(HIT_HEIGHT))
             .child(
                 canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
                     .absolute()
@@ -116,14 +118,14 @@ impl Render for Slider {
             .child(
                 div()
                     .w_full()
-                    .h(px(self.rail))
-                    .rounded(px(self.rail / 2.0))
+                    .h(dp(self.rail))
+                    .rounded(dp(self.rail / 2.0))
                     .bg(self.track)
                     .child(
                         div()
                             .h_full()
                             .w(relative(self.value))
-                            .rounded(px(self.rail / 2.0))
+                            .rounded(dp(self.rail / 2.0))
                             .bg(self.fill),
                     ),
             );
@@ -135,11 +137,11 @@ impl Render for Slider {
             .child(
                 div()
                     .absolute()
-                    .top(px((HIT_HEIGHT - KNOB) / 2.0))
+                    .top(dp((HIT_HEIGHT - KNOB) / 2.0))
                     .left(relative(self.value))
-                    .ml(px(-KNOB / 2.0))
-                    .size(px(KNOB))
-                    .rounded(px(KNOB / 2.0))
+                    .ml(dp(-KNOB / 2.0))
+                    .size(dp(KNOB))
+                    .rounded(dp(KNOB / 2.0))
                     .bg(self.fill),
             )
             .on_mouse_down(

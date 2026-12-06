@@ -1,8 +1,20 @@
 //! Aulos on gpui-ce: the music player's second UI, growing beside the egui one.
 
+// The shared infrastructure is ahead of the pages that use it: the widget kit and the
+// `AulosApp` helpers are called as pages are ported.
+#![allow(dead_code)]
+
 mod app;
+mod art;
+mod dialogs;
 mod fonts;
+mod nav;
+mod notify;
+mod overlay;
+mod route;
+mod shortcuts;
 mod theme;
+mod toast;
 mod views;
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod viz;
@@ -57,7 +69,7 @@ fn main() {
                 size(px(1180.0), px(760.0)),
                 cx,
             ))),
-            window_min_size: Some(size(px(720.0), px(480.0))),
+            window_min_size: Some(size(px(480.0), px(400.0))),
             app_id: Some("aulos".into()),
             ..Default::default()
         };

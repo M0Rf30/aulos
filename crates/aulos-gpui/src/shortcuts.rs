@@ -1,0 +1,157 @@
+//! Actions, key bindings and their handlers.
+//!
+//! Add a shortcut in three steps: declare the action in `actions!` below, bind it in
+//! [`bind`] (context `"AulosApp"` unless it belongs to one page or overlay), handle it in
+//! [`AulosApp::install_actions`]. Pages are not on the focus path, so keys a page cares about
+//! (arrows, Enter) reach it through `views::on_key` (see `views/mod.rs`).
+
+use gpui::{App, Context, InteractiveElement, KeyBinding, Window, actions};
+
+use crate::app::AulosApp;
+use crate::route::Route;
+use crate::views::{self, PageKey};
+
+actions!(
+    aulos,
+    [
+        TogglePlay,
+        /// Escape: closes the topmost thing (dialog, menu, search, sheet, visualizer) or goes
+        /// back in the history.
+        Back,
+        /// Enter: accepts the open dialog, else activates the page's selection.
+        Confirm,
+        SelectPrevious,
+        SelectNext,
+        PreviousPreset,
+        NextPreset,
+        ToggleLock,
+        Quit,
+        FocusSearch,
+        HistoryBack,
+        HistoryForward,
+        ZoomIn,
+        ZoomOut,
+        ZoomReset,
+        ToggleSidebar,
+        Go1,
+        Go2,
+        Go3,
+        Go4,
+        Go5,
+        Go6,
+        Go7,
+        Go8,
+    ]
+);
+
+/// The key bindings of the window.
+pub fn bind(cx: &mut App) {
+    let app = Some("AulosApp");
+    let viz = Some("Visualizer");
+    cx.bind_keys([
+        KeyBinding::new("space", TogglePlay, app),
+        KeyBinding::new("escape", Back, app),
+        KeyBinding::new("enter", Confirm, app),
+        KeyBinding::new("up", SelectPrevious, app),
+        KeyBinding::new("down", SelectNext, app),
+        KeyBinding::new("left", PreviousPreset, viz),
+        KeyBinding::new("right", NextPreset, viz),
+        KeyBinding::new("l", ToggleLock, viz),
+        KeyBinding::new("/", FocusSearch, app),
+        KeyBinding::new("ctrl-f", FocusSearch, app),
+        KeyBinding::new("alt-left", HistoryBack, app),
+        KeyBinding::new("alt-right", HistoryForward, app),
+        KeyBinding::new("ctrl-=", ZoomIn, app),
+        KeyBinding::new("ctrl-+", ZoomIn, app),
+        KeyBinding::new("ctrl--", ZoomOut, app),
+        KeyBinding::new("ctrl-0", ZoomReset, app),
+        KeyBinding::new("ctrl-b", ToggleSidebar, app),
+        KeyBinding::new("1", Go1, app),
+        KeyBinding::new("2", Go2, app),
+        KeyBinding::new("3", Go3, app),
+        KeyBinding::new("4", Go4, app),
+        KeyBinding::new("5", Go5, app),
+        KeyBinding::new("6", Go6, app),
+        KeyBinding::new("7", Go7, app),
+        KeyBinding::new("8", Go8, app),
+        KeyBinding::new("ctrl-q", Quit, None),
+    ]);
+}
+
+impl AulosApp {
+    /// Escape: the topmost layer closes first.
+    pub fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog_open() {
+            self.close_dialog(cx);
+        } else if self.overlays.menu.is_some() {
+            self.close_menu(cx);
+        } else if !self.search.is_empty(cx) {
+            self.clear_search(window, cx);
+        } else if self.sheet.is_some() {
+            self.close_sheet(cx);
+        } else if self.visualizer_open {
+            self.set_visualizer(false, cx);
+        } else if self.can_go_back() {
+            self.go_back(cx);
+        }
+    }
+
+    /// Enter: the dialog first, else the page.
+    pub fn enter_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog_open() {
+            self.accept_dialog(window, cx);
+        } else {
+            views::on_key(self, PageKey::Confirm, cx);
+        }
+    }
+
+    fn page_key(&mut self, key: PageKey, cx: &mut Context<Self>) {
+        if !self.dialog_open() && !self.visualizer_open {
+            views::on_key(self, key, cx);
+        }
+    }
+
+    /// Wires every action to its handler on the root element.
+    pub(crate) fn install_actions<E: InteractiveElement>(
+        &self,
+        root: E,
+        cx: &mut Context<Self>,
+    ) -> E {
+        root.on_action(cx.listener(|app, _: &TogglePlay, _, cx| app.toggle_play(cx)))
+            .on_action(cx.listener(|app, _: &Back, window, cx| app.escape(window, cx)))
+            .on_action(cx.listener(|app, _: &Confirm, window, cx| app.enter_key(window, cx)))
+            .on_action(cx.listener(|app, _: &SelectPrevious, _, cx| app.page_key(PageKey::Up, cx)))
+            .on_action(cx.listener(|app, _: &SelectNext, _, cx| app.page_key(PageKey::Down, cx)))
+            .on_action(cx.listener(|app, _: &PreviousPreset, _, cx| {
+                app.visualizer.update(cx, |v, cx| v.previous(cx));
+            }))
+            .on_action(cx.listener(|app, _: &NextPreset, _, cx| {
+                app.visualizer.update(cx, |v, cx| v.next(cx));
+            }))
+            .on_action(cx.listener(|app, _: &ToggleLock, _, cx| {
+                app.visualizer.update(cx, |v, cx| v.toggle_lock(cx));
+            }))
+            .on_action(|_: &Quit, _, cx| cx.quit())
+            .on_action(cx.listener(|app, _: &FocusSearch, window, cx| app.focus_search(window, cx)))
+            .on_action(cx.listener(|app, _: &HistoryBack, _, cx| app.go_back(cx)))
+            .on_action(cx.listener(|app, _: &HistoryForward, _, cx| app.go_forward(cx)))
+            .on_action(cx.listener(|app, _: &ZoomIn, _, cx| app.step_ui_scale(1, cx)))
+            .on_action(cx.listener(|app, _: &ZoomOut, _, cx| app.step_ui_scale(-1, cx)))
+            .on_action(cx.listener(|app, _: &ZoomReset, _, cx| app.step_ui_scale(0, cx)))
+            .on_action(cx.listener(|app, _: &ToggleSidebar, _, cx| app.toggle_sidebar(cx)))
+            .on_action(cx.listener(|app, _: &Go1, _, cx| app.go_digit(1, cx)))
+            .on_action(cx.listener(|app, _: &Go2, _, cx| app.go_digit(2, cx)))
+            .on_action(cx.listener(|app, _: &Go3, _, cx| app.go_digit(3, cx)))
+            .on_action(cx.listener(|app, _: &Go4, _, cx| app.go_digit(4, cx)))
+            .on_action(cx.listener(|app, _: &Go5, _, cx| app.go_digit(5, cx)))
+            .on_action(cx.listener(|app, _: &Go6, _, cx| app.go_digit(6, cx)))
+            .on_action(cx.listener(|app, _: &Go7, _, cx| app.go_digit(7, cx)))
+            .on_action(cx.listener(|app, _: &Go8, _, cx| app.go_digit(8, cx)))
+    }
+
+    fn go_digit(&mut self, n: u8, cx: &mut Context<Self>) {
+        if let Some(route) = Route::from_digit(n) {
+            self.navigate(route, cx);
+        }
+    }
+}

@@ -1,0 +1,135 @@
+//! The toast stack: pills centred above the now bar, newest at the bottom. Raise toasts with
+//! `AulosApp::toast / toast_error / toast_rich`; the model lives in `crate::toast`.
+
+use gpui::ColorExt as _;
+use std::time::Duration;
+
+use gpui::{
+    Animation, AnimationExt, AnyElement, Context, FontWeight, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, StatefulInteractiveElement, Styled, div,
+};
+
+use crate::app::AulosApp;
+use crate::theme::{dp, size};
+use crate::toast::{Toast, ToastAction, ToastKind};
+use crate::widgets::{Icon, icon};
+
+/// Runs the action chip of toast `id` and dismisses the toast.
+pub fn run_action(app: &mut AulosApp, id: u64, cx: &mut Context<AulosApp>) {
+    let Some(at) = app.overlays.toasts.iter().position(|t| t.id == id) else {
+        return;
+    };
+    let toast = app.overlays.toasts.remove(at);
+    match toast.action {
+        Some(ToastAction::RestoreStation(station)) => {
+            let effect = app.session.radio.restore(station);
+            app.run(effect, cx);
+        }
+        Some(ToastAction::AllowMusicFolders) => super::settings::allow_pending_folders(app, cx),
+        None => {}
+    }
+    cx.notify();
+}
+
+fn pill(toast: &Toast, app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pal = app.pal;
+    let (bg, fg) = match toast.kind {
+        ToastKind::Info => (pal.text, pal.bg),
+        ToastKind::Error => (pal.danger, gpui::rgb(0xffffff)),
+    };
+    let fg: gpui::Rgba = fg;
+    let id = toast.id;
+    let glyph = toast.icon.unwrap_or(match toast.kind {
+        ToastKind::Info => Icon::Info,
+        ToastKind::Error => Icon::WarningCircle,
+    });
+    let max_w = (app.width - 24.0).min(560.0);
+    let mut row = div()
+        .id(("toast", id))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(12.0))
+        .h(dp(42.0))
+        .max_w(dp(max_w))
+        .pl(dp(14.0))
+        .pr(dp(6.0))
+        .rounded(dp(10.0))
+        .bg(bg)
+        .border_1()
+        .border_color(bg.opacity(0.2))
+        .shadow_lg()
+        .text_size(dp(13.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(fg)
+        .child(icon(glyph, 15.0, false, fg))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .min_w_0()
+                .child(div().truncate().child(toast.text.clone()))
+                .children(toast.subject.clone().map(|subject| {
+                    div()
+                        .flex()
+                        .flex_none()
+                        .child(div().font_weight(FontWeight::BOLD).child(subject))
+                        .child(toast.suffix.clone())
+                })),
+        );
+    if let Some(action) = &toast.action {
+        row = row.child(
+            div()
+                .id(("toast-action", id))
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(dp(30.0))
+                .px(dp(12.0))
+                .rounded(dp(7.0))
+                .bg(fg.opacity(0.10))
+                .hover(move |s| s.bg(fg.opacity(0.16)))
+                .cursor_pointer()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(action.label())
+                .on_click(cx.listener(move |app, _, _, cx| run_action(app, id, cx))),
+        );
+    }
+    row.child(
+        div()
+            .id(("toast-close", id))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .w(dp(26.0))
+            .h(dp(30.0))
+            .cursor_pointer()
+            .opacity(0.6)
+            .hover(|s| s.opacity(1.0))
+            .child(icon(Icon::X, 13.0, false, fg))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |app, _, _, cx| app.dismiss_toast(id, cx))),
+    )
+    .with_animation(
+        ("toast-in", id),
+        Animation::new(Duration::from_millis(120)),
+        |el, t| el.opacity(t),
+    )
+    .into_any_element()
+}
+
+pub fn render(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
+    let toasts = &app.overlays.toasts;
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom(dp(size::NOW_BAR + 16.0))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(dp(8.0))
+        .children(toasts.iter().map(|toast| pill(toast, app, cx)))
+        .into_any_element()
+}

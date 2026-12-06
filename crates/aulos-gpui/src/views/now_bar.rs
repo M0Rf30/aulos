@@ -3,12 +3,11 @@
 use std::time::Duration;
 
 use aulos_core::config::RepeatMode;
-use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, ParentElement, Styled, div, px, relative,
-};
+use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, Styled, div, relative};
 
-use crate::app::{AulosApp, Route};
-use crate::theme::{FONT_MONO, radius, size, sp};
+use crate::app::AulosApp;
+use crate::overlay::Sheet;
+use crate::theme::{FONT_MONO, dp, radius, size, sp};
 use crate::widgets::{Icon, IconButton, cover};
 
 fn clock(d: Duration) -> String {
@@ -41,7 +40,12 @@ pub fn render(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
     };
     let config = &app.session.config.config;
     let (shuffle, repeat) = (config.shuffle, config.repeat_mode);
-    let image = app.now_playing_key().and_then(|k| app.cover_image(&k));
+    let key = app.now_playing_key();
+    let image = key
+        .as_deref()
+        .and_then(|k| app.covers.thumb(k, &app.session.library.covers, cx));
+    let seed = key.unwrap_or_default();
+    let sheet = app.sheet;
 
     // The seek rail follows playback unless the user holds it.
     let fraction = if duration.is_zero() {
@@ -77,7 +81,7 @@ pub fn render(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(sp::S4))
+        .gap(dp(sp::S4))
         .child(
             ghost("shuffle", Icon::Shuffle, shuffle)
                 .on_click(cx.listener(|app, _, _, cx| app.toggle_shuffle(cx))),
@@ -126,10 +130,10 @@ pub fn render(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
 
     let mono = |text: String| {
         div()
-            .w(px(44.0))
+            .w(dp(44.0))
             .flex_none()
             .font_family(FONT_MONO)
-            .text_size(px(11.0))
+            .text_size(dp(11.0))
             .text_color(pal.text_3)
             .child(text)
     };
@@ -141,7 +145,7 @@ pub fn render(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
     let seek_row = div()
         .flex()
         .items_center()
-        .gap(px(sp::S4))
+        .gap(dp(sp::S4))
         .w_full()
         .child(mono(clock(shown)).text_right())
         .child(div().flex_1().child(app.seek.clone()))
@@ -159,42 +163,37 @@ pub fn render(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
     let left = div()
         .flex()
         .items_center()
-        .gap(px(sp::S6))
+        .gap(dp(sp::S6))
         .w(relative(0.3))
         .min_w_0()
-        .child(cover(image, 52.0, radius::SM, pal.surface_hi, pal.text_5))
+        .child(cover(image, 52.0, radius::SM, &seed, pal))
         .child(
             div()
                 .flex()
                 .flex_col()
                 .min_w_0()
-                .gap(px(2.0))
+                .gap(dp(2.0))
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(13.5))
+                        .text_size(dp(13.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(title),
                 )
-                .child(match &app.notice {
-                    Some(notice) => div()
+                .child(
+                    div()
                         .truncate()
-                        .text_size(px(12.5))
-                        .text_color(pal.danger)
-                        .child(notice.clone()),
-                    None => div()
-                        .truncate()
-                        .text_size(px(12.5))
+                        .text_size(dp(12.5))
                         .text_color(pal.text_2)
                         .child(artist),
-                }),
+                ),
         );
     let middle = div()
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(2.0))
+        .gap(dp(2.0))
         .w(relative(0.4))
         .child(transport)
         .child(seek_row);
@@ -202,11 +201,27 @@ pub fn render(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
         .flex()
         .items_center()
         .justify_end()
-        .gap(px(sp::S4))
+        .gap(dp(sp::S4))
         .w(relative(0.3))
         .child(
-            IconButton::new("visualizer", Icon::Waveform, pal.text_2, pal.hover)
-                .on_click(cx.listener(|app, _, _, cx| app.navigate(Route::Visualizer, cx))),
+            IconButton::toggle("queue", Icon::Queue, sheet == Some(Sheet::Queue), cx)
+                .tip(aulos_core::fl!("nowbar-queue"))
+                .on_click(cx.listener(|app, _, _, cx| app.toggle_sheet(Sheet::Queue, cx))),
+        )
+        .child(
+            IconButton::toggle(
+                "properties",
+                Icon::Info,
+                sheet == Some(Sheet::Properties),
+                cx,
+            )
+            .tip(aulos_core::fl!("nowbar-properties"))
+            .on_click(cx.listener(|app, _, _, cx| app.toggle_sheet(Sheet::Properties, cx))),
+        )
+        .child(
+            IconButton::ghost("visualizer", Icon::Waveform, cx)
+                .tip(aulos_core::fl!("nowbar-visualizer"))
+                .on_click(cx.listener(|app, _, _, cx| app.set_visualizer(true, cx))),
         )
         .child(
             IconButton::new(
@@ -222,17 +237,17 @@ pub fn render(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
             .filled()
             .on_click(cx.listener(|app, _, _, cx| app.toggle_mute(cx))),
         )
-        .child(div().w(px(84.0)).flex_none().child(app.volume.clone()));
+        .child(div().w(dp(84.0)).flex_none().child(app.volume.clone()));
 
     div()
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(sp::S7))
+        .gap(dp(sp::S7))
         .w_full()
-        .h(px(size::NOW_BAR))
+        .h(dp(size::NOW_BAR))
         .flex_none()
-        .px(px(sp::S7))
+        .px(dp(sp::S7))
         .bg(pal.bg_bar)
         .border_t_1()
         .border_color(pal.stroke)
