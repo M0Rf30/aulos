@@ -1,0 +1,53 @@
+# Repackages the released Linux binaries (the same tarballs as the AUR/OBS aulos-bin package).
+# Build: flatpak-builder --user --install --force-clean build-dir packaging/io.github.m0rf30.Aulos.yml
+# Needs the org.freedesktop.Platform and Sdk 25.08 flatpaks.
+# To pick up a new release, update the version in both URLs and the two sha256 values (from the
+# release's .sha256 files). The release workflow builds its bundles from the tarballs it has just
+# built and swaps these two sources for them, so it needs no edit.
+app-id: io.github.m0rf30.Aulos
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+command: aulos
+
+finish-args:
+  # Window system: gpui-ce renders through Vulkan/GL on Wayland, with an X11 fallback.
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  # Audio output (cpal over ALSA, routed to PulseAudio/PipeWire-pulse).
+  - --socket=pulseaudio
+  # Subsonic/OpenSubsonic and MPD servers, online metadata and lyrics.
+  - --share=network
+  # The local library. Other folders and single files come through the file chooser portal.
+  - --filesystem=xdg-music:ro
+  # MPRIS2 (media keys, shell and panel integration).
+  - --own-name=org.mpris.MediaPlayer2.Aulos
+  # System tray icon (StatusNotifierItem; the item name carries the pid).
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --own-name=org.kde.*
+  # Saved server passwords (Secret Service).
+  - --talk-name=org.freedesktop.secrets
+  # MPD visualizer: capture of MPD's own PipeWire stream.
+  - --filesystem=xdg-run/pipewire-0
+
+modules:
+  - name: aulos
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 aulos -t /app/bin
+      - install -Dm644 resources/io.github.m0rf30.Aulos.desktop -t /app/share/applications
+      - install -Dm644 resources/io.github.m0rf30.Aulos.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 resources/icons/hicolor/scalable/apps/io.github.m0rf30.Aulos.svg -t /app/share/icons/hicolor/scalable/apps
+      - install -Dm644 resources/icons/hicolor/symbolic/apps/io.github.m0rf30.Aulos-symbolic.svg -t /app/share/icons/hicolor/symbolic/apps
+      - install -Dm644 LICENSE -t /app/share/licenses/io.github.m0rf30.Aulos
+    sources:
+      - type: archive
+        url: https://github.com/M0Rf30/aulos/releases/download/0.21.0/aulos-0.21.0-x86_64-unknown-linux-gnu.tar.gz
+        sha256: 01342524b06b95137b57c8c616bf5266f4941c1a860e56059d2e73f68a0e203f
+        only-arches: [x86_64]
+      - type: archive
+        url: https://github.com/M0Rf30/aulos/releases/download/0.21.0/aulos-0.21.0-aarch64-unknown-linux-gnu.tar.gz
+        sha256: 9bca38e6b77e0d218d9a742019f28583d7dab9e0964eec821969aafc7aab026a
+        only-arches: [aarch64]

@@ -8,7 +8,7 @@ name: Release
 # does not publish, since there is no tag to attach a Release to; the tarballs
 # are kept as workflow artifacts.
 #
-# Targets: Linux x86_64/aarch64 (.tar.gz), Windows x86_64 MSVC (.zip) and macOS
+# Targets: Linux x86_64/aarch64 (.tar.gz and a .flatpak bundle each), Windows x86_64 MSVC (.zip) and macOS
 # aarch64/x86_64 (.tar.gz) and Android (one universal .apk, when the signing
 # secrets are set). Linux is glibc only (a GUI app that dlopen()s
 # wayland/GPU libraries cannot be statically linked with musl). All builds are
@@ -302,12 +302,81 @@ jobs:
           path: dist/aulos-${{ needs.test.outputs.version }}-android.apk*
           if-no-files-found: error
 
+  # Repackages the Linux tarballs the `build` job has just built (no second
+  # compile): packaging/io.github.m0rf30.Aulos.yml points at the previous
+  # release's tarballs, and this job swaps them for the fresh ones.
+  flatpak:
+    name: Flatpak bundle (${{ matrix.arch }})
+    needs: [test, build]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            os: ubuntu-24.04
+          - arch: aarch64
+            os: ubuntu-24.04-arm
+    env:
+      VERSION: ${{ needs.test.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download Linux tarballs
+        uses: actions/download-artifact@v8
+        with:
+          pattern: aulos-*-unknown-linux-gnu
+          path: tarballs
+          merge-multiple: true
+
+      - name: Install Flatpak tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+          flatpak remote-add --if-not-exists --user flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive --or-update flathub \
+            org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
+
+      - name: Build bundle
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, os, re
+          p = "packaging/io.github.m0rf30.Aulos.yml"
+          s = open(p).read()
+          def swap(m):
+              f = f"tarballs/aulos-{os.environ['VERSION']}-{m['arch']}-unknown-linux-gnu.tar.gz"
+              h = hashlib.sha256(open(f, "rb").read()).hexdigest()
+              return f"path: {os.path.abspath(f)}\n{m['ind']}sha256: {h}"
+          s, n = re.subn(r"url: \S+/aulos-\S+-(?P<arch>x86_64|aarch64)-unknown-linux-gnu\.tar\.gz\n(?P<ind>\s+)sha256: \w+", swap, s)
+          assert n == 2, n
+          open(p, "w").write(s)
+          PY
+          flatpak-builder --user --disable-rofiles-fuse --force-clean \
+            --default-branch=stable --repo=fp-repo fp-build packaging/io.github.m0rf30.Aulos.yml
+          name="aulos-${VERSION}-${{ matrix.arch }}.flatpak"
+          mkdir -p dist
+          flatpak build-bundle --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo \
+            fp-repo "dist/${name}" io.github.m0rf30.Aulos stable
+          (cd dist && sha256sum "${name}" > "${name}.sha256")
+          ls -l dist
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: aulos-flatpak-${{ matrix.arch }}
+          path: |
+            dist/*.flatpak
+            dist/*.flatpak.sha256
+          if-no-files-found: error
+
   release:
     name: Create Release
     # `workflow_dispatch` has no tag to attach a Release to; tarballs stay as
     # artifacts.
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [test, build, android]
+    needs: [test, build, flatpak, android]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -355,6 +424,8 @@ jobs:
             echo "| Windows | x86_64 | \`${win}.zip\` |"
             echo "| macOS | aarch64 (Apple silicon) | \`${macarm}.tar.gz\` |"
             echo "| macOS | x86_64 (Intel) | \`${macx86}.tar.gz\` |"
+            echo "| Flatpak bundle | x86_64 | \`${base}-x86_64.flatpak\` |"
+            echo "| Flatpak bundle | aarch64 | \`${base}-aarch64.flatpak\` |"
             if ls artifacts/*.apk >/dev/null 2>&1; then
               echo "| Android | arm64-v8a, x86_64 | \`${base}-android.apk\` |"
             fi
@@ -362,6 +433,12 @@ jobs:
             echo "A \`.sha256\` file is published next to each archive."
             echo
             echo "## Install"
+            echo
+            echo "### Flatpak (recommended on Linux, updates through \`flatpak update\`)"
+            echo
+            echo '```sh'
+            echo "flatpak install --user https://m0rf30.github.io/flatpak/io.github.m0rf30.Aulos.flatpakref"
+            echo '```'
             echo
             echo "### Linux"
             echo
@@ -411,4 +488,18 @@ jobs:
             artifacts/*.zip.sha256
             artifacts/*.apk
             artifacts/*.apk.sha256
+            artifacts/*.flatpak
+            artifacts/*.flatpak.sha256
           generate_release_notes: false
+
+      # Publishes the new bundles to the Flatpak repository right away. Without
+      # the token the repository's own 30-minute check picks the release up.
+      - name: Trigger Flatpak repository rebuild
+        env:
+          GH_TOKEN: ${{ secrets.FLATPAK_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::FLATPAK_DISPATCH_TOKEN not set: M0Rf30/flatpak picks the release up on its next scheduled check"
+            exit 0
+          fi
+          gh api repos/M0Rf30/flatpak/dispatches -f event_type=app-released
