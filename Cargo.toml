@@ -15,7 +15,7 @@ repository = "https://github.com/M0Rf30/aulos"
 [workspace.dependencies]
 aulos-core = { path = "crates/aulos-core" }
 # Soulseek daemon (orfd) API client and DTOs; wasm32-ok.
-orf-api = { git = "https://github.com/M0Rf30/orf", branch = "main", features = ["client"] }
+orf-api = { version = "0.1", features = ["client"] }
 tagcore = { git = "https://github.com/M0Rf30/tagcore", tag = "v0.1.1" }
 playcore = { git = "https://github.com/M0Rf30/playcore", branch = "orf-streaming", features = ["resample"] }
 
