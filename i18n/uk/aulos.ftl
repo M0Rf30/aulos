@@ -1703,6 +1703,7 @@ toolbar-search-source = Пошук: { $source }
 # source switcher
 source-kind-local = Локальна бібліотека
 source-kind-subsonic = Сервер Subsonic
+source-kind-soulseek = Soulseek (orfd)
 source-kind-mpd = Сервер MPD
 source-status-connecting = Підключення…
 source-status-offline = Офлайн

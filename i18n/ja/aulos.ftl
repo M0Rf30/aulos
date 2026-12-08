@@ -1379,6 +1379,7 @@ toolbar-search-source = { $source } を検索
 # source switcher
 source-kind-local = ローカルライブラリ
 source-kind-subsonic = Subsonic サーバー
+source-kind-soulseek = Soulseek (orfd)
 source-kind-mpd = MPD サーバー
 source-status-connecting = 接続中…
 source-status-offline = オフライン

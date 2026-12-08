@@ -9,6 +9,7 @@ use super::tags;
 use super::{Track, db::LibraryDb};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 use walkdir::WalkDir;
 
 /// Scans music directories and populates the library database.
@@ -302,6 +303,44 @@ impl LibraryScanner {
         Ok(Self::track_from_probed(path, probed))
     }
 
+    /// An ad-hoc track for an `http(s)` audio URL (outside any library), as handed to the
+    /// running instance by an MPRIS `OpenUri`. The title is the last path segment; the
+    /// decoder probes the format and the length when it is played.
+    #[must_use]
+    pub fn url_track(url: &str) -> Track {
+        let name = url
+            .split(['?', '#'])
+            .next()
+            .and_then(|u| u.rsplit('/').find(|s| !s.is_empty()))
+            .unwrap_or(url);
+        Track {
+            id: 0,
+            path: PathBuf::new(),
+            title: name.to_owned(),
+            artist: String::new(),
+            album_artist: String::new(),
+            album: String::new(),
+            genre: String::new(),
+            track_number: 0,
+            disc_number: 0,
+            year: 0,
+            duration: Duration::ZERO,
+            bitrate: 0,
+            sample_rate: 0,
+            bit_depth: 0,
+            provider_id: Arc::from("url"),
+            source_uri: url.to_owned(),
+            is_favorite: false,
+            rating: None,
+            rg_track_gain: None,
+            rg_album_gain: None,
+            release_type: String::new(),
+            suffix: super::suffix_of(name),
+            added_at: 0,
+            favorited_at: 0,
+        }
+    }
+
     /// The library [`Track`] of the file `path` (the title falls back to the
     /// file name) from what probing it found. Shared by the native scan and
     /// the browser's, which probes through other means.
@@ -403,6 +442,29 @@ mod tests {
             added_at: 0,
             favorited_at: 0,
         }
+    }
+
+    #[test]
+    fn an_http_url_becomes_a_streamed_track_named_after_its_file() {
+        let track = LibraryScanner::url_track("http://127.0.0.1:5030/stream/abc123?token=x#t");
+        assert_eq!(&*track.provider_id, "url");
+        assert_eq!(track.title, "abc123");
+        assert_eq!(
+            track.source_uri,
+            "http://127.0.0.1:5030/stream/abc123?token=x#t"
+        );
+        assert!(matches!(
+            crate::player::resolve_track_source(&track),
+            crate::library::TrackSource::HttpStream {
+                progressive: false,
+                ..
+            }
+        ));
+        let flac = LibraryScanner::url_track("https://h/a/Tone.flac");
+        assert_eq!(
+            (flac.title.as_str(), flac.suffix.as_str()),
+            ("Tone.flac", "flac")
+        );
     }
 
     #[test]

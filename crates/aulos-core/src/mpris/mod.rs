@@ -58,9 +58,8 @@ pub enum MprisCommand {
     Loop(LoopMode),
     Raise,
     Quit,
-    /// `OpenUri` request from an MPRIS client. Only `file://` URIs are
-    /// actually playable; see `Message::OpenFiles`/`file_uri_to_path` in
-    /// `app.rs`/`lib.rs`.
+    /// `OpenUri` request from an MPRIS client. `file://` and `http(s)://` URIs are
+    /// playable; see `Session::open_uris`.
     OpenUri(String),
 }
 

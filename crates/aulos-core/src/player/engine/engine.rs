@@ -2266,6 +2266,75 @@ mod tests {
         path
     }
 
+    /// Plays the FLAC of the loopback Soulseek fixture (`scripts/stream-fixture.sh` of orf)
+    /// through orfd: the Soulseek provider lists the peer's share, the track's stream is
+    /// opened, and the decoder yields frames, also after a seek past what has arrived.
+    ///
+    /// Needs `ORF_FIXTURE_URL`, `ORF_FIXTURE_KEY`, `ORF_FIXTURE_USER` and `ORF_FIXTURE_FILE`.
+    #[test]
+    #[ignore = "needs the orf stream fixture (ORF_FIXTURE_*)"]
+    fn a_soulseek_stream_through_orfd_decodes_and_seeks() {
+        use crate::config::SoulseekConfigEntry;
+        use crate::library::TrackSource;
+        use crate::provider::MusicProvider as _;
+        use crate::provider::soulseek::SoulseekProvider;
+
+        let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
+        let file = var("ORF_FIXTURE_FILE");
+        let provider = SoulseekProvider::new(SoulseekConfigEntry {
+            id: "soulseek-fixture".into(),
+            name: "fixture".into(),
+            url: var("ORF_FIXTURE_URL"),
+            api_key: Some(var("ORF_FIXTURE_KEY")),
+            users: vec![var("ORF_FIXTURE_USER")],
+        });
+        let tracks = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(provider.browse_tracks())
+            .expect("the peer's share is listed");
+        let track = tracks
+            .iter()
+            .find(|t| t.source_uri.contains(&file))
+            .unwrap_or_else(|| panic!("{file} is not shared: {tracks:?}"));
+
+        let TrackSource::HttpStream {
+            url,
+            format_hint,
+            progressive,
+            ..
+        } = crate::player::resolve_track_source(track)
+        else {
+            panic!("a Soulseek track plays as an HTTP stream");
+        };
+        assert!(url.contains("/stream"), "{url}");
+        let source = PlaySource::Reader {
+            url,
+            client: crate::http::blocking_client(),
+            hint_extension: format_hint,
+            progressive,
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut decoder = source.open_decoder(&stop, false).expect("the stream opens");
+        let rate = decoder.sample_rate() as usize * usize::from(decoder.channels());
+        assert!(rate > 0);
+
+        let mut buffer = vec![0.0_f32; 8192];
+        let mut decoded = 0;
+        while decoded < rate {
+            let n = decoder.read(&mut buffer).expect("decodes");
+            assert!(n > 0, "the stream ended after {decoded} samples");
+            decoded += n;
+        }
+        // The fixture is a 440 Hz sine, so the audio is not silence.
+        assert!(buffer.iter().any(|s| s.abs() > 0.01));
+
+        decoder.seek(10.0).expect("seeks past the start");
+        let n = decoder.read(&mut buffer).expect("decodes after the seek");
+        assert!(n > 0);
+    }
+
     #[test]
     fn a_claimed_look_ahead_can_be_handed_back_without_deadlock() {
         // The crossfade abandons by calling `requeue_next`, which locks the

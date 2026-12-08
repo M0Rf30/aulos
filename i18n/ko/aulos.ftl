@@ -1487,6 +1487,7 @@ toolbar-search-source = { $source } 검색
 # source switcher
 source-kind-local = 로컬 라이브러리
 source-kind-subsonic = Subsonic 서버
+source-kind-soulseek = Soulseek (orfd)
 source-kind-mpd = MPD 서버
 source-status-connecting = 연결 중…
 source-status-offline = 오프라인

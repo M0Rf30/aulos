@@ -1559,6 +1559,7 @@ toolbar-search-source = Cerca dint' a { $source }
 # source switcher
 source-kind-local = Libbreria locale
 source-kind-subsonic = Server Subsonic
+source-kind-soulseek = Soulseek (orfd)
 source-kind-mpd = Server MPD
 source-status-connecting = Cunnettennose…
 source-status-offline = Offline

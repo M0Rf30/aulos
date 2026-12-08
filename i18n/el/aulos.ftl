@@ -1559,6 +1559,7 @@ toolbar-search-source = Αναζήτηση: { $source }
 # source switcher
 source-kind-local = Τοπική βιβλιοθήκη
 source-kind-subsonic = Διακομιστής Subsonic
+source-kind-soulseek = Soulseek (orfd)
 source-kind-mpd = Διακομιστής MPD
 source-status-connecting = Σύνδεση…
 source-status-offline = Εκτός σύνδεσης

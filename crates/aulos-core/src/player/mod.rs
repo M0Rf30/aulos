@@ -61,7 +61,7 @@ pub struct NowPlaying {
 /// Resolve a `Track` to its `TrackSource` based on the provider_id field.
 ///
 /// This avoids coupling the Player to the ProviderRegistry.
-fn resolve_track_source(track: &Track) -> TrackSource {
+pub(crate) fn resolve_track_source(track: &Track) -> TrackSource {
     if track.provider_id.starts_with("mpd") {
         TrackSource::MpdFile(track.source_uri.clone())
     } else if track.provider_id.starts_with("subsonic") {
@@ -76,6 +76,14 @@ fn resolve_track_source(track: &Track) -> TrackSource {
         #[cfg(target_arch = "wasm32")]
         {
             TrackSource::LiveStream(track.source_uri.clone())
+        }
+    } else if &*track.provider_id == "url" {
+        // An `http(s)` URL opened ad hoc: seekable like any HTTP stream.
+        TrackSource::HttpStream {
+            url: track.source_uri.clone(),
+            accept_invalid_certs: false,
+            format_hint: Some(track.suffix.clone()).filter(|s| !s.is_empty()),
+            progressive: false,
         }
     } else if track.provider_id.starts_with("radio") {
         TrackSource::LiveStream(track.source_uri.clone())

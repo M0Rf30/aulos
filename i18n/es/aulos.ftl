@@ -1559,6 +1559,7 @@ toolbar-search-source = Buscar en { $source }
 # source switcher
 source-kind-local = Biblioteca local
 source-kind-subsonic = Servidor Subsonic
+source-kind-soulseek = Soulseek (orfd)
 source-kind-mpd = Servidor MPD
 source-status-connecting = Conectando…
 source-status-offline = Sin conexión

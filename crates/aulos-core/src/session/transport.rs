@@ -262,6 +262,53 @@ impl Session {
         ))
     }
 
+    /// Like [`Self::open_files`] for URIs: `file://` ones are read off disk and `http(s)`
+    /// ones become streamed tracks (MPRIS `OpenUri`). Returns `None` when no URI is of a
+    /// supported kind.
+    pub fn open_uris(&mut self, uris: &[String]) -> Option<PlaybackUpdate> {
+        enum Target {
+            File(PathBuf),
+            Url(String),
+        }
+        let targets: Vec<Target> = uris
+            .iter()
+            .filter_map(|uri| {
+                if let Some(path) = crate::file_uri_to_path(uri) {
+                    Some(Target::File(path))
+                } else if uri.starts_with("http://") || uri.starts_with("https://") {
+                    Some(Target::Url(uri.clone()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if targets.is_empty() {
+            return None;
+        }
+        let seq = self.playback.open_files.begin();
+        Some(PlaybackUpdate::effect(Effect::blocking(
+            move || {
+                Ok(targets
+                    .into_iter()
+                    .filter_map(|target| match target {
+                        Target::Url(url) => Some(LibraryScanner::url_track(&url)),
+                        Target::File(path) => match LibraryScanner::read_metadata(&path) {
+                            Ok(track) => Some(track),
+                            Err(e) => {
+                                tracing::warn!("Skipping unreadable file {}: {e}", path.display());
+                                None
+                            }
+                        },
+                    })
+                    .collect::<Vec<_>>())
+            },
+            move |tracks| PlaybackEvent::FilesRead {
+                seq,
+                tracks: tracks.unwrap_or_default(),
+            },
+        )))
+    }
+
     // -- Transport -----------------------------------------------------
 
     /// Play/pause; from `Stopped`, resumes the queue where it left off (the
