@@ -11,6 +11,8 @@ mod android;
 mod app;
 #[cfg(ui)]
 mod art;
+#[cfg(desktop)]
+mod crash_log;
 #[cfg(ui)]
 mod dialogs;
 #[cfg(ui)]
@@ -60,6 +62,8 @@ pub fn run() {
     use gpui_platform::application;
     use tracing_subscriber::EnvFilter;
 
+    // Before anything that can panic: a release build on Windows has no console to show it on.
+    crash_log::install();
     // zbus (behind the file dialogs and the tray) keeps a tokio runtime of its own for its
     // blocking calls and sizes it to every core; two workers are plenty. Our own runtime below
     // sets its size explicitly.
@@ -70,12 +74,21 @@ pub fn run() {
     aulos_core::desktop::stream_identity::apply();
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     heap::limit_arenas();
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("info,wgpu=warn,naga=warn,zbus=warn")),
-        )
-        .init();
+    let log = tracing_subscriber::fmt().with_env_filter(
+        EnvFilter::try_from_default_env()
+            .unwrap_or_else(|_| EnvFilter::new("info,wgpu=warn,naga=warn,zbus=warn")),
+    );
+    // A Windows release build has no console (see `main.rs`): its log goes to a file instead.
+    #[cfg(all(windows, not(debug_assertions)))]
+    match crash_log::log_file() {
+        Some(file) => log
+            .with_ansi(false)
+            .with_writer(std::sync::Mutex::new(file))
+            .init(),
+        None => log.init(),
+    }
+    #[cfg(not(all(windows, not(debug_assertions))))]
+    log.init();
     aulos_core::i18n::init_from_system();
     aulos_core::online::transport::install();
 
