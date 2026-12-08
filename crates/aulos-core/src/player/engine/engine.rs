@@ -51,6 +51,7 @@ use playcore::decoder::{AudioFormat as DecoderFormat, DecoderOptions, Hint, Symp
 use playcore::dsd::{DopEncoder, dsd_output_target_rate, select_dsd_pcm_rate};
 use playcore::fade::{FadeControl, MAX_FADE_SECS};
 use playcore::filter::AudioFilter;
+use playcore::range::{Options as RangeOptions, RangeReader};
 use playcore::resample::ResamplerQuality;
 use playcore::source::ReadSeekSource;
 
@@ -62,10 +63,10 @@ use super::output::{
 };
 use crate::player::backend::PlayerError;
 use crate::player::eq_source::{EqFilter, SharedCoeffs};
-use crate::player::http_range_reader::HttpRangeReader;
 use crate::player::icy_reader::IcyStrippingReader;
 #[cfg(feature = "visualizer")]
 use crate::player::pcm::PcmBuffer;
+use crate::player::range_fetch::ClientFetch;
 
 pub type Result<T, E = PlayerError> = std::result::Result<T, E>;
 
@@ -93,7 +94,7 @@ const RUN_PAUSED: u8 = 2;
 /// probe) by [`PlaybackEngine::play`] so a bad/missing file surfaces
 /// immediately through its `Result`. `Reader` and `LiveStream` carry the
 /// *ingredients* for an HTTP connection rather than an already-connected
-/// one: constructing a [`HttpRangeReader`]/live response performs a real
+/// one: constructing a [`RangeReader`]/live response performs a real
 /// blocking `GET`, so that connect — and the subsequent format probe —
 /// happens on the dedicated playback thread instead of the caller's thread.
 /// This is the one deliberate deviation from the shape sketched in the
@@ -106,6 +107,9 @@ pub enum PlaySource {
         url: String,
         client: crate::http::blocking::Client,
         hint_extension: Option<String>,
+        /// The server sends the body in order while it is still being
+        /// produced (an orfd stream): see [`playcore::range::Options`].
+        progressive: bool,
     },
     /// An internet radio / Shoutcast-Icecast live stream. `icy_title` is
     /// updated in place from any embedded ICY `StreamTitle` metadata so the
@@ -129,10 +133,16 @@ impl PlaySource {
                 url,
                 client,
                 hint_extension,
+                progressive,
             } => {
                 let began = Instant::now();
-                let reader =
-                    HttpRangeReader::open(url, client, Arc::clone(stop)).map_err(PlayerError)?;
+                let reader = RangeReader::open(
+                    url,
+                    Arc::new(ClientFetch(client)),
+                    Arc::clone(stop),
+                    RangeOptions { progressive },
+                )
+                .map_err(PlayerError)?;
                 reader.prebuffer(STREAM_PREBUFFER_BYTES, STREAM_PREBUFFER_WAIT);
                 let buffered = began.elapsed();
                 let timings = reader.timings();
@@ -2354,6 +2364,7 @@ mod tests {
             url,
             client: crate::http::blocking_client(),
             hint_extension: None,
+            progressive: false,
         }
     }
 

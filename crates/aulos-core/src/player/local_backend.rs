@@ -171,7 +171,7 @@ impl LocalBackend {
     ///
     /// The connect + format probe happens on the engine's dedicated
     /// playback thread, not here — constructing an
-    /// [`super::http_range_reader::HttpRangeReader`] performs a real
+    /// [`playcore::range::RangeReader`] performs a real
     /// blocking HTTP `GET`, so doing that here would block the caller
     /// exactly like the old manual background-thread dance was written to
     /// avoid; letting the engine's own thread do it gets the same effect
@@ -181,12 +181,14 @@ impl LocalBackend {
         url: String,
         accept_invalid_certs: bool,
         format_hint: Option<String>,
+        progressive: bool,
     ) -> Result<(), PlayerError> {
         let hint_extension = format_hint.or_else(|| extension_hint(&url));
         let source = PlaySource::Reader {
             url,
             client: self.client_for(accept_invalid_certs),
             hint_extension,
+            progressive,
         };
         self.engine.play(source, self.replay_gain_db)?;
         self.state = PlaybackState::Playing;
@@ -225,7 +227,8 @@ impl PlaybackBackend for LocalBackend {
                 url,
                 accept_invalid_certs,
                 format_hint,
-            } => self.play_http_stream(url, accept_invalid_certs, format_hint),
+                progressive,
+            } => self.play_http_stream(url, accept_invalid_certs, format_hint, progressive),
             TrackSource::LiveStream(url) => self.play_live_stream(url),
             TrackSource::MpdFile(_) => Err(PlayerError(
                 "MPD files should use MpdBackend, not LocalBackend".to_string(),
@@ -314,6 +317,7 @@ impl PlaybackBackend for LocalBackend {
                 url,
                 accept_invalid_certs,
                 format_hint,
+                progressive,
             } => {
                 // Unlike the old backend (which could only gapless-pre-queue
                 // local files, since the HTTP connect needed a background
@@ -329,6 +333,7 @@ impl PlaybackBackend for LocalBackend {
                         url,
                         client,
                         hint_extension,
+                        progressive,
                     },
                     self.replay_gain_db,
                 );

@@ -42,6 +42,8 @@ tagcore.workspace = true
 # Shared playback core (decoder, DSD/DoP, resampler, fades, filters, format
 # registry), also used by rmpd.
 playcore.workspace = true
+# The Soulseek provider talks to an orfd daemon through its API client.
+orf-api.workspace = true
 # Internal-only locks in the playback engine (e.g. the gapless/crossfade
 # look-ahead slot) that are always locked and immediately unwrapped, never
 # held across an `.await` — parking_lot's non-poisoning guards are the

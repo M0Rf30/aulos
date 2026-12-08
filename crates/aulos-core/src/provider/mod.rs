@@ -16,6 +16,8 @@ pub mod mpd;
 pub mod mpd_events;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mpd_streams;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod soulseek;
 pub mod subsonic;
 
 use crate::library::scan_progress::ScanProgress;
@@ -33,6 +35,8 @@ pub enum ProviderType {
     Mpd,
     /// OpenSubsonic-compatible server (HTTP API, client-side streaming).
     Subsonic,
+    /// Soulseek through an orfd daemon (live search, peers' shares, streamed).
+    Soulseek,
 }
 
 impl fmt::Display for ProviderType {
@@ -41,6 +45,7 @@ impl fmt::Display for ProviderType {
             Self::Local => write!(f, "Local"),
             Self::Mpd => write!(f, "MPD"),
             Self::Subsonic => write!(f, "Subsonic"),
+            Self::Soulseek => write!(f, "Soulseek"),
         }
     }
 }

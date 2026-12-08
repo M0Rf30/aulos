@@ -12,11 +12,11 @@ pub mod extras;
 #[cfg(not(target_arch = "wasm32"))]
 mod hls;
 #[cfg(not(target_arch = "wasm32"))]
-mod http_range_reader;
-#[cfg(not(target_arch = "wasm32"))]
 mod icy_reader;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod intro;
+#[cfg(not(target_arch = "wasm32"))]
+mod range_fetch;
 // The browser's output is its own file behind the same module name.
 #[cfg_attr(target_arch = "wasm32", path = "web_backend.rs")]
 pub mod local_backend;
@@ -68,6 +68,15 @@ fn resolve_track_source(track: &Track) -> TrackSource {
         // The provider signs the stream URL now (a track holds no credential)
         // and says whether its server's certificate checks are off.
         crate::provider::subsonic::stream_source(track)
+    } else if track.provider_id.starts_with("soulseek") {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            crate::provider::soulseek::stream_source(track)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            TrackSource::LiveStream(track.source_uri.clone())
+        }
     } else if track.provider_id.starts_with("radio") {
         TrackSource::LiveStream(track.source_uri.clone())
     } else if track.provider_id.starts_with("podcast") {
@@ -76,6 +85,7 @@ fn resolve_track_source(track: &Track) -> TrackSource {
                 url: track.source_uri.clone(),
                 accept_invalid_certs: false,
                 format_hint: None,
+                progressive: false,
             }
         } else {
             // A downloaded episode — play the local file instead of

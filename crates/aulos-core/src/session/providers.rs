@@ -322,6 +322,7 @@ impl ProvidersState {
         // is a D-Bus round trip that must not delay the first frame.
         state.register_mpd(config, None);
         let init_errors = state.register_subsonic(config, None);
+        state.register_soulseek(config);
         state.rebuild_edit_states(config, &KeyringPasswords::default());
 
         // Restore the provider that was active when the app last exited,
@@ -398,6 +399,20 @@ impl ProvidersState {
             }
         }
         errors
+    }
+
+    /// Registers one Soulseek provider per configured orfd daemon (the browser cannot play
+    /// them: it has no blocking requests to ask the daemon for a stream).
+    fn register_soulseek(&mut self, config: &Config) {
+        #[cfg(not(target_arch = "wasm32"))]
+        for entry in &config.soulseek_servers {
+            self.registry
+                .register(Arc::new(crate::provider::soulseek::SoulseekProvider::new(
+                    entry.clone(),
+                )));
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = config;
     }
 
     /// Rebuilds the settings cards' editing state (and clears their

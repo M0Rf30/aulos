@@ -72,6 +72,10 @@ pub enum TrackSource {
         url: String,
         accept_invalid_certs: bool,
         format_hint: Option<String>,
+        /// The server sends the body in order while it is still being
+        /// produced (a Soulseek stream through orfd): the player must not
+        /// read the end of the file ahead of time to learn the length.
+        progressive: bool,
     },
     /// An internet radio / Shoutcast/Icecast live stream URL. Unlike
     /// `HttpStream`, the byte length is never known up front and seeking is

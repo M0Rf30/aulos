@@ -84,6 +84,34 @@ pub struct SubsonicConfigEntry {
     pub transcoding_format: Option<String>,
 }
 
+/// An orfd daemon: a Soulseek client that serves its search, browse and streams over HTTP.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SoulseekConfigEntry {
+    /// Unique provider ID; it starts with `soulseek`, which routes its tracks to the daemon.
+    pub id: String,
+    pub name: String,
+    /// The daemon's URL (e.g. `http://127.0.0.1:5030`).
+    pub url: String,
+    /// The daemon's API key (`X-API-Key`); none when it runs without authentication.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<String>,
+    /// Peers whose shared folders make up the library (each folder is an album).
+    #[serde(default)]
+    pub users: Vec<String>,
+}
+
+impl std::fmt::Debug for SoulseekConfigEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SoulseekConfigEntry")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("url", &self.url)
+            .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
+            .field("users", &self.users)
+            .finish()
+    }
+}
+
 impl Default for SubsonicConfigEntry {
     fn default() -> Self {
         Self {
@@ -341,6 +369,8 @@ pub struct Config {
     pub mpd_servers: Vec<MpdConfigEntry>,
     /// Configured OpenSubsonic/Navidrome server connections.
     pub subsonic_servers: Vec<SubsonicConfigEntry>,
+    /// Configured Soulseek (orfd) daemons.
+    pub soulseek_servers: Vec<SoulseekConfigEntry>,
     /// Crossfade duration in seconds (0 = disabled).
     pub crossfade_duration_secs: f32,
     /// Replay gain mode.
@@ -537,6 +567,7 @@ impl Default for Config {
             startup_provider: "last".to_string(),
             mpd_servers: Vec::new(),
             subsonic_servers: Vec::new(),
+            soulseek_servers: Vec::new(),
             crossfade_duration_secs: 0.0,
             replay_gain_mode: ReplayGainMode::Off,
             albums_view_mode: ViewMode::Grid,
