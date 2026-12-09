@@ -1,13 +1,14 @@
-# Repackages the released Linux binaries (the same tarballs as the AUR/OBS aulos-bin package).
 # Build: flatpak-builder --user --install --force-clean build-dir packaging/io.github.m0rf30.Aulos.yml
-# Needs the org.freedesktop.Platform and Sdk 25.08 flatpaks.
-# To pick up a new release, update the version in both URLs and the two sha256 values (from the
-# release's .sha256 files). The release workflow builds its bundles from the tarballs it has just
-# built and swaps these two sources for them, so it needs no edit.
+# Needs the org.freedesktop.Sdk and the Sdk.Extension.rust-stable and .llvm21 25.08 flatpaks.
+# After changing Cargo.lock, run packaging/gen-sources.sh to refresh cargo-sources.json.
 app-id: io.github.m0rf30.Aulos
 runtime: org.freedesktop.Platform
 runtime-version: '25.08'
 sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  # libclang for the `visualizer` feature's pipewire-sys bindgen.
+  - org.freedesktop.Sdk.Extension.llvm21
 command: aulos
 
 finish-args:
@@ -32,22 +33,31 @@ finish-args:
   # MPD visualizer: capture of MPD's own PipeWire stream.
   - --filesystem=xdg-run/pipewire-0
 
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/aulos/cargo
+    CARGO_NET_OFFLINE: 'true'
+    LIBCLANG_PATH: /usr/lib/sdk/llvm21/lib
+    BINDGEN_EXTRA_CLANG_ARGS: -I/usr/lib/sdk/llvm21/lib/clang/21/include
+
 modules:
   - name: aulos
     buildsystem: simple
     build-commands:
-      - install -Dm755 aulos -t /app/bin
+      - cargo --offline fetch --manifest-path Cargo.toml --locked
+      # The same feature set as the release tarballs.
+      - cargo --offline build --release --locked --features visualizer
+      - install -Dm755 target/release/aulos -t /app/bin
       - install -Dm644 resources/io.github.m0rf30.Aulos.desktop -t /app/share/applications
       - install -Dm644 resources/io.github.m0rf30.Aulos.metainfo.xml -t /app/share/metainfo
       - install -Dm644 resources/icons/hicolor/scalable/apps/io.github.m0rf30.Aulos.svg -t /app/share/icons/hicolor/scalable/apps
       - install -Dm644 resources/icons/hicolor/symbolic/apps/io.github.m0rf30.Aulos-symbolic.svg -t /app/share/icons/hicolor/symbolic/apps
-      - install -Dm644 LICENSE -t /app/share/licenses/io.github.m0rf30.Aulos
     sources:
-      - type: archive
-        url: https://github.com/M0Rf30/aulos/releases/download/0.21.0/aulos-0.21.0-x86_64-unknown-linux-gnu.tar.gz
-        sha256: 01342524b06b95137b57c8c616bf5266f4941c1a860e56059d2e73f68a0e203f
-        only-arches: [x86_64]
-      - type: archive
-        url: https://github.com/M0Rf30/aulos/releases/download/0.21.0/aulos-0.21.0-aarch64-unknown-linux-gnu.tar.gz
-        sha256: 9bca38e6b77e0d218d9a742019f28583d7dab9e0964eec821969aafc7aab026a
-        only-arches: [aarch64]
+      - type: dir
+        path: ..
+        skip:
+          - .git
+          - target
+          - packaging
+      - cargo-sources.json

@@ -302,14 +302,11 @@ jobs:
           path: dist/aulos-${{ needs.test.outputs.version }}-android.apk*
           if-no-files-found: error
 
-  # Repackages the Linux tarballs the `build` job has just built (no second
-  # compile): packaging/io.github.m0rf30.Aulos.yml points at the previous
-  # release's tarballs, and this job swaps them for the fresh ones.
   flatpak:
     name: Flatpak bundle (${{ matrix.arch }})
-    needs: [test, build]
+    needs: test
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -323,12 +320,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Download Linux tarballs
-        uses: actions/download-artifact@v8
+      - name: Cache Flatpak runtimes and build state
+        uses: actions/cache@v6
         with:
-          pattern: aulos-*-unknown-linux-gnu
-          path: tarballs
-          merge-multiple: true
+          path: |
+            ~/.local/share/flatpak
+            .flatpak-builder
+          key: flatpak-${{ matrix.arch }}-25.08-${{ hashFiles('packaging/*', 'Cargo.lock') }}
+          restore-keys: flatpak-${{ matrix.arch }}-25.08-
 
       - name: Install Flatpak tooling
         run: |
@@ -336,23 +335,13 @@ jobs:
           sudo apt-get install -y flatpak flatpak-builder
           flatpak remote-add --if-not-exists --user flathub https://flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive --or-update flathub \
-            org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
+            org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08 \
+            org.freedesktop.Sdk.Extension.rust-stable//25.08 \
+            org.freedesktop.Sdk.Extension.llvm21//25.08
 
       - name: Build bundle
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import hashlib, os, re
-          p = "packaging/io.github.m0rf30.Aulos.yml"
-          s = open(p).read()
-          def swap(m):
-              f = f"tarballs/aulos-{os.environ['VERSION']}-{m['arch']}-unknown-linux-gnu.tar.gz"
-              h = hashlib.sha256(open(f, "rb").read()).hexdigest()
-              return f"path: {os.path.abspath(f)}\n{m['ind']}sha256: {h}"
-          s, n = re.subn(r"url: \S+/aulos-\S+-(?P<arch>x86_64|aarch64)-unknown-linux-gnu\.tar\.gz\n(?P<ind>\s+)sha256: \w+", swap, s)
-          assert n == 2, n
-          open(p, "w").write(s)
-          PY
           flatpak-builder --user --disable-rofiles-fuse --force-clean \
             --default-branch=stable --repo=fp-repo fp-build packaging/io.github.m0rf30.Aulos.yml
           name="aulos-${VERSION}-${{ matrix.arch }}.flatpak"
