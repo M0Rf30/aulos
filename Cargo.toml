@@ -5,7 +5,7 @@ default-members = ["crates/aulos-core", "crates/aulos"]
 resolver = "3"
 
 [workspace.package]
-version = "0.21.0"
+version = "0.22.0"
 edition = "2024"
 license = "GPL-3.0-only"
 repository = "https://github.com/M0Rf30/aulos"
@@ -57,7 +57,7 @@ zbus = { version = "5", default-features = false, features = ["tokio"] }
 
 open = "5"
 dirs = "7"
-walkdir = "2"
+walkdir = "3"
 urlencoding = "2"
 
 # gpui-ce 0.3.0 renders with wgpu 29, lactea with wgpu 31. This branch of the M0Rf30/gpui-ce

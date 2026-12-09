@@ -73,7 +73,7 @@ ksni = { version = "0.3.7", default-features = false, features = ["tokio"] }
 
 # Windows: the media session (SMTC) binds to the native window handle.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 # Android: gpui-ce on its android-activity backend (`gpui_ce_mobile`, reached through
 # `gpui_ce_platform`), the NativeActivity glue `android_main` receives and logcat output. The

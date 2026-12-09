@@ -195,7 +195,7 @@ web-sys = { version = "0.3", features = [
 sqlite-wasm-rs = { version = "0.6.3", default-features = false, features = ["wasm-bindgen"] }
 # Commit hook: tells `web_fs::persist` that the database changed.
 rusqlite = { version = "0.43", features = ["hooks"] }
-gloo-timers = { version = "0.3", features = ["futures"] }
+gloo-timers = { version = "0.4", features = ["futures"] }
 send_wrapper = { version = "0.6", features = ["futures"] }
 i18n-embed = { workspace = true, features = ["web-sys-requester"] }
 # getrandom 0.2/0.3/0.4 each need their browser backend enabled explicitly
