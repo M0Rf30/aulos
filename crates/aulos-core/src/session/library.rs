@@ -406,7 +406,7 @@ impl Session {
                 Reload::effect(self.scan_with(scan))
             }
             // Subsonic providers connect on demand: no idle subscription.
-            ProviderType::Subsonic => self.reload_library(),
+            ProviderType::Subsonic | ProviderType::Soulseek => self.reload_library(),
             ProviderType::Mpd => {
                 tracing::info!(
                     "Skipping scan for MPD provider '{}' — waiting for connection",
@@ -527,7 +527,7 @@ impl Session {
                 generation,
                 provider_id,
             ))),
-            ProviderType::Mpd | ProviderType::Subsonic => {
+            ProviderType::Mpd | ProviderType::Subsonic | ProviderType::Soulseek => {
                 self.library.scanning = true;
                 // A library already showing stays visible while the
                 // refreshed data accumulates off to the side; otherwise
@@ -1639,6 +1639,31 @@ async fn load_incremental(
             prune_provider_cache(&provider_id, &keep_paths, &keep_keys).await;
             store_sync_marker(&provider_id, server_marker).await;
         }
+        // A Soulseek library is the shares of a few peers: one batch.
+        ProviderType::Soulseek => match provider.browse_albums().await {
+            Ok(albums) => {
+                let albums: Vec<Arc<Album>> = albums.into_iter().map(Arc::new).collect();
+                _ = tx
+                    .send(LibraryEvent::Batch {
+                        generation,
+                        provider_id: provider_id.clone(),
+                        albums,
+                        covers: CoverSet::new(),
+                    })
+                    .await;
+            }
+            Err(e) => {
+                _ = tx
+                    .send(LibraryEvent::LoadFailed {
+                        generation,
+                        provider_id,
+                        reason: e.to_string(),
+                        unauthorized: matches!(e, ProviderError::Unauthorized(_)),
+                    })
+                    .await;
+                return;
+            }
+        },
         // Database-backed providers load in one piece (`load_local`); the
         // browser has no MPD provider.
         ProviderType::Local => return,

@@ -241,13 +241,12 @@ impl AulosApp {
         match command {
             MprisCommand::Raise => self.show_window(window, cx),
             MprisCommand::Quit => self.quit_app(window, cx),
-            MprisCommand::OpenUri(uri) => match aulos_core::file_uri_to_path(&uri) {
-                Some(path) => {
-                    let update = self.session.open_files(vec![path]);
-                    self.run(update, cx);
+            MprisCommand::OpenUri(uri) => {
+                match self.session.open_uris(std::slice::from_ref(&uri)) {
+                    Some(update) => self.run(update, cx),
+                    None => log::warn!("MPRIS OpenUri: unsupported or invalid URI: {uri}"),
                 }
-                None => log::warn!("MPRIS OpenUri: unsupported or invalid URI: {uri}"),
-            },
+            }
             command => {
                 let update = self.session.apply_mpris_command(command);
                 self.run(update, cx);

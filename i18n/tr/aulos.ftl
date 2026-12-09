@@ -1559,6 +1559,7 @@ toolbar-search-source = { $source } içinde ara
 # source switcher
 source-kind-local = Yerel kitaplık
 source-kind-subsonic = Subsonic sunucusu
+source-kind-soulseek = Soulseek (orfd)
 source-kind-mpd = MPD sunucusu
 source-status-connecting = Bağlanıyor…
 source-status-offline = Çevrimdışı

@@ -1511,6 +1511,7 @@ toolbar-search-source = 搜索 { $source }
 # source switcher
 source-kind-local = 本地音乐库
 source-kind-subsonic = Subsonic 服务器
+source-kind-soulseek = Soulseek (orfd)
 source-kind-mpd = MPD 服务器
 source-status-connecting = 正在连接…
 source-status-offline = 离线

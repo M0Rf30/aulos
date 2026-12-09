@@ -261,11 +261,13 @@ impl RootInterface for DbusPlayer {
     }
 
     async fn supported_uri_schemes(&self) -> fdo::Result<Vec<String>> {
-        // Only `file://` is wired up end-to-end (`OpenUri` ->
-        // `Message::OpenFiles` -> ad-hoc tag read off disk); advertising
-        // http(s) here would be a lie, since Aulos has no ad-hoc
-        // network-stream playback path outside its library/queue model.
-        Ok(vec!["file".to_owned()])
+        // `file://` is read off disk; `http(s)` is played as a seekable stream (what orf's
+        // "Play in aulos" sends).
+        Ok(vec![
+            "file".to_owned(),
+            "http".to_owned(),
+            "https".to_owned(),
+        ])
     }
 
     async fn supported_mime_types(&self) -> fdo::Result<Vec<String>> {

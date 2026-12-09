@@ -327,7 +327,7 @@ enum StreamFormat {
 /// (for the duration and the seek bar) instead of a chunked body. A server
 /// that cannot serve ranges for the conversion in progress (Navidrome until
 /// it is cached) gets that length withheld from the format probe, see
-/// `HttpRangeReader::probe_length`.
+/// `playcore::range::RangeReader::probe_length`.
 /// `raw` as the format means no conversion (the Subsonic API's own word for
 /// it); a zero bitrate means no limit.
 fn stream_options(config: &SubsonicConfig) -> (opensubsonic::StreamOptions, StreamFormat) {
@@ -389,6 +389,7 @@ pub fn stream_source(track: &Track) -> TrackSource {
             url: track.source_uri.clone(),
             accept_invalid_certs: false,
             format_hint: None,
+            progressive: false,
         };
     };
     let url = signer
@@ -410,6 +411,7 @@ pub fn stream_source(track: &Track) -> TrackSource {
         url,
         accept_invalid_certs: signer.accept_invalid_certs,
         format_hint,
+        progressive: false,
     }
 }
 
@@ -1635,6 +1637,7 @@ mod stream_url_tests {
                 url,
                 accept_invalid_certs,
                 format_hint,
+                ..
             } => (url, accept_invalid_certs, format_hint),
             other => panic!("not an HTTP stream: {other:?}"),
         }

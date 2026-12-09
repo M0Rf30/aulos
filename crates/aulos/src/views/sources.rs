@@ -20,7 +20,7 @@ use crate::widgets::{AnchorProbe, EmptyState, Icon, Pill, PillKind, icon, tip};
 pub fn kind_icon(kind: ProviderType) -> Icon {
     match kind {
         ProviderType::Local => Icon::HardDrives,
-        ProviderType::Subsonic => Icon::Cloud,
+        ProviderType::Subsonic | ProviderType::Soulseek => Icon::Cloud,
         ProviderType::Mpd => Icon::SpeakerHifi,
     }
 }
@@ -29,6 +29,7 @@ pub fn kind_label(kind: ProviderType) -> String {
     match kind {
         ProviderType::Local => aulos_core::fl!("source-kind-local"),
         ProviderType::Subsonic => aulos_core::fl!("source-kind-subsonic"),
+        ProviderType::Soulseek => aulos_core::fl!("source-kind-soulseek"),
         ProviderType::Mpd => aulos_core::fl!("source-kind-mpd"),
     }
 }
