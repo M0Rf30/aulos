@@ -661,7 +661,7 @@ dependencies = [
  "lactea-host",
  "log",
  "objc2 0.6.5",
- "playcore 0.2.0 (git+https://github.com/M0Rf30/playcore?branch=orf-streaming)",
+ "playcore 0.3.0",
  "raw-window-handle",
  "rfd",
  "tagcore",
@@ -720,7 +720,7 @@ dependencies = [
  "orf-api",
  "parking_lot 0.13.0",
  "pipewire",
- "playcore 0.2.0 (git+https://github.com/M0Rf30/playcore?branch=orf-streaming)",
+ "playcore 0.3.0",
  "regex",
  "reqwest",
  "ron",
@@ -6184,8 +6184,8 @@ dependencies = [
 
 [[package]]
 name = "playcore"
-version = "0.2.0"
-source = "git+https://github.com/M0Rf30/playcore?branch=orf-streaming#6c40fcc67bb8f4b112842816f405b091090c5592"
+version = "0.3.0"
+source = "git+https://github.com/M0Rf30/playcore?tag=v0.3.0#0f4becab51ba4e054bf8ede0aaf79772a2c287b5"
 dependencies = [
  "audioadapter-buffers",
  "log",
@@ -8749,7 +8749,7 @@ dependencies = [
  "chromaprint-next",
  "image",
  "log",
- "playcore 0.2.0 (git+https://github.com/M0Rf30/playcore?tag=v0.2.0)",
+ "playcore 0.2.0",
  "regex",
  "serde",
  "serde_json",
