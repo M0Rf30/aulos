@@ -27,6 +27,8 @@ use crate::library::{Album, Artist, Lyrics, Track, TrackSource, suffix_of};
 const SEARCH_SECS: u32 = 6;
 /// How many peers' answers end a search early.
 const SEARCH_RESPONSES: u32 = 60;
+/// How long opening a stream may take: the daemon answers at once when it is up.
+const STREAM_OPEN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Suffixes of files worth listing: what the player decodes.
 const AUDIO: &[&str] = &[
@@ -89,6 +91,8 @@ pub fn stream_source(track: &Track) -> TrackSource {
 fn open_stream(endpoint: &Endpoint, request: &StreamRequest) -> Result<StreamInfo, String> {
     let mut call = crate::http::blocking_client()
         .post(format!("{}{API_PREFIX}/streams", endpoint.base))
+        // Runs on the player's thread: an unreachable daemon must not stall playback.
+        .timeout(STREAM_OPEN_TIMEOUT)
         .json(request);
     if let Some(key) = &endpoint.api_key {
         call = call.header("X-API-Key", key);
@@ -190,6 +194,29 @@ impl SoulseekProvider {
             users: entry.users,
             _endpoint: endpoint,
         }
+    }
+
+    /// Waits for search `id` to finish (or its deadline), then returns the peers' answers.
+    async fn collect_search(
+        &self,
+        id: &str,
+    ) -> Result<Vec<orf_api::SearchResponse>, ProviderError> {
+        let deadline = Instant::now() + Duration::from_secs(u64::from(SEARCH_SECS) + 4);
+        loop {
+            let info = self
+                .client
+                .search(id)
+                .await
+                .map_err(|e| unauthorized(&e, "search"))?;
+            if info.status != SearchStatus::Running || Instant::now() >= deadline {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
+        self.client
+            .search_responses(id)
+            .await
+            .map_err(|e| unauthorized(&e, "search"))
     }
 
     fn track(&self, user: &str, file: &SharedFile, artist: &str, album: &str, year: u32) -> Track {
@@ -339,25 +366,11 @@ impl MusicProvider for SoulseekProvider {
             })
             .await
             .map_err(|e| unauthorized(&e, "search"))?;
-        let deadline = Instant::now() + Duration::from_secs(u64::from(SEARCH_SECS) + 4);
-        loop {
-            let info = self
-                .client
-                .search(&started.id)
-                .await
-                .map_err(|e| unauthorized(&e, "search"))?;
-            if info.status != SearchStatus::Running || Instant::now() >= deadline {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(400)).await;
-        }
-        let responses = self
-            .client
-            .search_responses(&started.id)
-            .await
-            .map_err(|e| unauthorized(&e, "search"))?;
+        let responses = self.collect_search(&started.id).await;
+        // Removed on every path, failed polls included, so no search lingers on the daemon.
+        let _ = self.client.delete_search(&started.id).await;
         // Best peers first: free slot, then speed.
-        let mut responses = responses;
+        let mut responses = responses?;
         responses.sort_by_key(|r| (!r.free_slot, std::cmp::Reverse(r.upload_speed)));
         let tracks = responses
             .iter()
@@ -373,7 +386,6 @@ impl MusicProvider for SoulseekProvider {
                     })
             })
             .collect();
-        let _ = self.client.delete_search(&started.id).await;
         Ok(tracks)
     }
 

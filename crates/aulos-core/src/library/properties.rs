@@ -70,7 +70,8 @@ pub fn source_kind(track: &Track) -> SourceKind {
         SourceKind::Mpd
     } else if id.starts_with("subsonic") {
         SourceKind::Subsonic
-    } else if id.starts_with("radio") {
+    } else if id.starts_with("radio") || id.starts_with("soulseek") {
+        // Soulseek tracks carry the peer's path, which is not a readable file.
         SourceKind::Stream
     } else if track.path.as_os_str().is_empty() {
         // Streamed podcast episodes and anything else without a file.
