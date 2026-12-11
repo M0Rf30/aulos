@@ -30,12 +30,13 @@ mod file_store;
 #[cfg(target_arch = "wasm32")]
 mod web_store;
 
-const SERVICE: &str = "io.github.m0rf30.Aulos";
+const SERVICE: &str = "io.github.m0rf30.aulos";
 
-/// Keyring service used before the Lyra → Aulos rename. Read as a fallback by
-/// [`retrieve_password`], which re-stores hits under [`SERVICE`] and deletes
-/// the legacy entry, so saved MPD/Subsonic passwords survive the rename.
-const LEGACY_SERVICE: &str = "io.github.m0rf30.Lyra";
+/// Keyring services used before the Lyra → Aulos rename and before the
+/// app ID was lowercased. Read as fallbacks by [`retrieve_password`], which
+/// re-stores hits under [`SERVICE`] and deletes the legacy entry, so saved
+/// MPD/Subsonic passwords survive the renames.
+const LEGACY_SERVICES: [&str; 2] = ["io.github.m0rf30.Aulos", "io.github.m0rf30.Lyra"];
 
 static INIT: Once = Once::new();
 
@@ -182,16 +183,18 @@ pub fn retrieve_password(provider_id: &str) -> Result<Option<String>, String> {
     }
 }
 
-/// Look the password up under [`LEGACY_SERVICE`]; on a hit, move it to
+/// Look the password up under [`LEGACY_SERVICES`]; on a hit, move it to
 /// [`SERVICE`]. Failures are swallowed: a missing legacy entry is the normal
 /// case, and a failed move just means the lookup repeats next time.
 fn migrate_legacy_password(provider_id: &str) -> Option<String> {
-    let legacy = keyring_core::Entry::new(LEGACY_SERVICE, provider_id).ok()?;
-    let password = legacy.get_password().ok()?;
-    if store_password(provider_id, &password).is_ok() {
-        let _ = legacy.delete_credential();
-    }
-    Some(password)
+    LEGACY_SERVICES.iter().find_map(|service| {
+        let legacy = keyring_core::Entry::new(service, provider_id).ok()?;
+        let password = legacy.get_password().ok()?;
+        if store_password(provider_id, &password).is_ok() {
+            let _ = legacy.delete_credential();
+        }
+        Some(password)
+    })
 }
 
 /// Delete a password from the system keyring for the given provider ID.

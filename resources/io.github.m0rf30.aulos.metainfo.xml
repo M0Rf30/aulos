@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.m0rf30.Aulos</id>
+  <id>io.github.m0rf30.aulos</id>
   <name>Aulos</name>
   <summary>A modern music player</summary>
   <developer id="io.github.m0rf30">
     <name>Gianluca Boiano</name>
   </developer>
-  <launchable type="desktop-id">io.github.m0rf30.Aulos.desktop</launchable>
+  <launchable type="desktop-id">io.github.m0rf30.aulos.desktop</launchable>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-only</project_license>
   <description>

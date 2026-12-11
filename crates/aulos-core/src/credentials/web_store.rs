@@ -191,8 +191,8 @@ mod tests {
     #[test]
     fn keys_are_namespaced_per_service_and_user() {
         assert_eq!(
-            storage_key("io.github.m0rf30.Aulos", "subsonic-home"),
-            "aulos.credentials.io.github.m0rf30.Aulos/subsonic-home"
+            storage_key("io.github.m0rf30.aulos", "subsonic-home"),
+            "aulos.credentials.io.github.m0rf30.aulos/subsonic-home"
         );
     }
 }

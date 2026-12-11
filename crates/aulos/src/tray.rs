@@ -71,7 +71,7 @@ mod imp {
 
     impl Tray for AulosTray {
         fn id(&self) -> String {
-            "io.github.m0rf30.Aulos".into()
+            "io.github.m0rf30.aulos".into()
         }
 
         fn title(&self) -> String {

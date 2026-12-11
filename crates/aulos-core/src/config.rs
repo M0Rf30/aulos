@@ -15,7 +15,7 @@ pub mod writer;
 
 /// Application id the UI registers with the desktop (desktop entry, MPRIS,
 /// notifications, portals).
-pub const APP_ID: &str = "io.github.m0rf30.Aulos";
+pub const APP_ID: &str = "io.github.m0rf30.aulos";
 
 /// Serializable configuration for an MPD server connection.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

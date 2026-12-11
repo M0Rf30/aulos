@@ -1,7 +1,7 @@
 # Name of the application's binary.
 name := 'aulos'
 # The unique ID of the application.
-appid := 'io.github.m0rf30.Aulos'
+appid := 'io.github.m0rf30.aulos'
 
 # Path to root file system, which defaults to `/`.
 rootdir := ''

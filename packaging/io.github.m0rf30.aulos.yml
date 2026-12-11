@@ -1,7 +1,7 @@
-# Build: flatpak-builder --user --install --force-clean build-dir packaging/io.github.m0rf30.Aulos.yml
+# Build: flatpak-builder --user --install --force-clean build-dir packaging/io.github.m0rf30.aulos.yml
 # Needs the org.freedesktop.Sdk and the Sdk.Extension.rust-stable and .llvm21 25.08 flatpaks.
 # After changing Cargo.lock, run packaging/gen-sources.sh to refresh cargo-sources.json.
-app-id: io.github.m0rf30.Aulos
+app-id: io.github.m0rf30.aulos
 runtime: org.freedesktop.Platform
 runtime-version: '25.08'
 sdk: org.freedesktop.Sdk
@@ -49,10 +49,10 @@ modules:
       # The same feature set as the release tarballs.
       - cargo --offline build --release --locked --features visualizer
       - install -Dm755 target/release/aulos -t /app/bin
-      - install -Dm644 resources/io.github.m0rf30.Aulos.desktop -t /app/share/applications
-      - install -Dm644 resources/io.github.m0rf30.Aulos.metainfo.xml -t /app/share/metainfo
-      - install -Dm644 resources/icons/hicolor/scalable/apps/io.github.m0rf30.Aulos.svg -t /app/share/icons/hicolor/scalable/apps
-      - install -Dm644 resources/icons/hicolor/symbolic/apps/io.github.m0rf30.Aulos-symbolic.svg -t /app/share/icons/hicolor/symbolic/apps
+      - install -Dm644 resources/io.github.m0rf30.aulos.desktop -t /app/share/applications
+      - install -Dm644 resources/io.github.m0rf30.aulos.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 resources/icons/hicolor/scalable/apps/io.github.m0rf30.aulos.svg -t /app/share/icons/hicolor/scalable/apps
+      - install -Dm644 resources/icons/hicolor/symbolic/apps/io.github.m0rf30.aulos-symbolic.svg -t /app/share/icons/hicolor/symbolic/apps
     sources:
       - type: dir
         path: ..

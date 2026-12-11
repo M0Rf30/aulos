@@ -2,7 +2,7 @@
 Name=Aulos
 Comment=A modern music player
 Exec=aulos %U
-Icon=io.github.m0rf30.Aulos
+Icon=io.github.m0rf30.aulos
 Terminal=false
 Type=Application
 Categories=Audio;Music;Player;
