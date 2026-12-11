@@ -21,7 +21,7 @@ i18n-embed-fl.workspace = true
 tracing.workspace = true
 # The visualizer engine and its wgpu (31, the one gpui-ce's renderer is patched to, see the root
 # manifest); lactea-render selects the wgpu backends per target.
-lactea = "0.3.4"
+lactea = "0.3.5"
 wgpu = { version = "31", default-features = false }
 
 # The gpui-ce build: desktop (Linux, FreeBSD, macOS, Windows) and the browser.
@@ -50,7 +50,7 @@ gpui_ce_wgpu = { version = "0.3.0", features = ["custom-gpu"] }
 # Desktop only: the tokio runtime behind the session's effects, the log, the native dialogs, and
 # lactea's own-device helpers (read-back). The browser has none of them.
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
-lactea-host = "0.3.4"
+lactea-host = "0.3.5"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 gpui_platform = { package = "gpui_ce_platform", version = "0.3.0" }
@@ -91,7 +91,7 @@ gpui = { package = "gpui-ce", version = "0.3.0", default-features = false, featu
 gpui_mobile = { package = "gpui_ce_mobile", version = "0.3.0" }
 # Text input element (selection, clipboard, IME, caret) for the search box and forms.
 gpui_ce_elements = "0.3.0"
-lactea-host = "0.3.4"
+lactea-host = "0.3.5"
 chrono = "0.4"
 log = "0.4"
 image.workspace = true
