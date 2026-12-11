@@ -869,7 +869,7 @@ fn station_row(
                 .w(dp(80.0))
                 .flex()
                 .justify_end()
-                .font_family(crate::theme::FONT_MONO)
+                .font_family(crate::theme::font_mono())
                 .text_size(dp(11.0))
                 .text_color(pal.text_2)
                 .child(d.format.clone())

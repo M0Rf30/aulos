@@ -14,7 +14,7 @@ use super::ui::{TagInput, link, mono_text};
 use super::{Item, act, files_text, send};
 use crate::app::AulosApp;
 use crate::overlay::{Menu, MenuItem};
-use crate::theme::{FONT_MONO, dp, radius};
+use crate::theme::{dp, font_mono, radius};
 use crate::widgets::{
     ContextMenuExt, EmptyState, Icon, IconButton, Pill, PillKind, cover, icon, skeleton, tip,
 };
@@ -508,7 +508,7 @@ fn file_row(app: &mut AulosApp, id: FileId, cx: &mut Context<AulosApp>) -> AnyEl
                         div()
                             .flex_none()
                             .ml(dp(8.0))
-                            .font_family(FONT_MONO)
+                            .font_family(font_mono())
                             .text_size(dp(10.5))
                             .text_color(color)
                             .child(text),

@@ -20,7 +20,7 @@ use super::{PageKey, menus};
 use crate::app::AulosApp;
 use crate::overlay::{CustomDialog, Menu, MenuAnchor};
 use crate::route::Route;
-use crate::theme::{FONT_MONO, Palette, dp, radius};
+use crate::theme::{Palette, dp, font_mono, radius};
 use crate::widgets::{
     AnchorProbe, Chip, Columns, ContextMenuExt, EmptyState, Icon, Pill, PillKind, TrackHeader,
     brand_mark, cover, cover_scrim, current_key, icon, keycap, more_trigger, play_disc,
@@ -933,7 +933,7 @@ fn album_row(
     };
     let mono_cell = |w: f32, text: String, right: bool| {
         let mut c = cell(w)
-            .font_family(FONT_MONO)
+            .font_family(font_mono())
             .text_size(dp(12.0))
             .text_color(pal.text_2)
             .child(text);

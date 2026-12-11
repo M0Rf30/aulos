@@ -28,7 +28,7 @@ use crate::app::AulosApp;
 use crate::dialogs::Filter;
 use crate::overlay::{CustomDialog, Menu};
 use crate::route::Route;
-use crate::theme::{FONT_MONO, Quality, dp, radius};
+use crate::theme::{Quality, dp, font_mono, radius};
 use crate::widgets::gesture;
 use crate::widgets::{
     BackRow, ContextMenuExt, Dropdown, EmptyState, Icon, IconButton, InputField, Pill, PillKind,
@@ -1432,7 +1432,7 @@ fn track_row(app: &mut AulosApp, i: usize, cx: &mut Context<AulosApp>) -> AnyEle
         } else {
             div()
                 .group_hover("playlist-row", |s| s.invisible())
-                .font_family(FONT_MONO)
+                .font_family(font_mono())
                 .text_size(dp(12.0))
                 .text_color(pal.text_3)
                 .child((i + 1).to_string())
@@ -1602,7 +1602,7 @@ fn track_row(app: &mut AulosApp, i: usize, cx: &mut Context<AulosApp>) -> AnyEle
                 .w(dp(44.0))
                 .flex()
                 .justify_end()
-                .font_family(FONT_MONO)
+                .font_family(font_mono())
                 .text_size(dp(12.0))
                 .text_color(pal.text_2)
                 .child(format_duration(track.duration.as_secs())),

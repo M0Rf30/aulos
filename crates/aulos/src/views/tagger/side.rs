@@ -15,7 +15,7 @@ use gpui::{
 use super::ui::{FieldDropdown, TagInput, busy_line, caps, card, hint, mono_text, tone_hint};
 use super::{act, input, send};
 use crate::app::AulosApp;
-use crate::theme::{FONT_MONO, dp, radius};
+use crate::theme::{dp, font_mono, radius};
 use crate::widgets::{Icon, IconButton, Pill, PillKind, cover, icon};
 
 const CANDIDATE_H: f32 = 44.0;
@@ -468,7 +468,7 @@ fn candidates_body(
                             d.child(
                                 div()
                                     .flex_none()
-                                    .font_family(FONT_MONO)
+                                    .font_family(font_mono())
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_size(dp(11.0))
                                     .text_color(if chosen { pal.ok } else { pal.text_2 })
@@ -679,7 +679,7 @@ fn acoustid_card(app: &AulosApp, cx: &mut Context<AulosApp>) -> Option<AnyElemen
                             d.child(
                                 div()
                                     .flex_none()
-                                    .font_family(FONT_MONO)
+                                    .font_family(font_mono())
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_size(dp(11.0))
                                     .text_color(pal.text)

@@ -69,6 +69,8 @@ objc2 = "0.6"
 version = "0.13"
 # Linux only: the system tray icon (StatusNotifierItem, pure Rust over D-Bus, no GTK).
 [target.'cfg(target_os = "linux")'.dependencies]
+# The Settings portal: the desktop's palette, accent, text scale and fonts (`system_look`).
+ashpd.workspace = true
 ksni = { version = "0.3.7", default-features = false, features = ["tokio"] }
 
 # Windows: the media session (SMTC) binds to the native window handle.

@@ -15,7 +15,7 @@ use super::icon::{Icon, icon};
 use super::sheet::{BottomSheet, SheetHeight};
 use crate::app::AulosApp;
 use crate::overlay::{Menu, MenuAnchor, MenuEntry, MenuItem, Trailing};
-use crate::theme::{FONT, Palette, ThemeExt, dp, radius};
+use crate::theme::{Palette, ThemeExt, dp, font, radius};
 
 const ROW_H: f32 = 30.0;
 const SEPARATOR_H: f32 = 9.0;
@@ -164,7 +164,7 @@ pub fn render(
                             div()
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                                .font_family(FONT)
+                                .font_family(font())
                                 .text_color(pal.text)
                                 .child(panel),
                         ),
@@ -219,7 +219,7 @@ fn panel(
                 }
             }
             MenuEntry::Separator => {
-                column = column.child(div().h(dp(1.0)).my(dp(4.0)).bg(pal.line()));
+                column = column.child(div().h(dp(1.0)).my(dp(4.0)).bg(pal.line));
             }
             MenuEntry::Heading(text) => {
                 column = column.child(
@@ -361,7 +361,7 @@ fn render_sheet(
         .flex_col()
         .w_full()
         .pb(dp(8.0))
-        .font_family(FONT)
+        .font_family(font())
         .text_color(pal.text);
     if let Some(item) = parent {
         body = body.child(back_row(&item.label, &pal, cx));
@@ -374,7 +374,7 @@ fn render_sheet(
                 body.child(sheet_row(item, ix, &row_path, parent.is_none(), &pal, cx))
             }
             MenuEntry::Separator => {
-                body.child(div().h(dp(1.0)).my(dp(4.0)).mx(dp(16.0)).bg(pal.line()))
+                body.child(div().h(dp(1.0)).my(dp(4.0)).mx(dp(16.0)).bg(pal.line))
             }
             MenuEntry::Heading(text) => body.child(
                 div()

@@ -16,7 +16,7 @@ use gpui_ce_elements::editable_text::{actions::Enter, text_input};
 
 use crate::app::AulosApp;
 use crate::overlay::{Menu, MenuAnchor, MenuItem};
-use crate::theme::{FONT, FONT_MONO, Palette, ThemeExt, dp, radius};
+use crate::theme::{Palette, ThemeExt, dp, font, font_mono, radius};
 use crate::widgets::{AnchorProbe, Icon, InputCancel, InputField, icon, progress_bar, tip};
 
 /// Gap between the columns and cards of the page.
@@ -77,7 +77,7 @@ pub fn tool_button(
         .rounded(dp(radius::MD))
         .bg(fill)
         .text_color(ink)
-        .font_family(FONT)
+        .font_family(font())
         .font_weight(FontWeight::SEMIBOLD)
         .text_size(dp(13.0))
         .whitespace_nowrap()
@@ -309,7 +309,7 @@ pub fn caps(text: impl Into<String>, pal: &Palette) -> Div {
 
 pub fn mono_text(text: impl Into<SharedString>, size: f32, color: gpui::Rgba) -> Div {
     div()
-        .font_family(FONT_MONO)
+        .font_family(font_mono())
         .text_size(dp(size))
         .text_color(color)
         .child(text.into())
@@ -417,7 +417,7 @@ impl RenderOnce for TagInput {
             .bg(pal.bg)
             .border_1()
             .border_color(border)
-            .font_family(FONT)
+            .font_family(font())
             .text_size(dp(12.5))
             .text_color(pal.text)
             .cursor_text()
@@ -527,7 +527,7 @@ impl RenderOnce for FieldDropdown {
             .bg(pal.bg)
             .border_1()
             .border_color(pal.input_bd)
-            .font_family(FONT)
+            .font_family(font())
             .text_size(dp(12.5))
             .text_color(ink)
             .child(probe.element())

@@ -7,7 +7,7 @@ use gpui::{Context, Div, FontWeight, ParentElement, Rgba, Styled, div};
 use super::controls::{Env, heading, note, row, section, toggle_row};
 use super::scrobble_update;
 use crate::app::AulosApp;
-use crate::theme::{FONT_MONO, dp, oklch};
+use crate::theme::{dp, font_mono, oklch};
 use crate::widgets::{Icon, Pill, PillKind, TextField, Toggle, icon, mono, progress_bar};
 
 fn service_style(service: Service) -> (&'static str, Rgba) {
@@ -233,7 +233,7 @@ fn service_card(
                 .size(dp(30.0))
                 .rounded(dp(7.0))
                 .bg(color)
-                .font_family(FONT_MONO)
+                .font_family(font_mono())
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_size(dp(11.0))
                 .text_color(gpui::white())

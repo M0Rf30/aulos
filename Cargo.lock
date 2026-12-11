@@ -645,6 +645,7 @@ name = "aulos"
 version = "0.23.0"
 dependencies = [
  "android-activity",
+ "ashpd",
  "aulos-core",
  "chrono",
  "futures",

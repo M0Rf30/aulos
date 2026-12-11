@@ -19,7 +19,7 @@ use gpui::{
 use super::{PageKey, menus};
 use crate::app::AulosApp;
 use crate::route::Route;
-use crate::theme::{FONT_MONO, dp, lerp_color, radius};
+use crate::theme::{dp, font_mono, lerp_color, radius};
 use crate::widgets::{
     ContextMenuExt, EmptyState, Icon, Pill, PillKind, avatar, cover_track_row, current_key,
     diagonal, hero_gradient, icon, more_trigger, scanning_banner, skeleton, title_count,
@@ -505,7 +505,7 @@ fn genre_row(app: &AulosApp, cx: &mut Context<AulosApp>, i: usize, name: &str) -
                 .flex_none()
                 .w(dp(96.0))
                 .text_right()
-                .font_family(FONT_MONO)
+                .font_family(font_mono())
                 .text_size(dp(12.0))
                 .text_color(pal.text_2)
                 .children(count.map(songs_label)),

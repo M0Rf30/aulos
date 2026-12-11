@@ -15,7 +15,7 @@ use gpui::{
 
 use super::expanded::{TransportStyle, backdrop, new_seek, progress, rgba, transport_row};
 use crate::app::AulosApp;
-use crate::theme::{FONT_MONO, Quality, dp, radius};
+use crate::theme::{Quality, dp, font_mono, radius};
 use crate::widgets::{Icon, IconButton, Marquee, Slider, cover, quality_badge, tag_badge};
 
 /// The mini window's size in dp.
@@ -214,7 +214,7 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
         let d = div()
             .w(dp(40.0))
             .flex_none()
-            .font_family(FONT_MONO)
+            .font_family(font_mono())
             .text_size(dp(11.0))
             .text_color(sub)
             .child(text);

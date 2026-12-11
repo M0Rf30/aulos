@@ -36,7 +36,7 @@ use crate::app::AulosApp;
 use crate::dialogs::Filter;
 use crate::overlay::{Menu, MenuAnchor, MenuItem};
 use crate::route::Route;
-use crate::theme::{FONT_MONO, Palette, dp, lerp_color, radius};
+use crate::theme::{Palette, dp, font_mono, lerp_color, radius};
 use crate::widgets::{
     AnchorProbe, ContextMenuExt, EmptyState, Icon, IconButton, InputField, Pill, PillKind, Seg,
     Segmented, TextField, Toggle, icon, page_title, progress_bar, tag_badge,
@@ -321,7 +321,7 @@ fn header(env: &Env, config: &Config, compact: bool) -> Div {
                 div()
                     .min_w_0()
                     .truncate()
-                    .font_family(FONT_MONO)
+                    .font_family(font_mono())
                     .text_size(dp(12.0))
                     .text_color(pal.text_1)
                     .child(dir),
@@ -757,7 +757,7 @@ fn job_row(env: &Env, row: &RowModel) -> AnyElement {
                 .child(
                     div()
                         .truncate()
-                        .font_family(FONT_MONO)
+                        .font_family(font_mono())
                         .text_size(dp(11.0))
                         .text_color(pal.text_2)
                         .child(row.meta.clone()),
@@ -773,7 +773,7 @@ fn job_row(env: &Env, row: &RowModel) -> AnyElement {
                 .child(
                     div()
                         .truncate()
-                        .font_family(FONT_MONO)
+                        .font_family(font_mono())
                         .text_size(dp(11.5))
                         .text_color(row.status_color)
                         .child(row.status.clone()),
@@ -909,7 +909,7 @@ fn queue(app: &AulosApp, env: &Env) -> Div {
         .flex_col()
         .gap(dp(ROW_GAP))
         .p(dp(4.0))
-        .rounded(dp(radius::XL))
+        .rounded(dp(radius::LG))
         .border_1()
         .border_color(gpui::rgba(0))
         .drag_over::<ExternalPaths>(move |s, _, _, _| {
@@ -1446,7 +1446,7 @@ fn folder_section(env: &Env, config: &Config) -> Div {
                     div()
                         .min_w_0()
                         .w_full()
-                        .font_family(FONT_MONO)
+                        .font_family(font_mono())
                         .text_size(dp(11.5))
                         .text_color(pal.text)
                         .child(shown),
@@ -1592,7 +1592,7 @@ fn output_card(app: &AulosApp, env: &Env, field: &InputField, full: bool) -> Div
         .flex_col()
         .gap(dp(14.0))
         .p(dp(16.0))
-        .rounded(dp(radius::XL))
+        .rounded(dp(radius::LG))
         .bg(pal.surface_1)
         .border_1()
         .border_color(pal.stroke)

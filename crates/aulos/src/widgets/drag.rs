@@ -16,7 +16,7 @@ use gpui::{
 };
 
 use super::gesture;
-use crate::theme::{FONT, ThemeExt, dp, radius};
+use crate::theme::{ThemeExt, dp, font, radius};
 
 /// How close to the list's top or bottom edge (dp) a dragged finger starts scrolling it.
 const EDGE: f32 = 56.0;
@@ -48,7 +48,7 @@ impl Render for DragPreview {
             .border_1()
             .border_color(pal.stroke_strong)
             .text_color(pal.text)
-            .font_family(FONT)
+            .font_family(font())
             .text_size(dp(13.0))
             .child(self.label.clone())
     }

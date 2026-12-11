@@ -13,7 +13,7 @@ use super::icon::{Icon, icon};
 use super::popup::AnchorProbe;
 use crate::app::AulosApp;
 use crate::overlay::{Menu, MenuAnchor, MenuItem};
-use crate::theme::{FONT, ThemeExt, dp};
+use crate::theme::{ThemeExt, dp, font};
 
 type OnIndex = Box<dyn Fn(usize, &mut Window, &mut App) + 'static>;
 
@@ -91,7 +91,7 @@ impl RenderOnce for Segmented {
             .bg(p.surface_2)
             .border_1()
             .border_color(p.stroke)
-            .font_family(FONT)
+            .font_family(font())
             .font_weight(FontWeight::MEDIUM)
             .text_size(dp(12.5));
         for (i, item) in self.items.into_iter().enumerate() {
@@ -190,7 +190,7 @@ impl RenderOnce for Dropdown {
             .rounded(dp(14.0))
             .border_1()
             .border_color(p.stroke)
-            .font_family(FONT)
+            .font_family(font())
             .font_weight(FontWeight::MEDIUM)
             .text_size(dp(13.0))
             .text_color(p.text_1)

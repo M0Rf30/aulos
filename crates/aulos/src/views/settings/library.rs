@@ -226,7 +226,7 @@ pub fn view(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
                         .child(
                             div()
                                 .truncate()
-                                .font_family(crate::theme::FONT_MONO)
+                                .font_family(crate::theme::font_mono())
                                 .text_size(dp(12.5))
                                 .text_color(pal.text)
                                 .child(path),

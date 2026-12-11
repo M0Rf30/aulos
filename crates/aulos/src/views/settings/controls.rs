@@ -10,7 +10,7 @@ use gpui::{
 
 use crate::app::AulosApp;
 use crate::overlay::{Menu, MenuAnchor, MenuItem};
-use crate::theme::{Accent, FONT, FONT_MONO, Palette, dp};
+use crate::theme::{Accent, Palette, dp, font, font_mono};
 use crate::widgets::{AnchorProbe, AxisSlider, Icon, Seg, Segmented, Toggle, icon};
 
 /// What the sections need to draw: the palette, the layout class and the app to act on.
@@ -127,7 +127,7 @@ pub fn row(
                 .rounded(dp(3.0))
                 .border_1()
                 .border_color(pal.stroke_strong)
-                .font_family(FONT_MONO)
+                .font_family(font_mono())
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_size(dp(9.5))
                 .text_color(pal.text_2)
@@ -161,7 +161,7 @@ pub fn row(
         .flex()
         .py(dp(pad))
         .border_b_1()
-        .border_color(pal.line());
+        .border_color(pal.line);
     if stacked {
         base.flex_col()
             .items_start()
@@ -247,7 +247,7 @@ pub fn slider_row(
         .min_w(dp(44.0))
         .flex()
         .justify_end()
-        .font_family(FONT_MONO)
+        .font_family(font_mono())
         .text_size(dp(12.0))
         .text_color(pal.text)
         .child(label);
@@ -344,7 +344,7 @@ impl RenderOnce for SelectBox {
             .bg(p.bg)
             .border_1()
             .border_color(p.input_bd)
-            .font_family(FONT)
+            .font_family(font())
             .text_size(dp(13.0))
             .text_color(p.text)
             .whitespace_nowrap()

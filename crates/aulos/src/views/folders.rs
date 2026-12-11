@@ -17,7 +17,7 @@ use gpui::{
 
 use super::PageKey;
 use crate::app::AulosApp;
-use crate::theme::{FONT_MONO, FiguresExt, dp, radius};
+use crate::theme::{FiguresExt, dp, font_mono, radius};
 use crate::widgets::{
     Columns, EmptyState, HEADER_HEIGHT, Icon, Phone, Pill, PillKind, TrackHeader, current_key,
     icon, row_height, skeleton, track_row,
@@ -470,7 +470,7 @@ fn tree_row(
         .child(
             div()
                 .flex_none()
-                .font_family(FONT_MONO)
+                .font_family(font_mono())
                 .text_size(dp(10.5))
                 .text_color(pal.text_4)
                 .child(row.count.to_string()),

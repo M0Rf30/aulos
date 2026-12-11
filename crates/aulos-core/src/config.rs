@@ -447,6 +447,10 @@ pub struct Config {
     pub theme_mode: ThemeMode,
     /// Tint the interface accent with the playing cover's colour.
     pub tint_ui_with_cover: bool,
+    /// Linux: draw with the desktop's palette and accent colour (published through the Settings
+    /// portal) instead of Aulos' own palette and the cover's accent. Off by default; light and
+    /// dark follow the system either way.
+    pub follow_system_colors: bool,
     /// Turn off interface animations.
     pub reduce_motion: bool,
     /// The mouse wheel scrolls the home page's horizontal rows sideways. Off: the wheel scrolls
@@ -597,6 +601,7 @@ impl Default for Config {
             watch_for_changes: true,
             theme_mode: ThemeMode::System,
             tint_ui_with_cover: true,
+            follow_system_colors: false,
             reduce_motion: false,
             wheel_scrolls_home_rows: true,
             ui_scale: 1.0,
@@ -980,6 +985,7 @@ mod persistence_tests {
             auto_play_on_launch: true,
             watch_for_changes: false,
             tint_ui_with_cover: false,
+            follow_system_colors: true,
             reduce_motion: true,
             wheel_scrolls_home_rows: false,
             close_to_tray: true,

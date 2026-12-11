@@ -18,7 +18,7 @@ use super::{PageKey, menus};
 use crate::app::AulosApp;
 use crate::overlay::MenuAnchor;
 use crate::route::Route;
-use crate::theme::{FONT_MONO, dp, lerp_color, radius};
+use crate::theme::{dp, font_mono, lerp_color, radius};
 use crate::widgets::{
     Chip, ContextMenuExt, EmptyState, Icon, IconButton, Pill, PillKind, avatar, cover, cover_scrim,
     cover_track_row, current_key, hero_gradient, icon, more_trigger, phone_more, play_disc,
@@ -620,7 +620,7 @@ fn artist_row(
             .flex_none()
             .w(dp(w))
             .text_right()
-            .font_family(FONT_MONO)
+            .font_family(font_mono())
             .text_size(dp(12.0))
             .text_color(pal.text_2)
             .child(text)
@@ -1007,7 +1007,7 @@ fn about(app: &AulosApp, name: &str, cx: &mut Context<AulosApp>) -> AnyElement {
                 .rounded(dp(radius::XS))
                 .border_1()
                 .border_color(pal.stroke)
-                .font_family(FONT_MONO)
+                .font_family(font_mono())
                 .text_size(dp(10.5))
                 .text_color(pal.text_3)
                 .child(aulos_core::fl!("artists-bio-source")),
