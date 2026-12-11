@@ -20,7 +20,7 @@ use super::chrome::{Tween, window_height};
 use super::menus;
 use crate::app::AulosApp;
 use crate::overlay::{Menu, MenuAnchor, MenuItem, Sheet};
-use crate::theme::{FONT_MONO, Quality, dp, motion};
+use crate::theme::{Quality, dp, font_mono, motion};
 use crate::widgets::gesture::{self, Axis, PanPhase, PanUpdate, Swipe};
 use crate::widgets::{
     AnchorProbe, Icon, IconButton, Marquee, Pill, PillKind, RatingStars, Slider, SliderEvent,
@@ -1117,7 +1117,7 @@ fn left_column(
                 .flex()
                 .flex_row()
                 .justify_between()
-                .font_family(FONT_MONO)
+                .font_family(font_mono())
                 .text_size(dp(11.5))
                 .text_color(hex(SUB))
                 .child(elapsed)
@@ -1352,7 +1352,7 @@ fn phone_view(
                 .flex()
                 .flex_row()
                 .justify_between()
-                .font_family(FONT_MONO)
+                .font_family(font_mono())
                 .text_size(dp(12.0))
                 .text_color(hex(SUB))
                 .child(elapsed)
@@ -1634,7 +1634,7 @@ fn up_next_peek(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
                 .child(
                     div()
                         .flex_none()
-                        .font_family(FONT_MONO)
+                        .font_family(font_mono())
                         .text_size(dp(12.0))
                         .text_color(hex(CAPTION))
                         .child(format!("{position}/{total}")),
@@ -1890,7 +1890,7 @@ fn queue_row(
         .child(
             div()
                 .flex_none()
-                .font_family(FONT_MONO)
+                .font_family(font_mono())
                 .text_size(dp(11.5))
                 .text_color(hex(CAPTION))
                 .child(track.duration_string()),

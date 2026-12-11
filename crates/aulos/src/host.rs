@@ -293,6 +293,8 @@ impl AulosApp {
                 }
             }
             Incoming::Session(_) | Incoming::App(_) => {}
+            #[cfg(target_os = "linux")]
+            Incoming::Look(_) => {}
         }
     }
 

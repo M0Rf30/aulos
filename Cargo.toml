@@ -44,11 +44,11 @@ i18n-embed = { version = "0.16", features = ["fluent-system"] }
 i18n-embed-fl = "0.10"
 tracing = "0.1"
 
-# Linux only: XDG Desktop Portal suspend/idle inhibit (file dialogs go through
-# `rfd`, which talks to the same portal). `async-io` rather than ashpd's default
+# Linux only: XDG Desktop Portal suspend/idle inhibit and the Settings portal that publishes the
+# desktop's palette, text scale and fonts (file dialogs go through `rfd`, which talks to the same portal). `async-io` rather than ashpd's default
 # `tokio`: ashpd refuses both at once, and gpui-ce's Linux platform needs `async-io`.
 # zbus's async-io backend works when called from a tokio runtime.
-ashpd = { version = "0.13", default-features = false, features = ["inhibit", "async-io"] }
+ashpd = { version = "0.13", default-features = false, features = ["inhibit", "settings", "async-io"] }
 
 # Linux only. zbus 5.x, the same major already resolved transitively (via
 # ashpd, mpris-server and the secret-service keyring store), with only the

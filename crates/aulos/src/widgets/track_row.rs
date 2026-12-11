@@ -26,7 +26,7 @@ use gpui::{
 use super::badge::quality_badge;
 use super::gesture;
 use super::icon::{Icon, icon};
-use crate::theme::{Accent, FONT_MONO, FiguresExt, Palette, Quality, WidthClass, dp, radius, size};
+use crate::theme::{Accent, FiguresExt, Palette, Quality, WidthClass, dp, font_mono, radius, size};
 
 pub const ROW_HEIGHT: f32 = 36.0;
 /// The two-line phone row.
@@ -210,7 +210,7 @@ impl RenderOnce for TrackHeader {
             .px(dp(PAD))
             .gap(dp(GAP))
             .border_b_1()
-            .border_color(pal.line())
+            .border_color(pal.line)
             .font_weight(FontWeight::SEMIBOLD)
             .text_size(dp(11.0))
             .child(
@@ -544,7 +544,7 @@ impl RenderOnce for TrackRow {
                 icon(Icon::MusicNotesSimple, 13.0, true, accent.fill).into_any_element()
             } else {
                 div()
-                    .font_family(FONT_MONO)
+                    .font_family(font_mono())
                     .text_size(dp(12.0))
                     .text_color(pal.text_3)
                     .group_hover("trk", |s| s.invisible())
@@ -673,7 +673,7 @@ impl RenderOnce for TrackRow {
                     .child(more)
                     .child(
                         div()
-                            .font_family(FONT_MONO)
+                            .font_family(font_mono())
                             .text_size(dp(12.0))
                             .text_color(pal.text_2)
                             .child(self.duration),

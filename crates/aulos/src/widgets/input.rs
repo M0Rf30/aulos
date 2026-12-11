@@ -32,7 +32,7 @@ use gpui_ce_elements::editable_text::{
 
 use super::badge::keycap;
 use super::icon::{Icon, icon};
-use crate::theme::{FONT, ThemeExt, dp};
+use crate::theme::{ThemeExt, dp, font};
 
 actions!(
     aulos_input,
@@ -251,7 +251,7 @@ impl RenderOnce for TextField {
             .bg(pal.surface_2)
             .border_1()
             .border_color(if focused { pal.text } else { pal.input_bd })
-            .font_family(FONT)
+            .font_family(font())
             .text_size(dp(if self.height > 32.0 { 16.0 } else { 13.0 }))
             .text_color(pal.text)
             .cursor_text()

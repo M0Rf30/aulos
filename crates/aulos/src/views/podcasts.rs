@@ -22,7 +22,7 @@ use gpui_ce_elements::editable_text::TextChanged;
 use super::{PageKey, sidebar};
 use crate::app::AulosApp;
 use crate::overlay::Menu;
-use crate::theme::{FONT_MONO, dp};
+use crate::theme::{dp, font_mono};
 use crate::widgets::{
     Chip, ContextMenuExt, EmptyState, Icon, IconButton, InputField, Pill, PillKind, Seg, Segmented,
     TextField, caps_label, cover, ellipsis, icon, page_title, progress_bar, skeleton, tag_badge,
@@ -1062,7 +1062,7 @@ fn episode_row(
             .child(
                 div()
                     .truncate()
-                    .font_family(FONT_MONO)
+                    .font_family(font_mono())
                     .text_size(dp(11.5))
                     .text_color(color)
                     .child(label),

@@ -12,7 +12,7 @@ use gpui::{
 
 use super::icon::{Icon, icon};
 use super::tooltip::tip;
-use crate::theme::{FONT, ThemeExt, dp, radius};
+use crate::theme::{ThemeExt, dp, font, radius};
 
 pub type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -301,7 +301,7 @@ impl RenderOnce for Pill {
             .rounded(dp(self.height / 2.0))
             .bg(bg)
             .text_color(fg)
-            .font_family(FONT)
+            .font_family(font())
             .font_weight(FontWeight::SEMIBOLD)
             .text_size(dp(13.0))
             .whitespace_nowrap()
@@ -384,7 +384,7 @@ impl RenderOnce for Chip {
             .border_1()
             .border_color(bd)
             .text_color(fg)
-            .font_family(FONT)
+            .font_family(font())
             .font_weight(FontWeight::MEDIUM)
             .text_size(dp(if touch { 14.0 } else { 13.0 }))
             .whitespace_nowrap()

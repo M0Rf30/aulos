@@ -16,7 +16,7 @@ use gpui::{
 
 use crate::app::AulosApp;
 use crate::overlay::Sheet;
-use crate::theme::{FONT_MONO, Quality, dp, radius, size};
+use crate::theme::{Quality, dp, font_mono, radius, size};
 use crate::widgets::gesture::{self, PanPhase, Swipe};
 use crate::widgets::{
     ContextMenuExt, Icon, IconButton, Marquee, RatingStars, cover, icon, quality_badge,
@@ -340,7 +340,7 @@ fn transport(
         let d = div()
             .w(dp(LABEL_W))
             .flex_none()
-            .font_family(FONT_MONO)
+            .font_family(font_mono())
             .text_size(dp(11.0))
             .text_color(pal.text_2)
             .child(text);

@@ -7,7 +7,7 @@ use gpui::{
 use super::controls::{Env, SelectBox, card, field, heading, note, section};
 use super::{CardRef, Kind};
 use crate::app::AulosApp;
-use crate::theme::{FONT_MONO, dp};
+use crate::theme::{dp, font_mono};
 use crate::widgets::{Icon, Pill, PillKind, SecretField, TextField, Toggle, icon};
 
 /// The formats a Subsonic server converts streams to: what the `format` parameter is sent as,
@@ -483,7 +483,7 @@ fn server_card(
                         .child(
                             div()
                                 .truncate()
-                                .font_family(FONT_MONO)
+                                .font_family(font_mono())
                                 .text_size(dp(11.0))
                                 .text_color(pal.text_2)
                                 .child(card.addr.clone()),

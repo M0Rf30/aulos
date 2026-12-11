@@ -3,7 +3,7 @@
 
 use gpui::{Div, FontWeight, ParentElement, Rgba, Styled, div};
 
-use crate::theme::{FONT_MONO, dp};
+use crate::theme::{dp, font_mono};
 
 /// One line of `text`, cut with `…` when it does not fit (the parent must bound the width,
 /// e.g. `.min_w_0()` inside a flex row).
@@ -39,7 +39,7 @@ pub fn caps_label(text: impl Into<String>, color: Rgba) -> Div {
 /// Monospace figures (durations, counts): 11 dp.
 pub fn mono(text: impl Into<String>, color: Rgba) -> Div {
     div()
-        .font_family(FONT_MONO)
+        .font_family(font_mono())
         .text_size(dp(11.0))
         .text_color(color)
         .child(text.into())

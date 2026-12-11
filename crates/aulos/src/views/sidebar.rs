@@ -11,7 +11,7 @@ use super::chrome::Tween;
 
 use crate::app::AulosApp;
 use crate::route::{LIBRARY, LISTEN, Route};
-use crate::theme::{FONT_MONO, Palette, dp, motion, radius, size};
+use crate::theme::{Palette, dp, font_mono, motion, radius, size};
 use crate::widgets::{Icon, icon, tip};
 
 /// Whether the sidebar is drawn as the icon rail.
@@ -164,7 +164,7 @@ fn wide_row(
         row.child(
             div()
                 .flex_none()
-                .font_family(FONT_MONO)
+                .font_family(font_mono())
                 .text_size(dp(11.0))
                 .text_color(pal.text_4)
                 .child(key.to_string()),
@@ -201,7 +201,7 @@ fn rail_row(app: &AulosApp, route: Route, cx: &mut Context<AulosApp>) -> gpui::S
 
 /// A one-pixel rule between sections.
 fn rule(pal: &Palette) -> gpui::Div {
-    div().flex_none().h(dp(1.0)).bg(pal.line())
+    div().flex_none().h(dp(1.0)).bg(pal.line)
 }
 
 /// Small status dots of the sources, on the Settings row (worst first, at most three).
@@ -350,7 +350,7 @@ fn wide_body(app: &AulosApp, pal: &Palette, cx: &mut Context<AulosApp>) -> AnyEl
                     .rounded(dp(3.0))
                     .border_1()
                     .border_color(pal.stroke_strong)
-                    .font_family(FONT_MONO)
+                    .font_family(font_mono())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(dp(9.5))
                     .text_color(pal.text_3)

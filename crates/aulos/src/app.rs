@@ -28,7 +28,7 @@ use gpui::{
 use crate::art::is_dark;
 use crate::overlay::{Overlays, Sheet};
 use crate::route::{History, Route};
-use crate::theme::{Accent, FONT, Palette, Theme, ThemeExt, WidthClass, dp};
+use crate::theme::{Accent, Palette, Theme, ThemeExt, WidthClass, dp, font};
 use crate::views::visualizer::{VisualizerEvent, VisualizerView};
 use crate::viz::Settings as VizSettings;
 use crate::widgets::{CoverCache, InputField, Slider, SliderEvent, bind_input_keys, render_menu};
@@ -44,6 +44,9 @@ pub enum Incoming {
     TrayStarted(Result<crate::tray::TrayIcon, String>),
     /// A click, a menu entry or a host change of the tray icon.
     Tray(crate::tray::TrayEvent),
+    /// The desktop's look changed (see `system_look`).
+    #[cfg(target_os = "linux")]
+    Look(crate::system_look::SystemLook),
 }
 
 /// The app's own asynchronous results.
@@ -188,6 +191,8 @@ impl AulosApp {
         ];
 
         let (tx, mut rx) = unbounded::<Incoming>();
+        #[cfg(target_os = "linux")]
+        crate::system_look::portal::start(&spawner, tx.clone());
         let mut app = Self {
             session,
             spawner,
@@ -295,6 +300,8 @@ impl AulosApp {
                     self.run(update, cx);
                 }
                 Incoming::App(event) => self.apply_art(event, window, cx),
+                #[cfg(target_os = "linux")]
+                Incoming::Look(look) => self.apply_system_look(look, window, cx),
                 event => self.host_event(event, window, cx),
             }
         }
@@ -527,7 +534,7 @@ impl Render for AulosApp {
             .relative()
             .bg(pal.bg)
             .text_color(pal.text)
-            .font_family(FONT)
+            .font_family(font())
             .text_size(dp(13.5))
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
@@ -561,6 +568,7 @@ impl Render for AulosApp {
 /// Registers the fonts and key bindings the window needs.
 pub fn setup(cx: &mut App) {
     fonts::install(cx);
+    cx.set_global(crate::system_look::SystemLook::default());
     bind_input_keys(cx);
     shortcuts::bind(cx);
 }

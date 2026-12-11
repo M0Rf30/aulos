@@ -48,6 +48,13 @@ Colours: `app.pal` (neutrals), `app.accent` (`fill`, `on_fill`, `text`, `row_tin
 cover). Inside `RenderOnce` widgets use `cx.pal()` / `cx.accent()` (`ThemeExt`). Colours are
 `gpui::Rgba` (palette crate): use `gpui::ColorExt as _` for `.opacity(a)`, `gpui::rgb_to_hsla` for Hsla.
 
+Desktop look (`system_look`, Linux): the Settings portal's palette, accent, text scale and fonts, a
+`SystemLook` global kept current by `portal::start`. The text scale multiplies the rem size and the
+installed `font-name` / `monospace-font-name` families replace Geist (`theme::font()` /
+`font_mono()`, never the constants); the palette and accent only replace Aulos' own
+(`Palette::from_system`, `Accent::from_system`) with "Follow system colours" on. Radii are the
+shared Mandara set (`radius::{XS,SM,MD,LG}` = 4/6/8/12).
+
 ## Session actions
 
 Everything goes through `aulos_core::Session`:
@@ -58,7 +65,7 @@ app.run(update, cx);                               // spawns the effect, shows n
 Helpers on `AulosApp`: `play_album`, `toggle_play`, `next_track`, `previous_track`, `stop`,
 `toggle_shuffle`, `cycle_repeat`, `toggle_mute`, `toggle_favorite(&track, cx)`, `rate(&track, stars, cx)`,
 `navigate(route, cx)`, `go_back/go_forward`, `set_visualizer`, `open_sheet/close_sheet/toggle_sheet`,
-`set_ui_scale`, `set_theme_mode`, `set_language`, `set_tint_ui_with_cover`. Session notices become toasts
+`set_ui_scale`, `set_theme_mode`, `set_language`, `set_tint_ui_with_cover`, `set_follow_system_colors`. Session notices become toasts
 automatically (`notify.rs`). Session events arrive in `AulosApp::apply_incoming` (then `pump`s run).
 
 Covers: `app.covers.thumb(cover_key, &app.session.library.covers, cx) -> Option<Arc<Image>>`;

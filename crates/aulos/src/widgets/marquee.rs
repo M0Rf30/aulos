@@ -12,7 +12,7 @@ use gpui::{
     transparent_black,
 };
 
-use crate::theme::{FONT, FONT_MONO, dp};
+use crate::theme::{dp, font_mono};
 
 /// Gap between the two copies of the text while it scrolls, in dp.
 const GAP: f32 = 36.0;
@@ -34,7 +34,11 @@ pub fn text_width(window: &Window, text: &str, size: f32, weight: FontWeight, mo
         return 0.0;
     }
     let mut font = window.text_style().font();
-    font.family = if mono { FONT_MONO } else { FONT }.into();
+    font.family = if mono {
+        font_mono()
+    } else {
+        crate::theme::font()
+    };
     font.weight = weight;
     let run = TextRun {
         len: text.len(),

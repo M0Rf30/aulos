@@ -38,6 +38,8 @@ mod route;
 #[cfg(ui)]
 mod shortcuts;
 #[cfg(ui)]
+mod system_look;
+#[cfg(ui)]
 mod theme;
 #[cfg(ui)]
 mod toast;

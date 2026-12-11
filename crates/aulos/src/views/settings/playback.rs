@@ -10,7 +10,7 @@ use gpui::{
 use super::controls::{Env, heading, note, section, seg_row, select_row, slider_row, toggle_row};
 use crate::app::AulosApp;
 use crate::overlay::{Menu, MenuAnchor, MenuItem};
-use crate::theme::{FONT_MONO, dp};
+use crate::theme::{dp, font_mono};
 use crate::widgets::{AnchorProbe, Icon, Pill, PillKind, TextField, icon};
 
 /// Most genre suggestions listed by the party-mode "+ Genre" menu.
@@ -316,7 +316,7 @@ pub fn equalizer(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> D
                 .child(
                     div()
                         .h(dp(16.0))
-                        .font_family(FONT_MONO)
+                        .font_family(font_mono())
                         .text_size(dp(10.5))
                         .text_color(pal.text_2)
                         .child(format!("{gain:+.0}")),
@@ -325,7 +325,7 @@ pub fn equalizer(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> D
                 .child(
                     div()
                         .h(dp(16.0))
-                        .font_family(FONT_MONO)
+                        .font_family(font_mono())
                         .text_size(dp(10.5))
                         .text_color(pal.text_3)
                         .child(*label),

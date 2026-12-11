@@ -9,7 +9,7 @@ use gpui::{
 };
 
 use super::icon::{Icon, icon};
-use crate::theme::{FONT_MONO, ThemeExt, dp, radius};
+use crate::theme::{ThemeExt, dp, font_mono, radius};
 
 /// A centred empty/error block: an icon tile, a title, a body, an optional one-line technical
 /// `detail` and any number of action buttons (usually [`super::Pill`]s).
@@ -98,7 +98,7 @@ impl RenderOnce for EmptyState {
                 div()
                     .max_w(dp(360.0))
                     .truncate()
-                    .font_family(FONT_MONO)
+                    .font_family(font_mono())
                     .text_size(dp(11.0))
                     .text_color(p.text_3)
                     .child(d)

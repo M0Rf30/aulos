@@ -21,7 +21,7 @@ use super::popup::ContextMenuExt;
 use super::track_row::{Columns, Phone, TrackRow};
 use crate::app::AulosApp;
 use crate::overlay::{Menu, MenuAnchor};
-use crate::theme::{Accent, FONT_MONO, FiguresExt, Palette, Quality, dp, radius};
+use crate::theme::{Accent, FiguresExt, Palette, Quality, dp, font_mono, radius};
 use crate::views::menus;
 
 /// The tier badge of an album (`None` when unknown).
@@ -242,7 +242,7 @@ pub fn scanning_banner(app: &AulosApp, idle_text: &str) -> AnyElement {
             .child(before.to_owned())
             .child(
                 div()
-                    .font_family(FONT_MONO)
+                    .font_family(font_mono())
                     .text_size(dp(12.0))
                     .child(progress.root.clone()),
             )
@@ -305,7 +305,7 @@ pub fn scanning_banner(app: &AulosApp, idle_text: &str) -> AnyElement {
         .child(bar)
         .children(fraction.map(|_| {
             div()
-                .font_family(FONT_MONO)
+                .font_family(font_mono())
                 .text_size(dp(12.0))
                 .text_color(pal.text_2)
                 .child(format!(
@@ -475,7 +475,7 @@ pub fn cover_track_row(
             .justify_end()
             .child(
                 div()
-                    .font_family(FONT_MONO)
+                    .font_family(font_mono())
                     .text_size(dp(12.0))
                     .text_color(pal.text_3)
                     .group_hover("crow", |s| s.invisible())
@@ -578,7 +578,7 @@ pub fn cover_track_row(
                 .w(dp(44.0))
                 .flex()
                 .justify_end()
-                .font_family(FONT_MONO)
+                .font_family(font_mono())
                 .text_size(dp(12.0))
                 .text_color(pal.text_2)
                 .child(format_duration(track.duration.as_secs())),

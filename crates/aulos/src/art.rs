@@ -7,9 +7,10 @@ use web_time::{Duration, Instant};
 
 use aulos_core::config::{Config, ThemeMode};
 use aulos_core::library::{CoverArt, palette};
-use gpui::{Context, RenderImage, Window, WindowAppearance, px};
+use gpui::{App, Context, RenderImage, Window, WindowAppearance, px};
 
 use crate::app::{AppEvent, AulosApp, Incoming};
+use crate::system_look::SystemLook;
 use crate::theme::{Accent, Palette, REM, Theme, motion, size};
 use crate::widgets::render_image;
 
@@ -59,16 +60,70 @@ impl AulosApp {
     /// theme mode changed.
     pub fn sync_theme(&mut self, window: &Window, cx: &mut Context<Self>) {
         let dark = is_dark(self.session.config.config.theme_mode, window);
-        if dark == self.pal.dark {
+        let pal = self.base_palette(dark, cx);
+        if pal == self.pal {
             return;
         }
-        self.pal = Palette::new(dark);
-        let pal = self.pal;
+        self.pal = pal;
         self.visualizer.update(cx, |v, _| v.set_palette(pal));
-        self.accent_to = Accent::from_cover(self.tint(), &pal);
+        self.accent_to = self.accent_target(&pal, cx);
         self.accent = self.accent_to;
         self.accent_from = self.accent_to;
         self.publish_theme(cx);
+    }
+
+    /// The desktop's look, when "Follow system colours" is on.
+    fn followed_look<'a>(&self, cx: &'a App) -> Option<&'a SystemLook> {
+        self.session
+            .config
+            .config
+            .follow_system_colors
+            .then(|| cx.global::<SystemLook>())
+    }
+
+    /// The neutrals for `dark`: Aulos' own, or the desktop's when followed.
+    fn base_palette(&self, dark: bool, cx: &App) -> Palette {
+        match self.followed_look(cx) {
+            Some(look) => Palette::from_system(look, dark),
+            None => Palette::new(dark),
+        }
+    }
+
+    /// The accent to show on `pal`: the desktop's when followed (and it has one), else the
+    /// playing cover's when "tint with cover" is on, else the palette's own.
+    fn accent_target(&self, pal: &Palette, cx: &App) -> Accent {
+        self.followed_look(cx)
+            .and_then(|look| Accent::from_system(look, pal))
+            .unwrap_or_else(|| Accent::from_cover(self.tint(), pal))
+    }
+
+    /// The desktop published a new look (palette, accent, text scale or fonts).
+    #[cfg(target_os = "linux")]
+    pub(crate) fn apply_system_look(
+        &mut self,
+        look: SystemLook,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if *cx.global::<SystemLook>() == look {
+            return;
+        }
+        crate::system_look::install(look, cx);
+        self.sync_theme(window, cx);
+        // Fonts and the text scale apply to what is already laid out.
+        cx.refresh_windows();
+        cx.notify();
+    }
+
+    /// Chooses and saves whether the desktop's colours replace Aulos' own.
+    pub fn set_follow_system_colors(&mut self, on: bool, window: &Window, cx: &mut Context<Self>) {
+        if self.session.config.config.follow_system_colors == on {
+            return;
+        }
+        self.session.config.config.follow_system_colors = on;
+        self.session.config.save();
+        self.sync_theme(window, cx);
+        self.ease_accent(cx);
     }
 
     /// Chooses and saves the theme; applies it at once.
@@ -100,7 +155,7 @@ impl AulosApp {
     /// Eases the accent to the one of the remembered cover colour, or to the default when
     /// "tint with cover" is off. Jumps with reduced motion.
     fn ease_accent(&mut self, cx: &mut Context<Self>) {
-        let target = Accent::from_cover(self.tint(), &self.pal);
+        let target = self.accent_target(&self.pal, cx);
         if target == self.accent_to {
             return;
         }
@@ -200,7 +255,8 @@ impl AulosApp {
         }
         // The system font size scales the whole layout the same way (text, icons and targets
         // grow together), up to 2x and while the layout stays at least FONT_MIN_WIDTH dp wide.
-        let mut font = self.system_font_scale().clamp(0.85, 2.0);
+        let text_scale = cx.global::<SystemLook>().text_scale;
+        let mut font = (self.system_font_scale() * text_scale).clamp(0.85, 2.0);
         if px_width > 0.0 {
             font = font.min((px_width / (zoom * FONT_MIN_WIDTH)).max(1.0));
         }

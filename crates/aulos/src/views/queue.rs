@@ -17,7 +17,7 @@ use gpui::{
 use super::chrome::Tween;
 use super::menus;
 use crate::app::AulosApp;
-use crate::theme::{FONT_MONO, dp, radius};
+use crate::theme::{dp, font_mono, radius};
 use crate::widgets::gesture::{self, Axis, PanPhase, Swipe};
 use crate::widgets::{
     EmptyState, Icon, Pill, PillKind, RowDrag, TouchReorder, cover, draggable, icon, tip,
@@ -596,7 +596,7 @@ fn up_row(app: &mut AulosApp, abs: usize, cx: &mut Context<AulosApp>) -> AnyElem
         .child(
             div()
                 .flex_none()
-                .font_family(FONT_MONO)
+                .font_family(font_mono())
                 .text_size(dp(11.0))
                 .text_color(pal.text_2)
                 .child(track.duration_string()),

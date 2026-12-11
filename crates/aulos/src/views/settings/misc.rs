@@ -3,6 +3,7 @@
 use aulos_core::config::ThemeMode;
 use aulos_core::online::scrobble::ScrobbleMessage;
 use aulos_core::session::SessionUpdate;
+use gpui::prelude::FluentBuilder;
 use gpui::{Context, Div, FontWeight, ParentElement, Styled, div};
 
 use super::controls::{Env, heading, note, row, section, seg_row, select_row, toggle_row};
@@ -160,6 +161,7 @@ pub fn appearance(app: &mut AulosApp, env: &Env, _cx: &mut Context<AulosApp>) ->
         .position(|m| *m == cfg.theme_mode)
         .unwrap_or(0);
     let (tint, reduce, zoom) = (cfg.tint_ui_with_cover, cfg.reduce_motion, cfg.ui_scale);
+    let follow = cfg.follow_system_colors;
     let wheel_rows = cfg.wheel_scrolls_home_rows;
     let scale_at = UI_SCALE_STEPS
         .iter()
@@ -200,6 +202,18 @@ pub fn appearance(app: &mut AulosApp, env: &Env, _cx: &mut Context<AulosApp>) ->
             tint,
             |app, on, _, cx| app.set_tint_ui_with_cover(on, cx),
         ))
+        // The desktop's palette comes from the Settings portal (Linux).
+        .when(cfg!(target_os = "linux"), |section| {
+            section.child(toggle_row(
+                env,
+                "set-follow-system-colors",
+                aulos_core::fl!("settings-follow-system-colors-title"),
+                aulos_core::fl!("settings-follow-system-colors-desc"),
+                false,
+                follow,
+                |app, on, window, cx| app.set_follow_system_colors(on, window, cx),
+            ))
+        })
         .child(toggle_row(
             env,
             "set-reduce-motion",

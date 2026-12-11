@@ -5,7 +5,7 @@ use gpui::{
     Window, div,
 };
 
-use crate::theme::{FONT, ThemeExt, dp, radius};
+use crate::theme::{ThemeExt, dp, font, radius};
 
 struct Tip {
     text: SharedString,
@@ -22,7 +22,7 @@ impl Render for Tip {
             .border_1()
             .border_color(pal.stroke_strong)
             .text_color(pal.text)
-            .font_family(FONT)
+            .font_family(font())
             .text_size(dp(12.0))
             .child(self.text.clone())
     }

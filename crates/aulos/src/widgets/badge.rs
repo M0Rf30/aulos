@@ -2,7 +2,7 @@
 
 use gpui::{Div, FontWeight, IntoElement, ParentElement, Rgba, Styled, div};
 
-use crate::theme::{FONT_MONO, Palette, Quality, dp, radius};
+use crate::theme::{Palette, Quality, dp, font_mono, radius};
 
 /// A bordered mono tag (9.5 dp, semibold, spaced): quality tiers, `LAB`, `NEW`, `ON AIR`.
 pub fn tag_badge(text: impl Into<String>, fg: Rgba, bg: Rgba, border: Rgba) -> Div {
@@ -18,7 +18,7 @@ pub fn tag_badge(text: impl Into<String>, fg: Rgba, bg: Rgba, border: Rgba) -> D
         .border_color(border)
         .bg(bg)
         .text_color(fg)
-        .font_family(FONT_MONO)
+        .font_family(font_mono())
         .font_weight(FontWeight::SEMIBOLD)
         .text_size(dp(9.5))
         .line_height(dp(12.0))
@@ -50,7 +50,7 @@ pub fn keycap(text: impl Into<String>, pal: Palette) -> impl IntoElement {
         .border_1()
         .border_color(pal.input_bd)
         .text_color(pal.text_3)
-        .font_family(FONT_MONO)
+        .font_family(font_mono())
         .text_size(dp(11.0))
         .child(text.into())
 }
