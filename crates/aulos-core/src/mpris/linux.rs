@@ -117,7 +117,7 @@ fn track_id_for(snapshot: &MprisSnapshot) -> TrackId {
             .hash(&mut hasher);
         format!("r{:016x}", hasher.finish())
     };
-    TrackId::try_from(format!("/io/github/m0rf30/Aulos/Track/{id}")).unwrap_or(TrackId::NO_TRACK)
+    TrackId::try_from(format!("/io/github/m0rf30/aulos/Track/{id}")).unwrap_or(TrackId::NO_TRACK)
 }
 
 fn build_metadata(snapshot: &MprisSnapshot) -> Metadata {
@@ -257,7 +257,7 @@ impl RootInterface for DbusPlayer {
     }
 
     async fn desktop_entry(&self) -> fdo::Result<String> {
-        Ok("io.github.m0rf30.Aulos".to_owned())
+        Ok("io.github.m0rf30.aulos".to_owned())
     }
 
     async fn supported_uri_schemes(&self) -> fdo::Result<Vec<String>> {
@@ -271,7 +271,7 @@ impl RootInterface for DbusPlayer {
     }
 
     async fn supported_mime_types(&self) -> fdo::Result<Vec<String>> {
-        // Mirrors resources/io.github.m0rf30.Aulos.desktop's `MimeType=`
+        // Mirrors resources/io.github.m0rf30.aulos.desktop's `MimeType=`
         // list, itself verified against
         // `playcore::format::SCAN_EXTENSIONS`.
         Ok(vec![
