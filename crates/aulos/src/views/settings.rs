@@ -5,6 +5,8 @@
 mod controls;
 mod library;
 mod misc;
+#[cfg(not(target_arch = "wasm32"))]
+mod packs;
 mod playback;
 mod scrobbling;
 mod sources;
@@ -50,13 +52,15 @@ enum Sec {
     Online,
     Tagger,
     Appearance,
+    #[cfg(not(target_arch = "wasm32"))]
+    Visualizer,
     Startup,
     Desktop,
     Experimental,
     About,
 }
 
-const SECTIONS: [Sec; 12] = [
+const SECTIONS: &[Sec] = &[
     Sec::Library,
     Sec::Sources,
     Sec::Playback,
@@ -65,6 +69,8 @@ const SECTIONS: [Sec; 12] = [
     Sec::Online,
     Sec::Tagger,
     Sec::Appearance,
+    #[cfg(not(target_arch = "wasm32"))]
+    Sec::Visualizer,
     Sec::Startup,
     Sec::Desktop,
     Sec::Experimental,
@@ -91,6 +97,8 @@ impl Sec {
             Sec::Online => aulos_core::fl!("settings-sec-online"),
             Sec::Tagger => aulos_core::fl!("settings-sec-tagger"),
             Sec::Appearance => aulos_core::fl!("settings-appearance"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Sec::Visualizer => aulos_core::fl!("settings-sec-packs"),
             Sec::Startup => aulos_core::fl!("settings-sec-startup"),
             Sec::Desktop => aulos_core::fl!("settings-sec-desktop"),
             Sec::Experimental => aulos_core::fl!("settings-experimental"),
@@ -108,6 +116,8 @@ impl Sec {
             Sec::Online => Icon::Globe,
             Sec::Tagger => Icon::Key,
             Sec::Appearance => Icon::PaintBrush,
+            #[cfg(not(target_arch = "wasm32"))]
+            Sec::Visualizer => Icon::Waveform,
             Sec::Startup => Icon::House,
             Sec::Desktop => Icon::Moon,
             Sec::Experimental => Icon::Flask,
@@ -150,6 +160,8 @@ impl Sec {
                 terms(&aulos_core::fl!("settings-kw-appearance")),
             ]
             .concat(),
+            #[cfg(not(target_arch = "wasm32"))]
+            Sec::Visualizer => terms(&aulos_core::fl!("settings-kw-packs")),
             Sec::Startup => [
                 keywords::startup(),
                 terms(&aulos_core::fl!("settings-kw-startup")),
@@ -400,6 +412,8 @@ fn ensure_fields(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
 /// Called when the route is entered: start loading what the page needs.
 pub fn enter(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     ensure_fields(app, cx);
+    #[cfg(not(target_arch = "wasm32"))]
+    app.packs.refresh();
     let delimiters = app.session.config.config.artist_tag_delimiters.join(" | ");
     let st = &mut app.views.settings;
     st.edit = None;
@@ -420,6 +434,13 @@ pub fn open_section(app: &mut AulosApp, n: usize, cx: &mut Context<AulosApp>) {
     st.scroll_to = Some(st.current);
     st.open = true;
     cx.notify();
+}
+
+/// Opens the Visualizer section (preset packs).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn open_packs(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
+    let at = SECTIONS.iter().position(|s| *s == Sec::Visualizer);
+    open_section(app, at.unwrap_or(0), cx);
 }
 
 /// Opens the editor of the `index`-th Subsonic server card.
@@ -890,6 +911,8 @@ fn content(app: &mut AulosApp, f: &Fields, cx: &mut Context<AulosApp>) -> AnyEle
             Sec::Online => misc::online(app, &env, cx),
             Sec::Tagger => misc::tagger(app, &env, cx),
             Sec::Appearance => misc::appearance(app, &env, cx),
+            #[cfg(not(target_arch = "wasm32"))]
+            Sec::Visualizer => packs::view(app, &env, cx),
             Sec::Startup => misc::startup(app, &env, cx),
             Sec::Desktop => misc::desktop(app, &env, cx),
             Sec::Experimental => misc::experimental(app, &env, cx),

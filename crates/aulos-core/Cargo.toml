@@ -122,6 +122,8 @@ notify = "9"
 # Opens URLs in the default browser (the web build uses `window.open`).
 open.workspace = true
 reqwest = { workspace = true, features = ["blocking", "rustls"] }
+# Downloadable preset packs (`visualizer::packs`); the browser has no files to unpack into.
+lactea-host = { version = "0.3.5", features = ["packs"], optional = true }
 i18n-embed = { workspace = true, features = ["desktop-requester"] }
 
 # Android: reqwest's default rustls verifier (rustls-platform-verifier) needs a
@@ -256,7 +258,7 @@ default = []
 # platforms the feature builds but MPD capture reports unavailable). The
 # rendering side is UI-specific and lives in the UI crate's own `visualizer`
 # feature.
-visualizer = ["dep:pipewire"]
+visualizer = ["dep:pipewire", "dep:lactea-host"]
 
 [dev-dependencies]
 criterion = { version = "0.8", features = ["html_reports"] }

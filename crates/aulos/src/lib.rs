@@ -31,6 +31,8 @@ mod nav;
 mod notify;
 #[cfg(ui)]
 mod overlay;
+#[cfg(not(target_arch = "wasm32"))]
+mod packs;
 #[cfg(ui)]
 mod position;
 #[cfg(ui)]

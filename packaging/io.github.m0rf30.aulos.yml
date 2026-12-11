@@ -42,6 +42,22 @@ build-options:
     BINDGEN_EXTRA_CLANG_ARGS: -I/usr/lib/sdk/llvm21/lib/clang/21/include
 
 modules:
+  # The visualizer's default presets (MIT), pinned like the catalog's `m0rf30` pack in lactea. They
+  # land in /app/share/lactea/presets, which lactea's system preset folders list (through
+  # $XDG_DATA_DIRS) inside the sandbox. Keep the commit and sha256 in step with that catalog (and the install lines with its `presets`).
+  - name: projectm-presets
+    buildsystem: simple
+    build-commands:
+      - cd presets && find . -type f \( -name '*.milk' -o -name '*.milk2' \) -exec install -Dm644 '{}' /app/share/lactea/presets/m0rf30/'{}' \;
+      # The double presets sit at the top of milk2/; its src/ (sources), tools/ and xr/ are not presets.
+      - find milk2 -maxdepth 1 -type f -name '*.milk2' -exec install -Dm644 -t /app/share/lactea/presets/m0rf30 '{}' +
+      - install -Dm644 LICENSE /app/share/licenses/io.github.m0rf30.aulos/projectm-presets-LICENSE
+    sources:
+      - type: archive
+        url: https://codeload.github.com/M0Rf30/projectm-presets/tar.gz/3c2c5170f4238363594f4c6bf2f4f0050ecfbc2a
+        sha256: fbf869a63deefa9b8ccc2754366b457c5ee7ee345a2cb5a0932955c39ea73f1d
+        archive-type: tar-gzip
+
   - name: aulos
     buildsystem: simple
     build-commands:

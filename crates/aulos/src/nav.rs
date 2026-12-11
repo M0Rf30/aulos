@@ -146,6 +146,12 @@ impl AulosApp {
             let pcm = Arc::clone(&self.session.playback.pcm_buffer);
             self.session.set_visualizer_capture(true);
             self.visualizer.update(cx, |v, _| v.open(pcm));
+            // Nothing to show: fetch the default pack (a no-op when the user has presets of
+            // their own or packs installed).
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.visualizer.read(cx).preset_count() == 0 {
+                crate::packs::ensure_defaults(self, cx);
+            }
         } else {
             self.session.set_visualizer_capture(false);
             let settings = self.visualizer.update(cx, |v, _| v.close());

@@ -302,6 +302,18 @@ impl Viz {
         self.settings.sensitivity = sensitivity.clamp(0.0, 2.0);
     }
 
+    /// Looks for presets and textures again (a pack was installed or removed): the list and the
+    /// rotation are rebuilt; the preset on screen stays.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn rescan(&mut self) {
+        self.entries = Arc::new(source::find_presets());
+        self.playlist = PresetPlaylist::new(paths(&self.entries), self.seed);
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.engine
+                .set_texture_provider(Box::new(CoreTextures(Textures::find())));
+        }
+    }
+
     /// Every preset found, in browser order.
     pub fn entries(&self) -> &Arc<Vec<PresetEntry>> {
         &self.entries

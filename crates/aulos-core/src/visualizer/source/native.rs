@@ -26,7 +26,7 @@ pub fn read_preset(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 /// The user textures presets may sample: the images under the preset search
-/// directories (and their sibling `textures` directories), by lowercase file
+/// directories (and their sibling `textures` directories, and the ones of the installed packs), by lowercase file
 /// stem. The renderer supplies its own noise textures.
 pub struct Textures {
     /// `(lowercase stem, path)`, sorted.
@@ -38,6 +38,7 @@ impl Textures {
     pub fn find() -> Self {
         let dirs = preset_search_dirs(None);
         let mut roots = dirs.clone();
+        roots.extend(crate::visualizer::packs::installed_texture_dirs());
         roots.extend(
             dirs.iter()
                 .filter_map(|d| d.parent().map(|p| p.join("textures"))),
