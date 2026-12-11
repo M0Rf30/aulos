@@ -22,6 +22,16 @@
   </description>
   <url type="homepage">https://github.com/M0Rf30/aulos</url>
   <url type="bugtracker">https://github.com/M0Rf30/aulos/issues</url>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/M0Rf30/aulos/main/resources/screenshots/albums.png</image>
+      <caption>Album library with format badges</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/M0Rf30/aulos/main/resources/screenshots/home.png</image>
+      <caption>Home page</caption>
+    </screenshot>
+  </screenshots>
   <provides>
     <binary>aulos</binary>
   </provides>
