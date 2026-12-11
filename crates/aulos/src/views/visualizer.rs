@@ -39,6 +39,9 @@ pub enum VisualizerEvent {
     NoGpu,
     /// Lock, sensitivity or the preset on screen changed: persist them.
     Prefs(Settings),
+    /// The user asked for more presets: leave for the preset packs in the settings.
+    #[cfg(not(target_arch = "wasm32"))]
+    Packs,
 }
 
 /// What the app tells the view about the window and the playing track.
@@ -72,6 +75,9 @@ pub struct VisualizerView {
     scroll: UniformListScrollHandle,
     sensitivity: Entity<Slider>,
     saved: Settings,
+    /// What the preset packs are doing (downloading the default one), shown while there are no
+    /// presets.
+    pack_status: Option<String>,
 }
 
 impl EventEmitter<VisualizerEvent> for VisualizerView {}
@@ -145,6 +151,30 @@ impl VisualizerView {
             reveal: false,
             scroll: UniformListScrollHandle::new(),
             sensitivity,
+            pack_status: None,
+        }
+    }
+
+    /// How many presets were found.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn preset_count(&self) -> usize {
+        self.viz.preset_count()
+    }
+
+    /// Looks for presets again (a pack was installed or removed).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn rescan(&mut self, cx: &mut Context<Self>) {
+        self.viz.rescan();
+        self.rows_for = None;
+        cx.notify();
+    }
+
+    /// The packs' progress to show in place of the "no presets" hint; `None` when idle.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_pack_status(&mut self, status: Option<String>, cx: &mut Context<Self>) {
+        if self.pack_status != status {
+            self.pack_status = status;
+            cx.notify();
         }
     }
 
@@ -585,6 +615,25 @@ impl VisualizerView {
                 .text_color(pal.text_3)
                 .child(SharedString::from(aulos_core::fl!("viz-no-match")))
         });
+        #[cfg(not(target_arch = "wasm32"))]
+        let more = Some(
+            div()
+                .id("viz-more-presets")
+                .h(dp(BROWSER_ROW_H))
+                .w_full()
+                .flex()
+                .items_center()
+                .px(dp(8.0))
+                .rounded(dp(6.0))
+                .cursor_pointer()
+                .text_size(dp(12.5))
+                .text_color(pal.text_2)
+                .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+                .child(SharedString::from(aulos_core::fl!("viz-get-presets")))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(VisualizerEvent::Packs))),
+        );
+        #[cfg(target_arch = "wasm32")]
+        let more: Option<gpui::Div> = None;
         div()
             .id("viz-browser-sheet")
             .absolute()
@@ -621,6 +670,7 @@ impl VisualizerView {
             )
             .children(no_match)
             .child(div().flex_1().min_h_0().child(list))
+            .children(more)
     }
 }
 
@@ -658,6 +708,7 @@ impl Render for VisualizerView {
         };
         let message = match (self.viz.error(), self.viz.preset_count()) {
             (Some(error), _) => Some(aulos_core::fl!("viz-start-failed", reason = error)),
+            (None, 0) if self.pack_status.is_some() => self.pack_status.clone(),
             (None, 0) => {
                 let dir = aulos_core::visualizer::presets::user_preset_dir().map_or_else(
                     || aulos_core::fl!("viz-presets-folder"),

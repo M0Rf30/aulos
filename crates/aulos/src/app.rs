@@ -104,6 +104,9 @@ pub struct AulosApp {
     pub seek: Entity<Slider>,
     pub volume: Entity<Slider>,
     pub visualizer: Entity<VisualizerView>,
+    /// Downloadable preset packs; not in the browser, which has no folder to unpack into.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) packs: crate::packs::Packs,
 
     // -- cover-derived art of the current track ----------------------------------------
     /// Blurred backdrop of the current cover.
@@ -175,6 +178,11 @@ impl AulosApp {
                         app.set_visualizer(false, cx);
                         app.toast_error(aulos_core::fl!("app-toast-visualizer-needs-gpu"), cx);
                     }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    VisualizerEvent::Packs => {
+                        app.set_visualizer(false, cx);
+                        views::settings::open_packs(app, cx);
+                    }
                     VisualizerEvent::Prefs(settings) => app.session.set_visualizer_prefs(
                         settings.locked,
                         settings.sensitivity,
@@ -221,6 +229,8 @@ impl AulosApp {
             seek,
             volume,
             visualizer,
+            #[cfg(not(target_arch = "wasm32"))]
+            packs: crate::packs::Packs::new(),
             backdrop: None,
             cover_large: None,
             now_key: None,

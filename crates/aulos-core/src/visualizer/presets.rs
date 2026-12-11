@@ -67,8 +67,9 @@ pub fn user_preset_dir() -> Option<PathBuf> {
 
 /// Returns the full ordered list of preset search directories: the
 /// caller-supplied `user_dir` (if any) first, then Aulos's own
-/// [`user_preset_dir`], the system-wide MilkDrop preset install locations of
-/// the platform (distro packages on Linux, Homebrew on macOS), and the
+/// [`user_preset_dir`], the presets of the installed packs
+/// ([`super::packs`]), the system-wide MilkDrop preset install locations of
+/// the platform (lactea's own list), and the
 /// lactea/projectM folders under `dirs::data_dir()` (the Flatpak location on
 /// Linux). Presets and their textures are both looked up here (see
 /// [`super::source`]) so the two always agree on where they live.
@@ -76,18 +77,12 @@ pub fn preset_search_dirs(user_dir: Option<PathBuf>) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     dirs.extend(user_dir);
     dirs.extend(user_preset_dir());
-    if cfg!(target_os = "linux") {
-        dirs.extend([
-            PathBuf::from("/usr/share/lactea/presets"),
-            PathBuf::from("/usr/share/projectM/presets"),
-            PathBuf::from("/usr/local/share/projectM/presets"),
-            PathBuf::from("/usr/share/projectm/presets"),
-        ]);
-    } else if cfg!(target_os = "macos") {
-        dirs.extend([
-            PathBuf::from("/opt/homebrew/share/projectM/presets"),
-            PathBuf::from("/usr/local/share/projectM/presets"),
-        ]);
+    // The packs installed from the catalog, then where distro packages, Homebrew and
+    // Flatpak's `/app/share` put presets.
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        dirs.extend(super::packs::installed_preset_dirs());
+        dirs.extend(lactea_host::presets::system_preset_dirs());
     }
     if let Some(data) = dirs::data_dir() {
         dirs.push(data.join("lactea").join("presets"));

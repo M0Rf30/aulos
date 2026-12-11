@@ -7,6 +7,8 @@
 //! renderer itself is UI-side.
 
 pub mod browser;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod packs;
 pub mod playlist;
 pub mod presets;
 pub mod source;
