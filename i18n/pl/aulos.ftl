@@ -1683,6 +1683,7 @@ queue-group-playing-next = ODTWARZANE JAKO NASTĘPNE
 queue-group-added = DODANE DO KOLEJKI
 queue-group-from-album = Z ALBUMU { $album } · POZOSTAŁO: { $count }
 queue-group-up-next = NASTĘPNE
+queue-group-repeating = POWTARZANE
 queue-save-title = Zapisz kolejkę jako playlistę
 queue-save-name = Nazwa
 queue-save-hint = Nazwa playlisty

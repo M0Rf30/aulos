@@ -1474,6 +1474,7 @@ queue-group-playing-next = 다음에 재생
 queue-group-added = 대기열에 추가됨
 queue-group-from-album = { $album } · { $count }곡 남음
 queue-group-up-next = 다음 곡
+queue-group-repeating = 반복
 queue-save-title = 대기열을 재생목록으로 저장
 queue-save-name = 이름
 queue-save-hint = 재생목록 이름

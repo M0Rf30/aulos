@@ -1548,6 +1548,7 @@ queue-group-playing-next = TOCANDO A SEGUIR
 queue-group-added = ADICIONADAS À FILA
 queue-group-from-album = DE { $album } · RESTAM { $count }
 queue-group-up-next = A SEGUIR
+queue-group-repeating = REPETINDO
 queue-save-title = Salvar fila como playlist
 queue-save-name = Nome
 queue-save-hint = Nome da playlist

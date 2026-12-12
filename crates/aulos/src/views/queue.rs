@@ -113,7 +113,7 @@ impl Plan {
         self.has_now.hash(&mut h);
         self.up_start.hash(&mut h);
         for g in &self.groups {
-            (g.origin as u8, g.start, g.len).hash(&mut h);
+            (g.origin as u8, g.start, g.len, g.wrapped).hash(&mut h);
         }
         self.context_label.hash(&mut h);
         h.finish()
@@ -155,8 +155,12 @@ impl Plan {
 }
 
 /// Heading of a run of upcoming rows: `PLAYING NEXT`, `FROM <ALBUM> · 9 LEFT`
-/// (`UP NEXT` when the queue was not started from a single album) or `ADDED TO QUEUE`.
+/// (`UP NEXT` when the queue was not started from a single album), `ADDED TO QUEUE`, or
+/// `REPEATING` for the start of the queue that plays again under repeat-all.
 fn group_title(group: &QueueGroup, context_label: Option<&str>) -> String {
+    if group.wrapped {
+        return aulos_core::fl!("queue-group-repeating");
+    }
     match (group.origin, context_label) {
         (QueueOrigin::PlayNext, _) => aulos_core::fl!("queue-group-playing-next"),
         (QueueOrigin::Added, _) => aulos_core::fl!("queue-group-added"),
@@ -177,7 +181,6 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
     let idx = player.map_or(0, |p| p.queue_index());
     let has_now = idx < queue.len();
     let up_start = if has_now { idx + 1 } else { 0 };
-    let upcoming = queue.len().saturating_sub(up_start);
     let total: u64 = queue.iter().map(|t| t.duration.as_secs()).sum();
     let meta = if queue.is_empty() {
         aulos_core::fl!("queue-empty-meta")
@@ -198,7 +201,7 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
         PillKind::Ghost,
     )
     .height(28.0)
-    .enabled(upcoming > 0)
+    .enabled(!plan.groups.is_empty())
     .on_click(cx.listener(|app, _, _, cx| {
         app.session.queue_clear();
         cx.notify();

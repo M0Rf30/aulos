@@ -1546,6 +1546,7 @@ queue-group-playing-next = ALS NÄCHSTES
 queue-group-added = ZUR WARTESCHLANGE HINZUGEFÜGT
 queue-group-from-album = AUS { $album } · NOCH { $count }
 queue-group-up-next = DANACH
+queue-group-repeating = WIEDERHOLUNG
 queue-save-title = Warteschlange als Playlist speichern
 queue-save-name = Name
 queue-save-hint = Name der Playlist

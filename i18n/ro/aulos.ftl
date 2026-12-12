@@ -1626,6 +1626,7 @@ queue-group-playing-next = URMEAZĂ
 queue-group-added = ADĂUGATE ÎN COADĂ
 queue-group-from-album = DIN { $album } · { $count } RĂMASE
 queue-group-up-next = URMEAZĂ
+queue-group-repeating = SE REPETĂ
 queue-save-title = Salvează coada ca listă de redare
 queue-save-name = Nume
 queue-save-hint = Numele listei de redare

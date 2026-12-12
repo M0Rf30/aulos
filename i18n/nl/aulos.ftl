@@ -1546,6 +1546,7 @@ queue-group-playing-next = HIERNA AFGESPEELD
 queue-group-added = TOEGEVOEGD AAN WACHTRIJ
 queue-group-from-album = UIT { $album } · NOG { $count }
 queue-group-up-next = HIERNA
+queue-group-repeating = HERHALEN
 queue-save-title = Wachtrij opslaan als afspeellijst
 queue-save-name = Naam
 queue-save-hint = Naam van afspeellijst
