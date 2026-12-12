@@ -1690,6 +1690,7 @@ queue-group-playing-next = НАСТУПНІ
 queue-group-added = ДОДАНО ДО ЧЕРГИ
 queue-group-from-album = З { $album } · ЗАЛИШИЛОСЬ { $count }
 queue-group-up-next = ДАЛІ
+queue-group-repeating = ПОВТОР
 queue-save-title = Зберегти чергу як плейлист
 queue-save-name = Назва
 queue-save-hint = Назва плейлиста

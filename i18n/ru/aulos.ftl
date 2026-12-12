@@ -1690,6 +1690,7 @@ queue-group-playing-next = ИГРАЕТ СЛЕДУЮЩИМ
 queue-group-added = ДОБАВЛЕНО В ОЧЕРЕДЬ
 queue-group-from-album = ИЗ «{ $album }» · ОСТАЛОСЬ { $count }
 queue-group-up-next = ДАЛЕЕ
+queue-group-repeating = ПОВТОР
 queue-save-title = Сохранить очередь как плейлист
 queue-save-name = Название
 queue-save-hint = Название плейлиста

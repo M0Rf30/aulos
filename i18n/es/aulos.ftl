@@ -1546,6 +1546,7 @@ queue-group-playing-next = SE REPRODUCE A CONTINUACIÓN
 queue-group-added = AÑADIDAS A LA COLA
 queue-group-from-album = DE { $album } · QUEDAN { $count }
 queue-group-up-next = A CONTINUACIÓN
+queue-group-repeating = REPITIENDO
 queue-save-title = Guardar la cola como lista de reproducción
 queue-save-name = Nombre
 queue-save-hint = Nombre de la lista de reproducción

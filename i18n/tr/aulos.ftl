@@ -1546,6 +1546,7 @@ queue-group-playing-next = SIRADAKİ
 queue-group-added = SIRAYA EKLENENLER
 queue-group-from-album = { $album } ALBÜMÜNDEN · { $count } KALDI
 queue-group-up-next = SIRADAKİLER
+queue-group-repeating = TEKRARLANIYOR
 queue-save-title = Sırayı çalma listesi olarak kaydet
 queue-save-name = Ad
 queue-save-hint = Çalma listesi adı

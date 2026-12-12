@@ -1546,6 +1546,7 @@ queue-group-playing-next = SPELAS HÄRNÄST
 queue-group-added = TILLAGDA I KÖN
 queue-group-from-album = FRÅN { $album } · { $count } KVAR
 queue-group-up-next = NÄST PÅ TUR
+queue-group-repeating = UPPREPAS
 queue-save-title = Spara kön som spellista
 queue-save-name = Namn
 queue-save-hint = Spellistans namn

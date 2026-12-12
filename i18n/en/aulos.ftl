@@ -1546,6 +1546,7 @@ queue-group-playing-next = PLAYING NEXT
 queue-group-added = ADDED TO QUEUE
 queue-group-from-album = FROM { $album } · { $count } LEFT
 queue-group-up-next = UP NEXT
+queue-group-repeating = REPEATING
 queue-save-title = Save queue as playlist
 queue-save-name = Name
 queue-save-hint = Playlist name

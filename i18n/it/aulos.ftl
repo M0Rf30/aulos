@@ -1547,6 +1547,7 @@ queue-group-playing-next = A SEGUIRE
 queue-group-added = AGGIUNTI ALLA CODA
 queue-group-from-album = DA { $album } · { $count } RIMASTI
 queue-group-up-next = PROSSIMI
+queue-group-repeating = IN RIPETIZIONE
 queue-save-title = Salva la coda come playlist
 queue-save-name = Nome
 queue-save-hint = Nome della playlist

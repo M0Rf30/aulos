@@ -1690,6 +1690,7 @@ queue-group-playing-next = NÁSLEDUJE
 queue-group-added = PŘIDÁNO DO FRONTY
 queue-group-from-album = Z { $album } · ZBÝVÁ { $count }
 queue-group-up-next = NÁSLEDUJE
+queue-group-repeating = OPAKUJE SE
 queue-save-title = Uložit frontu jako seznam skladeb
 queue-save-name = Název
 queue-save-hint = Název seznamu skladeb

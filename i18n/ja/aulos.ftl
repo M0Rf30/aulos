@@ -1366,6 +1366,7 @@ queue-group-playing-next = 次に再生
 queue-group-added = キューに追加済み
 queue-group-from-album = { $album } から · 残り { $count }
 queue-group-up-next = 次の曲
+queue-group-repeating = リピート
 queue-save-title = キューをプレイリストとして保存
 queue-save-name = 名前
 queue-save-hint = プレイリスト名

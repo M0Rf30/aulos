@@ -92,6 +92,10 @@ pub struct QueueGroup {
     pub start: usize,
     /// Number of entries in the run.
     pub len: usize,
+    /// The run is the start of the queue replayed after its end under
+    /// [`RepeatMode::All`]: every entry before the current one, as one run
+    /// (`origin` is then the first entry's).
+    pub wrapped: bool,
 }
 
 /// A pure, backend-free playback queue: tracks in play order, the current
@@ -191,7 +195,9 @@ impl PlayQueue {
 
     /// The entries after the current one, split into runs of equal origin
     /// (in play order, so "Play next" items sit before the rest of the
-    /// album and "Add to queue" items after it).
+    /// album and "Add to queue" items after it). Under [`RepeatMode::All`]
+    /// the entries before the current one follow as one `wrapped` run, since
+    /// they play again once the queue loops.
     pub fn upcoming_groups(&self) -> Vec<QueueGroup> {
         let mut groups: Vec<QueueGroup> = Vec::new();
         for idx in (self.index + 1)..self.order.len() {
@@ -204,8 +210,20 @@ impl PlayQueue {
                     origin,
                     start: idx,
                     len: 1,
+                    wrapped: false,
                 }),
             }
+        }
+        if self.repeat == RepeatMode::All
+            && self.index > 0
+            && let Some(origin) = self.origin_of(0)
+        {
+            groups.push(QueueGroup {
+                origin,
+                start: 0,
+                len: self.index,
+                wrapped: true,
+            });
         }
         groups
     }
@@ -1213,17 +1231,20 @@ mod tests {
                 QueueGroup {
                     origin: QueueOrigin::PlayNext,
                     start: 1,
-                    len: 1
+                    len: 1,
+                    wrapped: false,
                 },
                 QueueGroup {
                     origin: QueueOrigin::Context,
                     start: 2,
-                    len: 3
+                    len: 3,
+                    wrapped: false,
                 },
                 QueueGroup {
                     origin: QueueOrigin::Added,
                     start: 5,
-                    len: 2
+                    len: 2,
+                    wrapped: false,
                 },
             ]
         );
@@ -1267,5 +1288,38 @@ mod tests {
         let mut q = PlayQueue::new();
         q.set(mixed, 0);
         assert_eq!(q.context_label(), None);
+    }
+
+    #[test]
+    fn repeat_all_lists_played_entries_after_the_upcoming_ones() {
+        let mut q = PlayQueue::new();
+        q.set(tracks(&[1, 2, 3, 4]), 2);
+        assert_eq!(q.upcoming_groups().len(), 1, "no repeat: only what follows");
+        q.set_repeat(RepeatMode::One);
+        assert_eq!(q.upcoming_groups().len(), 1, "repeat one: unchanged");
+        q.set_repeat(RepeatMode::All);
+        let groups = q.upcoming_groups();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(
+            (groups[0].start, groups[0].len, groups[0].wrapped),
+            (3, 1, false)
+        );
+        assert_eq!(
+            (groups[1].start, groups[1].len, groups[1].wrapped),
+            (0, 2, true)
+        );
+        // At the last entry everything else is the wrapped run; at the first, nothing wraps.
+        q.jump(3);
+        assert_eq!(
+            q.upcoming_groups(),
+            [QueueGroup {
+                origin: QueueOrigin::Context,
+                start: 0,
+                len: 3,
+                wrapped: true
+            }]
+        );
+        q.jump(0);
+        assert!(q.upcoming_groups().iter().all(|g| !g.wrapped));
     }
 }

@@ -1546,6 +1546,7 @@ queue-group-playing-next = ΕΠΟΜΕΝΑ ΣΕ ΑΝΑΠΑΡΑΓΩΓΗ
 queue-group-added = ΠΡΟΣΤΕΘΗΚΑΝ ΣΤΗΝ ΟΥΡΑ
 queue-group-from-album = ΑΠΟ { $album } · ΑΠΟΜΕΝΟΥΝ { $count }
 queue-group-up-next = ΕΠΟΜΕΝΑ
+queue-group-repeating = ΕΠΑΝΑΛΗΨΗ
 queue-save-title = Αποθήκευση ουράς ως λίστας αναπαραγωγής
 queue-save-name = Όνομα
 queue-save-hint = Όνομα λίστας αναπαραγωγής

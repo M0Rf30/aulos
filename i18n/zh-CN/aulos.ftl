@@ -1498,6 +1498,7 @@ queue-group-playing-next = 下一首播放
 queue-group-added = 已添加到队列
 queue-group-from-album = 来自 { $album } · 剩余 { $count } 首
 queue-group-up-next = 接下来
+queue-group-repeating = 循环播放
 queue-save-title = 将队列保存为播放列表
 queue-save-name = 名称
 queue-save-hint = 播放列表名称

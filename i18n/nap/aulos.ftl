@@ -1546,6 +1546,7 @@ queue-group-playing-next = SONA APPRÌESSO
 queue-group-added = AGGIUNTE Â CODA
 queue-group-from-album = 'A { $album } · { $count } ANCORA
 queue-group-up-next = APPRÌESSO
+queue-group-repeating = S'ARREPETE
 queue-save-title = Sarva 'a coda comme playlist
 queue-save-name = Nomme
 queue-save-hint = Nomme d' â playlist

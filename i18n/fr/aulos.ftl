@@ -1548,6 +1548,7 @@ queue-group-playing-next = LECTURE ENSUITE
 queue-group-added = AJOUTÉS À LA FILE
 queue-group-from-album = DE { $album } · { $count } RESTANT(S)
 queue-group-up-next = À SUIVRE
+queue-group-repeating = EN BOUCLE
 queue-save-title = Enregistrer la file d’attente en playlist
 queue-save-name = Nom
 queue-save-hint = Nom de la playlist
