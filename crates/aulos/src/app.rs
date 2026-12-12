@@ -324,6 +324,22 @@ impl AulosApp {
         cx.notify();
     }
 
+    /// Plays audio files handed over by another app ("Open With", the command line).
+    #[cfg(desktop)]
+    pub fn open_files(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
+        let update = self.session.open_files(paths);
+        self.run(update, cx);
+    }
+
+    /// Plays `file://` or `http(s)://` URIs handed over by another app (MPRIS `OpenUri`,
+    /// Finder's "Open With").
+    pub fn open_uris(&mut self, uris: &[String], cx: &mut Context<Self>) {
+        match self.session.open_uris(uris) {
+            Some(update) => self.run(update, cx),
+            None => log::warn!("Unsupported or invalid URIs: {uris:?}"),
+        }
+    }
+
     /// Handles what the session answered with: runs the effect, takes note of the notices and
     /// refreshes what the changes touched. Every action and every event goes through here.
     pub fn run(&mut self, update: impl Into<SessionUpdate>, cx: &mut Context<Self>) {

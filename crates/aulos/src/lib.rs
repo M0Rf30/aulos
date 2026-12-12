@@ -96,6 +96,15 @@ pub fn run() {
     aulos_core::i18n::init_from_system();
     aulos_core::online::transport::install();
 
+    // Files from "Open With" (`Exec=aulos %U`, Explorer) or the command line. A running instance
+    // takes them over, so a second player never starts.
+    let open_paths = aulos_core::desktop::open_args::from_env();
+    if !open_paths.is_empty()
+        && aulos_core::desktop::open_args::hand_off_to_running_instance(&open_paths)
+    {
+        return;
+    }
+
     // The session's background work (library scan, covers, providers) runs on tokio.
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -106,7 +115,14 @@ pub fn run() {
     let guard = runtime.enter();
     let spawner = Spawner::new(runtime.handle().clone());
 
-    application().run(move |cx: &mut App| {
+    // macOS hands files from Finder's "Open With" (and dropped on the Dock icon) to the running
+    // app as `file://` URLs instead of arguments.
+    let (urls_tx, mut urls_rx) = futures::channel::mpsc::unbounded::<Vec<String>>();
+    let application = application();
+    application.on_open_urls(move |urls| {
+        let _ = urls_tx.unbounded_send(urls);
+    });
+    application.run(move |cx: &mut App| {
         app::setup(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
@@ -126,10 +142,26 @@ pub fn run() {
             app_id: Some("aulos".into()),
             ..Default::default()
         };
-        cx.open_window(options, |window, cx| {
-            cx.new(|cx| app::AulosApp::new(spawner, window, cx))
+        let window = cx
+            .open_window(options, |window, cx| {
+                cx.new(|cx| app::AulosApp::new(spawner, window, cx))
+            })
+            .expect("open window");
+        if !open_paths.is_empty() {
+            let _ = window.update(cx, |app, _, cx| app.open_files(open_paths, cx));
+        }
+        cx.spawn(async move |cx| {
+            use futures::StreamExt as _;
+            while let Some(urls) = urls_rx.next().await {
+                if window
+                    .update(cx, |app, _, cx| app.open_uris(&urls, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
         })
-        .expect("open window");
+        .detach();
         cx.activate(true);
     });
 
