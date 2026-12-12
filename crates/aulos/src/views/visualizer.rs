@@ -161,10 +161,10 @@ impl VisualizerView {
         self.viz.preset_count()
     }
 
-    /// Looks for presets again (a pack was installed or removed).
+    /// Takes the presets found again (a pack was installed or removed).
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn rescan(&mut self, cx: &mut Context<Self>) {
-        self.viz.rescan();
+    pub fn rescan(&mut self, scan: crate::viz::Scan, cx: &mut Context<Self>) {
+        self.viz.rescan(scan);
         self.rows_for = None;
         cx.notify();
     }

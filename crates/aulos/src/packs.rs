@@ -36,8 +36,14 @@ pub enum Phase {
 
 enum Msg {
     Progress(Target, u64, Option<u64>),
-    /// The job ended: what it was called, and the packs it installed or the reason it failed.
-    Done(Target, String, Result<Vec<String>, String>),
+    /// The job ended: what it was called, the packs it installed or the reason it failed, and
+    /// the presets found afterwards (when it succeeded).
+    Done(
+        Target,
+        String,
+        Result<Vec<String>, String>,
+        Option<crate::viz::Scan>,
+    ),
 }
 
 /// The packs state of the app.
@@ -85,9 +91,19 @@ impl Packs {
             .map(|p| p.rev.as_str())
     }
 
-    /// What is happening to the pack `id`, if anything.
+    /// What is happening to the pack `id`, if anything: its own job, or the default packs'
+    /// when it is one of them (both write the same files, so neither may start beside the other).
     pub fn phase(&self, id: &str) -> Option<Phase> {
-        self.jobs.get(&Target::Pack(id.to_owned())).copied()
+        self.jobs
+            .get(&Target::Pack(id.to_owned()))
+            .or_else(|| {
+                self.catalog
+                    .defaults()
+                    .any(|s| s.id == id)
+                    .then(|| self.jobs.get(&Target::Defaults))
+                    .flatten()
+            })
+            .copied()
     }
 
     /// Whether the store has a folder to install into.
@@ -142,7 +158,14 @@ pub fn remove(app: &mut AulosApp, id: &str, cx: &mut Context<AulosApp>) {
 /// Installs the default packs when the visualizer found no presets at all (once per run).
 /// The store itself declines when a pack is already installed.
 pub fn ensure_defaults(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
-    if app.packs.defaults_tried || !app.packs.available() {
+    if app.packs.defaults_tried
+        || !app.packs.available()
+        || app
+            .packs
+            .catalog
+            .defaults()
+            .any(|s| app.packs.phase(&s.id).is_some())
+    {
         return;
     }
     app.packs.defaults_tried = true;
@@ -182,7 +205,11 @@ fn start<W>(
         + Send
         + 'static,
 {
-    if app.packs.jobs.contains_key(&target) {
+    let busy = match &target {
+        Target::Pack(id) => app.packs.phase(id).is_some(),
+        Target::Defaults => app.packs.jobs.contains_key(&target),
+    };
+    if busy {
         return;
     }
     let Some(store) = pack_store() else {
@@ -200,14 +227,20 @@ fn start<W>(
         let progress_target = job.clone();
         let result = work(&store, &mut |done, total| {
             let total = total.or(size);
-            // The final chunk is not special: the job's end follows right after it.
-            if last.elapsed() >= PROGRESS_EVERY {
+            // The last chunk always goes through: unpacking follows, and takes a while.
+            if last.elapsed() >= PROGRESS_EVERY || total == Some(done) {
                 last = Instant::now();
                 let _ =
                     progress_tx.unbounded_send(Msg::Progress(progress_target.clone(), done, total));
             }
         });
-        let _ = tx.unbounded_send(Msg::Done(job, name, result.map_err(|e| e.to_string())));
+        let scan = result.is_ok().then(crate::viz::scan);
+        let _ = tx.unbounded_send(Msg::Done(
+            job,
+            name,
+            result.map_err(|e| e.to_string()),
+            scan,
+        ));
     });
     cx.spawn(async move |this, cx| {
         while let Some(msg) = rx.next().await {
@@ -226,14 +259,16 @@ fn on_message(app: &mut AulosApp, msg: Msg, cx: &mut Context<AulosApp>) {
                 *phase = Phase::Download(done, total);
             }
         }
-        Msg::Done(target, name, result) => {
+        Msg::Done(target, name, result, scan) => {
             app.packs.jobs.remove(&target);
             app.packs.refresh();
             let removed =
                 matches!(target, Target::Pack(_)) && matches!(&result, Ok(ids) if ids.is_empty());
             match result {
                 Ok(ids) => {
-                    app.visualizer.update(cx, |v, cx| v.rescan(cx));
+                    if let Some(scan) = scan {
+                        app.visualizer.update(cx, |v, cx| v.rescan(scan, cx));
+                    }
                     if removed {
                         app.toast(aulos_core::fl!("packs-toast-removed", name = name), cx);
                     } else if !ids.is_empty() {

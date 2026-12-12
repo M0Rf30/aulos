@@ -141,12 +141,14 @@ pub fn is_preset_file(path: &Path) -> bool {
 }
 
 /// Orders a preset list for display: by category, then name, both
-/// case-insensitive, with the path as a total-order tiebreak so the list
+/// case-insensitive (categories differing only in case stay apart, so each
+/// keeps one heading), with the path as a total-order tiebreak so the list
 /// (and therefore every row's position) is stable between scans.
 pub fn sort_entries(entries: &mut [PresetEntry]) {
     entries.sort_by_cached_key(|e| {
         (
             e.category.to_lowercase(),
+            e.category.clone(),
             e.name.to_lowercase(),
             e.path.clone(),
         )

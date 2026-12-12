@@ -302,15 +302,20 @@ impl Viz {
         self.settings.sensitivity = sensitivity.clamp(0.0, 2.0);
     }
 
-    /// Looks for presets and textures again (a pack was installed or removed): the list and the
-    /// rotation are rebuilt; the preset on screen stays.
+    /// Takes a new [`scan`] (a pack was installed or removed): the list and the rotation are
+    /// rebuilt; the preset on screen stays. When none was (the idle preset was standing in for an
+    /// empty list), the rotation starts right away.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn rescan(&mut self) {
-        self.entries = Arc::new(source::find_presets());
+    pub fn rescan(&mut self, (entries, textures): Scan) {
+        self.entries = Arc::new(entries);
         self.playlist = PresetPlaylist::new(paths(&self.entries), self.seed);
-        if let Some(gpu) = self.gpu.as_mut() {
-            gpu.engine
-                .set_texture_provider(Box::new(CoreTextures(Textures::find())));
+        let Some(gpu) = self.gpu.as_mut() else {
+            return;
+        };
+        gpu.engine
+            .set_texture_provider(Box::new(CoreTextures(textures)));
+        if self.current.is_none() {
+            self.advance(false);
         }
     }
 
@@ -563,6 +568,16 @@ fn paths(entries: &[PresetEntry]) -> Vec<PathBuf> {
 }
 
 /// The textures of [`source`] as lactea's [`lactea::TextureProvider`].
+/// The presets and textures on disk, found off the UI thread for [`Viz::rescan`].
+#[cfg(not(target_arch = "wasm32"))]
+pub type Scan = (Vec<PresetEntry>, Textures);
+
+/// Walks the preset and texture folders; blocking, so run it on a worker.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn scan() -> Scan {
+    (source::find_presets(), Textures::find())
+}
+
 struct CoreTextures(Textures);
 
 impl lactea::TextureProvider for CoreTextures {
