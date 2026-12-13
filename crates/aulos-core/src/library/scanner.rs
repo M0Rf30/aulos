@@ -230,6 +230,10 @@ impl LibraryScanner {
     pub fn scan_paths_changed(db: &LibraryDb, paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
         let mut changed: Vec<PathBuf> = Vec::new();
 
+        // A renamed folder arrives as a gone dir plus a new one: re-point the
+        // tracks first so they keep their ids (playlists, favorites, history).
+        changed.extend(Self::relocate_renamed(db, paths));
+
         for path in paths {
             if path.is_dir() {
                 // A created or moved-in folder: index the audio beneath it.
@@ -267,6 +271,42 @@ impl LibraryScanner {
         }
 
         Ok(changed)
+    }
+
+    /// Re-point the tracks of folders renamed within this batch (see
+    /// [`LibraryDb::relocate_renamed_tracks`]); returns their new paths.
+    fn relocate_renamed(db: &LibraryDb, paths: &[PathBuf]) -> Vec<PathBuf> {
+        let gone: Vec<PathBuf> = paths
+            .iter()
+            .filter(|p| !p.exists() && !Self::is_audio_file(p))
+            .cloned()
+            .collect();
+        let arrived_dirs: Vec<PathBuf> = paths.iter().filter(|p| p.is_dir()).cloned().collect();
+        if gone.is_empty() || arrived_dirs.is_empty() {
+            return Vec::new();
+        }
+        let mut arrived: Vec<(PathBuf, i64)> = Vec::new();
+        for dir in &arrived_dirs {
+            for entry in WalkDir::new(dir)
+                .follow_links(true)
+                .into_iter()
+                .filter_map(Result::ok)
+            {
+                let file = entry.path();
+                if entry.file_type().is_file()
+                    && Self::is_audio_file(file)
+                    && db.get_track_mtime(&file.to_string_lossy()).is_none()
+                {
+                    let mtime = std::fs::metadata(file).map_or(0, |m| modified_millis(&m));
+                    arrived.push((file.to_path_buf(), mtime));
+                }
+            }
+        }
+        db.relocate_renamed_tracks(&gone, &arrived_dirs, &arrived)
+            .unwrap_or_else(|e| {
+                tracing::error!("Failed to re-point renamed tracks: {e}");
+                Vec::new()
+            })
     }
 
     /// Add or update one existing file; returns `1` when the library changed.

@@ -42,6 +42,12 @@ pub enum VisualizerEvent {
     /// The user asked for more presets: leave for the preset packs in the settings.
     #[cfg(not(target_arch = "wasm32"))]
     Packs,
+    /// The user asked to import preset files (the browser has no folder to put them in).
+    #[cfg(target_arch = "wasm32")]
+    ImportPresets,
+    /// The user asked to drop the presets imported earlier.
+    #[cfg(target_arch = "wasm32")]
+    ForgetPresets,
 }
 
 /// What the app tells the view about the window and the playing track.
@@ -161,8 +167,8 @@ impl VisualizerView {
         self.viz.preset_count()
     }
 
-    /// Takes the presets found again (a pack was installed or removed).
-    #[cfg(not(target_arch = "wasm32"))]
+    /// Takes the presets found again (a pack was installed or removed, or files were imported or
+    /// forgotten in the browser).
     pub fn rescan(&mut self, scan: crate::viz::Scan, cx: &mut Context<Self>) {
         self.viz.rescan(scan);
         self.rows_for = None;
@@ -615,10 +621,9 @@ impl VisualizerView {
                 .text_color(pal.text_3)
                 .child(SharedString::from(aulos_core::fl!("viz-no-match")))
         });
-        #[cfg(not(target_arch = "wasm32"))]
-        let more = Some(
+        let action = |id: &'static str, label: String| {
             div()
-                .id("viz-more-presets")
+                .id(id)
                 .h(dp(BROWSER_ROW_H))
                 .w_full()
                 .flex()
@@ -629,11 +634,30 @@ impl VisualizerView {
                 .text_size(dp(12.5))
                 .text_color(pal.text_2)
                 .hover(|s| s.bg(rgba(0xFFFFFF0F)))
-                .child(SharedString::from(aulos_core::fl!("viz-get-presets")))
+                .child(SharedString::from(label))
+        };
+        // Native: the preset packs live in the settings. Browser: the user's own files, imported
+        // right here.
+        #[cfg(not(target_arch = "wasm32"))]
+        let more = [
+            action("viz-more-presets", aulos_core::fl!("viz-get-presets"))
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(VisualizerEvent::Packs))),
-        );
+        ];
         #[cfg(target_arch = "wasm32")]
-        let more: Option<gpui::Div> = None;
+        let more = {
+            let mut more = vec![
+                action("viz-import-presets", aulos_core::fl!("viz-import-presets"))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(VisualizerEvent::ImportPresets))),
+            ];
+            if aulos_core::visualizer::source::has_imported() {
+                more.push(
+                    action("viz-forget-presets", aulos_core::fl!("viz-forget-presets")).on_click(
+                        cx.listener(|_, _, _, cx| cx.emit(VisualizerEvent::ForgetPresets)),
+                    ),
+                );
+            }
+            more
+        };
         div()
             .id("viz-browser-sheet")
             .absolute()
@@ -769,6 +793,76 @@ impl Render for VisualizerView {
             }))
             .children(layer)
     }
+}
+
+/// Lets the user pick preset files and adds them, then shows them in the browser. The browser has
+/// no preset folder, so this is how presets of one's own get in.
+#[cfg(target_arch = "wasm32")]
+pub fn import_presets(cx: &mut Context<AulosApp>) {
+    use aulos_core::visualizer::source::import_from_picker;
+    cx.spawn(async move |this, cx| {
+        let result = import_from_picker().await;
+        this.update(cx, |app, cx| match result {
+            Ok(imported) => {
+                if !imported.presets.is_empty() || imported.textures > 0 {
+                    app.visualizer
+                        .update(cx, |v, cx| v.rescan(crate::viz::scan(), cx));
+                    app.toast(
+                        aulos_core::fl!(
+                            "viz-toast-imported",
+                            presets = imported.presets.len(),
+                            textures = imported.textures
+                        ),
+                        cx,
+                    );
+                }
+                if let Some(reason) = imported.not_saved {
+                    app.toast_error(
+                        aulos_core::fl!("viz-toast-import-not-saved", reason = reason),
+                        cx,
+                    );
+                }
+                if imported.skipped > 0 {
+                    app.toast_error(
+                        aulos_core::fl!("viz-toast-import-skipped", count = imported.skipped),
+                        cx,
+                    );
+                }
+            }
+            Err(reason) => {
+                app.toast_error(
+                    aulos_core::fl!("viz-toast-import-failed", reason = reason),
+                    cx,
+                );
+            }
+        })
+        .ok();
+    })
+    .detach();
+}
+
+/// Drops the presets imported earlier, here and in the browser's storage, and takes the shorter
+/// list.
+#[cfg(target_arch = "wasm32")]
+pub fn forget_presets(cx: &mut Context<AulosApp>) {
+    use aulos_core::visualizer::source::forget_imported;
+    cx.spawn(async move |this, cx| {
+        let result = forget_imported().await;
+        this.update(cx, |app, cx| {
+            // The files are gone for this session even when the saved copy could not be cleared.
+            app.visualizer
+                .update(cx, |v, cx| v.rescan(crate::viz::scan(), cx));
+            match result {
+                Ok(()) => app.toast(aulos_core::fl!("viz-toast-forgotten"), cx),
+                Err(reason) => app.toast_error(
+                    aulos_core::fl!("viz-toast-forget-not-saved", reason = reason),
+                    cx,
+                ),
+            }
+        })
+        .ok();
+    })
+    .detach();
 }
 
 #[cfg(test)]

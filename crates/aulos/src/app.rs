@@ -183,6 +183,10 @@ impl AulosApp {
                         app.set_visualizer(false, cx);
                         views::settings::open_packs(app, cx);
                     }
+                    #[cfg(target_arch = "wasm32")]
+                    VisualizerEvent::ImportPresets => views::visualizer::import_presets(cx),
+                    #[cfg(target_arch = "wasm32")]
+                    VisualizerEvent::ForgetPresets => views::visualizer::forget_presets(cx),
                     VisualizerEvent::Prefs(settings) => app.session.set_visualizer_prefs(
                         settings.locked,
                         settings.sensitivity,

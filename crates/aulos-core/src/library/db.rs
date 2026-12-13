@@ -1534,6 +1534,94 @@ impl LibraryDb {
             .map_err(|e| format!("Delete under dir error: {e}"))
     }
 
+    /// Re-point local tracks of renamed folders to their new location, keeping
+    /// their ids (and so playlist membership, favorites and history).
+    ///
+    /// `gone` are folders that no longer exist; `arrived` are the audio files
+    /// (path, mtime) found beneath folders `arrived_dirs` that appeared in the
+    /// same batch. A stored track is paired with an arrived file only when
+    /// both sit at the same relative path under their folder and share the
+    /// mtime (a rename preserves it), and the pairing is 1:1; anything
+    /// ambiguous is left to the delete-and-reinsert path. Returns the new
+    /// paths of the re-pointed tracks.
+    pub fn relocate_renamed_tracks(
+        &self,
+        gone: &[PathBuf],
+        arrived_dirs: &[PathBuf],
+        arrived: &[(PathBuf, i64)],
+    ) -> Result<Vec<PathBuf>, String> {
+        // arrived (relative path, mtime) -> full paths
+        let mut arrivals: HashMap<(PathBuf, i64), Vec<&Path>> = HashMap::new();
+        for (file, mtime) in arrived {
+            for dir in arrived_dirs {
+                if let Ok(rel) = file.strip_prefix(dir) {
+                    arrivals
+                        .entry((rel.to_path_buf(), *mtime))
+                        .or_default()
+                        .push(file);
+                }
+            }
+        }
+        if arrivals.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, path, mtime FROM tracks WHERE provider = 'local'")
+            .map_err(|e| format!("Relocate query error: {e}"))?;
+        let stored: Vec<(i64, PathBuf, i64)> = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    PathBuf::from(row.get::<_, String>(1)?),
+                    row.get(2)?,
+                ))
+            })
+            .and_then(Iterator::collect)
+            .map_err(|e| format!("Relocate query error: {e}"))?;
+
+        let mut pairs: HashSet<(i64, &Path)> = HashSet::new();
+        for (id, path, mtime) in &stored {
+            for dir in gone {
+                if let Ok(rel) = path.strip_prefix(dir)
+                    && let Some(files) = arrivals.get(&(rel.to_path_buf(), *mtime))
+                {
+                    pairs.extend(files.iter().map(|f| (*id, *f)));
+                }
+            }
+        }
+        let mut per_id: HashMap<i64, usize> = HashMap::new();
+        let mut per_file: HashMap<&Path, usize> = HashMap::new();
+        for (id, file) in &pairs {
+            *per_id.entry(*id).or_default() += 1;
+            *per_file.entry(*file).or_default() += 1;
+        }
+
+        let mut moved = Vec::new();
+        for (id, file) in pairs {
+            if per_id[&id] != 1 || per_file[file] != 1 {
+                continue;
+            }
+            let new_path = file.to_string_lossy();
+            // A file already indexed would violate UNIQUE(provider, path).
+            if self.get_track_mtime(&new_path).is_some() {
+                continue;
+            }
+            self.conn
+                .execute(
+                    "UPDATE tracks SET path = ?1,
+                        provider_track_id = CASE WHEN provider_track_id = path THEN ?1
+                                                 ELSE provider_track_id END
+                     WHERE id = ?2 AND provider = 'local'",
+                    params![new_path.as_ref(), id],
+                )
+                .map_err(|e| format!("Relocate update error: {e}"))?;
+            moved.push(file.to_path_buf());
+        }
+        Ok(moved)
+    }
+
     /// The stored local track at `path`, if any.
     pub fn track_by_path(&self, path: &str) -> Result<Option<Track>, String> {
         let mut stmt = self
@@ -2782,6 +2870,73 @@ mod tests {
         let results = db.search_tracks("track_1", None).unwrap();
         assert_eq!(results.len(), 1, "unexpected matches: {results:?}");
         assert_eq!(results[0].title, "track_1");
+    }
+
+    #[test]
+    fn a_renamed_folder_keeps_its_track_ids() {
+        let db = LibraryDb::open_memory().unwrap();
+        let a = insert_local(&db, Path::new("/m/old/x/1.flac"));
+        let b = insert_local(&db, Path::new("/m/old/2.flac"));
+        let c = insert_local(&db, Path::new("/m/old/3.flac"));
+        for (id, mtime) in [(a, 10), (b, 20), (c, 30)] {
+            db.conn
+                .execute(
+                    "UPDATE tracks SET mtime = ?1 WHERE id = ?2",
+                    params![mtime, id],
+                )
+                .unwrap();
+        }
+        let arrived = [
+            (PathBuf::from("/m/new/x/1.flac"), 10),
+            (PathBuf::from("/m/new/2.flac"), 20),
+            // Same relative path as `c` but a different mtime: a new file.
+            (PathBuf::from("/m/new/3.flac"), 99),
+        ];
+        let moved = db
+            .relocate_renamed_tracks(
+                &[PathBuf::from("/m/old")],
+                &[PathBuf::from("/m/new")],
+                &arrived,
+            )
+            .unwrap();
+        assert_eq!(moved.len(), 2);
+        assert_eq!(
+            db.track_by_path("/m/new/x/1.flac").unwrap().map(|t| t.id),
+            Some(a)
+        );
+        assert_eq!(
+            db.track_by_path("/m/new/2.flac").unwrap().map(|t| t.id),
+            Some(b)
+        );
+        assert!(db.track_by_path("/m/new/3.flac").unwrap().is_none());
+        // The unmatched one is left for the normal delete path.
+        assert_eq!(
+            db.remove_local_tracks_under(Path::new("/m/old")).unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn an_ambiguous_folder_rename_is_not_repointed() {
+        let db = LibraryDb::open_memory().unwrap();
+        let id = insert_local(&db, Path::new("/m/old/1.flac"));
+        db.conn
+            .execute("UPDATE tracks SET mtime = 10 WHERE id = ?1", params![id])
+            .unwrap();
+        // Two arrived copies match the one stored track.
+        let arrived = [
+            (PathBuf::from("/m/n1/1.flac"), 10),
+            (PathBuf::from("/m/n2/1.flac"), 10),
+        ];
+        let moved = db
+            .relocate_renamed_tracks(
+                &[PathBuf::from("/m/old")],
+                &[PathBuf::from("/m/n1"), PathBuf::from("/m/n2")],
+                &arrived,
+            )
+            .unwrap();
+        assert!(moved.is_empty());
+        assert!(db.track_by_path("/m/old/1.flac").unwrap().is_some());
     }
 
     #[test]
