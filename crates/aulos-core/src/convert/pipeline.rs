@@ -22,7 +22,6 @@
 //! `SIGSTOP`, which would be Unix-only and could leave the child stopped if
 //! Aulos died while paused.
 
-use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -49,6 +48,7 @@ use tagcore::{ImageType, Metadata, keys};
 use super::channels::Mixer;
 use super::cue;
 use super::encoder;
+use super::fs::{self, File};
 use super::naming::{self, NameFields};
 use super::source::cue_audio_path;
 use super::{ConvertError, ConvertJob, JobId, JobKind, JobSettings};
@@ -75,14 +75,14 @@ fn settings(job: &ConvertJob) -> &JobSettings {
 /// parallel jobs can't pick the same one) and removed again on failure; the
 /// finished scratch file atomically replaces it.
 pub fn run(job: &ConvertJob) -> Result<u64, ConvertError> {
-    std::fs::create_dir_all(&settings(job).out_dir)?;
+    fs::create_dir_all(&settings(job).out_dir)?;
     match job.kind {
         JobKind::Convert => convert_file(job, &job.source),
         JobKind::CueSplit if settings(job).split_cue => cue_split(job),
         JobKind::CueSplit => {
             // Splitting is off: treat the sheet as a pointer to the one
             // audio file it describes and convert that whole.
-            let cue_text = crate::library::m3u::decode_text(&std::fs::read(&job.source)?);
+            let cue_text = crate::library::m3u::decode_text(&fs::read(&job.source)?);
             let audio_path = cue_audio_path(&job.source, &cue_text)
                 .ok_or_else(|| ConvertError::Cue("no FILE line in CUE sheet".to_owned()))?;
             convert_file(job, &audio_path)
@@ -126,14 +126,14 @@ fn deliver(job: &ConvertJob, out_path: &Path) -> Result<(), ConvertError> {
     staging
         .deliver(&settings(job).out_dir, out_path)
         .map_err(|reason| {
-            let _ = std::fs::remove_file(out_path);
+            let _ = fs::remove_file(out_path);
             ConvertError::Io(std::io::Error::other(reason))
         })
 }
 
 /// Size of `path` in bytes; 0 if it can't be read.
 fn file_len(path: &Path) -> u64 {
-    std::fs::metadata(path).map_or(0, |m| m.len())
+    fs::len(path).unwrap_or(0)
 }
 
 /// The output path for a file with `fields`: the job's pattern expanded
@@ -149,7 +149,7 @@ fn output_path(settings: &JobSettings, fields: &NameFields) -> Result<PathBuf, C
     let dir = segments
         .iter()
         .fold(settings.out_dir.clone(), |dir, segment| dir.join(segment));
-    std::fs::create_dir_all(&dir)?;
+    fs::create_dir_all(&dir)?;
     Ok(unique_out_path(&dir, &stem, settings.format.extension())?)
 }
 
@@ -161,7 +161,7 @@ fn output_path(settings: &JobSettings, fields: &NameFields) -> Result<PathBuf, C
 /// track boundary — `transcode` alone can't know it's one of several calls
 /// sharing a single job's progress bar. Returns the total output size.
 fn cue_split(job: &ConvertJob) -> Result<u64, ConvertError> {
-    let cue_text = crate::library::m3u::decode_text(&std::fs::read(&job.source)?);
+    let cue_text = crate::library::m3u::decode_text(&fs::read(&job.source)?);
     let tracks = cue::parse(&cue_text).map_err(|e| ConvertError::Cue(e.to_string()))?;
     let audio_path = cue_audio_path(&job.source, &cue_text)
         .ok_or_else(|| ConvertError::Cue("no FILE line in CUE sheet".to_owned()))?;
@@ -279,12 +279,19 @@ fn transcode(
         source.seek(start)?;
     }
 
+    let format = settings(job).format;
     let src_rate = source.sample_rate;
     let src_channels = source.channels;
-    let channels = settings(job).channels.output_channels(src_channels);
+    let mut channels = settings(job).channels.output_channels(src_channels);
+    if let Some(max) = format.max_channels() {
+        channels = channels.min(max);
+    }
     let mixer = Mixer::new(src_channels, channels);
     let mut mixed = Vec::new();
-    let dst_rate = settings(job).target_rate.unwrap_or(src_rate);
+    let dst_rate = format
+        .fixed_rate()
+        .or(settings(job).target_rate)
+        .unwrap_or(src_rate);
     let mut resampler = (dst_rate != src_rate)
         .then(|| {
             StreamResampler::new(
@@ -299,7 +306,7 @@ fn transcode(
     let tmp_path = temp_out_path(out_path, job.id);
     let mut tmp_guard = TempFileGuard::new(tmp_path.clone());
     let mut sink = encoder::create_sink(
-        settings(job).format,
+        format,
         &tmp_path,
         channels,
         dst_rate,
@@ -366,7 +373,7 @@ fn transcode(
     }
 
     sink.finish()?;
-    std::fs::rename(&tmp_path, out_path)?;
+    fs::rename(&tmp_path, out_path)?;
     tmp_guard.disarm();
     job.progress
         .store(progress_base + progress_span, Ordering::Relaxed);
@@ -421,7 +428,7 @@ impl TempFileGuard {
 impl Drop for TempFileGuard {
     fn drop(&mut self) {
         if !self.keep {
-            let _ = std::fs::remove_file(&self.path);
+            let _ = fs::remove_file(&self.path);
         }
     }
 }
@@ -430,6 +437,7 @@ impl Drop for TempFileGuard {
 /// ReplayGain, credits, … survive a copy), best-effort: an unreadable source
 /// is logged and yields `None`, never a hard error, since the encoded output
 /// is valid without tags.
+#[cfg(not(target_arch = "wasm32"))]
 fn read_source_tags(src: &Path) -> Option<Metadata> {
     match tag_file::load(src) {
         Ok(file) => {
@@ -443,6 +451,13 @@ fn read_source_tags(src: &Path) -> Option<Metadata> {
             None
         }
     }
+}
+
+/// No tags in the browser: `tagcore` reads and writes files by path, on the
+/// real file system, so outputs are named from the source file name only.
+#[cfg(target_arch = "wasm32")]
+fn read_source_tags(_src: &Path) -> Option<Metadata> {
+    None
 }
 
 /// Reduces `tags.images` to the front cover, falling back to the first
@@ -496,9 +511,11 @@ fn album_tags(src: &Path) -> Option<Metadata> {
 
 /// Writes `tags` into the finished output via `tagcore`, best-effort: a
 /// failure (including a container `tagcore` can't write yet) is logged, never
-/// fails the job.
+/// fails the job. Nothing in the browser (see the browser `read_source_tags`).
 fn write_output_tags(path: &Path, tags: &Metadata) {
-    if tags.visible_keys().next().is_none() && tags.images.is_empty() {
+    if cfg!(target_arch = "wasm32")
+        || (tags.visible_keys().next().is_none() && tags.images.is_empty())
+    {
         return;
     }
     if let Err(e) = tag_file::save(path, tags, &WriteOptions::default(), false) {
@@ -518,12 +535,8 @@ fn unique_out_path(dir: &Path, stem: &str, ext: &str) -> io::Result<PathBuf> {
     /// How many ` (N)` suffixes to try before giving up.
     const MAX_ATTEMPTS: u32 = 1000;
 
-    let reserve = |candidate: PathBuf| match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&candidate)
-    {
-        Ok(_) => Ok(Some(candidate)),
+    let reserve = |candidate: PathBuf| match fs::create_new(&candidate) {
+        Ok(()) => Ok(Some(candidate)),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(None),
         Err(e) => Err(e),
     };
@@ -622,8 +635,8 @@ impl AudioSource {
             hint.with_extension(ext);
         }
 
-        let file = File::open(path)?;
-        let file_len = file.metadata().ok().map(|m| m.len());
+        let file = fs::open(path)?;
+        let file_len = fs::len(path).ok();
         let read_bytes = Arc::new(AtomicU64::new(0));
         let counting = CountingFile {
             inner: file,
@@ -1113,6 +1126,52 @@ mod tests {
             "resampled short clip should not be flushed away entirely, got {:?}",
             probed.properties.duration
         );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Opus is encoded in Rust, at 48 kHz whatever rate the job asks for, with
+    /// more than two source channels mixed down to stereo, and keeps its tags.
+    #[test]
+    fn run_encodes_opus_at_48k_stereo_without_ffmpeg() {
+        let dir = temp_dir("opus");
+        let source = dir.join("surround.wav");
+        let spec = hound::WavSpec {
+            channels: 3,
+            sample_rate: 44_100,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(&source, spec).unwrap();
+        for i in 0..44_100 {
+            let s = (TAU * 440.0 * i as f32 / 44_100.0).sin();
+            for _ in 0..3 {
+                writer
+                    .write_sample((s * f32::from(i16::MAX / 2)) as i16)
+                    .unwrap();
+            }
+        }
+        writer.finalize().unwrap();
+        tag_source(&source, &[(keys::TITLE, "Opus Test")], None);
+
+        let out_dir = dir.join("out");
+        let mut job = ConvertJob::new(1, source, JobKind::Convert);
+        job.start(JobSettings::for_test(
+            encoder::OutputFormat::Opus,
+            Some(96_000),
+            out_dir.clone(),
+        ));
+        run(&job).expect("Opus conversion should succeed");
+
+        let out_path = out_dir.join("surround.opus");
+        let info = crate::library::tech_info::probe(&out_path).expect("probe the output");
+        assert_eq!(info.codec_short.as_deref(), Some("opus"));
+        assert_eq!(info.sample_rate, Some(48_000));
+        assert_eq!(info.channels, Some(2));
+        let secs = info.duration.expect("duration").as_secs_f64();
+        assert!((secs - 1.0).abs() < 0.03, "expected ~1s, got {secs}");
+        let out_tags = tag_file::load(&out_path).expect("tag read").metadata;
+        assert_eq!(out_tags.get(keys::TITLE), Some("Opus Test"));
 
         std::fs::remove_dir_all(&dir).ok();
     }

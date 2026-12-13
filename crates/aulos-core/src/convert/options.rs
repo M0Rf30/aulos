@@ -52,7 +52,7 @@ pub const BITRATE_KBPS_OPTIONS: [u32; 6] = [96, 128, 160, 192, 256, 320];
 /// Ogg Vorbis `-q:a` quality dropdown options (-1.0 lowest .. 10.0 highest).
 pub const VORBIS_QUALITY_OPTIONS: [f32; 7] = [-1.0, 0.0, 2.0, 4.0, 6.0, 8.0, 10.0];
 
-/// Localized label for a format dropdown entry. The five `ffmpeg`-backed
+/// Localized label for a format dropdown entry. The four `ffmpeg`-backed
 /// formats always get a "(needs ffmpeg)" suffix, regardless of whether
 /// `ffmpeg` is currently available — the UI shows a separate
 /// warning caption for the unavailable case.

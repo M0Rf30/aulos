@@ -14,7 +14,7 @@ use std::time::Duration;
 use symphonia::core::codecs::CodecParameters;
 use symphonia::core::formats::TrackType;
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::io::MediaSourceStream;
+use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::{MetadataOptions, StandardTag, Tag as SymTag};
 
 use super::sparse::PositionalRead;
@@ -335,6 +335,16 @@ fn apply_tags(raw: &[SymTag], info: &mut TechInfo) {
 pub fn probe(path: &Path) -> Result<TechInfo, String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
     let size = file.metadata().map_err(|e| e.to_string())?.len();
+    probe_source(path, file, size)
+}
+
+/// [`probe`] on an already open `file` of `size` bytes; `path` names it
+/// (extension hint, sibling files).
+pub(crate) fn probe_source(
+    path: &Path,
+    file: impl PositionalRead + MediaSource + 'static,
+    size: u64,
+) -> Result<TechInfo, String> {
     let layout = layout::measure(&file, size, true).map_err(|e| e.to_string())?;
 
     let mut hint = Hint::new();

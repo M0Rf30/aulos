@@ -1255,6 +1255,14 @@ converter-open = Відкрити
 converter-filter-name = Аудіо, відео та CUE-файли
 converter-pick-files-title = Виберіть аудіо- чи відеофайли або CUE-образ
 converter-pick-folder-title = Виберіть теку виводу
+converter-web-downloads = Завантаження браузера
+converter-web-output-hint = Якщо теку не вибрано, браузер завантажує кожен перетворений файл. Теги й обкладинки в браузері не копіюються.
+converter-web-too-large = { $count ->
+    [one] Один файл завеликий для відкриття в браузері й був пропущений.
+    [few] { $count } файли завеликі для відкриття в браузері й були пропущені.
+    [many] { $count } файлів завеликі для відкриття в браузері й були пропущені.
+   *[other] { $count } файлу завеликі для відкриття в браузері й були пропущені.
+}
 
 # --- settings-.ftl ---
 # Settings page: sections and navigation

@@ -4,27 +4,31 @@
 //! Local file conversion / transcoding / CUE-sheet ripping.
 //!
 //! Decoding goes through symphonia (already a dependency); encoding is
-//! pure Rust for every lossless format (`flacenc` for FLAC, `hound` for
-//! WAV, a hand-written writer for AIFF — see `encoder`'s module docs) and
-//! falls back to shelling out to the system `ffmpeg` binary for the five
-//! formats with no usable pure-Rust encoder (MP3, AAC, Opus, Ogg Vorbis,
-//! ALAC — see `ffmpeg`'s module docs for why). CD-drive ripping needs C
-//! bindings and stays out of scope either way. `pipeline` decodes any
+//! pure Rust for FLAC (`flacenc`), WAV (`hound`), AIFF (hand-written) and
+//! Opus (the Symphonia fork's encoder) — see `encoder`'s module docs — and
+//! falls back to shelling out to the system `ffmpeg` binary for the four
+//! formats with no usable pure-Rust encoder (MP3, AAC, Ogg Vorbis, ALAC),
+//! on platforms that can run it (see `ffmpeg::SUPPORTED`). CD-drive ripping
+//! needs C bindings and stays out of scope either way. `pipeline` decodes any
 //! symphonia-supported input (audio files *and* video containers such as
 //! mp4/mkv, since symphonia's probe is content-based and picks the
 //! default audio track regardless of container), `encoder`/`ffmpeg`
 //! together write the chosen output format, and `cue` splits a single
-//! ripped file into per-track outputs from a CUE sheet.
+//! ripped file into per-track outputs from a CUE sheet. All file access
+//! goes through `fs`, which is in memory in the browser (see `web`).
 
 pub mod channels;
 pub mod cue;
 pub mod encoder;
 pub mod estimate;
 pub mod ffmpeg;
+mod fs;
 pub mod naming;
 pub mod options;
 pub mod pipeline;
 pub mod source;
+#[cfg(target_arch = "wasm32")]
+pub mod web;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -355,6 +359,7 @@ impl JobKind {
 }
 
 /// Default output directory when `Config::convert_out_dir` is unset.
+#[cfg(not(target_arch = "wasm32"))]
 fn default_out_dir() -> PathBuf {
     dirs::audio_dir()
         .unwrap_or_else(|| dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")))
@@ -363,12 +368,21 @@ fn default_out_dir() -> PathBuf {
 
 /// Resolved output directory: `config.convert_out_dir`, or the default under
 /// the user's music/home directory when unset.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub fn out_dir(config: &crate::config::Config) -> PathBuf {
     config
         .convert_out_dir
         .clone()
         .unwrap_or_else(default_out_dir)
+}
+
+/// The in-memory folder jobs write to in the browser; finished files are
+/// handed to the browser from there (see [`web`]).
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub fn out_dir(_config: &crate::config::Config) -> PathBuf {
+    PathBuf::from(web::OUT_DIR)
 }
 
 impl JobSettings {
@@ -419,8 +433,8 @@ impl JobSettings {
 /// Makes sure `dir` exists (creating it if needed) and is a directory.
 /// Blocking filesystem work: run it off the UI thread.
 pub fn ensure_out_dir(dir: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    if dir.is_dir() {
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    if cfg!(target_arch = "wasm32") || dir.is_dir() {
         Ok(())
     } else {
         Err(format!("{} is not a directory", dir.display()))
@@ -485,11 +499,27 @@ pub fn set_output_staging(staging: impl OutputStaging) -> bool {
     STAGING.set(Box::new(staging)).is_ok()
 }
 
+/// Frees what only the dropped jobs needed: in the browser, the in-memory
+/// copies of picked files no job in `jobs` uses any more. Nothing to do on
+/// disk.
+pub(crate) fn release_unused_sources(jobs: &[ConvertJob]) {
+    #[cfg(target_arch = "wasm32")]
+    web::release_unused_sources(jobs);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = jobs;
+}
+
 /// Number of conversion jobs allowed to run concurrently: the system's
 /// available parallelism, clamped to a sane range so a single-core box
 /// still gets one and a many-core one doesn't oversubscribe the disk/CPU
-/// for what's ultimately background batch work.
+/// for what's ultimately background batch work. One in the browser: the page
+/// has a single thread, which runs a job from start to end in one go, so a
+/// job never sees the queue paused (it would have to sleep, which a page
+/// cannot) and a second slot would gain nothing.
 pub fn concurrency() -> usize {
+    if cfg!(target_arch = "wasm32") {
+        return 1;
+    }
     std::thread::available_parallelism()
         .map(std::num::NonZeroUsize::get)
         .unwrap_or(2)
@@ -513,7 +543,10 @@ pub struct JobReport {
 /// otherwise.
 pub async fn run_job(job: ConvertJob) -> JobReport {
     let id = job.id;
-    let (state, output_bytes) = crate::task::spawn_blocking(move || {
+    #[cfg(target_arch = "wasm32")]
+    let out_dir = job.settings.as_ref().map(|s| s.out_dir.clone());
+    #[cfg_attr(not(target_arch = "wasm32"), allow(unused_mut))]
+    let (mut state, output_bytes) = crate::task::spawn_blocking(move || {
         let mut job = job;
         if let (Some(staging), Some(settings)) = (STAGING.get(), job.settings.as_mut())
             && let Some(staged) = staging.stage(&settings.out_dir)
@@ -528,6 +561,17 @@ pub async fn run_job(job: ConvertJob) -> JobReport {
     })
     .await
     .unwrap_or_else(|e| (JobState::Failed(format!("job panicked: {e}")), 0));
+
+    // In the browser the job ran to its end inside the poll above, so what
+    // lies in its output folder now is exactly what it produced (finished
+    // tracks of a CUE split that failed later included, as on disk).
+    #[cfg(target_arch = "wasm32")]
+    if let Some(out_dir) = out_dir
+        && let Err(reason) = web::save_outputs(&out_dir).await
+        && state == JobState::Done
+    {
+        state = JobState::Failed(reason);
+    }
 
     JobReport {
         id,

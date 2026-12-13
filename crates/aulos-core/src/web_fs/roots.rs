@@ -103,7 +103,7 @@ pub fn keeps_access_across_reloads() -> bool {
     picker_function().is_some()
 }
 
-fn picker_function() -> Option<js_sys::Function> {
+pub(super) fn picker_function() -> Option<js_sys::Function> {
     let window = web_sys::window()?;
     Reflect::get(&window, &JsValue::from_str("showDirectoryPicker"))
         .ok()?

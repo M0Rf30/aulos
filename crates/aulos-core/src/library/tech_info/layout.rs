@@ -3,9 +3,12 @@
 
 //! Byte-level layout of an audio file: how many bytes are audio payload and
 //! how many are tag/metadata, plus the few facts that only live in container
-//! headers Symphonia does not surface (FLAC STREAMINFO MD5, Vorbis/Opus vendor
-//! string, MP4 `©too`, MP3 Xing/Info/VBRI/LAME headers, ID3v1/APE/ID3v2 tag
-//! blocks).
+//! headers (FLAC STREAMINFO MD5, Vorbis/Opus vendor string, MP4 `©too`, MP3
+//! Xing/Info/VBRI/LAME headers, ID3v1/APE/ID3v2 tag blocks), read straight
+//! from those headers with the same positional reads. (The Symphonia fork
+//! does expose the FLAC MD5, as the `verification_check` of the codec
+//! parameters, but only once a format reader is open, which this reader
+//! never needs.)
 //!
 //! Everything is a handful of positional reads (`pread`) of headers — never a
 //! scan of the audio — so the library scanner can call it for every file

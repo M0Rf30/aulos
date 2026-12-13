@@ -13,6 +13,7 @@
 //! Call [`init`] once before the first library database connection opens.
 
 mod idb;
+mod output;
 pub mod persist;
 mod roots;
 mod stash;
@@ -23,10 +24,33 @@ use std::future::Future;
 
 use send_wrapper::SendWrapper;
 
+pub use output::{can_pick_folder as can_pick_output_folder, folder_name as output_folder_name};
 pub use roots::{
     ListedFile, Listing, Picked, RootStatus, forget_root, info_of, keeps_access_across_reloads,
     list_audio, list_dir, open_file, read_range, status,
 };
+
+/// Lets the user pick the folder converter outputs are written into (for
+/// this page session) and returns its name; `None` when cancelled. Must be
+/// called from a user gesture. Sendable like [`pick_folder`].
+///
+/// # Errors
+/// A message when the browser has no folder picker or refused the folder.
+pub fn pick_output_folder() -> impl Future<Output = Result<Option<String>, String>> + Send {
+    SendWrapper::new(output::pick_folder())
+}
+
+/// Saves a converter output as `relative` in the picked output folder, or
+/// downloads it when none is picked. Sendable like [`pick_folder`].
+///
+/// # Errors
+/// A message when the folder cannot be written or the download not started.
+pub fn save_output(
+    relative: PathBuf,
+    bytes: Vec<u8>,
+) -> impl Future<Output = Result<(), String>> + Send {
+    SendWrapper::new(async move { output::save(&relative, bytes).await })
+}
 
 /// Lets the user pick files of the kinds in `accept` (extensions, comma
 /// separated: `.milk,.png`) and reads those up to `limit` bytes each; nothing

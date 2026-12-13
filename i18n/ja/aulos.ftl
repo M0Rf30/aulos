@@ -997,6 +997,11 @@ converter-open = 開く
 converter-filter-name = オーディオ、動画、CUE ファイル
 converter-pick-files-title = オーディオ／動画ファイルまたは CUE シートを選択
 converter-pick-folder-title = 出力フォルダーを選択
+converter-web-downloads = ブラウザーのダウンロード
+converter-web-output-hint = フォルダーを選択しない場合、ブラウザーが変換した各ファイルをダウンロードします。タグとカバーはブラウザーではコピーされません。
+converter-web-too-large = { $count ->
+   *[other] { $count } 個のファイルはサイズが大きすぎてブラウザーで開けないため、スキップされました。
+}
 
 # --- settings-.ftl ---
 # Settings page: sections and navigation

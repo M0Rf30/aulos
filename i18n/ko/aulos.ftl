@@ -1075,6 +1075,11 @@ converter-open = 열기
 converter-filter-name = 오디오, 비디오 및 CUE 파일
 converter-pick-files-title = 오디오 또는 비디오 파일이나 CUE 시트 선택
 converter-pick-folder-title = 출력 폴더 선택
+converter-web-downloads = 브라우저 다운로드
+converter-web-output-hint = 폴더를 선택하지 않으면 브라우저가 변환된 각 파일을 다운로드합니다. 태그와 커버는 브라우저에서 복사되지 않습니다.
+converter-web-too-large = { $count ->
+   *[other] 파일 { $count }개가 너무 커서 브라우저에서 열 수 없어 건너뛰었습니다.
+}
 
 # --- settings-.ftl ---
 # Settings page: sections and navigation

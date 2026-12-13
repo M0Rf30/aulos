@@ -1133,6 +1133,12 @@ converter-open = Öppna
 converter-filter-name = Ljud-, video- och CUE-filer
 converter-pick-files-title = Välj ljud- eller videofiler, eller en CUE-fil
 converter-pick-folder-title = Välj utdatamapp
+converter-web-downloads = Webbläsarnedladdningar
+converter-web-output-hint = Utan vald mapp laddar webbläsaren ned varje konverterad fil. Taggar och omslag kopieras inte i webbläsaren.
+converter-web-too-large = { $count ->
+    [one] En fil är för stor för att öppnas i webbläsaren och hoppades över.
+   *[other] { $count } filer är för stora för att öppnas i webbläsaren och hoppades över.
+}
 
 # --- settings-.ftl ---
 # Settings page: sections and navigation

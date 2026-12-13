@@ -26,7 +26,7 @@ The archive contains the `aulos` binary, the `justfile`, `resources/` (desktop e
 - A Wayland or X11 desktop, with a Vulkan or GL driver.
 - ALSA (`alsa-lib`).
 - `libpipewire-0.3` and a Vulkan or GL driver, for the visualizer.
-- Optional: `ffmpeg`, for lossy formats in the converter.
+- Optional: `ffmpeg`, for MP3, AAC, Ogg Vorbis and ALAC output in the converter (FLAC, WAV, AIFF and Opus need nothing).
 - Optional: MilkDrop (`.milk` / `.milk2`) presets.
 
 Windows releases are a `.zip` (`aulos.exe`, `LICENSE`, `README.md`) and macOS releases a `.tar.gz` per architecture (`aarch64-apple-darwin`, `x86_64-apple-darwin`) with the `aulos` binary, `LICENSE` and `README.md`; each has a `.sha256` file next to it. Unzip or untar and run it. The macOS binary is not code-signed, so Gatekeeper may ask you to allow it.

@@ -1133,6 +1133,12 @@ converter-open = Openen
 converter-filter-name = Audio-, video- en CUE-bestanden
 converter-pick-files-title = Selecteer audio- of videobestanden, of een CUE-bestand
 converter-pick-folder-title = Selecteer de uitvoermap
+converter-web-downloads = Browserdownloads
+converter-web-output-hint = Zonder gekozen map downloadt de browser elk geconverteerd bestand. Tags en covers worden in de browser niet gekopieerd.
+converter-web-too-large = { $count ->
+    [one] Eén bestand is te groot om in de browser te openen en is overgeslagen.
+   *[other] { $count } bestanden zijn te groot om in de browser te openen en zijn overgeslagen.
+}
 
 # --- settings-.ftl ---
 # Settings page: sections and navigation

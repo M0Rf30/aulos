@@ -1096,6 +1096,11 @@ converter-open = 打开
 converter-filter-name = 音频、视频和 CUE 文件
 converter-pick-files-title = 选择音频或视频文件，或 CUE 文件
 converter-pick-folder-title = 选择输出文件夹
+converter-web-downloads = 浏览器下载
+converter-web-output-hint = 未选择文件夹时,浏览器会下载每个转换后的文件。标签和封面不会在浏览器中复制。
+converter-web-too-large = { $count ->
+   *[other] 有 { $count } 个文件太大,无法在浏览器中打开,已跳过。
+}
 
 # --- settings-.ftl ---
 # Settings page: sections and navigation

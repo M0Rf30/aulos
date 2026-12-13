@@ -414,8 +414,8 @@ pub struct Config {
     /// FLAC compression level / bit-depth choice for local file
     /// conversion jobs.
     pub flac_options: crate::convert::encoder::FlacOptions,
-    /// Bitrate/quality knobs for the `ffmpeg`-backed lossy formats (MP3,
-    /// AAC, Opus, Ogg Vorbis) in local file conversion jobs.
+    /// Bitrate/quality knobs for the lossy formats (MP3, AAC, Opus, Ogg
+    /// Vorbis) in local file conversion jobs.
     pub lossy_options: crate::convert::encoder::LossyOptions,
     /// Id of the provider that was active when the app last exited
     /// (`"local"`, an MPD server id, or a Subsonic server id). Restored on

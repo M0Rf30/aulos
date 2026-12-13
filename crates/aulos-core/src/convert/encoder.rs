@@ -8,8 +8,15 @@
 //! no pure-Rust AIFF-*writing* crate exists, but the container is simple
 //! enough that hand-rolling it is far less code than a new dependency).
 //!
-//! MP3, AAC/M4A, Opus, Ogg Vorbis, and ALAC have no usable pure-Rust
-//! encoder as of this writing. crates.io was searched (`cargo search`,
+//! Opus is pure Rust too: the CELT encoder and Ogg Opus muxer of the
+//! Symphonia fork (`symphonia-codec-opus`, features `encoder`/`ogg`, the
+//! same one rmpd streams with). It takes 48 kHz mono or stereo, which
+//! [`OutputFormat::fixed_rate`] and [`OutputFormat::max_channels`] make the
+//! pipeline deliver.
+//!
+//! MP3, AAC/M4A, Ogg Vorbis, and ALAC have no usable pure-Rust encoder as
+//! of this writing (the fork only decodes them, and has no MP4 muxer).
+//! crates.io was searched (`cargo search`,
 //! `cargo info`) for candidates before falling back to `ffmpeg`; every hit
 //! (`rusty_mp3`/`rusty_aac`/`rusty_vorbis`/`rusty-opus`, all from the same
 //! "Remade-With-Rust" org, plus `shine-rs`, `opus-pure`) was a brand-new,
@@ -18,20 +25,23 @@
 //! "bit-exact", "PEAQ-measured") and no real-world track record —
 //! exactly the shape of an untrustworthy/AI-slop supply-chain risk, not
 //! something to depend on for a production GPL desktop app regardless of
-//! its claimed purity. None were adopted. Those five formats fall back to
-//! shelling out to the system `ffmpeg` binary instead (see
+//! its claimed purity. None were adopted. Those four formats fall back to
+//! shelling out to the system `ffmpeg` binary instead, where the platform
+//! can start one (see
 //! `super::ffmpeg`), piping the exact same decoded/resampled `f32`
 //! interleaved PCM the pure-Rust sinks below receive — `pipeline`'s
 //! decode/resample/write loop never needs to know which kind of sink it's
 //! writing to.
 
-use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
-use super::ConvertError;
+use symphonia_codec_opus::encoder::ogg::OggOpusWriter;
 
-/// Output container/codec choice. The five formats [`Self::requires_ffmpeg`]
+use super::ConvertError;
+use super::fs::{self, File};
+
+/// Output container/codec choice. The four formats [`Self::requires_ffmpeg`]
 /// flags need the system `ffmpeg` binary; every other one is encoded by a
 /// pure-Rust sink in this module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -84,12 +94,33 @@ impl OutputFormat {
     /// module docs) — these need `ffmpeg` on `$PATH`, checked once and
     /// cached by [`super::ffmpeg::detect`].
     pub fn requires_ffmpeg(self) -> bool {
-        matches!(
-            self,
-            Self::Mp3 | Self::Aac | Self::Opus | Self::OggVorbis | Self::Alac
-        )
+        matches!(self, Self::Mp3 | Self::Aac | Self::OggVorbis | Self::Alac)
+    }
+
+    /// Whether this platform can write the format at all: every format
+    /// except the `ffmpeg` ones where no `ffmpeg` can run (see
+    /// [`super::ffmpeg::SUPPORTED`]).
+    #[must_use]
+    pub fn is_available(self) -> bool {
+        !self.requires_ffmpeg() || super::ffmpeg::SUPPORTED
+    }
+
+    /// The output sample rate the encoder requires, whatever the job asks
+    /// for: Opus is always encoded at 48 kHz.
+    #[must_use]
+    pub fn fixed_rate(self) -> Option<u32> {
+        (self == Self::Opus).then_some(OPUS_RATE)
+    }
+
+    /// The most channels the encoder takes; more are downmixed to stereo.
+    #[must_use]
+    pub fn max_channels(self) -> Option<u16> {
+        (self == Self::Opus).then_some(2)
     }
 }
+
+/// The only input rate the Opus encoder takes.
+const OPUS_RATE: u32 = 48_000;
 
 /// FLAC output bit depth: either auto-picked from the source (see
 /// [`flac_bit_depth_auto`] — the pre-existing behavior) or forced
@@ -149,7 +180,7 @@ impl Default for Mp3Mode {
     }
 }
 
-/// Per-format lossy quality/bitrate knobs for the `ffmpeg`-backed formats,
+/// Per-format lossy quality/bitrate knobs (MP3, AAC, Opus, Ogg Vorbis),
 /// persisted in [`crate::config::Config`] and captured onto a job's
 /// [`super::JobSettings`]. Formats a given field doesn't apply to simply
 /// ignore it.
@@ -279,7 +310,7 @@ pub fn create_sink(
                     WavDepth::I16 | WavDepth::I24 => hound::SampleFormat::Int,
                 },
             };
-            let writer = hound::WavWriter::create(path, spec)
+            let writer = hound::WavWriter::new(BufWriter::new(fs::create(path)?), spec)
                 .map_err(|e| ConvertError::Encode(format!("cannot create WAV file: {e}")))?;
             Ok(Box::new(WavSink { writer, depth }))
         }
@@ -296,13 +327,78 @@ pub fn create_sink(
                 bits,
             )?))
         }
-        OutputFormat::Mp3
-        | OutputFormat::Aac
-        | OutputFormat::Opus
-        | OutputFormat::OggVorbis
-        | OutputFormat::Alac => {
+        OutputFormat::Opus => Ok(Box::new(OpusSink::create(
+            path,
+            channels,
+            sample_rate,
+            lossy_options.opus_bitrate_kbps,
+        )?)),
+        OutputFormat::Mp3 | OutputFormat::Aac | OutputFormat::OggVorbis | OutputFormat::Alac => {
             unreachable!("requires_ffmpeg formats are handled above")
         }
+    }
+}
+
+/// Ogg Opus through the Symphonia fork's encoder (VBR at the chosen
+/// bitrate, default complexity). Takes 48 kHz mono or stereo PCM — the
+/// pipeline resamples and downmixes to that (see
+/// [`OutputFormat::fixed_rate`]).
+struct OpusSink {
+    writer: OggOpusWriter<BufWriter<File>>,
+}
+
+impl OpusSink {
+    fn create(
+        path: &Path,
+        channels: u16,
+        sample_rate: u32,
+        bitrate_kbps: u32,
+    ) -> Result<Self, ConvertError> {
+        use symphonia_codec_opus::encoder::{EncoderConfig, MAX_BITRATE, MIN_BITRATE};
+
+        if sample_rate != OPUS_RATE {
+            return Err(ConvertError::Encode(format!(
+                "Opus needs {OPUS_RATE} Hz input, got {sample_rate} Hz"
+            )));
+        }
+        let channels = u8::try_from(channels)
+            .ok()
+            .filter(|c| (1..=2).contains(c))
+            .ok_or_else(|| {
+                ConvertError::Encode(format!("Opus takes 1 or 2 channels, got {channels}"))
+            })?;
+        let bitrate = bitrate_kbps
+            .saturating_mul(1000)
+            .clamp(MIN_BITRATE, MAX_BITRATE);
+        let writer = OggOpusWriter::new(
+            BufWriter::new(fs::create(path)?),
+            ogg_serial(path),
+            EncoderConfig::new(channels, bitrate),
+            sample_rate,
+            &[],
+        )?;
+        Ok(Self { writer })
+    }
+}
+
+/// The Ogg stream serial number for `path`: any value is valid for a
+/// single-stream file, but distinct files get distinct ones so they can be
+/// chained.
+fn ogg_serial(path: &Path) -> u32 {
+    use std::hash::{Hash, Hasher};
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut hasher);
+    hasher.finish() as u32
+}
+
+impl SampleSink for OpusSink {
+    fn write(&mut self, interleaved: &[f32]) -> Result<(), ConvertError> {
+        Ok(self.writer.write_samples(interleaved)?)
+    }
+
+    fn finish(self: Box<Self>) -> Result<(), ConvertError> {
+        Ok(self.writer.finish()?.flush()?)
     }
 }
 
@@ -398,7 +494,7 @@ impl FlacSink {
             flacenc::source::Context::new(bits, channels),
         );
         let mut sink = Self {
-            writer: BufWriter::new(File::create(path)?),
+            writer: BufWriter::new(fs::create(path)?),
             config,
             stream,
             block,
@@ -545,8 +641,7 @@ impl AiffSink {
         sample_rate: u32,
         bits_per_sample: u16,
     ) -> Result<Self, ConvertError> {
-        let file = File::create(path)?;
-        let mut writer = BufWriter::new(file);
+        let mut writer = BufWriter::new(fs::create(path)?);
 
         writer.write_all(b"FORM")?;
         writer.write_all(&0u32.to_be_bytes())?; // FORM size, patched in `finish`

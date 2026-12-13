@@ -1133,6 +1133,12 @@ converter-open = Άνοιγμα
 converter-filter-name = Αρχεία ήχου, βίντεο και CUE
 converter-pick-files-title = Επιλέξτε αρχεία ήχου ή βίντεο ή ένα φύλλο CUE
 converter-pick-folder-title = Επιλέξτε τον φάκελο εξόδου
+converter-web-downloads = Λήψεις του προγράμματος περιήγησης
+converter-web-output-hint = Χωρίς επιλεγμένο φάκελο, το πρόγραμμα περιήγησης κατεβάζει κάθε μετατρεπόμενο αρχείο. Οι ετικέτες και τα εξώφυλλα δεν αντιγράφονται στο πρόγραμμα περιήγησης.
+converter-web-too-large = { $count ->
+    [one] Ένα αρχείο είναι πολύ μεγάλο για να ανοιχτεί στο πρόγραμμα περιήγησης και παραλείφθηκε.
+   *[other] { $count } αρχεία είναι πολύ μεγάλα για να ανοιχτούν στο πρόγραμμα περιήγησης και παραλείφθηκαν.
+}
 
 # --- settings-.ftl ---
 # Settings page: sections and navigation

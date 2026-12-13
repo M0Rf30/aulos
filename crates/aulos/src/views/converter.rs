@@ -28,11 +28,12 @@ use aulos_core::session::ConvertState;
 use gpui::{
     AnyElement, App, ClickEvent, ColorExt as _, Context, Div, Entity, ExternalPaths, FontWeight,
     InteractiveElement, IntoElement, ParentElement, Rgba, StatefulInteractiveElement, Styled, Task,
-    UniformListScrollHandle, Window, div,
+    UniformListScrollHandle, Window, div, prelude::FluentBuilder as _,
 };
 
 use super::PageKey;
 use crate::app::AulosApp;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::dialogs::Filter;
 use crate::overlay::{Menu, MenuAnchor, MenuItem};
 use crate::route::Route;
@@ -64,6 +65,10 @@ const OTHER_FORMATS: [OutputFormat; 6] = [
     OutputFormat::Aiff24,
     OutputFormat::OggVorbis,
 ];
+
+/// The browser build: no file manager to show outputs in (they are written into a picked folder
+/// or downloaded, see `aulos_core::convert::web`) and no tags copied.
+const IN_BROWSER: bool = cfg!(target_arch = "wasm32");
 
 /// UI-only state of the page.
 #[derive(Default)]
@@ -107,8 +112,12 @@ enum Intent {
     Pane(usize),
 }
 
-/// The route was entered: probe for ffmpeg (a no-op once known) and keep the progress moving.
+/// The route was entered: probe for ffmpeg (a no-op once known) and keep the progress moving. A
+/// format this platform cannot write (an `ffmpeg` one where none can run) falls back to FLAC.
 pub fn enter(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
+    if !app.session.config.config.convert_format.is_available() {
+        set_config(app, cx, |c| c.convert_format = OutputFormat::Flac);
+    }
     let probe = ConvertState::detect_ffmpeg();
     app.run(probe, cx);
     pattern_field(app, cx);
@@ -294,7 +303,7 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
 
 fn header(env: &Env, config: &Config, compact: bool) -> Div {
     let pal = env.pal;
-    let dir = convert::out_dir(config).display().to_string();
+    let dir = output_label(config);
     let mut row = div()
         .flex()
         .flex_row()
@@ -540,7 +549,11 @@ fn row_model(pal: &Palette, config: &Config, job: &ConvertJob) -> RowModel {
             pal.ok,
             pal.text_2,
             pal.ok,
-            Icon::FolderOpen,
+            if IN_BROWSER {
+                Icon::X
+            } else {
+                Icon::FolderOpen
+            },
         ),
         JobState::Running if job.is_paused() => (
             Icon::PauseCircle,
@@ -612,7 +625,9 @@ fn row_model(pal: &Palette, config: &Config, job: &ConvertJob) -> RowModel {
     let format = settings.map_or(config.convert_format, |s| s.format);
     let flac = settings.map_or(config.flac_options, |s| s.flac_options);
     let lossy = settings.map_or(config.lossy_options, |s| s.lossy_options);
-    let rate = settings.map_or(config.convert_sample_rate, |s| s.target_rate);
+    let rate = format
+        .fixed_rate()
+        .or(settings.map_or(config.convert_sample_rate, |s| s.target_rate));
     let channels = settings.map_or(config.convert_channels, |s| s.channels);
     let split_cue = settings.map_or(config.convert_split_cue, |s| s.split_cue);
     let target = format_tag(format, flac, lossy);
@@ -666,9 +681,13 @@ fn row_model(pal: &Palette, config: &Config, job: &ConvertJob) -> RowModel {
 
     let job_dir = settings.map_or_else(|| convert::out_dir(config), |s| s.out_dir.clone());
     let (tip, intent) = match &job.state {
-        JobState::Done => (
+        JobState::Done if !IN_BROWSER => (
             aulos_core::fl!("converter-show-in-folder"),
             Intent::OpenDir(job_dir),
+        ),
+        JobState::Done => (
+            aulos_core::fl!("converter-remove-from-list"),
+            Intent::Remove(job.id),
         ),
         JobState::Running => (
             aulos_core::fl!("convert-cancel-tooltip"),
@@ -685,7 +704,10 @@ fn row_model(pal: &Palette, config: &Config, job: &ConvertJob) -> RowModel {
     };
     let mut menu = Vec::new();
     match &job.state {
-        JobState::Done => menu.push((Icon::FolderOpen, tip.clone(), intent.clone())),
+        JobState::Done if !IN_BROWSER => {
+            menu.push((Icon::FolderOpen, tip.clone(), intent.clone()));
+        }
+        JobState::Done => {}
         JobState::Running => menu.push((Icon::X, tip.clone(), intent.clone())),
         JobState::Failed(_) | JobState::Cancelled => {
             menu.push((Icon::ArrowClockwise, tip.clone(), intent.clone()));
@@ -1133,7 +1155,10 @@ fn format_section(env: &Env, current: OutputFormat) -> Div {
         .bg(pal.bg)
         .border_1()
         .border_color(pal.stroke);
-    for (i, (format, label)) in MAIN_FORMATS.iter().enumerate() {
+    let main = MAIN_FORMATS
+        .iter()
+        .filter(|(format, _)| format.is_available());
+    for (i, (format, label)) in main.enumerate() {
         let selected = *format == current;
         let cell = div()
             .id(("converter-format", i))
@@ -1165,6 +1190,7 @@ fn format_section(env: &Env, current: OutputFormat) -> Div {
     );
     let choices: Vec<Choice> = OTHER_FORMATS
         .iter()
+        .filter(|f| f.is_available())
         .map(|f| (format_short_label(*f), *f == current, Intent::Format(*f)))
         .collect();
     div()
@@ -1314,15 +1340,17 @@ fn settings_grid(env: &Env, config: &Config) -> Div {
             )
         })
         .collect();
+    // Opus is always 48 kHz: shown, not chosen.
+    let fixed_rate = format.fixed_rate();
     let rate = labelled(
         &pal,
         aulos_core::fl!("convert-sample-rate"),
-        false,
+        fixed_rate.is_some(),
         dropdown(
             env,
             "converter-rate",
-            rate_label(config.convert_sample_rate),
-            true,
+            rate_label(fixed_rate.or(config.convert_sample_rate)),
+            fixed_rate.is_none(),
             rate_choices,
         ),
     );
@@ -1416,11 +1444,30 @@ fn pattern_section(env: &Env, field: &InputField) -> Div {
         )
 }
 
+/// Where finished files go, as shown on the page: the output folder, or in the browser the picked
+/// folder's name or the downloads.
+#[cfg(not(target_arch = "wasm32"))]
+fn output_label(config: &Config) -> String {
+    convert::out_dir(config).display().to_string()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn output_label(_config: &Config) -> String {
+    aulos_core::web_fs::output_folder_name()
+        .unwrap_or_else(|| aulos_core::fl!("converter-web-downloads"))
+}
+
 fn folder_section(env: &Env, config: &Config) -> Div {
     let pal = env.pal;
     let dir = convert::out_dir(config);
     // A zero-width space after each separator lets a long path wrap.
-    let shown = dir.display().to_string().replace('/', "/\u{200B}");
+    let shown = output_label(config).replace('/', "/\u{200B}");
+    // The browser writes into a folder only where it has a folder picker, and has no file
+    // manager to open.
+    #[cfg(target_arch = "wasm32")]
+    let can_change = aulos_core::web_fs::can_pick_output_folder();
+    #[cfg(not(target_arch = "wasm32"))]
+    let can_change = true;
     div()
         .flex()
         .flex_col()
@@ -1452,31 +1499,43 @@ fn folder_section(env: &Env, config: &Config) -> Div {
                         .child(shown),
                 ),
         )
+        .when(IN_BROWSER, |d| {
+            d.child(
+                div()
+                    .text_size(dp(11.0))
+                    .text_color(pal.text_3)
+                    .child(aulos_core::fl!("converter-web-output-hint")),
+            )
+        })
         .child(
             div()
                 .flex()
                 .flex_row()
                 .gap(dp(8.0))
-                .child(
-                    Pill::new(
-                        "converter-change-dir",
-                        aulos_core::fl!("convert-dir-change"),
-                        PillKind::Secondary,
+                .when(can_change, |d| {
+                    d.child(
+                        Pill::new(
+                            "converter-change-dir",
+                            aulos_core::fl!("convert-dir-change"),
+                            PillKind::Secondary,
+                        )
+                        .icon(Icon::PencilSimple)
+                        .height(28.0)
+                        .on_click(env.click(Intent::ChangeDir)),
                     )
-                    .icon(Icon::PencilSimple)
-                    .height(28.0)
-                    .on_click(env.click(Intent::ChangeDir)),
-                )
-                .child(
-                    Pill::new(
-                        "converter-open-dir",
-                        aulos_core::fl!("converter-open"),
-                        PillKind::Ghost,
+                })
+                .when(!IN_BROWSER, |d| {
+                    d.child(
+                        Pill::new(
+                            "converter-open-dir",
+                            aulos_core::fl!("converter-open"),
+                            PillKind::Ghost,
+                        )
+                        .icon(Icon::FolderOpen)
+                        .height(28.0)
+                        .on_click(env.click(Intent::OpenDir(dir))),
                     )
-                    .icon(Icon::FolderOpen)
-                    .height(28.0)
-                    .on_click(env.click(Intent::OpenDir(dir))),
-                ),
+                }),
         )
 }
 
@@ -1511,14 +1570,17 @@ fn output_card(app: &AulosApp, env: &Env, field: &InputField, full: bool) -> Div
             config.convert_split_cue,
             Intent::SplitCue,
         ))
-        .child(switch_row(
-            env,
-            "converter-copy-tags",
-            aulos_core::fl!("converter-copy-tags"),
-            aulos_core::fl!("converter-copy-tags-hint"),
-            config.convert_copy_tags,
-            Intent::CopyTags,
-        ))
+        // The browser cannot read or write tags (see `aulos_core::convert::pipeline`).
+        .when(!IN_BROWSER, |d| {
+            d.child(switch_row(
+                env,
+                "converter-copy-tags",
+                aulos_core::fl!("converter-copy-tags"),
+                aulos_core::fl!("converter-copy-tags-hint"),
+                config.convert_copy_tags,
+                Intent::CopyTags,
+            ))
+        })
         .child(folder_section(env, config));
 
     let counts = JobCounts::compute(jobs);
@@ -1605,6 +1667,45 @@ fn output_card(app: &AulosApp, env: &Env, field: &InputField, full: bool) -> Div
 
 fn apply(app: &mut AulosApp, intent: Intent, cx: &mut Context<AulosApp>) {
     match intent {
+        #[cfg(target_arch = "wasm32")]
+        Intent::AddFiles => {
+            cx.spawn(async move |this, cx| {
+                let picked = aulos_core::convert::web::pick_sources().await;
+                this.update(cx, |app, cx| match picked {
+                    Ok(picked) => {
+                        if picked.too_large > 0 {
+                            app.toast_error(
+                                aulos_core::fl!(
+                                    "converter-web-too-large",
+                                    count = picked.too_large
+                                ),
+                                cx,
+                            );
+                        }
+                        if !picked.paths.is_empty() {
+                            let probes = app.session.convert.enqueue(picked.paths);
+                            app.run(probes, cx);
+                        }
+                    }
+                    Err(reason) => app.toast_error(reason, cx),
+                })
+                .ok();
+            })
+            .detach();
+        }
+        #[cfg(target_arch = "wasm32")]
+        Intent::ChangeDir => {
+            cx.spawn(async move |this, cx| {
+                let picked = aulos_core::web_fs::pick_output_folder().await;
+                this.update(cx, |app, cx| match picked {
+                    Ok(_) => cx.notify(),
+                    Err(reason) => app.toast_error(reason, cx),
+                })
+                .ok();
+            })
+            .detach();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         Intent::AddFiles => {
             let filter = Filter::new(
                 aulos_core::fl!("converter-filter-name"),
@@ -1623,6 +1724,7 @@ fn apply(app: &mut AulosApp, intent: Intent, cx: &mut Context<AulosApp>) {
                 },
             );
         }
+        #[cfg(not(target_arch = "wasm32"))]
         Intent::ChangeDir => {
             app.pick_folder(
                 aulos_core::fl!("converter-pick-folder-title"),

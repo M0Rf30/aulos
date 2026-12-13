@@ -1133,6 +1133,12 @@ converter-open = Arape
 converter-filter-name = File audio, video e CUE
 converter-pick-files-title = Seleziona file audio o video, o nu file CUE
 converter-pick-folder-title = Seleziona 'a cartella 'e output
+converter-web-downloads = Download d' 'o browser
+converter-web-output-hint = Senza 'na cartella scelta, 'o browser scarreca ogni file cunvertuto. Tag e copertine nun se coppiano into 'o browser.
+converter-web-too-large = { $count ->
+    [one] 'Nu file è troppo gruosso pe se arapì into 'o browser e s'è saltato.
+   *[other] { $count } file songo troppo gruossi pe se arapì into 'o browser e se songo saltate.
+}
 
 # --- settings-.ftl ---
 # Settings page: sections and navigation
