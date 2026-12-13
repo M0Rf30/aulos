@@ -12,7 +12,7 @@ The browser build is a preview. Pick a music folder (Chromium keeps it across re
 | MPD | ✅ direct TCP | 🚧 through a WebSocket bridge such as websockify |
 | Podcasts and internet radio | ✅ | 🚧 search, subscribe and podcast playback over `fetch` (the feed and audio hosts must allow CORS and be served over HTTPS); live radio audio is not played yet |
 | Tag editor | ✅ | ❌ |
-| File converter | ✅ | ❌ |
+| File converter | ✅ | ✅ FLAC, WAV, AIFF and Opus; files are saved to a folder you choose (Chromium) or downloaded; no tag copying ([details](../usage/converter.md)) |
 | Visualizer | ✅ | ✅ WebGPU only; hidden on the WebGL2 fallback |
 | MPRIS, media keys, notifications | ✅ | ✅ Media Session API; notifications ❌ |
 | Credential storage | ✅ system keyring | ✅ `localStorage` (not encrypted) |
