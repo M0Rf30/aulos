@@ -82,7 +82,7 @@ pub fn run(job: &ConvertJob) -> Result<u64, ConvertError> {
         JobKind::CueSplit => {
             // Splitting is off: treat the sheet as a pointer to the one
             // audio file it describes and convert that whole.
-            let cue_text = std::fs::read_to_string(&job.source)?;
+            let cue_text = crate::library::m3u::decode_text(&std::fs::read(&job.source)?);
             let audio_path = cue_audio_path(&job.source, &cue_text)
                 .ok_or_else(|| ConvertError::Cue("no FILE line in CUE sheet".to_owned()))?;
             convert_file(job, &audio_path)
@@ -161,7 +161,7 @@ fn output_path(settings: &JobSettings, fields: &NameFields) -> Result<PathBuf, C
 /// track boundary — `transcode` alone can't know it's one of several calls
 /// sharing a single job's progress bar. Returns the total output size.
 fn cue_split(job: &ConvertJob) -> Result<u64, ConvertError> {
-    let cue_text = std::fs::read_to_string(&job.source)?;
+    let cue_text = crate::library::m3u::decode_text(&std::fs::read(&job.source)?);
     let tracks = cue::parse(&cue_text).map_err(|e| ConvertError::Cue(e.to_string()))?;
     let audio_path = cue_audio_path(&job.source, &cue_text)
         .ok_or_else(|| ConvertError::Cue("no FILE line in CUE sheet".to_owned()))?;

@@ -210,6 +210,9 @@ pub fn run_web() {
         }
         // The saved library and music folders come back before the session opens its database.
         aulos_core::web_fs::init().await;
+        // So do the presets the user imported for the visualizer.
+        #[cfg(feature = "visualizer")]
+        aulos_core::visualizer::source::restore().await;
 
         gpui_platform::application().run(move |cx: &mut App| {
             app::setup(cx);
