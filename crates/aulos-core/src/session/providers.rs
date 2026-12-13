@@ -1179,8 +1179,10 @@ impl Session {
         }
         let removed = self.config.config.music_dirs.remove(index);
         tracing::info!("Removed music directory: {}", removed.display());
-        // The browser keeps no access to the folder once it is not listed;
-        // the rescan the caller starts drops its tracks.
+        // The rescan the caller starts drops its tracks; the browser also
+        // keeps no access to the folder once it is not listed.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.library.removed_dirs.push(removed);
         #[cfg(target_arch = "wasm32")]
         wasm_bindgen_futures::spawn_local(async move {
             crate::web_fs::forget_root(&removed).await;

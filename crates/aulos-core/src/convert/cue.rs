@@ -35,6 +35,8 @@ pub enum CueError {
         "track {track}'s INDEX 01 doesn't come after the previous track's; CUE indexes must increase"
     )]
     OutOfOrder { track: u32 },
+    #[error("the CUE sheet names several audio files; only single-file sheets can be split")]
+    MultipleFiles,
 }
 
 /// Parses a CUE sheet's tracks, in order, with `start`/`end` offsets
@@ -50,6 +52,7 @@ pub fn parse(input: &str) -> Result<Vec<CueTrack>, CueError> {
     let mut album_performer = String::new();
     let mut current: Option<Building> = None;
     let mut tracks: Vec<Building> = Vec::new();
+    let mut files = 0;
 
     for (lineno, raw_line) in input.lines().enumerate() {
         let line = raw_line.trim();
@@ -60,6 +63,12 @@ pub fn parse(input: &str) -> Result<Vec<CueTrack>, CueError> {
 
         match keyword {
             "PERFORMER" if current.is_none() => album_performer = unquote(rest),
+            "FILE" => {
+                files += 1;
+                if files > 1 {
+                    return Err(CueError::MultipleFiles);
+                }
+            }
             "TRACK" => {
                 if let Some(b) = current.take() {
                     tracks.push(b);
@@ -114,7 +123,8 @@ pub fn parse(input: &str) -> Result<Vec<CueTrack>, CueError> {
 
     let starts: Vec<Duration> = tracks.iter().map(|t| t.start.unwrap_or_default()).collect();
     for i in 1..starts.len() {
-        if starts[i] < starts[i - 1] {
+        // An equal start would make an empty track.
+        if starts[i] <= starts[i - 1] {
             return Err(CueError::OutOfOrder {
                 track: tracks[i].number,
             });
@@ -264,6 +274,18 @@ FILE "animals.flac" WAVE
     fn rejects_bad_timestamp() {
         let bad = "TRACK 01 AUDIO\nINDEX 01 not-a-timestamp\n";
         assert!(matches!(parse(bad), Err(CueError::BadTimestamp { .. })));
+    }
+
+    #[test]
+    fn rejects_one_file_per_track_sheets() {
+        let sheet = "FILE \"01.flac\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n\
+                     FILE \"02.flac\" WAVE\nTRACK 02 AUDIO\nINDEX 01 00:00:00\n";
+        assert!(matches!(parse(sheet), Err(CueError::MultipleFiles)));
+        let same_start = "TRACK 01 AUDIO\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nINDEX 01 00:00:00\n";
+        assert!(matches!(
+            parse(same_start),
+            Err(CueError::OutOfOrder { track: 2 })
+        ));
     }
 
     #[test]

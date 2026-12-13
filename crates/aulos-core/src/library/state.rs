@@ -235,6 +235,9 @@ pub struct LibraryState {
     pub folder_tree_gen: Option<u64>,
     /// Whether any configured music dir exists (cached; avoids `stat` per frame).
     pub music_dirs_present: bool,
+    /// Music dirs removed since the last scan: the next one drops their tracks first (the scan
+    /// itself only prunes beneath the dirs still configured).
+    pub removed_dirs: Vec<std::path::PathBuf>,
 }
 
 impl LibraryState {

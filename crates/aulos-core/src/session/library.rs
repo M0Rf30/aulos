@@ -196,6 +196,24 @@ pub enum LibraryApplied {
     Unauthorized { provider_id: String, reason: String },
 }
 
+/// Drops the tracks of music dirs that are no longer listed, off the async workers.
+#[cfg(not(target_arch = "wasm32"))]
+async fn drop_removed_dirs(dirs: Vec<PathBuf>) {
+    let work = tokio::task::spawn_blocking(move || {
+        let db = LibraryDb::open(&crate::paths::library_db_path())?;
+        for dir in &dirs {
+            let count = db.remove_local_tracks_under(dir)?;
+            tracing::info!("Removed {count} tracks of {}", dir.display());
+        }
+        Ok::<_, String>(())
+    });
+    match work.await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => tracing::error!("Could not drop the tracks of removed music dirs: {e}"),
+        Err(e) => tracing::error!("Dropping the tracks of removed music dirs panicked: {e}"),
+    }
+}
+
 impl Session {
     /// True when an async library result tagged with `generation`/
     /// `provider_id` is stale: superseded by a later reload/scan or a
@@ -397,7 +415,18 @@ impl Session {
                     })
                 };
                 #[cfg(not(target_arch = "wasm32"))]
+                let removed = {
+                    // A folder nested in one still listed keeps its tracks.
+                    let kept = &self.config.config.music_dirs;
+                    let mut removed = std::mem::take(&mut self.library.removed_dirs);
+                    removed.retain(|dir| !kept.iter().any(|k| dir.starts_with(k)));
+                    removed
+                };
+                #[cfg(not(target_arch = "wasm32"))]
                 let scan = async move {
+                    if !removed.is_empty() {
+                        drop_removed_dirs(removed).await;
+                    }
                     provider.sync_library(progress).await.unwrap_or_else(|e| {
                         tracing::error!("sync_library failed: {e}");
                         0

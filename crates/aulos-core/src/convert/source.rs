@@ -55,7 +55,7 @@ impl SourceInfo {
         let (audio, cue_tracks) = match kind {
             JobKind::Convert => (source.to_path_buf(), None),
             JobKind::CueSplit => {
-                let text = std::fs::read_to_string(source).ok()?;
+                let text = crate::library::m3u::decode_text(&std::fs::read(source).ok()?);
                 let tracks = cue::parse(&text).ok()?.len();
                 (
                     cue_audio_path(source, &text)?,

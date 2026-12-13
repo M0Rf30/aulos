@@ -55,7 +55,8 @@ actions!(
 pub fn bind(cx: &mut App) {
     let app = Some("AulosApp");
     let viz = Some("Visualizer && !EditableText");
-    // Printable keys must reach a focused text field instead.
+    // Printable keys (and Alt+arrows, word moves on some platforms) must reach a focused text
+    // field instead. `secondary` is Cmd on macOS and Ctrl elsewhere.
     let typing = Some("AulosApp && !EditableText");
     cx.bind_keys([
         KeyBinding::new("space", TogglePlay, typing),
@@ -69,15 +70,15 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("f", ToggleFullscreen, viz),
         KeyBinding::new("p", TogglePresetBrowser, viz),
         KeyBinding::new("/", FocusSearch, typing),
-        KeyBinding::new("ctrl-f", FocusSearch, app),
-        KeyBinding::new("alt-left", HistoryBack, app),
-        KeyBinding::new("alt-right", HistoryForward, app),
-        KeyBinding::new("ctrl-=", ZoomIn, app),
-        KeyBinding::new("ctrl-+", ZoomIn, app),
-        KeyBinding::new("ctrl--", ZoomOut, app),
-        KeyBinding::new("ctrl-0", ZoomReset, app),
-        KeyBinding::new("ctrl-b", ToggleSidebar, app),
-        KeyBinding::new("ctrl-m", ToggleMini, app),
+        KeyBinding::new("secondary-f", FocusSearch, app),
+        KeyBinding::new("alt-left", HistoryBack, typing),
+        KeyBinding::new("alt-right", HistoryForward, typing),
+        KeyBinding::new("secondary-=", ZoomIn, app),
+        KeyBinding::new("secondary-+", ZoomIn, app),
+        KeyBinding::new("secondary--", ZoomOut, app),
+        KeyBinding::new("secondary-0", ZoomReset, app),
+        KeyBinding::new("secondary-b", ToggleSidebar, app),
+        KeyBinding::new("secondary-m", ToggleMini, app),
         KeyBinding::new("1", Go1, typing),
         KeyBinding::new("2", Go2, typing),
         KeyBinding::new("3", Go3, typing),
@@ -86,7 +87,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("6", Go6, typing),
         KeyBinding::new("7", Go7, typing),
         KeyBinding::new("8", Go8, typing),
-        KeyBinding::new("ctrl-q", Quit, None),
+        KeyBinding::new("secondary-q", Quit, None),
     ]);
 }
 
