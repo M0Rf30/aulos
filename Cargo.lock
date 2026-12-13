@@ -734,6 +734,7 @@ dependencies = [
  "souvlaki",
  "sqlite-wasm-rs",
  "symphonia",
+ "symphonia-codec-opus",
  "tagcore",
  "thiserror 2.0.21",
  "tokio",
@@ -8263,6 +8264,7 @@ source = "git+https://github.com/M0Rf30/Symphonia?branch=rmpd-next#a18ef585e830b
 dependencies = [
  "log",
  "symphonia-core",
+ "symphonia-format-ogg",
 ]
 
 [[package]]

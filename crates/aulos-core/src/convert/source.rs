@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use super::JobKind;
 use super::cue;
+use super::fs;
 use crate::library::tech_info;
 
 /// Probed facts about a job's source audio.
@@ -55,7 +56,7 @@ impl SourceInfo {
         let (audio, cue_tracks) = match kind {
             JobKind::Convert => (source.to_path_buf(), None),
             JobKind::CueSplit => {
-                let text = crate::library::m3u::decode_text(&std::fs::read(source).ok()?);
+                let text = crate::library::m3u::decode_text(&fs::read(source).ok()?);
                 let tracks = cue::parse(&text).ok()?.len();
                 (
                     cue_audio_path(source, &text)?,
@@ -63,7 +64,8 @@ impl SourceInfo {
                 )
             }
         };
-        let info = tech_info::probe(&audio).ok()?;
+        let size = fs::len(&audio).ok()?;
+        let info = tech_info::probe_source(&audio, fs::open(&audio).ok()?, size).ok()?;
         Some(Self {
             codec: codec_label(info.codec_short.as_deref()?),
             bit_depth: info.bits_per_sample,

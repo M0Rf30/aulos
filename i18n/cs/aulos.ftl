@@ -1255,6 +1255,14 @@ converter-open = Otevřít
 converter-filter-name = Zvukové soubory, videosoubory a CUE listy
 converter-pick-files-title = Vyberte zvukové soubory, videosoubory nebo CUE list
 converter-pick-folder-title = Vyberte výstupní složku
+converter-web-downloads = Stahování v prohlížeči
+converter-web-output-hint = Bez vybrané složky prohlížeč stáhne každý převedený soubor. Značky a obaly se v prohlížeči nekopírují.
+converter-web-too-large = { $count ->
+    [one] Jeden soubor je příliš velký na otevření v prohlížeči a byl přeskočen.
+    [few] { $count } soubory jsou příliš velké na otevření v prohlížeči a byly přeskočeny.
+    [many] { $count } souboru je příliš velkých na otevření v prohlížeči a bylo přeskočeno.
+   *[other] { $count } souborů je příliš velkých na otevření v prohlížeči a bylo přeskočeno.
+}
 
 # --- settings-.ftl ---
 # Settings page: sections and navigation

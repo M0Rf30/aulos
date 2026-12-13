@@ -97,17 +97,18 @@ thiserror = "2"
 chrono = "0.4"
 regex = "1"
 
-# Local file conversion / transcoding / CUE ripping. Pure Rust — no C
-# bindings/-sys crates here. Lossless formats this converter can't
-# encode without a C dependency (WAV is via `hound` below; AIFF is
-# hand-written, no crate needed). Lossy formats (MP3/AAC/Opus/Ogg
-# Vorbis/ALAC) have no usable pure-Rust encoder as of this writing (see
-# src/convert/encoder.rs's module docs for the crates.io candidates
-# rejected and why) and fall back to shelling out to the system
-# `ffmpeg` binary at runtime instead — no crate/build dependency added
-# for that, so CD-drive ripping (which does need C bindings) is still
-# the one thing out of scope here.
+# Local file conversion / transcoding / CUE ripping. Pure Rust, no C
+# bindings or -sys crates: FLAC via `flacenc`, WAV via `hound`, AIFF
+# hand-written, and Opus via the Symphonia fork's own encoder and Ogg muxer.
+# MP3, AAC, Ogg Vorbis and ALAC have no usable pure-Rust encoder yet (see
+# src/convert/encoder.rs's module docs) and are encoded by the system
+# `ffmpeg` binary at run time where the platform can start one; no crate or
+# build dependency is added for that. CD-drive ripping would need C bindings
+# and stays out of scope.
 flacenc = "0.5"
+symphonia-codec-opus = { git = "https://github.com/M0Rf30/Symphonia", branch = "rmpd-next", features = [
+    "ogg",
+] }
 hound = "3.5"
 
 # Everything that needs an operating system underneath: the sound card, TCP
@@ -179,6 +180,14 @@ web-sys = { version = "0.3", features = [
     "FileSystemHandleKind",
     "FileSystemHandlePermissionDescriptor",
     "FileSystemPermissionMode",
+    # Converter output (`web_fs::output`): writing into a picked folder, or
+    # downloading when the browser has no folder picker.
+    "FileSystemGetFileOptions",
+    "FileSystemGetDirectoryOptions",
+    "FileSystemWritableFileStream",
+    "WritableStream",
+    "HtmlAnchorElement",
+    "Url",
     "IdbFactory",
     "IdbDatabase",
     "IdbObjectStore",

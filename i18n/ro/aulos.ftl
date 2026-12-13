@@ -1202,6 +1202,13 @@ converter-open = Deschide
 converter-filter-name = Fișiere audio, video și CUE
 converter-pick-files-title = Selectează fișiere audio sau video ori o fișă CUE
 converter-pick-folder-title = Selectează dosarul de ieșire
+converter-web-downloads = Descărcări din browser
+converter-web-output-hint = Fără un dosar ales, browserul descarcă fiecare fișier convertit. Etichetele și copertele nu sunt copiate în browser.
+converter-web-too-large = { $count ->
+    [one] Un fișier este prea mare pentru a fi deschis în browser și a fost omis.
+    [few] { $count } fișiere sunt prea mari pentru a fi deschise în browser și au fost omise.
+   *[other] { $count } de fișiere sunt prea mari pentru a fi deschise în browser și au fost omise.
+}
 
 # --- settings-.ftl ---
 # Settings page: sections and navigation

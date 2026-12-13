@@ -1133,6 +1133,12 @@ converter-open = Aç
 converter-filter-name = Ses, video ve CUE dosyaları
 converter-pick-files-title = Ses veya video dosyalarını ya da bir CUE dosyasını seçin
 converter-pick-folder-title = Çıktı klasörünü seçin
+converter-web-downloads = Tarayıcı indirmeleri
+converter-web-output-hint = Klasör seçilmezse tarayıcı dönüştürülen her dosyayı indirir. Etiketler ve kapaklar tarayıcıda kopyalanmaz.
+converter-web-too-large = { $count ->
+    [one] Bir dosya tarayıcıda açılamayacak kadar büyük olduğu için atlandı.
+   *[other] { $count } dosya tarayıcıda açılamayacak kadar büyük olduğu için atlandı.
+}
 
 # --- settings-.ftl ---
 # Settings page: sections and navigation

@@ -34,20 +34,27 @@ use super::encoder::{LossyOptions, Mp3Mode, OutputFormat, SampleSink};
 /// leftover `once_cell`-era pattern.
 static FFMPEG_AVAILABLE: OnceLock<bool> = OnceLock::new();
 
+/// Whether this platform can run an external `ffmpeg` at all. A browser
+/// page cannot start programs, and an Android app has no `ffmpeg` it could
+/// start, so there the formats that need it are not offered.
+pub const SUPPORTED: bool = cfg!(not(any(target_arch = "wasm32", target_os = "android")));
+
 /// Runs the (cheap, well under a second) availability probe and caches
 /// the result. Blocking — callers on the UI thread must run this inside
 /// `spawn_blocking` (or an equivalent background task); check [`cached`]
-/// first so it only runs once per process.
+/// first so it only runs once per process. Always `false` where
+/// [`SUPPORTED`] is.
 pub fn detect() -> bool {
     *FFMPEG_AVAILABLE.get_or_init(|| {
-        Command::new("ffmpeg")
-            .arg("-version")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|status| status.success())
-            .unwrap_or(false)
+        SUPPORTED
+            && Command::new("ffmpeg")
+                .arg("-version")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|status| status.success())
+                .unwrap_or(false)
     })
 }
 
@@ -106,12 +113,6 @@ pub fn spawn_encoder(
                 .arg("-b:a")
                 .arg(format!("{}k", lossy.aac_bitrate_kbps));
         }
-        OutputFormat::Opus => {
-            cmd.arg("-c:a")
-                .arg("libopus")
-                .arg("-b:a")
-                .arg(format!("{}k", lossy.opus_bitrate_kbps));
-        }
         OutputFormat::OggVorbis => {
             cmd.arg("-c:a")
                 .arg("libvorbis")
@@ -122,7 +123,7 @@ pub fn spawn_encoder(
             cmd.arg("-c:a").arg("alac");
         }
         _ => unreachable!("spawn_encoder is only ever called for requires_ffmpeg formats"),
-    }
+    };
 
     // Explicit output muxer: the real target extension (`.mp3`/`.m4a`/...)
     // isn't on the scratch path ffmpeg actually writes to (`pipeline`
@@ -134,7 +135,6 @@ pub fn spawn_encoder(
     let muxer = match format {
         OutputFormat::Mp3 => "mp3",
         OutputFormat::Aac | OutputFormat::Alac => "ipod",
-        OutputFormat::Opus => "opus",
         OutputFormat::OggVorbis => "ogg",
         _ => unreachable!("spawn_encoder is only ever called for requires_ffmpeg formats"),
     };
@@ -304,12 +304,6 @@ mod tests {
                     .arg("-b:a")
                     .arg(format!("{}k", lossy.aac_bitrate_kbps));
             }
-            OutputFormat::Opus => {
-                cmd.arg("-c:a")
-                    .arg("libopus")
-                    .arg("-b:a")
-                    .arg(format!("{}k", lossy.opus_bitrate_kbps));
-            }
             OutputFormat::OggVorbis => {
                 cmd.arg("-c:a")
                     .arg("libvorbis")
@@ -361,17 +355,6 @@ mod tests {
     }
 
     #[test]
-    fn opus_uses_libopus_and_bitrate() {
-        let lossy = LossyOptions {
-            opus_bitrate_kbps: 128,
-            ..LossyOptions::default()
-        };
-        let args = args_of(OutputFormat::Opus, &lossy);
-        assert!(args.windows(2).any(|w| w == ["-c:a", "libopus"]));
-        assert!(args.windows(2).any(|w| w == ["-b:a", "128k"]));
-    }
-
-    #[test]
     fn vorbis_uses_libvorbis_and_q_a_quality() {
         let lossy = LossyOptions {
             vorbis_quality: 8.0,
@@ -394,7 +377,6 @@ mod tests {
         for format in [
             OutputFormat::Mp3,
             OutputFormat::Aac,
-            OutputFormat::Opus,
             OutputFormat::OggVorbis,
             OutputFormat::Alac,
         ] {

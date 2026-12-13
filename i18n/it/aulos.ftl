@@ -1133,6 +1133,12 @@ converter-open = Apri
 converter-filter-name = File audio, video e CUE
 converter-pick-files-title = Seleziona file audio o video, o un file CUE
 converter-pick-folder-title = Seleziona la cartella di output
+converter-web-downloads = Download del browser
+converter-web-output-hint = Senza una cartella scelta, il browser scarica ogni file convertito. Tag e copertine non vengono copiati nel browser.
+converter-web-too-large = { $count ->
+    [one] Un file è troppo grande per essere aperto nel browser ed è stato saltato.
+   *[other] { $count } file sono troppo grandi per essere aperti nel browser e sono stati saltati.
+}
 
 # --- settings-.ftl ---
 # Settings page: sections and navigation

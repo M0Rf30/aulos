@@ -185,6 +185,7 @@ impl ConvertState {
     /// Drops every finished job, keeping the queued and running ones.
     pub fn clear_finished(&mut self) {
         self.jobs.retain(|j| j.state.is_active());
+        convert::release_unused_sources(&self.jobs);
     }
 
     pub fn cancel(&mut self, id: JobId) {
@@ -204,6 +205,7 @@ impl ConvertState {
     pub fn remove(&mut self, id: JobId) {
         self.jobs
             .retain(|j| j.id != id || j.state == JobState::Running);
+        convert::release_unused_sources(&self.jobs);
         self.release_idle_pause();
     }
 
@@ -244,9 +246,10 @@ impl ConvertState {
     /// Fires the off-thread `ffmpeg` availability probe if it hasn't run yet
     /// this session (see [`crate::convert::ffmpeg`]) — safe to call every
     /// time the Convert page is opened, since it's a no-op once the result
-    /// is cached.
+    /// is cached, and where no `ffmpeg` can run (see
+    /// [`convert::ffmpeg::SUPPORTED`]).
     pub fn detect_ffmpeg() -> Effect<ConvertEvent> {
-        if convert::ffmpeg::cached().is_some() {
+        if !convert::ffmpeg::SUPPORTED || convert::ffmpeg::cached().is_some() {
             return Effect::none();
         }
         Effect::future(async {

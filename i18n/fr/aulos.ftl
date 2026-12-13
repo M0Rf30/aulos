@@ -1133,6 +1133,12 @@ converter-open = Ouvrir
 converter-filter-name = Fichiers audio, vidéo et CUE
 converter-pick-files-title = Sélectionner des fichiers audio ou vidéo, ou une feuille CUE
 converter-pick-folder-title = Sélectionner le dossier de sortie
+converter-web-downloads = Téléchargements du navigateur
+converter-web-output-hint = Sans dossier choisi, le navigateur télécharge chaque fichier converti. Les tags et les pochettes ne sont pas copiés dans le navigateur.
+converter-web-too-large = { $count ->
+    [one] Un fichier est trop volumineux pour être ouvert dans le navigateur et a été ignoré.
+   *[other] { $count } fichiers sont trop volumineux pour être ouverts dans le navigateur et ont été ignorés.
+}
 
 # --- settings-.ftl ---
 # Settings page: sections and navigation
