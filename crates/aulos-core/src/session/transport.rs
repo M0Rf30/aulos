@@ -347,7 +347,9 @@ impl Session {
             return PlaybackUpdate::none();
         };
         let result = player.next();
+        let podcast_save = self.leave_podcast_episode(false);
         self.start_or_log(result, "Next track failed")
+            .also(podcast_save)
     }
 
     /// Goes to the previous track, or restarts the current one when it has
@@ -368,7 +370,10 @@ impl Session {
                 };
                 PlaybackUpdate::effect(seek).also(self.publish_mpris())
             }
-            Ok(Some(PreviousResult::Track(track))) => self.start_track(track),
+            Ok(Some(PreviousResult::Track(track))) => {
+                let podcast_save = self.leave_podcast_episode(false);
+                self.start_track(track).also(podcast_save)
+            }
             Ok(None) => PlaybackUpdate::none(),
             Err(e) => {
                 tracing::error!("Previous track failed: {e}");
@@ -380,9 +385,12 @@ impl Session {
     /// Stops playback, keeping the queue so a later play resumes it.
     pub fn stop(&mut self) -> PlaybackUpdate {
         let mut mpd = Effect::none();
+        let mut podcast_save = Effect::none();
         if let Some(player) = &mut self.playback.player {
             match player.stop() {
                 Ok(()) => {
+                    // Before the position reset, which is what gets saved.
+                    podcast_save = self.leave_podcast_episode(false);
                     self.playback.position = Duration::ZERO;
                     if let Some(client) = self.playback.mpd_client() {
                         mpd = mpd::stop(client);
@@ -391,7 +399,9 @@ impl Session {
                 Err(e) => tracing::error!("Stop failed: {e}"),
             }
         }
-        PlaybackUpdate::effect(mpd).also(self.publish_mpris())
+        PlaybackUpdate::effect(mpd)
+            .also(podcast_save)
+            .also(self.publish_mpris())
     }
 
     /// Seeks to the seek-bar `fraction` (0..=1) of the current track.
@@ -534,7 +544,9 @@ impl Session {
             return PlaybackUpdate::none();
         };
         let result = player.jump_to(index);
+        let podcast_save = self.leave_podcast_episode(false);
         self.start_or_log(result, "Queue jump failed")
+            .also(podcast_save)
     }
 
     /// Removes the queue entry at play-order index `index`.
@@ -543,11 +555,15 @@ impl Session {
             return PlaybackUpdate::none();
         };
         match player.queue_remove(index) {
-            Ok(QueueEditOutcome::NowPlaying(track)) => self.start_track(track),
+            Ok(QueueEditOutcome::NowPlaying(track)) => {
+                let podcast_save = self.leave_podcast_episode(false);
+                self.start_track(track).also(podcast_save)
+            }
             Ok(QueueEditOutcome::Stopped) => {
+                let podcast_save = self.leave_podcast_episode(false);
                 self.playback.current_track = None;
                 self.playback.position = Duration::ZERO;
-                PlaybackUpdate::effect(self.publish_mpris())
+                PlaybackUpdate::effect(podcast_save).also(self.publish_mpris())
             }
             Ok(QueueEditOutcome::Unchanged) => PlaybackUpdate::none(),
             Err(e) => {
