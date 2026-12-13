@@ -297,7 +297,7 @@ impl LibraryScanner {
                     && Self::is_audio_file(file)
                     && db.get_track_mtime(&file.to_string_lossy()).is_none()
                 {
-                    let mtime = entry.metadata().map_or(0, |m| modified_millis(&m));
+                    let mtime = std::fs::metadata(file).map_or(0, |m| modified_millis(&m));
                     arrived.push((file.to_path_buf(), mtime));
                 }
             }
