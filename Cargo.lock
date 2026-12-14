@@ -2235,7 +2235,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4277,9 +4277,9 @@ dependencies = [
 
 [[package]]
 name = "ksni"
-version = "0.3.8"
+version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d49a7ac89853917f01d75f6bac3e7c8e282ae621dd63fbbfc50fe331304fa580"
+checksum = "5a8d7f1e0780c380123b30566c46f273a42612eb54b607724ed99a6f7dedb332"
 dependencies = [
  "arc-swap",
  "crossbeam-queue",
@@ -4304,9 +4304,9 @@ dependencies = [
 
 [[package]]
 name = "lactea"
-version = "0.3.5"
+version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d4a91a567bacaca0312afb65d1f21bd4b5cec1531de0e3f322d565aebdbab1c"
+checksum = "a98a0f5d21ebcf0f2fa2a37027f5b273a22dd7363cd50ff16510c1fb9ccf98b0"
 dependencies = [
  "gif",
  "lactea-abi",
@@ -4322,39 +4322,39 @@ dependencies = [
 
 [[package]]
 name = "lactea-abi"
-version = "0.3.5"
+version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2cd906ae12ab3ee8a172dfc812a687a603efab310c8c61198277898e8fe224a2"
+checksum = "55062c0f123ee681278c98baba419ad471ff5359295a4125f63607217def763f"
 dependencies = [
  "bytemuck",
 ]
 
 [[package]]
 name = "lactea-audio"
-version = "0.3.5"
+version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09a7da70e20d02d29b93245dfcc8b1c5fa8fc98f69cd2bce82f5cb72dd8f8aa2"
+checksum = "36e52103526c6a2014b364c6c514c8522d7e22f2e80c90e34aed220d24918c74"
 
 [[package]]
 name = "lactea-eel"
-version = "0.3.5"
+version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8caac6b86c451c497e76609f97c7a7932f199830d1d3e4c88df817cba02368e"
+checksum = "2f2ef3e5d4a4fc7abe7a8d032d255439ce332c8c995c14556b638f17eaf79507"
 
 [[package]]
 name = "lactea-hlsl"
-version = "0.3.5"
+version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f10fb46a29f06f62cffc315610bd24dd85953f082fe14aa502219f99bb076874"
+checksum = "f0bcd262a4178789b508723caca6282c8638b4386d0da8057b43fd2025eb74d8"
 dependencies = [
  "lactea-abi",
 ]
 
 [[package]]
 name = "lactea-host"
-version = "0.3.5"
+version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e690c94402a144cca01d466fcf18d9c93bf7d1900da893fe2335cce49dde21b"
+checksum = "0a7a3c12bed2b6f5393a4a2ce890ad3e92ad2ca27dcf0a7bc2ddf36c3495bcb6"
 dependencies = [
  "ash",
  "flate2",
@@ -4365,7 +4365,7 @@ dependencies = [
  "objc2-metal 0.3.2",
  "pollster 1.0.3",
  "serde",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "tar",
  "toml 1.2.3+spec-1.1.0",
  "wgpu",
@@ -4373,21 +4373,21 @@ dependencies = [
 
 [[package]]
 name = "lactea-jpeg"
-version = "0.3.5"
+version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "91b64ab3c9006a7e9b0129f53735eaa721254fe30e2b23bdaabe4746f6652497"
+checksum = "982b48619434885bc1718b5729e86556cbb8dd4be070d26684a42118681f3cbc"
 
 [[package]]
 name = "lactea-preset"
-version = "0.3.5"
+version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aca047b7137a170c16c109345fc99a92af7859f11aff812c38fbdd2b5b9089dd"
+checksum = "d235ff1ae0bf8a6aa39d04e854004750cdbcf9e6d1d3e491708413786f9f6b5c"
 
 [[package]]
 name = "lactea-render"
-version = "0.3.5"
+version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "880d320707809fa9c883e1b5c71b7a8866c57ed7dda5de7ef8a8f97c9cc2e3c3"
+checksum = "9afc06413ce1240dadaffbbe462e2dd57bfee9b3907d11f93c7b5d3dbd9ce00b"
 dependencies = [
  "bytemuck",
  "lactea-abi",
@@ -4477,12 +4477,13 @@ dependencies = [
 
 [[package]]
 name = "libsqlite3-sys"
-version = "0.40.0"
+version = "0.41.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b06e69070b7e12262b0cd90832f0a7396f142a2b330181255562decf9f0c6215"
+checksum = "7afda52a0fe64b054cb7027592478e1121f85e3a81cb767e9920eeb4578572aa"
 dependencies = [
  "cc",
  "pkg-config",
+ "sqlite-wasm-rs",
  "vcpkg",
 ]
 
@@ -5130,7 +5131,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -5883,15 +5884,16 @@ dependencies = [
 
 [[package]]
 name = "orf-api"
-version = "0.1.1"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be4b3ddffa913a77e0487f76732ea76fb9b220a2f862dcc36f31f3049fd2e3e2"
+checksum = "24deafde0a04a4fea462a3fab0782ef23d14cf13eaa18b2f3c35218ea64b4160"
 dependencies = [
  "futures-util",
  "gloo-net",
  "reqwest",
  "serde",
  "serde_json",
+ "tokio",
  "tokio-tungstenite",
  "web-sys",
 ]
@@ -6479,7 +6481,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6959,9 +6961,9 @@ dependencies = [
 
 [[package]]
 name = "rusqlite"
-version = "0.43.0"
+version = "0.44.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f172c4812a19b26d1c23cdb0070e69db335503dfa378b910eb857386e5b8beba"
+checksum = "18c59678a9392184cbb205d0b162dd5a96950101ed44679c7afbe676dd6e2cb9"
 dependencies = [
  "bitflags 2.13.2",
  "fallible-iterator",
@@ -6969,7 +6971,6 @@ dependencies = [
  "hashlink",
  "libsqlite3-sys",
  "smallvec",
- "sqlite-wasm-rs",
 ]
 
 [[package]]
@@ -7071,7 +7072,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -7128,7 +7129,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -7667,9 +7668,9 @@ dependencies = [
 
 [[package]]
 name = "sqlite-wasm-rs"
-version = "0.6.3"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6cd504cecbfe7eef649988840f9a6cb768d11085efec138f8e99f160632d867"
+checksum = "041d3b724dec5e8a8d664028967a027b9a02b304101e83f4db79af17efc8d860"
 dependencies = [
  "cc",
  "js-sys",
@@ -8749,8 +8750,8 @@ dependencies = [
 
 [[package]]
 name = "tagcore"
-version = "0.1.2"
-source = "git+https://github.com/M0Rf30/tagcore?tag=v0.1.2#13e45237c91b6681f575fe9001377d7a4a5d4a07"
+version = "0.1.5"
+source = "git+https://github.com/M0Rf30/tagcore?tag=v0.1.5#3f359bc1a5645e58067754eb36df9f8fcd4dcb62"
 dependencies = [
  "chromaprint-next",
  "image",
@@ -8824,7 +8825,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -9210,9 +9211,9 @@ dependencies = [
 
 [[package]]
 name = "tracing-subscriber"
-version = "0.3.23"
+version = "0.3.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb7f578e5945fb242538965c2d0b04418d38ec25c79d160cd279bf0731c8d319"
+checksum = "9e98ad6ef3fc67ef03a0d0907ced80cb96de58862a9bcca4cb7b97405178c213"
 dependencies = [
  "matchers",
  "nu-ansi-term",
@@ -10134,7 +10135,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
@@ -10704,7 +10705,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d6f32a0ff4a9f6f01231eb2059cc85479330739333e0e58cadf03b6af2cca10"
 dependencies = [
  "cfg-if",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
