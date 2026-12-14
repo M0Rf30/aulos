@@ -94,13 +94,17 @@ fn request_audio_permission() -> bool {
 }
 
 /// Scans the library once the audio permission is granted (the first scan found nothing to
-/// read); gives up after a minute.
+/// read): every second for a minute, then every 10 s for as long as the window lives.
 fn rescan_when_audio_granted(window: gpui::WindowHandle<crate::app::AulosApp>, cx: &mut gpui::App) {
     cx.spawn(async move |cx| {
-        for _ in 0..60 {
+        for attempt in 0_u32.. {
+            let wait = if attempt < 60 { 1 } else { 10 };
             cx.background_executor()
-                .timer(std::time::Duration::from_secs(1))
+                .timer(std::time::Duration::from_secs(wait))
                 .await;
+            if window.update(cx, |_, _, _| {}).is_err() {
+                return;
+            }
             if audio_permission_granted() {
                 window
                     .update(cx, |app, _, cx| {
@@ -177,6 +181,7 @@ pub fn request_notification_permission() {
     let Some(result) = result else { return };
     if let Err(error) = result {
         tracing::warn!("notification permission request failed: {error}");
+        return;
     }
     if let Some(base) = BASE.get() {
         let _ = std::fs::write(base.join("notification_permission_asked"), b"");

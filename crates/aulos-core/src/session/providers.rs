@@ -772,6 +772,9 @@ impl Session {
         let covers_cleared = self.library.covers.clear().cleared;
         self.cover_bytes.clear();
         self.library.clear_collections();
+        // The old provider's playlists (and any load still in flight for
+        // them, which `load_playlists` supersedes) must not show on the new one.
+        self.playlists.playlists.clear();
         self.refresh_search();
         self.artist_info.clear();
         if plan != SourceSwitch::KeepPlayer || self.playback.player.is_none() {
@@ -779,7 +782,7 @@ impl Session {
         }
         let mut reload = self.reload_library();
         reload.covers.cleared |= covers_cleared;
-        let mut update = SessionUpdate::from(reload);
+        let mut update = SessionUpdate::from(reload).also(self.load_playlists());
         update.changes.artist_photos_cleared = true;
         update
     }
@@ -813,6 +816,7 @@ impl Session {
                     "The keyring does not persist across reboots, keeping the {kind} \
                      password of '{id}' in the config"
                 );
+                *in_keyring = false;
                 return;
             }
             match crate::credentials::store_password(id, pw) {
@@ -825,6 +829,7 @@ impl Session {
                         "Failed to store {kind} password for '{id}' in keyring, \
                          keeping plaintext in config: {e}"
                     );
+                    *in_keyring = false;
                 }
             }
         }

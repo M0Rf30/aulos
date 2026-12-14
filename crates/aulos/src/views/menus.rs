@@ -14,6 +14,7 @@ use aulos_core::library::{Album, Track, owned_tracks};
 use aulos_core::session::{QueuePlacement, playlist_track_id};
 use aulos_core::tagger::{TagAction, is_taggable};
 use gpui::{Context, Window};
+use web_time::{Duration, Instant};
 
 use crate::app::AulosApp;
 use crate::overlay::{Menu, MenuEntry, MenuItem, Sheet};
@@ -29,6 +30,9 @@ pub struct State {
 
 struct PendingPlaylist {
     name: String,
+    /// Ids that existed before the playlist was created: only a new one is ours.
+    known: Vec<String>,
+    born: Instant,
     uris: Vec<String>,
 }
 
@@ -459,8 +463,20 @@ pub fn save_as_playlist(
     uris: Vec<String>,
     cx: &mut Context<AulosApp>,
 ) {
+    let known = app
+        .session
+        .playlists
+        .playlists
+        .iter()
+        .map(|playlist| playlist.id.clone())
+        .collect();
     let effect = app.session.create_playlist(name.clone());
-    app.views.menus.pending = Some(PendingPlaylist { name, uris });
+    app.views.menus.pending = Some(PendingPlaylist {
+        name,
+        known,
+        born: Instant::now(),
+        uris,
+    });
     app.run(effect, cx);
 }
 
@@ -475,9 +491,13 @@ pub fn resolve_pending(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
         .playlists
         .playlists
         .iter()
-        .find(|playlist| playlist.name == pending.name)
+        .find(|playlist| playlist.name == pending.name && !pending.known.contains(&playlist.id))
         .map(|playlist| playlist.id.clone())
     else {
+        // Creation failed or is slow: stop waiting after a while.
+        if pending.born.elapsed() > Duration::from_secs(10) {
+            app.views.menus.pending = None;
+        }
         return;
     };
     let Some(pending) = app.views.menus.pending.take() else {

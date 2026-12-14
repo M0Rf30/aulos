@@ -49,29 +49,33 @@ impl Queue {
     }
 
     /// Load the queue from `path`. A missing file yields an empty queue; a
-    /// corrupt or unknown-version one is moved aside to `<path>.bad` (or the
+    /// corrupt, unreadable or unknown-version one is moved aside to `<path>.bad` (or the
     /// first free `<path>.bad.N`, so the next save does not destroy it) and an
     /// empty queue is used.
     pub fn load(path: &Path) -> Self {
+        let aside = |why: &str| {
+            match crate::fs_atomic::set_aside(path) {
+                Ok(bad) => tracing::error!(
+                    "{why} scrobble queue {}; keeping it as {}",
+                    path.display(),
+                    bad.display()
+                ),
+                Err(e) => tracing::warn!(
+                    "{why} scrobble queue {}; could not move it aside: {e}",
+                    path.display()
+                ),
+            }
+            Vec::new()
+        };
         let items = match std::fs::read(path) {
             Ok(bytes) => match serde_json::from_slice::<FileFormat>(&bytes) {
                 Ok(f) if f.version == FILE_VERSION => f.items,
-                _ => {
-                    match crate::fs_atomic::set_aside(path) {
-                        Ok(bad) => tracing::error!(
-                            "Unusable scrobble queue {}; keeping it as {}",
-                            path.display(),
-                            bad.display()
-                        ),
-                        Err(e) => tracing::warn!(
-                            "Unusable scrobble queue {}; could not move it aside: {e}",
-                            path.display()
-                        ),
-                    }
-                    Vec::new()
-                }
+                _ => aside("Unusable"),
             },
-            Err(_) => Vec::new(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            // Unreadable now (permissions, I/O) is not the same as empty: the
+            // next save would overwrite a queue that may be intact.
+            Err(_) => aside("Unreadable"),
         };
         Self {
             path: Some(path.to_path_buf()),

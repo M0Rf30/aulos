@@ -221,7 +221,7 @@ impl PlaybackBackend for LocalBackend {
         // Clear any stale ICY title from a previous radio stream before
         // dispatching — a non-radio source should never show one.
         *self.icy_title.lock() = None;
-        match source {
+        let result = match source {
             TrackSource::LocalFile(path) => self.play_local_file(path),
             TrackSource::HttpStream {
                 url,
@@ -233,7 +233,13 @@ impl PlaybackBackend for LocalBackend {
             TrackSource::MpdFile(_) => Err(PlayerError(
                 "MPD files should use MpdBackend, not LocalBackend".to_string(),
             )),
+        };
+        // The engine retires the old stream before opening the new one, so a
+        // failed play leaves it silent: don't report Playing/Paused.
+        if result.is_err() {
+            self.state = PlaybackState::Stopped;
         }
+        result
     }
 
     fn pause(&mut self) -> Result<(), PlayerError> {

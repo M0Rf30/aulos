@@ -319,6 +319,16 @@ fn transcode(
     let max_frames =
         end.map(|e| ((e - start.unwrap_or(0.0)).max(0.0) * f64::from(src_rate)).round() as u64);
 
+    // Frames this job will decode, for progress: a CUE track is a slice of
+    // the file, so dividing by the whole file's frames would under-report.
+    let window_frames = max_frames.or_else(|| {
+        let skipped = (start.unwrap_or(0.0).max(0.0) * f64::from(src_rate)).round() as u64;
+        source
+            .total_frames
+            .filter(|_| start.is_some())
+            .map(|t| t.saturating_sub(skipped))
+    });
+
     const CHUNK_FRAMES: usize = 8192;
     let mut buf = vec![0f32; CHUNK_FRAMES * src_channels.max(1) as usize];
     let mut frames_done: u64 = 0;
@@ -354,7 +364,8 @@ fn transcode(
         }
 
         job.progress.store(
-            progress_base + source.progress_permille(frames_done) * progress_span / 1000,
+            progress_base
+                + source.progress_permille(frames_done, window_frames) * progress_span / 1000,
             Ordering::Relaxed,
         );
     }
@@ -852,8 +863,10 @@ impl AudioSource {
 
     /// Progress in permille (0-1000), from decoded source frames when the
     /// total is known, else from bytes consumed out of the source file.
-    fn progress_permille(&self, frames_done: u64) -> u32 {
-        if let Some(total) = self.total_frames.filter(|&t| t > 0) {
+    /// `window_frames` is the span being decoded when it is less than the
+    /// whole file (a CUE track).
+    fn progress_permille(&self, frames_done: u64, window_frames: Option<u64>) -> u32 {
+        if let Some(total) = window_frames.or(self.total_frames).filter(|&t| t > 0) {
             ((frames_done.min(total) * 1000) / total) as u32
         } else if let Some(total) = self.file_len.filter(|&t| t > 0) {
             let done = self.read_bytes.load(Ordering::Relaxed);

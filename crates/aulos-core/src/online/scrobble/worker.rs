@@ -132,14 +132,23 @@ impl WorkerHandle {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn run(engine: &mut Engine, rx: mpsc::Receiver<Cmd>) {
+    let mut settings: Option<WorkerSettings> = None;
+    // Re-read the credentials of services that had none (a locked keyring
+    // may be open by now) so their queued listens can go out.
+    let rebuild = |engine: &mut Engine, settings: &Option<WorkerSettings>| {
+        if let (true, Some(settings)) = (engine.has_unavailable(), settings) {
+            apply_settings(engine, settings);
+        }
+    };
     loop {
         let wait = engine
             .next_retry_in(Instant::now())
             .unwrap_or(Duration::from_secs(3600));
         match rx.recv_timeout(wait) {
-            Ok(Cmd::Configure(settings)) => {
-                engine.set_backends(build_backends(&settings));
+            Ok(Cmd::Configure(new)) => {
+                apply_settings(engine, &new);
                 engine.flush_all(Instant::now(), true);
+                settings = Some(new);
             }
             Ok(Cmd::NowPlaying(t)) => engine.now_playing(&t),
             Ok(Cmd::Scrobble(t)) => engine.scrobble(t, Instant::now()),
@@ -155,29 +164,51 @@ fn run(engine: &mut Engine, rx: mpsc::Receiver<Cmd>) {
                 }
             }
             Ok(Cmd::Purge(service)) => engine.purge(service),
-            Ok(Cmd::FlushNow) => engine.flush_all(Instant::now(), true),
-            Err(RecvTimeoutError::Timeout) => engine.flush_all(Instant::now(), false),
+            Ok(Cmd::FlushNow) => {
+                rebuild(engine, &settings);
+                engine.flush_all(Instant::now(), true);
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                rebuild(engine, &settings);
+                engine.flush_all(Instant::now(), false);
+            }
             Err(RecvTimeoutError::Disconnected) => break,
         }
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-/// Instantiate a backend for every enabled service that has credentials.
-fn build_backends(settings: &WorkerSettings) -> Vec<Box<dyn Scrobbler>> {
-    let secret = |id: String| {
-        crate::credentials::retrieve_password(&id)
-            .ok()
-            .flatten()
-            .filter(|s| !s.is_empty())
+fn apply_settings(engine: &mut Engine, settings: &WorkerSettings) {
+    let (backends, unavailable) = build_backends(settings);
+    engine.set_backends(backends);
+    engine.set_unavailable(unavailable);
+}
+
+/// A service that is enabled but has no live backend, with why.
+#[cfg(not(target_arch = "wasm32"))]
+type Unavailable = (Service, String);
+
+#[cfg(not(target_arch = "wasm32"))]
+/// Instantiate a backend for every enabled service that has credentials; the
+/// rest are returned with the reason, so their listens still get queued.
+fn build_backends(settings: &WorkerSettings) -> (Vec<Box<dyn Scrobbler>>, Vec<Unavailable>) {
+    let secret = |id: String| match crate::credentials::retrieve_password(&id) {
+        Ok(s) => Ok(s.filter(|s| !s.is_empty())),
+        Err(e) => Err(format!("Could not read credentials: {e}")),
     };
     let mut out: Vec<Box<dyn Scrobbler>> = Vec::new();
-    if settings.listenbrainz
-        && let Some(token) = secret(keys::listenbrainz_token())
-    {
-        out.push(Box::new(ListenBrainz::new(token)));
+    let mut missing: Vec<Unavailable> = Vec::new();
+    if settings.listenbrainz {
+        match secret(keys::listenbrainz_token()) {
+            Ok(Some(token)) => out.push(Box::new(ListenBrainz::new(token))),
+            Ok(None) => missing.push((Service::ListenBrainz, "Not signed in".into())),
+            Err(e) => missing.push((Service::ListenBrainz, e)),
+        }
     }
-    let lastfm_secret = secret(keys::lastfm_secret()).unwrap_or_default();
+    let lastfm_secret = secret(keys::lastfm_secret())
+        .ok()
+        .flatten()
+        .unwrap_or_default();
     for (enabled, service) in [
         (settings.lastfm, Service::LastFm),
         (settings.librefm, Service::LibreFm),
@@ -188,17 +219,26 @@ fn build_backends(settings: &WorkerSettings) -> Vec<Box<dyn Scrobbler>> {
         let Some(endpoint) = Endpoint::for_service(service) else {
             continue;
         };
-        let Some(session) = secret(keys::session_key(service)) else {
-            continue;
+        let session = match secret(keys::session_key(service)) {
+            Ok(Some(session)) => session,
+            Ok(None) => {
+                missing.push((service, "Not signed in".into()));
+                continue;
+            }
+            Err(e) => {
+                missing.push((service, e));
+                continue;
+            }
         };
         let (key, sec) =
             audioscrobbler::api_credentials(service, &settings.lastfm_api_key, &lastfm_secret);
         if key.is_empty() || sec.is_empty() {
+            missing.push((service, "Missing API credentials".into()));
             continue;
         }
         out.push(Box::new(Audioscrobbler::new(endpoint, key, sec, session)));
     }
-    out
+    (out, missing)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -210,6 +250,9 @@ struct Backoff {
 /// Queue + backends + retry state. Single-threaded; driven by [`run`].
 pub struct Engine {
     backends: Vec<Box<dyn Scrobbler>>,
+    /// Enabled services without a live backend: listens are still queued for
+    /// them and go out once a rebuild succeeds.
+    unavailable: Vec<Service>,
     queue: Queue,
     backoff: HashMap<Service, Backoff>,
     shared: Arc<Mutex<Shared>>,
@@ -220,6 +263,7 @@ impl Engine {
         queue.prune(unix_now());
         let engine = Self {
             backends: Vec::new(),
+            unavailable: Vec::new(),
             queue,
             backoff: HashMap::new(),
             shared,
@@ -230,9 +274,25 @@ impl Engine {
 
     pub fn set_backends(&mut self, backends: Vec<Box<dyn Scrobbler>>) {
         self.backends = backends;
+        self.unavailable.clear();
         self.backoff.clear();
         self.shared.lock().errors.clear();
         self.publish();
+    }
+
+    /// Record enabled services that have no backend (call after
+    /// [`Self::set_backends`]) and surface why.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn set_unavailable(&mut self, unavailable: Vec<Unavailable>) {
+        for (service, reason) in unavailable {
+            self.set_error(service, Some(reason));
+            self.unavailable.push(service);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn has_unavailable(&self) -> bool {
+        !self.unavailable.is_empty()
     }
 
     fn publish(&self) {
@@ -274,10 +334,10 @@ impl Engine {
     /// Queue a finished listen for every active service and try to send it.
     pub fn scrobble(&mut self, track: ScrobbleTrack, now: Instant) {
         let services: Vec<Service> = self.backends.iter().map(|b| b.service()).collect();
-        if services.is_empty() {
+        if services.is_empty() && self.unavailable.is_empty() {
             return;
         }
-        for s in &services {
+        for s in services.iter().chain(&self.unavailable) {
             self.queue.push(*s, track.clone());
         }
         self.save();

@@ -174,6 +174,8 @@ impl ArtistInfoWanted {
 pub struct ArtistInfoStore {
     index_path: PathBuf,
     images_dir: PathBuf,
+    /// Serialises `put`'s read-modify-write of the index.
+    index_lock: std::sync::Mutex<()>,
 }
 
 impl ArtistInfoStore {
@@ -191,6 +193,7 @@ impl ArtistInfoStore {
         Self {
             index_path: root.join("index.json"),
             images_dir,
+            index_lock: std::sync::Mutex::new(()),
         }
     }
 
@@ -226,6 +229,10 @@ impl ArtistInfoStore {
 
     /// Records a fetch outcome (positive or negative) for `key`.
     pub fn put(&self, key: &str, entry: ArtistInfoEntry) {
+        let _guard = self
+            .index_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut index = self.load_index();
         index.insert(key.to_string(), entry);
         self.save_index(&index);
@@ -316,17 +323,17 @@ pub fn parse_deezer_image_url(json: &str, artist_name: &str) -> Option<String> {
 fn fetch_deezer_image_url(
     client: &crate::http::blocking::Client,
     artist_name: &str,
-) -> Option<String> {
+) -> Result<Option<String>, ()> {
     let url = format!(
         "{DEEZER_SEARCH_URL}?q={}&limit=5",
         urlencoding::encode(artist_name)
     );
-    let resp = client.get(&url).send().ok()?;
+    let resp = client.get(&url).send().map_err(drop)?;
     if !resp.status().is_success() {
-        return None;
+        return Err(());
     }
-    let body = resp.text().ok()?;
-    parse_deezer_image_url(&body, artist_name)
+    let body = resp.text().map_err(drop)?;
+    Ok(parse_deezer_image_url(&body, artist_name))
 }
 
 // ── Wikipedia (biography) ───────────────────────────────────────────────
@@ -357,7 +364,7 @@ pub fn parse_wikipedia_extract(json: &str) -> Option<String> {
 fn fetch_wikipedia_bio(
     client: &crate::http::blocking::Client,
     artist_name: &str,
-) -> Option<String> {
+) -> Result<Option<String>, ()> {
     let url = format!(
         "{WIKIPEDIA_SUMMARY_URL}/{}",
         urlencoding::encode(artist_name)
@@ -366,12 +373,16 @@ fn fetch_wikipedia_bio(
         .get(&url)
         .header(reqwest::header::ACCEPT, "application/json")
         .send()
-        .ok()?;
-    if !resp.status().is_success() {
-        return None;
+        .map_err(drop)?;
+    // A 404 is Wikipedia saying there is no such page: a real "nothing".
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
     }
-    let body = resp.text().ok()?;
-    parse_wikipedia_extract(&body)
+    if !resp.status().is_success() {
+        return Err(());
+    }
+    let body = resp.text().map_err(drop)?;
+    Ok(parse_wikipedia_extract(&body))
 }
 
 /// A dedicated blocking client, so every request here carries an identifying User-Agent, as public
@@ -389,12 +400,20 @@ fn http_client() -> &'static crate::http::blocking::Client {
     &CLIENT
 }
 
-fn download_image(client: &crate::http::blocking::Client, url: &str) -> Option<Vec<u8>> {
-    let resp = client.get(url).send().ok()?;
+/// Unwraps a fetch result, recording a transport failure in `failed`.
+fn settle<T>(r: Result<Option<T>, ()>, failed: &mut bool) -> Option<T> {
+    r.unwrap_or_else(|()| {
+        *failed = true;
+        None
+    })
+}
+
+fn download_image(client: &crate::http::blocking::Client, url: &str) -> Result<Vec<u8>, ()> {
+    let resp = client.get(url).send().map_err(drop)?;
     if !resp.status().is_success() {
-        return None;
+        return Err(());
     }
-    crate::online::read_capped_body(resp, MAX_IMAGE_BYTES).ok()
+    crate::online::read_capped_body(resp, MAX_IMAGE_BYTES).map_err(drop)
 }
 
 /// Resolves one artist's info via Aulos's own keyless online agents
@@ -424,15 +443,18 @@ pub fn resolve_via_agents(
     }
 
     let client = http_client();
+    // A failed request is not "nothing found": it must not be cached as such.
+    let mut failed = false;
     let image_url = wanted
         .photo
-        .then(|| fetch_deezer_image_url(client, name))
+        .then(|| settle(fetch_deezer_image_url(client, name), &mut failed))
         .flatten();
     let bio = wanted
         .bio
-        .then(|| fetch_wikipedia_bio(client, name))
+        .then(|| settle(fetch_wikipedia_bio(client, name), &mut failed))
         .flatten();
-    let raw_image = image_url.and_then(|url| download_image(client, &url));
+    let raw_image =
+        image_url.and_then(|url| settle(download_image(client, &url).map(Some), &mut failed));
 
     let image = raw_image.as_deref().and_then(|bytes| {
         if wanted == ArtistInfoWanted::ALL {
@@ -446,15 +468,17 @@ pub fn resolve_via_agents(
 
     if wanted == ArtistInfoWanted::ALL {
         let negative = bio.is_none() && image.is_none();
-        store.put(
-            &key,
-            ArtistInfoEntry {
-                bio: bio.clone(),
-                image_cached: image.is_some(),
-                fetched_at: now,
-                negative,
-            },
-        );
+        if !(negative && failed) {
+            store.put(
+                &key,
+                ArtistInfoEntry {
+                    bio: bio.clone(),
+                    image_cached: image.is_some(),
+                    fetched_at: now,
+                    negative,
+                },
+            );
+        }
     }
 
     ArtistInfoOutcome {
@@ -486,9 +510,10 @@ pub async fn resolve_via_provider(
         };
     }
 
-    let (bio, raw_image) = match provider.get_artist_info(name).await {
-        Ok(Some(result)) => (result.bio, result.image_bytes),
-        Ok(None) | Err(_) => (None, None),
+    let (bio, raw_image, failed) = match provider.get_artist_info(name).await {
+        Ok(Some(result)) => (result.bio, result.image_bytes, false),
+        Ok(None) => (None, None, false),
+        Err(_) => (None, None, true),
     };
 
     let name = name.to_string();
@@ -503,15 +528,18 @@ pub async fn resolve_via_provider(
         });
 
         let negative = bio.is_none() && image.is_none();
-        store.put(
-            &key,
-            ArtistInfoEntry {
-                bio: bio.clone(),
-                image_cached: image.is_some(),
-                fetched_at: now,
-                negative,
-            },
-        );
+        // A failed request is not "nothing found": don't cache it as such.
+        if !(negative && failed) {
+            store.put(
+                &key,
+                ArtistInfoEntry {
+                    bio: bio.clone(),
+                    image_cached: image.is_some(),
+                    fetched_at: now,
+                    negative,
+                },
+            );
+        }
 
         ArtistInfoOutcome { name, bio, image }
     })

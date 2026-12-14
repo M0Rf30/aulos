@@ -314,8 +314,8 @@ fn push_pictures(visuals: Vec<Visual>, out: &mut Vec<Picture>) {
 /// Parse a ReplayGain value string like "-6.5 dB" or "-6.5" into an f32.
 fn parse_replay_gain(s: &str) -> Option<f32> {
     s.trim()
-        .trim_end_matches(" dB")
-        .trim_end_matches(" db")
+        .trim_end_matches(['B', 'b'])
+        .trim_end_matches(['D', 'd'])
         .trim()
         .parse::<f32>()
         .ok()
@@ -474,6 +474,8 @@ mod tests {
     fn replay_gain_parsing_rejects_non_finite_values() {
         assert_eq!(parse_replay_gain("-6.5 dB"), Some(-6.5));
         assert_eq!(parse_replay_gain(" 3.25"), Some(3.25));
+        assert_eq!(parse_replay_gain("-6.5dB"), Some(-6.5));
+        assert_eq!(parse_replay_gain("+1.0 db"), Some(1.0));
         for bad in ["nan", "NaN dB", "inf", "-inf dB", "1e999", "loud"] {
             assert_eq!(parse_replay_gain(bad), None, "{bad}");
         }

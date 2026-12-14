@@ -1421,9 +1421,17 @@ fn fmt_dur(secs: i64) -> String {
 fn plain_text(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut in_tag = false;
-    for c in html.chars() {
+    let mut chars = html.chars().peekable();
+    while let Some(c) = chars.next() {
         match c {
-            '<' => in_tag = true,
+            // A lone "<" ("a < b") is text; a tag starts with a letter, "/" or "!".
+            '<' if !in_tag
+                && chars
+                    .peek()
+                    .is_some_and(|n| n.is_ascii_alphabetic() || matches!(n, '/' | '!')) =>
+            {
+                in_tag = true
+            }
             '>' if in_tag => {
                 in_tag = false;
                 out.push(' ');
@@ -1432,14 +1440,48 @@ fn plain_text(html: &str) -> String {
             _ => {}
         }
     }
-    let out = out
-        .replace("&nbsp;", " ")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&amp;", "&");
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut decoded = String::with_capacity(out.len());
+    let mut rest = out.as_str();
+    while let Some(at) = rest.find('&') {
+        decoded.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let entity = rest
+            .find(';')
+            .filter(|&end| end <= 10)
+            .and_then(|end| entity_char(&rest[1..end]).map(|c| (c, end)));
+        match entity {
+            Some((c, end)) => {
+                decoded.push(c);
+                rest = &rest[end + 1..];
+            }
+            None => {
+                decoded.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    decoded.push_str(rest);
+    decoded.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The character a named or numeric entity (without `&` and `;`) stands for.
+fn entity_char(name: &str) -> Option<char> {
+    match name {
+        "nbsp" => Some(' '),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        "amp" => Some('&'),
+        _ => {
+            let num = name.strip_prefix('#')?;
+            let code = match num.strip_prefix(['x', 'X']) {
+                Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                None => num.parse().ok()?,
+            };
+            char::from_u32(code)
+        }
+    }
 }
 
 // -- actions ----------------------------------------------------------------------------------
@@ -1547,5 +1589,25 @@ fn play_episode(app: &mut AulosApp, id: i64, cx: &mut Context<AulosApp>) {
                 app.run(seek, cx);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_text;
+
+    #[test]
+    fn plain_text_strips_tags_and_keeps_lone_angle() {
+        assert_eq!(plain_text("<p>a < b</p><br/>c"), "a < b c");
+        assert_eq!(plain_text("1<2 and 3>2"), "1<2 and 3>2");
+    }
+
+    #[test]
+    fn plain_text_decodes_entities() {
+        assert_eq!(
+            plain_text("Tom &amp; Jerry&#39;s &#x41;&#66; &lt;b&gt;"),
+            "Tom & Jerry's AB <b>"
+        );
+        assert_eq!(plain_text("&amp;lt; &bogus; &"), "&lt; &bogus; &");
     }
 }

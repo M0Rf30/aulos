@@ -58,7 +58,7 @@ fn mpris_seek_fraction(
     let duration_us = duration.as_micros() as i64;
     (duration_us > 0).then(|| {
         let target_us = if relative {
-            position.as_micros() as i64 + offset_us
+            (position.as_micros() as i64).saturating_add(offset_us)
         } else {
             offset_us
         };
@@ -1313,13 +1313,13 @@ impl Session {
             .library
             .tracks
             .iter()
-            .find(|t| &*t.provider_id == provider_id && t.id.to_string() == track_id)
+            .find(|t| &*t.provider_id == provider_id && t.has_key(track_id))
             .map(|t| &**t)
             .or(self
                 .playback
                 .current_track
                 .as_ref()
-                .filter(|t| &*t.provider_id == provider_id && t.id.to_string() == track_id))
+                .filter(|t| &*t.provider_id == provider_id && t.has_key(track_id)))
             .cloned();
         if let Some(track) = track {
             self.playback

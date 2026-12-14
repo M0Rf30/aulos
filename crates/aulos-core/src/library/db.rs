@@ -17,7 +17,7 @@ use std::time::Duration;
 /// server response (dates, bit depth, release types, suffix, ...). Bump it
 /// whenever a parser change should reach already-stored rows: on the next
 /// open every local file is re-probed and every remote library re-synced.
-const PARSER_VERSION: i64 = 1;
+const PARSER_VERSION: i64 = 2;
 
 /// Base schema for the tracks table.
 const SCHEMA_BASE: &str = "
@@ -833,9 +833,10 @@ impl LibraryDb {
             .execute(
                 "INSERT INTO tracks (path, title, artist, album_artist, album, genre,
                  track_number, disc_number, year, duration_ms, bitrate, sample_rate, mtime,
-                 provider, provider_track_id, bit_depth, release_type, added_at, suffix)
+                 provider, provider_track_id, bit_depth, release_type, added_at, suffix,
+                 rg_track_gain, rg_album_gain)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                         ?17, ?18, ?19)
+                         ?17, ?18, ?19, ?20, ?21)
                  ON CONFLICT(provider, path) DO UPDATE SET
                     release_type=excluded.release_type, suffix=excluded.suffix,
                     added_at=CASE WHEN tracks.added_at = 0 THEN excluded.mtime / 1000
@@ -847,7 +848,9 @@ impl LibraryDb {
                     duration_ms=excluded.duration_ms, bitrate=excluded.bitrate,
                     sample_rate=excluded.sample_rate, mtime=excluded.mtime,
                     provider_track_id=excluded.provider_track_id,
-                    bit_depth=excluded.bit_depth",
+                    bit_depth=excluded.bit_depth,
+                    rg_track_gain=excluded.rg_track_gain,
+                    rg_album_gain=excluded.rg_album_gain",
                 params![
                     track.path.to_string_lossy().as_ref(),
                     track.title,
@@ -872,6 +875,8 @@ impl LibraryDb {
                         crate::unix_now()
                     },
                     track.suffix,
+                    track.rg_track_gain,
+                    track.rg_album_gain,
                 ],
             )
             .map_err(|e| format!("Upsert error: {e}"))?;
@@ -2977,6 +2982,21 @@ mod tests {
             1
         );
         assert_eq!(db.all_tracks(None).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn upsert_round_trips_replay_gain() {
+        let db = LibraryDb::open_memory().unwrap();
+        insert_local(&db, Path::new("/music/rg.flac"));
+        let mut track = db.all_tracks(None).unwrap().remove(0);
+        track.rg_track_gain = Some(-6.5);
+        track.rg_album_gain = Some(-7.25);
+        db.upsert_track(&track, 1).unwrap();
+        let track = db.all_tracks(None).unwrap().remove(0);
+        assert_eq!(
+            (track.rg_track_gain, track.rg_album_gain),
+            (Some(-6.5), Some(-7.25))
+        );
     }
 
     #[test]

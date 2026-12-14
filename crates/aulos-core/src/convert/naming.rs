@@ -117,6 +117,10 @@ pub fn expand(pattern: &str, fields: &NameFields) -> Vec<String> {
     segments
 }
 
+/// Cap on a `{track:0N}` zero-pad width: a pattern is user input and the
+/// width is allocated verbatim.
+const MAX_PAD_WIDTH: usize = 32;
+
 /// Expands the `{token}`s of one path segment.
 fn expand_segment(segment: &str, fields: &NameFields) -> String {
     let mut out = String::new();
@@ -136,7 +140,8 @@ fn expand_segment(segment: &str, fields: &NameFields) -> String {
             .parse::<usize>()
             .ok()
             .filter(|_| spec.starts_with('0'))
-            .unwrap_or(0);
+            .unwrap_or(0)
+            .min(MAX_PAD_WIDTH);
         match fields.value(name.trim(), width) {
             Some(value) => out.push_str(&value),
             None => {
@@ -233,6 +238,12 @@ mod tests {
         assert_eq!(expand("{track}", &fields()), ["3"]);
         assert_eq!(expand("{track:03}", &fields()), ["003"]);
         assert_eq!(expand("{disc}-{track:02}", &fields()), ["1-03"]);
+    }
+
+    #[test]
+    fn pad_width_is_clamped() {
+        let out = expand("{track:0999999999999}", &fields());
+        assert_eq!(out[0].len(), MAX_PAD_WIDTH);
     }
 
     #[test]

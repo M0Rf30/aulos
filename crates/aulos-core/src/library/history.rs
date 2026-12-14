@@ -16,8 +16,9 @@
 
 use super::LibraryDb;
 use super::Track;
+use super::compilations;
 use rusqlite::{ToSql, params};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 /// Provider whose tracks live in the library database.
@@ -278,7 +279,12 @@ impl LibraryDb {
         Ok(())
     }
 
-    fn query_albums(&self, sql: &str, params: &[&dyn ToSql]) -> Result<Vec<AlbumRef>, String> {
+    fn query_albums(
+        &self,
+        provider: &str,
+        sql: &str,
+        params: &[&dyn ToSql],
+    ) -> Result<Vec<AlbumRef>, String> {
         let mut stmt = self
             .conn
             .prepare(sql)
@@ -294,8 +300,69 @@ impl LibraryDb {
                 })
             })
             .map_err(|e| format!("Album query error: {e}"))?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(|e| format!("Album row error: {e}"))
+        let mut albums = rows
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("Album row error: {e}"))?;
+        self.merge_compilations(provider, &mut albums)?;
+        Ok(albums)
+    }
+
+    /// Re-keys `albums` the way the in-memory library does
+    /// ([`compilations::group_compilations`]): the SQL groups by the stored
+    /// `album_artist`, which splits a compilation into one card per artist.
+    /// Rows of one compilation collapse into a single "Various Artists"
+    /// entry, at the first one's position.
+    fn merge_compilations(&self, provider: &str, albums: &mut Vec<AlbumRef>) -> Result<(), String> {
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "SELECT id, path, title, artist, album_artist, album, genre,
+                        track_number, disc_number, year, duration_ms, bitrate, sample_rate,
+                        provider, provider_track_id, is_favorite, rating, rg_track_gain,
+                        rg_album_gain, bit_depth, release_type, added_at, favorited_at, suffix
+                 FROM tracks
+                 WHERE provider = ?1 AND album IN (
+                     SELECT album FROM tracks WHERE provider = ?1 AND album != ''
+                     GROUP BY album HAVING COUNT(DISTINCT artist) >= ?2)",
+            )
+            .map_err(|e| format!("Compilation query error: {e}"))?;
+        let mut candidates = stmt
+            .query_map(
+                params![provider, compilations::MIN_COMPILATION_ARTISTS as i64],
+                Self::row_to_track,
+            )
+            .map_err(|e| format!("Compilation query error: {e}"))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("Compilation row error: {e}"))?;
+        if candidates.is_empty() {
+            return Ok(());
+        }
+        compilations::group_compilations(&mut candidates);
+        let names: HashSet<&str> = candidates
+            .iter()
+            .filter(|t| compilations::is_various_artists(&t.album_artist))
+            .map(|t| t.album.as_str())
+            .collect();
+
+        let mut merged: Vec<AlbumRef> = Vec::with_capacity(albums.len());
+        for mut a in albums.drain(..) {
+            if names.contains(a.name.as_str()) {
+                a.artist = compilations::VARIOUS_ARTISTS.to_owned();
+            }
+            match merged
+                .iter_mut()
+                .find(|m| m.artist == a.artist && m.name == a.name)
+            {
+                Some(m) => {
+                    m.year = m.year.max(a.year);
+                    m.plays += a.plays;
+                    m.timestamp = m.timestamp.max(a.timestamp);
+                }
+                None => merged.push(a),
+            }
+        }
+        *albums = merged;
+        Ok(())
     }
 
     /// Distinct tracks, most recently played first.
@@ -337,7 +404,7 @@ impl LibraryDb {
              ORDER BY MAX(h.played_at) DESC, MAX(h.id) DESC
              LIMIT ?2"
         );
-        self.query_albums(&sql, &[&provider, &limit])
+        self.query_albums(provider, &sql, &[&provider, &limit])
     }
 
     /// Albums ranked by how often they were played since `since` (Unix
@@ -362,7 +429,7 @@ impl LibraryDb {
                       COUNT(h.id) DESC, MAX(h.played_at) DESC
              LIMIT ?3"
         );
-        self.query_albums(&sql, &[&provider, &since, &limit])
+        self.query_albums(provider, &sql, &[&provider, &since, &limit])
     }
 
     /// Artists ranked by play count since `since` (`0` for all time).
@@ -409,7 +476,7 @@ impl LibraryDb {
              ORDER BY MAX(t.added_at) DESC, t.album_artist, t.album
              LIMIT ?2"
         );
-        self.query_albums(&sql, &[&provider, &limit])
+        self.query_albums(provider, &sql, &[&provider, &limit])
     }
 
     /// Albums never played, or not played since `now - REDISCOVER_AFTER_SECS`
@@ -430,7 +497,7 @@ impl LibraryDb {
              ORDER BY CASE WHEN COUNT(h.id) = 0 THEN 0 ELSE 1 END, RANDOM()
              LIMIT ?3"
         );
-        self.query_albums(&sql, &[&provider, &cutoff, &limit])
+        self.query_albums(provider, &sql, &[&provider, &cutoff, &limit])
     }
 
     /// Random albums.
@@ -443,7 +510,7 @@ impl LibraryDb {
              ORDER BY RANDOM()
              LIMIT ?2"
         );
-        self.query_albums(&sql, &[&provider, &limit])
+        self.query_albums(provider, &sql, &[&provider, &limit])
     }
 
     /// Decades (`1970`, `1980`, …) that have at least one dated album,
@@ -486,7 +553,7 @@ impl LibraryDb {
              HAVING MAX(t.year) BETWEEN ?2 AND ?3
              ORDER BY MAX(t.year), t.album_artist, t.album"
         );
-        self.query_albums(&sql, &[&provider, &from, &to])
+        self.query_albums(provider, &sql, &[&provider, &from, &to])
     }
 
     /// Number of distinct albums for a provider.
@@ -1025,6 +1092,27 @@ mod tests {
         let b2 = add(&db, "/m/b2.flac", "Beta", "B", 1984, 300);
         let c1 = add(&db, "/m/c1.flac", "Gamma", "C", 1991, 200);
         (db, [a1, a2, b1, b2, c1])
+    }
+
+    #[test]
+    fn shelves_merge_a_compilation_into_one_various_artists_album() {
+        let db = LibraryDb::open_memory().unwrap();
+        for (i, artist) in ["A", "B", "C", "D"].iter().enumerate() {
+            let id = add(
+                &db,
+                &format!("/m/comp/{i}.flac"),
+                artist,
+                "Hits",
+                2001,
+                10 + i as i64,
+            );
+            play_at(&db, id, 100 + i as i64);
+        }
+        let recent = db.recently_added_albums("local", 10).unwrap();
+        assert_eq!(recent.len(), 1, "{recent:?}");
+        assert_eq!(recent[0].artist, "Various Artists");
+        let played = db.recently_played_albums("local", 10).unwrap();
+        assert_eq!((played.len(), played[0].plays), (1, 4));
     }
 
     #[test]
