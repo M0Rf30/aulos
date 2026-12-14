@@ -52,7 +52,7 @@ orf-api.workspace = true
 parking_lot = "0.13"
 
 # Database for music library
-rusqlite = { version = "0.43", features = ["bundled", "functions"] }
+rusqlite = { version = "0.44", features = ["bundled", "functions"] }
 
 # Lyrics fetching and AutoEQ profile fetching
 reqwest.workspace = true
@@ -124,7 +124,7 @@ notify = "9"
 open.workspace = true
 reqwest = { workspace = true, features = ["blocking", "rustls"] }
 # Downloadable preset packs (`visualizer::packs`); the browser has no files to unpack into.
-lactea-host = { version = "0.3.5", features = ["packs"], optional = true }
+lactea-host = { version = "0.3.6", features = ["packs"], optional = true }
 i18n-embed = { workspace = true, features = ["desktop-requester"] }
 
 # Android: reqwest's default rustls verifier (rustls-platform-verifier) needs a
@@ -203,9 +203,9 @@ web-sys = { version = "0.3", features = [
 # resolves, so there is one copy of SQLite in the module. `wasm-bindgen`
 # provides the host functions (clock, randomness, sleep, localtime) SQLite
 # imports; without it the web build fails to link.
-sqlite-wasm-rs = { version = "0.6.3", default-features = false, features = ["wasm-bindgen"] }
+sqlite-wasm-rs = { version = "0.7.0", default-features = false, features = ["bindings", "wasm-bindgen"] }
 # Commit hook: tells `web_fs::persist` that the database changed.
-rusqlite = { version = "0.43", features = ["hooks"] }
+rusqlite = { version = "0.44", features = ["hooks"] }
 gloo-timers = { version = "0.4", features = ["futures"] }
 send_wrapper = { version = "0.6", features = ["futures"] }
 i18n-embed = { workspace = true, features = ["web-sys-requester"] }

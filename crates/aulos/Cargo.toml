@@ -21,7 +21,7 @@ i18n-embed-fl.workspace = true
 tracing.workspace = true
 # The visualizer engine and its wgpu (31, the one gpui-ce's renderer is patched to, see the root
 # manifest); lactea-render selects the wgpu backends per target.
-lactea = "0.3.5"
+lactea = "0.3.6"
 wgpu = { version = "31", default-features = false }
 
 # The gpui-ce build: desktop (Linux, FreeBSD, macOS, Windows) and the browser.
@@ -50,8 +50,8 @@ gpui_ce_wgpu = { version = "0.3.0", features = ["custom-gpu"] }
 # Desktop only: the tokio runtime behind the session's effects, the log, the native dialogs, and
 # lactea's own-device helpers (read-back). The browser has none of them.
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
-lactea-host = "0.3.5"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+lactea-host = "0.3.6"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 gpui_platform = { package = "gpui_ce_platform", version = "0.3.0" }
 # Native file and folder pickers (XDG desktop portal).
@@ -66,12 +66,13 @@ objc2 = "0.6"
 
 # The mini player's always-on-top request: `_NET_WM_STATE` on X11, the window level on macOS.
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.x11rb]
+# 0.13: the major gpui-ce's X11 backend resolves, so there is one copy.
 version = "0.13"
 # Linux only: the system tray icon (StatusNotifierItem, pure Rust over D-Bus, no GTK).
 [target.'cfg(target_os = "linux")'.dependencies]
 # The Settings portal: the desktop's palette, accent, text scale and fonts (`system_look`).
 ashpd.workspace = true
-ksni = { version = "0.3.7", default-features = false, features = ["tokio"] }
+ksni = { version = "0.3.9", default-features = false, features = ["tokio"] }
 
 # Windows: the media session (SMTC) binds to the native window handle.
 [target.'cfg(windows)'.dependencies]
@@ -91,12 +92,12 @@ gpui = { package = "gpui-ce", version = "0.3.0", default-features = false, featu
 gpui_mobile = { package = "gpui_ce_mobile", version = "0.3.0" }
 # Text input element (selection, clipboard, IME, caret) for the search box and forms.
 gpui_ce_elements = "0.3.0"
-lactea-host = "0.3.5"
+lactea-host = "0.3.6"
 chrono = "0.4"
 log = "0.4"
 image.workspace = true
 tokio = { workspace = true, features = ["full"] }
-tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 futures = "0.3"
 web-time = "1"
 tagcore.workspace = true
@@ -116,7 +117,7 @@ web-sys = { version = "0.3", features = [
     "Window", "Document", "HtmlCanvasElement", "Element", "Navigator", "Blob", "BlobPropertyBag", "Url",
 ] }
 tracing-web = "0.1"
-tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std", "fmt", "tracing-log"] }
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["registry", "std", "fmt", "tracing-log"] }
 
 # Embeds the icon in the Windows executable (see `build.rs`).
 [target.'cfg(windows)'.build-dependencies]

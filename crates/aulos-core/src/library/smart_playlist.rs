@@ -1000,12 +1000,15 @@ mod tests {
     }
 
     fn bound_text(param: &dyn rusqlite::types::ToSql) -> String {
-        use rusqlite::types::{ToSqlOutput, Value, ValueRef};
-        match param.to_sql().expect("bindable value") {
-            ToSqlOutput::Borrowed(ValueRef::Text(b)) => String::from_utf8_lossy(b).into_owned(),
-            ToSqlOutput::Owned(Value::Text(s)) => s,
-            other => panic!("expected a text parameter, got {other:?}"),
-        }
+        // Bind it for real: `typeof` rejects anything that is not text.
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        let (kind, text): (String, String) = conn
+            .query_row("SELECT typeof(?1), ?1", [param], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .expect("bindable value");
+        assert_eq!(kind, "text", "expected a text parameter");
+        text
     }
 
     #[test]
