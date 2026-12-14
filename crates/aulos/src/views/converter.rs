@@ -308,9 +308,11 @@ fn header(env: &Env, config: &Config, compact: bool) -> Div {
         .flex()
         .flex_row()
         .items_center()
-        .gap(dp(12.0))
+        .flex_wrap()
+        .gap_x(dp(12.0))
+        .gap_y(dp(4.0))
         .min_w_0()
-        .child(page_title(aulos_core::fl!("converter-title"), pal.text))
+        .child(page_title(aulos_core::fl!("converter-title"), pal.text).flex_none())
         .child(tag_badge(
             aulos_core::fl!("converter-lab-badge"),
             pal.text_1,
@@ -319,15 +321,20 @@ fn header(env: &Env, config: &Config, compact: bool) -> Div {
         ));
     if !compact {
         row = row
+            // The title keeps its size; when the note (long in some languages) and folder do not
+            // fit beside it, the row wraps them onto a line of their own.
             .child(
                 div()
-                    .flex_none()
+                    .min_w_0()
+                    .truncate()
                     .text_size(dp(14.0))
                     .text_color(pal.text_2)
                     .child(aulos_core::fl!("converter-experimental-note")),
             )
             .child(
                 div()
+                    .flex_shrink_0()
+                    .max_w(dp(240.0))
                     .min_w_0()
                     .truncate()
                     .font_family(font_mono())
@@ -388,67 +395,35 @@ fn banner(
 
 // ---------------------------------------------------------------- queue
 
-/// A text-only 28 dp button (the design's "Clear finished").
+/// The design's 28 dp "Clear finished" button.
 fn ghost_button(env: &Env, id: &'static str, label: String, intent: Intent) -> impl IntoElement {
-    let pal = env.pal;
-    div()
-        .id(id)
-        .flex_none()
-        .flex()
-        .items_center()
-        .h(dp(28.0))
-        .px(dp(10.0))
-        .rounded(dp(radius::SM))
-        .text_size(dp(13.0))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(pal.text_1)
-        .whitespace_nowrap()
-        .cursor_pointer()
-        .hover(move |s| s.bg(pal.text.opacity(0.07)))
-        .child(label)
+    Pill::new(id, label, PillKind::Ghost)
+        .height(28.0)
         .on_click(env.click(intent))
 }
 
 /// The design's 28 dp "Pause" pill; reads "Resume" with a play glyph while the queue is paused.
 fn pause_pill(env: &Env, paused: bool) -> impl IntoElement {
-    let pal = env.pal;
-    let (label, glyph, tip) = if paused {
+    let (label, glyph, tip, intent) = if paused {
         (
             aulos_core::fl!("converter-resume"),
             Icon::Play,
             aulos_core::fl!("converter-resume-tooltip"),
+            Intent::Resume,
         )
     } else {
         (
             aulos_core::fl!("pause"),
             Icon::Pause,
             aulos_core::fl!("converter-pause-tooltip"),
+            Intent::Pause,
         )
     };
-    div()
-        .id("converter-pause")
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(dp(6.0))
-        .h(dp(28.0))
-        .px(dp(10.0))
-        .rounded(dp(14.0))
-        .bg(pal.surface_hi)
-        .text_size(dp(13.0))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(pal.text)
-        .whitespace_nowrap()
-        .cursor_pointer()
-        .hover(move |s| s.bg(pal.stroke_strong))
-        .tooltip(crate::widgets::tip(tip))
-        .child(icon(glyph, 12.0, true, pal.text))
-        .child(label)
-        .on_click(env.click(if paused {
-            Intent::Resume
-        } else {
-            Intent::Pause
-        }))
+    Pill::new("converter-pause", label, PillKind::Secondary)
+        .icon(glyph)
+        .height(28.0)
+        .tip(tip)
+        .on_click(env.click(intent))
 }
 
 /// Everything a job row draws, copied out of the job so the list closure can own it.
@@ -857,8 +832,10 @@ fn queue(app: &AulosApp, env: &Env) -> Div {
     let mut head = div()
         .flex()
         .flex_row()
+        .flex_wrap()
         .items_center()
-        .gap(dp(8.0))
+        .gap_x(dp(8.0))
+        .gap_y(dp(6.0))
         .w_full()
         .child(
             div()
@@ -998,13 +975,15 @@ fn field_label(pal: &Palette, text: String, dim: bool) -> Div {
         .child(text)
 }
 
-/// A labelled column of the settings grid.
+/// A labelled column of the settings grid. The control sits at the bottom, so the controls of a
+/// row line up when one label wraps (long translations: "Frequenza di campionamento").
 fn labelled(pal: &Palette, label: String, dim: bool, control: impl IntoElement) -> Div {
     div()
         .flex_1()
         .min_w_0()
         .flex()
         .flex_col()
+        .justify_between()
         .gap(dp(6.0))
         .child(field_label(pal, label, dim))
         .child(control)
@@ -1511,6 +1490,7 @@ fn folder_section(env: &Env, config: &Config) -> Div {
             div()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .gap(dp(8.0))
                 .when(can_change, |d| {
                     d.child(
