@@ -193,6 +193,12 @@ fn mpd_err<E: std::fmt::Display>(op: &str) -> impl FnOnce(E) -> ProviderError {
     super::wrap_err("MPD", op)
 }
 
+/// Whether a sticker command failed only because the sticker (or song) does
+/// not exist (`ACK 50`, `ACK_ERROR_NO_EXIST`), as opposed to a real failure.
+fn is_no_such_sticker(e: &mpd_client::client::CommandError) -> bool {
+    matches!(e, mpd_client::client::CommandError::ErrorResponse { error, .. } if error.code == 50)
+}
+
 /// Configuration for connecting to an MPD server.
 #[derive(Debug, Clone)]
 pub struct MpdConfig {
@@ -1188,12 +1194,16 @@ impl MusicProvider for MpdProvider {
         // Check current favorite state
         let is_fav = match client.command(StickerGet::new(&uri, "favorite")).await {
             Ok(s) => s.value == "1",
-            Err(_) => false,
+            Err(e) if is_no_such_sticker(&e) => false,
+            Err(e) => return Err(mpd_err("sticker get favorite")(e)),
         };
 
         if is_fav {
             // Remove favorite sticker
-            let _ = client.command(StickerDelete::new(&uri, "favorite")).await;
+            client
+                .command(StickerDelete::new(&uri, "favorite"))
+                .await
+                .map_err(mpd_err("sticker delete favorite"))?;
             Ok(false)
         } else {
             client
@@ -1222,8 +1232,12 @@ impl MusicProvider for MpdProvider {
         let client = self.get_client()?;
         if rating == 0 {
             // Clear rating
-            let _ = client.command(StickerDelete::new(&uri, "rating")).await;
-            Ok(())
+            match client.command(StickerDelete::new(&uri, "rating")).await {
+                Ok(_) => Ok(()),
+                // Already unrated.
+                Err(e) if is_no_such_sticker(&e) => Ok(()),
+                Err(e) => Err(mpd_err("sticker delete rating")(e)),
+            }
         } else {
             let val = rating.min(5).to_string();
             client

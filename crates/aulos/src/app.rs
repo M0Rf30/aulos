@@ -119,6 +119,8 @@ pub struct AulosApp {
     /// Bumped whenever art in flight or finished no longer matches the cover or the density.
     pub(crate) art_gen: u64,
     pub(crate) art_dirty: bool,
+    /// Replaced backdrop/cover images, freed from the window's atlas on the next frame.
+    pub(crate) art_stale: Vec<Arc<RenderImage>>,
     pub(crate) art_scale: f32,
 
     pub focus: FocusHandle,
@@ -242,6 +244,7 @@ impl AulosApp {
             art_pending: None,
             art_gen: 0,
             art_dirty: true,
+            art_stale: Vec::new(),
             art_scale: window.scale_factor(),
             focus: cx.focus_handle(),
             host: crate::host::HostState::default(),
@@ -519,7 +522,12 @@ impl Render for AulosApp {
             crate::framestats::begin_render();
         }
         self.note_viewport(window);
-        for old in self.covers.take_stale() {
+        for old in self
+            .covers
+            .take_stale()
+            .into_iter()
+            .chain(self.art_stale.drain(..))
+        {
             window.drop_image(old).ok();
         }
         if !self.visualizer_open {

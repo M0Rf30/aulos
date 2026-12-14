@@ -384,8 +384,9 @@ const MAX_DOWNLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const PROGRESS_STEP_BYTES: u64 = 128 * 1024;
 
 /// Downloads an episode's enclosure to `<data dir>/podcast_downloads` for
-/// offline playback and records the resulting path in the online store. A
-/// partial file is removed on failure or cancellation. `on_progress` gets
+/// offline playback and records the resulting path in the online store. The
+/// transfer goes to `<file>.part`, renamed into place only once complete, so a
+/// failure or cancellation never touches an already downloaded file. `on_progress` gets
 /// `(bytes received, total bytes if the server announced them)` after every
 /// [`PROGRESS_STEP_BYTES`]; raising `cancel` stops the transfer at the next
 /// chunk. Returns the downloaded file's path.
@@ -399,6 +400,7 @@ pub fn download_episode(
         .map_err(|e| DownloadError::Failed(format!("Create download dir error: {e}")))?;
     let ext = episode_file_extension(&episode.mime, &episode.enclosure_url);
     let dest = dir.join(format!("{}.{ext}", episode.id));
+    let part = dir.join(format!("{}.{ext}.part", episode.id));
 
     let write_result = (|| -> Result<(), DownloadError> {
         let mut response = super::HTTP_CLIENT
@@ -412,13 +414,13 @@ pub fn download_episode(
                 DownloadError::Failed(format!("Download response error: {}", e.without_url()))
             })?;
         let total = response.content_length().filter(|&n| n > 0);
-        let mut file = std::fs::File::create(&dest)
+        let mut file = std::fs::File::create(&part)
             .map_err(|e| DownloadError::Failed(format!("Create download file error: {e}")))?;
         copy_with_progress(&mut response, &mut file, total, cancel, &mut on_progress)
     })();
 
     if let Err(e) = write_result {
-        let _ = std::fs::remove_file(&dest);
+        let _ = std::fs::remove_file(&part);
         return Err(e);
     }
 
@@ -426,16 +428,19 @@ pub fn download_episode(
     let recorded = OnlineStore::open_default()
         .and_then(|store| store.set_episode_downloaded_path(episode.id, &path));
     match recorded {
-        Ok(true) => Ok(path),
+        Ok(true) => std::fs::rename(&part, &dest).map(|()| path).map_err(|e| {
+            let _ = std::fs::remove_file(&part);
+            DownloadError::Failed(format!("Finalize download error: {e}"))
+        }),
         Ok(false) => {
             // The show was unsubscribed mid-transfer: nothing refers to the file.
-            let _ = std::fs::remove_file(&dest);
+            let _ = std::fs::remove_file(&part);
             Err(DownloadError::Failed(
                 "Download discarded: the episode is no longer subscribed".to_owned(),
             ))
         }
         Err(e) => {
-            let _ = std::fs::remove_file(&dest);
+            let _ = std::fs::remove_file(&part);
             Err(DownloadError::Failed(e))
         }
     }

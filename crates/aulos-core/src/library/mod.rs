@@ -147,11 +147,17 @@ pub struct Track {
 }
 
 /// The suffix of a file path or streaming URI, lowercase without the dot,
-/// ignoring any `?query` or `#fragment`; empty when there is none, or it is
+/// ignoring any `?query` or `#fragment` of a URI; empty when there is none, or it is
 /// too long or odd to be a file suffix.
 #[must_use]
 pub fn suffix_of(path: &str) -> String {
-    let end = path.find(['?', '#']).unwrap_or(path.len());
+    // Query and fragment only exist in URIs; in a local path `?`/`#` are
+    // ordinary file-name characters (`Album #1/01.flac`).
+    let end = if path.contains("://") {
+        path.find(['?', '#']).unwrap_or(path.len())
+    } else {
+        path.len()
+    };
     let name = path[..end].rsplit(['/', '\\']).next().unwrap_or_default();
     match name.rsplit_once('.') {
         Some((stem, ext))
@@ -526,6 +532,8 @@ mod derived_tests {
         assert_eq!(suffix_of("C:\\Music\\song.m4a"), "m4a");
         assert_eq!(suffix_of("http://host/stream/song.flac?token=a.b"), "flac");
         assert_eq!(suffix_of("http://host/rest/stream?id=al-42.x"), "");
+        assert_eq!(suffix_of("/music/Album #1/01.flac"), "flac");
+        assert_eq!(suffix_of("/music/What?/01.mp3"), "mp3");
         assert_eq!(suffix_of("dir.d/no-extension"), "");
         assert_eq!(suffix_of(".hidden"), "");
         assert_eq!(suffix_of("song.toolongsuffix"), "");

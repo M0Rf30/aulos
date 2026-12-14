@@ -353,6 +353,7 @@ struct SaveBatch {
 /// album-artist fallback): used to invalidate cached covers.
 #[must_use]
 pub fn library_album_key(tags: &Metadata) -> String {
+    // The scanner joins every ARTIST value with "; ".
     let artist = tags
         .get(keys::ALBUMARTIST)
         .filter(|a| !a.is_empty())
@@ -361,7 +362,7 @@ pub fn library_album_key(tags: &Metadata) -> String {
             if tags.get(keys::COMPILATION) == Some("1") {
                 crate::library::compilations::VARIOUS_ARTISTS.to_owned()
             } else {
-                tags.get(keys::ARTIST).unwrap_or_default().to_owned()
+                tags.get_all(keys::ARTIST).join("; ")
             }
         });
     CoverArt::album_key(&artist, tags.get(keys::ALBUM).unwrap_or_default())
@@ -1123,7 +1124,29 @@ impl TaggerState {
     /// Records the result of writing `file`. Returns the batch summary when
     /// that was the last write of the batch.
     pub fn finish_save(&mut self, file: FileId, result: Result<(), String>) -> Option<SaveSummary> {
-        let batch = self.save.as_mut()?;
+        let Some(batch) = self.save.as_mut() else {
+            // The batch was dropped by `abort_jobs`, but a write that still
+            // finished is on disk: record it and let the library refresh.
+            if result.is_err() {
+                return None;
+            }
+            let f = self.files.iter_mut().find(|f| f.id == file)?;
+            let album_keys: Vec<String> =
+                [library_album_key(&f.original), library_album_key(&f.edited)]
+                    .into_iter()
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
+            f.original = f.edited.clone();
+            f.status = FileStatus::Saved;
+            let written = vec![f.path.clone()];
+            self.refresh_all();
+            return Some(SaveSummary {
+                written,
+                failed: 0,
+                album_keys,
+            });
+        };
         batch.pending = batch.pending.saturating_sub(1);
         if let Some(f) = self.files.iter_mut().find(|f| f.id == file) {
             match result {

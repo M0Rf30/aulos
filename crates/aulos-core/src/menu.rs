@@ -9,58 +9,11 @@
 //! functions order them, drop empty ones and produce [`MenuSpec`] nodes that
 //! any UI toolkit can render. Icon names are freedesktop symbolic names.
 //!
-//! Translated static labels are resolved once per process (the UI language
-//! is fixed at startup) and handed out as `&'static str`, so a row only
-//! allocates for what is really per-row — its messages and playlist names.
+//! Translated labels are resolved each time a spec is built, because the UI
+//! language can change at runtime.
 
 use crate::fl;
 use std::borrow::Cow;
-use std::sync::LazyLock;
-
-/// Translated labels that never vary per row.
-struct Labels {
-    play: String,
-    play_album: String,
-    play_next: String,
-    add_to_queue: String,
-    add_to_playlist: String,
-    go_to_album: String,
-    go_to_artist: String,
-    properties: String,
-    edit_tags: String,
-    edit_album_tags: String,
-    lookup_musicbrainz: String,
-    scan_acoustid: String,
-}
-
-/// The UI language is chosen once in `main` before any view is built (see
-/// `i18n::init`), so these never go stale. A `static` borrow is `'static`,
-/// which is what the menu elements require.
-static LABELS: LazyLock<Labels> = LazyLock::new(|| Labels {
-    play: fl!("play"),
-    play_album: fl!("play-album"),
-    play_next: fl!("queue-play-next"),
-    add_to_queue: fl!("queue-add"),
-    add_to_playlist: fl!("menu-add-to-playlist"),
-    go_to_album: fl!("menu-go-to-album"),
-    go_to_artist: fl!("menu-go-to-artist"),
-    properties: fl!("properties"),
-    edit_tags: fl!("menu-edit-tags"),
-    edit_album_tags: fl!("menu-edit-album-tags"),
-    lookup_musicbrainz: fl!("menu-lookup-musicbrainz"),
-    scan_acoustid: fl!("menu-scan-acoustid"),
-});
-
-/// The translated "Properties" caption, shared with the quality-cell button's
-/// tooltip so rows don't format it again.
-#[must_use]
-pub fn properties_label() -> &'static str {
-    &LABELS.properties
-}
-
-fn label(text: &'static str) -> Cow<'static, str> {
-    Cow::Borrowed(text)
-}
 
 /// Renderer-independent description of one menu node.
 #[derive(Debug, Clone, PartialEq)]
@@ -172,20 +125,20 @@ impl<M> MenuEntry<M> for TrackMenuAction<M> {
     }
 
     fn into_spec(self) -> Option<MenuSpec<M>> {
-        let item = |text: &'static String, icon, message| {
+        let item = |text: String, icon, message| {
             Some(MenuSpec::Item {
-                label: label(text),
+                label: Cow::Owned(text),
                 icon: Some(icon),
                 message,
             })
         };
         match self {
-            Self::Play(m) => item(&LABELS.play, "media-playback-start-symbolic", m),
-            Self::PlayNext(m) => item(&LABELS.play_next, "go-next-symbolic", m),
-            Self::AddToQueue(m) => item(&LABELS.add_to_queue, "view-list-ordered-symbolic", m),
+            Self::Play(m) => item(fl!("play"), "media-playback-start-symbolic", m),
+            Self::PlayNext(m) => item(fl!("queue-play-next"), "go-next-symbolic", m),
+            Self::AddToQueue(m) => item(fl!("queue-add"), "view-list-ordered-symbolic", m),
             Self::AddToPlaylist(playlists) if playlists.is_empty() => None,
             Self::AddToPlaylist(playlists) => Some(MenuSpec::Folder {
-                label: label(&LABELS.add_to_playlist),
+                label: Cow::Owned(fl!("menu-add-to-playlist")),
                 icon: Some("list-add-symbolic"),
                 children: playlists
                     .into_iter()
@@ -196,14 +149,14 @@ impl<M> MenuEntry<M> for TrackMenuAction<M> {
                     })
                     .collect(),
             }),
-            Self::GoToAlbum(m) => item(&LABELS.go_to_album, "media-optical-symbolic", m),
-            Self::GoToArtist(m) => item(&LABELS.go_to_artist, "system-users-symbolic", m),
-            Self::EditTags(m) => item(&LABELS.edit_tags, "document-edit-symbolic", m),
+            Self::GoToAlbum(m) => item(fl!("menu-go-to-album"), "media-optical-symbolic", m),
+            Self::GoToArtist(m) => item(fl!("menu-go-to-artist"), "system-users-symbolic", m),
+            Self::EditTags(m) => item(fl!("menu-edit-tags"), "document-edit-symbolic", m),
             Self::LookUpMusicBrainz(m) => {
-                item(&LABELS.lookup_musicbrainz, "system-search-symbolic", m)
+                item(fl!("menu-lookup-musicbrainz"), "system-search-symbolic", m)
             }
-            Self::ScanAcoustId(m) => item(&LABELS.scan_acoustid, "audio-x-generic-symbolic", m),
-            Self::Properties(m) => item(&LABELS.properties, "dialog-information-symbolic", m),
+            Self::ScanAcoustId(m) => item(fl!("menu-scan-acoustid"), "audio-x-generic-symbolic", m),
+            Self::Properties(m) => item(fl!("properties"), "dialog-information-symbolic", m),
         }
     }
 }
@@ -265,23 +218,23 @@ impl<M> MenuEntry<M> for AlbumMenuAction<M> {
     }
 
     fn into_spec(self) -> Option<MenuSpec<M>> {
-        let item = |text: &'static String, icon, message| {
+        let item = |text: String, icon, message| {
             Some(MenuSpec::Item {
-                label: label(text),
+                label: Cow::Owned(text),
                 icon: Some(icon),
                 message,
             })
         };
         match self {
-            Self::Play(m) => item(&LABELS.play_album, "media-playback-start-symbolic", m),
-            Self::PlayNext(m) => item(&LABELS.play_next, "go-next-symbolic", m),
-            Self::AddToQueue(m) => item(&LABELS.add_to_queue, "view-list-ordered-symbolic", m),
-            Self::EditTags(m) => item(&LABELS.edit_album_tags, "document-edit-symbolic", m),
+            Self::Play(m) => item(fl!("play-album"), "media-playback-start-symbolic", m),
+            Self::PlayNext(m) => item(fl!("queue-play-next"), "go-next-symbolic", m),
+            Self::AddToQueue(m) => item(fl!("queue-add"), "view-list-ordered-symbolic", m),
+            Self::EditTags(m) => item(fl!("menu-edit-album-tags"), "document-edit-symbolic", m),
             Self::LookUpMusicBrainz(m) => {
-                item(&LABELS.lookup_musicbrainz, "system-search-symbolic", m)
+                item(fl!("menu-lookup-musicbrainz"), "system-search-symbolic", m)
             }
-            Self::ScanAcoustId(m) => item(&LABELS.scan_acoustid, "audio-x-generic-symbolic", m),
-            Self::Properties(m) => item(&LABELS.properties, "dialog-information-symbolic", m),
+            Self::ScanAcoustId(m) => item(fl!("menu-scan-acoustid"), "audio-x-generic-symbolic", m),
+            Self::Properties(m) => item(fl!("properties"), "dialog-information-symbolic", m),
         }
     }
 }

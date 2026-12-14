@@ -61,12 +61,13 @@ impl AulosApp {
     pub fn sync_theme(&mut self, window: &Window, cx: &mut Context<Self>) {
         let dark = is_dark(self.session.config.config.theme_mode, window);
         let pal = self.base_palette(dark, cx);
-        if pal == self.pal {
+        let accent = self.accent_target(&pal, cx);
+        if pal == self.pal && accent == self.accent_to {
             return;
         }
         self.pal = pal;
         self.visualizer.update(cx, |v, _| v.set_palette(pal));
-        self.accent_to = self.accent_target(&pal, cx);
+        self.accent_to = accent;
         self.accent = self.accent_to;
         self.accent_from = self.accent_to;
         self.publish_theme(cx);
@@ -320,6 +321,12 @@ impl AulosApp {
         self.art_dirty = true;
     }
 
+    /// Drops the backdrop and large cover, queueing them for the window to free.
+    fn release_art(&mut self) {
+        self.art_stale.extend(self.backdrop.take());
+        self.art_stale.extend(self.cover_large.take());
+    }
+
     /// Re-derives the cover key of the current track and starts decoding its large art when it
     /// changed. Cheap when nothing is dirty.
     pub fn update_art(&mut self, cx: &mut Context<Self>) {
@@ -330,8 +337,7 @@ impl AulosApp {
             self.now_key = None;
             self.art_done = None;
             self.retarget_accent(None, cx);
-            self.backdrop = None;
-            self.cover_large = None;
+            self.release_art();
             return;
         };
         let key = track.cover_key();
@@ -352,8 +358,7 @@ impl AulosApp {
                 effect.spawn(&self.spawner, self.sink());
             }
             self.retarget_accent(None, cx);
-            self.backdrop = None;
-            self.cover_large = None;
+            self.release_art();
             return;
         };
         self.art_pending = Some(key.clone());
@@ -362,9 +367,16 @@ impl AulosApp {
         let large_dim = ((EXPANDED_COVER_DP * self.art_scale).ceil() as u32)
             .max(CoverArt::EXPANDED_COVER_MAX_DIM);
         self.spawner.spawn_blocking(move || {
-            let backdrop = CoverArt::blurred_backdrop(&bytes);
-            let accent = palette::extract(&bytes);
-            let large = CoverArt::decode_thumbnail(&bytes, large_dim);
+            // A panicking decode still reports (empty), or `art_pending` would never clear.
+            let (backdrop, accent, large) =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    (
+                        CoverArt::blurred_backdrop(&bytes),
+                        palette::extract(&bytes),
+                        CoverArt::decode_thumbnail(&bytes, large_dim),
+                    )
+                }))
+                .unwrap_or((None, None, None));
             let _ = tx.unbounded_send(Incoming::App(AppEvent::Art {
                 key,
                 generation,

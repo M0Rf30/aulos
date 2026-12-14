@@ -242,11 +242,23 @@ fn start<W>(
             scan,
         ));
     });
+    let job = target.clone();
     cx.spawn(async move |this, cx| {
+        let mut finished = false;
         while let Some(msg) = rx.next().await {
+            finished |= matches!(msg, Msg::Done(..));
             if this.update(cx, |app, cx| on_message(app, msg, cx)).is_err() {
-                break;
+                return;
             }
+        }
+        if !finished {
+            // The job panicked, so no `Done` came: free its slot.
+            this.update(cx, |app, cx| {
+                app.packs.jobs.remove(&job);
+                sync_status(app, cx);
+                cx.notify();
+            })
+            .ok();
         }
     })
     .detach();
@@ -303,7 +315,7 @@ fn sync_status(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     let status = match app.packs.jobs.get(&Target::Defaults) {
         Some(Phase::Download(done, Some(total))) if *total > 0 => Some(aulos_core::fl!(
             "viz-downloading-presets-percent",
-            percent = (done * 100 / total).to_string()
+            percent = (done * 100 / total).min(100).to_string()
         )),
         Some(_) => Some(aulos_core::fl!("viz-downloading-presets")),
         None => None,

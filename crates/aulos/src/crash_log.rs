@@ -48,8 +48,12 @@ pub fn install() {
                 .open(&path)
                 .and_then(|mut file| file.write_all(report.as_bytes()))
                 .is_ok();
+        // Only the UI thread's panic ends the process; a worker's is caught and must not stall
+        // behind a modal dialog.
         #[cfg(windows)]
-        message_box(&info.to_string(), written.then_some(&path));
+        if thread.name() == Some("main") {
+            message_box(&info.to_string(), written.then_some(&path));
+        }
         #[cfg(not(windows))]
         let _ = written;
         previous(info);

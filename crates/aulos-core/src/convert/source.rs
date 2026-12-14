@@ -40,11 +40,37 @@ pub(crate) fn cue_audio_path(cue_path: &Path, cue_text: &str) -> Option<PathBuf>
     if name.is_empty() || name == "." || name == ".." {
         return None;
     }
-    Some(
-        cue_path
-            .parent()
-            .map_or_else(|| PathBuf::from(name), |dir| dir.join(name)),
-    )
+    let dir = cue_path.parent().unwrap_or_else(|| Path::new(""));
+    let target = dir.join(name);
+    if target.exists() {
+        return Some(target);
+    }
+    // Rips are often renamed (`.wav` in the sheet, `.flac` on disk): fall
+    // back to a sibling sharing the cue's stem with an audio extension.
+    let stem = cue_path.file_stem()?;
+    let sibling = std::fs::read_dir(if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    })
+    .ok()
+    .and_then(|entries| {
+        let mut found: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_stem() == Some(stem)
+                    && p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                        playcore::format::SUPPORTED_EXTENSIONS
+                            .iter()
+                            .any(|s| s.eq_ignore_ascii_case(e))
+                    })
+            })
+            .collect();
+        found.sort();
+        found.into_iter().next()
+    });
+    Some(sibling.unwrap_or(target))
 }
 
 impl SourceInfo {
@@ -115,6 +141,19 @@ pub fn khz(hz: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cue_audio_falls_back_to_same_stem_sibling() {
+        let dir = std::env::temp_dir().join(format!("aulos-cue-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cue = dir.join("album.cue");
+        std::fs::write(dir.join("album.flac"), b"x").unwrap();
+        let text = "FILE \"album.wav\" WAVE\n";
+        assert_eq!(cue_audio_path(&cue, text), Some(dir.join("album.flac")));
+        std::fs::write(dir.join("album.wav"), b"x").unwrap();
+        assert_eq!(cue_audio_path(&cue, text), Some(dir.join("album.wav")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     fn info() -> SourceInfo {
         SourceInfo {
