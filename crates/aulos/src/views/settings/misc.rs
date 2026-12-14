@@ -128,7 +128,7 @@ pub fn tagger(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div 
                 .child(
                     div()
                         .w(dp(240.0))
-                        .child(TextField::new(env.f.acoustid_user.input()).placeholder(user_hint)),
+                        .child(env.f.acoustid_user.field().placeholder(user_hint)),
                 )
                 .child(save),
         ))

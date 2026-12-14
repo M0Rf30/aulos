@@ -301,7 +301,9 @@ fn auth_body(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
     let user_field = TextField::new(&draft.username)
         .placeholder(aulos_core::fl!("overlays-username"))
         .on_submit(move |window, cx| submit_user(window, cx));
-    let pass_field = TextField::new(draft.password.input())
+    let pass_field = draft
+        .password
+        .field()
         .placeholder(aulos_core::fl!("overlays-password"))
         .on_submit(move |window, cx| submit(window, cx));
     let labelled = |label: String, field: TextField| {

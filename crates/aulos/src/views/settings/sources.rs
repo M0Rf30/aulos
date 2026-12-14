@@ -519,10 +519,7 @@ fn input(field: &crate::widgets::InputField, hint: &str) -> impl IntoElement {
 }
 
 fn secret_input(secret: &SecretField) -> impl IntoElement {
-    div()
-        .w_full()
-        .max_w(dp(420.0))
-        .child(TextField::new(secret.input()))
+    div().w_full().max_w(dp(420.0)).child(secret.field())
 }
 
 fn editor(app: &mut AulosApp, env: &Env, at: CardRef, cx: &mut Context<AulosApp>) -> Div {

@@ -14,7 +14,7 @@
 //! TextField::new(&field).placeholder("Name").on_submit(|window, cx| { /* Enter */ })
 //! ```
 //!
-//! Not supported by the element yet: masked (password) text.
+//! Not supported by the element yet: masked (password) text; `SecretField` builds it on top.
 
 use gpui::ColorExt as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -26,7 +26,7 @@ use gpui::{
 };
 use gpui_ce_elements::editable_text::{
     EditableTextState, StringStorage,
-    actions::{DEFAULT_INPUT_CONTEXT, Enter, default_bindings},
+    actions::{DEFAULT_INPUT_CONTEXT, Enter, Redo, Undo, default_bindings},
     text_input,
 };
 
@@ -146,6 +146,8 @@ pub struct TextField {
     trailing: Option<AnyElement>,
     on_submit: Option<Callback>,
     on_cancel: Option<Callback>,
+    /// Undo and Redo handled by the field's owner instead of the element.
+    history: Option<(Callback, Callback)>,
 }
 
 impl TextField {
@@ -159,6 +161,7 @@ impl TextField {
             trailing: None,
             on_submit: None,
             on_cancel: None,
+            history: None,
         }
     }
 
@@ -198,6 +201,17 @@ impl TextField {
     /// Escape pressed in the field. Without a handler Escape blurs the field.
     pub fn on_cancel(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_cancel = Some(Box::new(handler));
+        self
+    }
+
+    /// Undo and Redo run these instead of the element's own history (a masked field, whose
+    /// element only knows the mask).
+    pub fn edit_history(
+        mut self,
+        undo: impl Fn(&mut Window, &mut App) + 'static,
+        redo: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.history = Some((Box::new(undo), Box::new(redo)));
         self
     }
 }
@@ -315,6 +329,18 @@ impl RenderOnce for TextField {
         }
         if let Some(trailing) = self.trailing {
             root = root.child(trailing);
+        }
+        // Captured on the way down, so the element (a descendant) never sees them.
+        if let Some((undo, redo)) = self.history {
+            root = root
+                .capture_action(move |_: &Undo, window, cx| {
+                    cx.stop_propagation();
+                    undo(window, cx);
+                })
+                .capture_action(move |_: &Redo, window, cx| {
+                    cx.stop_propagation();
+                    redo(window, cx);
+                });
         }
         root
     }

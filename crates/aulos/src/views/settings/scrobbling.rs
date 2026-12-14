@@ -297,7 +297,9 @@ fn service_card(
                         .mt(dp(8.0))
                         .child(
                             div().w_full().max_w(dp(320.0)).child(
-                                TextField::new(env.f.lb_token.input())
+                                env.f
+                                    .lb_token
+                                    .field()
                                     .placeholder(aulos_core::fl!("settings-lb-token-hint")),
                             ),
                         )
@@ -337,7 +339,9 @@ fn service_card(
                         )
                         .child(
                             div().w_full().max_w(dp(240.0)).child(
-                                TextField::new(env.f.lastfm_secret.input())
+                                env.f
+                                    .lastfm_secret
+                                    .field()
                                     .placeholder(aulos_core::fl!("settings-shared-secret")),
                             ),
                         )
