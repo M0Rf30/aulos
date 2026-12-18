@@ -440,8 +440,8 @@ fn artist_cell(
         .size(dp(cw))
         .child(avatar(app, &name, cw))
         .child(ring)
-        .child(more_trigger("more", "acell", 18.0, cx, move |_| {
-            menus::artist_menu(&more_name)
+        .child(more_trigger("more", "acell", 18.0, cx, move |app| {
+            menus::artist_menu(app, &more_name)
         }));
     div()
         .id(("artist", i))
@@ -451,7 +451,9 @@ fn artist_cell(
         .flex_none()
         .w(dp(cw))
         .cursor_pointer()
-        .on_context_menu(cx.entity(), move |_, _| menus::artist_menu(&menu_name))
+        .on_context_menu(cx.entity(), move |app, _| {
+            menus::artist_menu(app, &menu_name)
+        })
         .on_click(cx.listener(move |app, _, _, cx| {
             app.navigate(Route::Artist(open.clone()), cx);
         }))
@@ -569,7 +571,9 @@ pub(crate) fn artist_row_phone(
         .gap(dp(14.0))
         .rounded(dp(radius::SM))
         .cursor_pointer()
-        .on_context_menu(cx.entity(), move |_, _| menus::artist_menu(&menu_name))
+        .on_context_menu(cx.entity(), move |app, _| {
+            menus::artist_menu(app, &menu_name)
+        })
         .on_click(cx.listener(move |app, _, _, cx| {
             app.navigate(Route::Artist(open.clone()), cx);
         }))
@@ -597,8 +601,8 @@ pub(crate) fn artist_row_phone(
                         .child(summary),
                 ),
         )
-        .child(phone_more(("artist-more", i), pal, cx, move |_| {
-            menus::artist_menu(&more_name)
+        .child(phone_more(("artist-more", i), pal, cx, move |app| {
+            menus::artist_menu(app, &more_name)
         }))
         .into_any_element()
 }
@@ -638,7 +642,9 @@ fn artist_row(
         .rounded(dp(radius::SM))
         .cursor_pointer()
         .hover(move |s| s.bg(pal.hover))
-        .on_context_menu(cx.entity(), move |_, _| menus::artist_menu(&menu_name))
+        .on_context_menu(cx.entity(), move |app, _| {
+            menus::artist_menu(app, &menu_name)
+        })
         .on_click(cx.listener(move |app, _, _, cx| {
             app.navigate(Route::Artist(open.clone()), cx);
         }))
@@ -934,7 +940,7 @@ fn hero_buttons(idx: usize, name: &str, cx: &mut Context<AulosApp>) -> AnyElemen
             .disc(gpui::rgba(0xFFFFFF1F))
             .tip(aulos_core::fl!("artists-more"))
             .on_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
-                let menu = menus::artist_menu(&menu_name);
+                let menu = menus::artist_menu(app, &menu_name);
                 app.open_menu(menu, MenuAnchor::At(event.position()), window, cx);
             })),
         )

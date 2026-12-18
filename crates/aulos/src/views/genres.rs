@@ -855,8 +855,8 @@ fn top_artists(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
                 .cursor_pointer()
                 .text_size(dp(13.0))
                 .text_color(pal.text)
-                .on_context_menu_rounded(cx.entity(), 15.0, move |_, _| {
-                    menus::artist_menu(&menu_name)
+                .on_context_menu_rounded(cx.entity(), 15.0, move |app, _| {
+                    menus::artist_menu(app, &menu_name)
                 })
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.navigate(Route::Artist(open.clone()), cx);
