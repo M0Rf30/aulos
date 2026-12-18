@@ -1374,6 +1374,8 @@ settings-startup-source-title = Startup source
 settings-startup-source-desc = The library Aulos opens with.
 settings-autoplay-launch-title = Start playing on launch
 settings-autoplay-launch-desc = Plays your library as soon as it has loaded.
+settings-remember-queue-title = Remember queue on exit
+settings-remember-queue-desc = Restores your queue and position the next time Aulos starts, paused. Not used with MPD.
 
 # Settings page: desktop
 settings-desktop-note = Desktop integration
@@ -1409,7 +1411,7 @@ settings-kw-scrobbling = Scrobbling | Last.fm | ListenBrainz | Libre.fm | scrobb
 settings-kw-online = Artist biographies | Artist photos | Radio station icons | Online data | network | suggestions | Because you listened to
 settings-kw-tagger = AcoustID | Cover Art Archive
 settings-kw-appearance = Theme | Dark | Light | System | Tint | cover colour | Reduce motion | animations
-settings-kw-startup = Start playing on launch | auto-play | autoplay | Display name | greeting | username
+settings-kw-startup = Start playing on launch | auto-play | autoplay | Display name | greeting | username | Remember queue on exit
 settings-kw-desktop = Desktop | tray | window close
 settings-kw-about = version | license | GPL
 

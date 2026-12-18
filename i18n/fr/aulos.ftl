@@ -1375,6 +1375,8 @@ settings-startup-source-title = Source au démarrage
 settings-startup-source-desc = La bibliothèque avec laquelle Aulos s’ouvre.
 settings-autoplay-launch-title = Lancer la lecture au démarrage
 settings-autoplay-launch-desc = Lit votre bibliothèque dès qu’elle est chargée.
+settings-remember-queue-title = Mémoriser la file d’attente à la fermeture
+settings-remember-queue-desc = Rétablit la file d’attente et la position au prochain lancement, en pause. Sans effet avec MPD.
 
 # Settings page: desktop
 settings-desktop-note = Intégration au bureau
@@ -1410,7 +1412,7 @@ settings-kw-scrobbling = Scrobbling | Last.fm | ListenBrainz | Libre.fm | scrobb
 settings-kw-online = Biographies d’artistes | Photos d’artistes | Icônes des stations de radio | Données en ligne | réseau | suggestions | Parce que vous avez écouté
 settings-kw-tagger = AcoustID | Cover Art Archive
 settings-kw-appearance = Thème | Sombre | Clair | Système | Teinte | couleur de la pochette | Réduire les animations | animations
-settings-kw-startup = Lancer la lecture au démarrage | lecture automatique | Nom affiché | salutation | nom d’utilisateur
+settings-kw-startup = Lancer la lecture au démarrage | lecture automatique | Nom affiché | salutation | nom d’utilisateur | Mémoriser la file d’attente à la fermeture
 settings-kw-desktop = Bureau | zone de notification | fermeture de la fenêtre
 settings-kw-about = version | licence | GPL
 

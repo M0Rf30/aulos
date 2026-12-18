@@ -8,7 +8,7 @@
 
 use super::{
     ARTIST_INFO_CONCURRENCY, ArtistInfoState, ConfigState, ConvertState, EqualizerState, IconState,
-    PlaybackState, PlaylistsState, ProvidersState, RadioState, Session,
+    PlaybackState, PlaylistsState, ProvidersState, QueueMemory, RadioState, Session,
 };
 use crate::config::Config;
 use crate::library::artist_info::ArtistInfoStore;
@@ -21,6 +21,7 @@ use crate::library::{Album, Artist, Lyrics, Track};
 use crate::online::scrobble::ScrobbleController;
 use crate::player::eq_presets::EqPresetManager;
 use crate::player::extras::PlaybackExtrasState;
+use crate::player::saved_queue::QueueStore;
 use crate::provider::{MusicProvider, ProviderError, ProviderRegistry, ProviderType};
 use crate::tagger::TaggerState;
 use std::collections::{HashMap, HashSet};
@@ -92,6 +93,7 @@ fn session_with(config_path: Option<PathBuf>, config: Config) -> Session {
             window_focused: false,
             seeking: false,
             autoplay_pending: false,
+            queue_memory: QueueMemory::new(QueueStore::nowhere()),
             #[cfg(feature = "visualizer")]
             pcm_buffer: Arc::new(std::sync::Mutex::new(crate::player::pcm::PcmBuffer::new(
                 8192,

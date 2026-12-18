@@ -291,6 +291,7 @@ pub fn startup(app: &mut AulosApp, env: &Env, _cx: &mut Context<AulosApp>) -> Di
         .collect();
     let provider = cfg.startup_provider.trim().to_owned();
     let auto_play = cfg.auto_play_on_launch;
+    let remember_queue = cfg.remember_queue;
     let last_source = aulos_core::fl!("settings-startup-last-source");
     let mut ids: Vec<(String, String)> = vec![("last".to_owned(), last_source.clone())];
     ids.extend(app.session.providers.provider_list.iter().cloned());
@@ -346,6 +347,15 @@ pub fn startup(app: &mut AulosApp, env: &Env, _cx: &mut Context<AulosApp>) -> Di
                 app.session.config.config.auto_play_on_launch = on;
                 app.session.config.save();
             },
+        ))
+        .child(toggle_row(
+            env,
+            "set-remember-queue",
+            aulos_core::fl!("settings-remember-queue-title"),
+            aulos_core::fl!("settings-remember-queue-desc"),
+            false,
+            remember_queue,
+            |app, on, _, _| app.session.set_remember_queue(on),
         ))
 }
 

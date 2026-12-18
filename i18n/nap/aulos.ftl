@@ -1374,6 +1374,8 @@ settings-startup-source-title = Surgente 'e avvio
 settings-startup-source-desc = 'A libbreria cu 'a quale s'arape Aulos.
 settings-autoplay-launch-title = Accumincia a sunà all'avvio
 settings-autoplay-launch-desc = Sona 'a libbreria toja appena è carrecata.
+settings-remember-queue-title = Arricorda 'a coda quanno esce
+settings-remember-queue-desc = Mette 'a coda e 'a posizione comm'erano â prossima apertura, 'n pausa. Nun serve cu MPD.
 
 # Settings page: desktop
 settings-desktop-note = Ntegrazione cu 'o desktop
@@ -1409,7 +1411,7 @@ settings-kw-scrobbling = Scrobbling | Last.fm | ListenBrainz | Libre.fm | scrobb
 settings-kw-online = Biografie d' 'e artiste | Foto d' 'e artiste | Icone d' 'e stazione radio | Dati online | rete | suggerimente | Pecché hê ascutato
 settings-kw-tagger = AcoustID | Cover Art Archive
 settings-kw-appearance = Tema | Scuro | Chiaro | Sistema | Tinta | colore d' â copertina | Riduce 'e muvimiente | animazione
-settings-kw-startup = Accumincia a sunà all'avvio | riproduzzione automatica | autoplay | Nomme visualizzato | saluto | nomme utente
+settings-kw-startup = Accumincia a sunà all'avvio | riproduzzione automatica | autoplay | Nomme visualizzato | saluto | nomme utente | Arricorda 'a coda quanno esce
 settings-kw-desktop = Desktop | tray | chiusura d' â fenesta
 settings-kw-about = versione | licenza | GPL
 

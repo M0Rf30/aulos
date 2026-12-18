@@ -1374,6 +1374,8 @@ settings-startup-source-title = Açılış kaynağı
 settings-startup-source-desc = Aulos'un açıldığı kitaplık.
 settings-autoplay-launch-title = Açılışta oynatmaya başla
 settings-autoplay-launch-desc = Kitaplığınız yüklenir yüklenmez oynatır.
+settings-remember-queue-title = Çıkışta kuyruğu hatırla
+settings-remember-queue-desc = Bir sonraki açılışta kuyruğu ve konumu duraklatılmış olarak geri yükler. MPD ile kullanılmaz.
 
 # Settings page: desktop
 settings-desktop-note = Masaüstü entegrasyonu
@@ -1409,7 +1411,7 @@ settings-kw-scrobbling = Scrobble | Last.fm | ListenBrainz | Libre.fm | scrobble
 settings-kw-online = Sanatçı biyografileri | Sanatçı fotoğrafları | Radyo istasyonu simgeleri | Çevrimiçi veriler | ağ | öneriler | dinlediğiniz için
 settings-kw-tagger = AcoustID | Cover Art Archive
 settings-kw-appearance = Tema | Koyu | Açık | Sistem | Renk tonu | kapak rengi | Hareketi azalt | animasyonlar
-settings-kw-startup = Açılışta oynatmaya başla | otomatik oynatma | Görünen ad | karşılama | kullanıcı adı
+settings-kw-startup = Açılışta oynatmaya başla | otomatik oynatma | Görünen ad | karşılama | kullanıcı adı | Çıkışta kuyruğu hatırla
 settings-kw-desktop = Masaüstü | tepsi | pencere kapatma
 settings-kw-about = sürüm | lisans | GPL
 

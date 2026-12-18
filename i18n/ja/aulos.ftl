@@ -1217,6 +1217,8 @@ settings-startup-source-title = 起動時のソース
 settings-startup-source-desc = Aulos が開くときのライブラリです。
 settings-autoplay-launch-title = 起動時に再生を開始
 settings-autoplay-launch-desc = ライブラリの読み込みが終わり次第、再生を始めます。
+settings-remember-queue-title = 終了時にキューを記憶
+settings-remember-queue-desc = 次回の起動時にキューと再生位置を一時停止状態で復元します。MPD では使われません。
 
 # Settings page: desktop
 settings-desktop-note = デスクトップ連携
@@ -1252,7 +1254,7 @@ settings-kw-scrobbling = スクロブル | Last.fm | ListenBrainz | Libre.fm | �
 settings-kw-online = アーティストの紹介文 | アーティスト写真 | 放送局のアイコン | オンラインデータ | ネットワーク | おすすめ | よく聴いているあなたへ
 settings-kw-tagger = AcoustID | Cover Art Archive
 settings-kw-appearance = テーマ | ダーク | ライト | システム | 色付け | カバーの色 | アニメーションを減らす | Theme | Dark | Light
-settings-kw-startup = 起動時に再生を開始 | 自動再生 | 表示名 | あいさつ | ユーザー名 | autoplay
+settings-kw-startup = 起動時に再生を開始 | 自動再生 | 表示名 | あいさつ | ユーザー名 | autoplay | 終了時にキューを記憶
 settings-kw-desktop = デスクトップ | トレイ | ウィンドウを閉じる | Desktop | tray
 settings-kw-about = バージョン | ライセンス | GPL | version | license
 

@@ -1374,6 +1374,8 @@ settings-startup-source-title = Startkälla
 settings-startup-source-desc = Biblioteket som Aulos öppnas med.
 settings-autoplay-launch-title = Börja spela vid start
 settings-autoplay-launch-desc = Spelar ditt bibliotek så fort det har lästs in.
+settings-remember-queue-title = Kom ihåg kön vid avslut
+settings-remember-queue-desc = Återställer kön och positionen vid nästa start, pausad. Används inte med MPD.
 
 # Settings page: desktop
 settings-desktop-note = Skrivbordsintegration
@@ -1409,7 +1411,7 @@ settings-kw-scrobbling = Scrobbling | Last.fm | ListenBrainz | Libre.fm | scrobb
 settings-kw-online = Artistbiografier | Artistfoton | Ikoner för radiostationer | Onlinedata | nätverk | förslag | Eftersom du lyssnade på
 settings-kw-tagger = AcoustID | Cover Art Archive
 settings-kw-appearance = Tema | Mörkt | Ljust | System | Färgton | omslagsfärg | Minska rörelser | animationer
-settings-kw-startup = Börja spela vid start | automatisk uppspelning | Visningsnamn | hälsning | användarnamn
+settings-kw-startup = Börja spela vid start | automatisk uppspelning | Visningsnamn | hälsning | användarnamn | Kom ihåg kön vid avslut
 settings-kw-desktop = Skrivbord | systemfält | stäng fönster
 settings-kw-about = version | licens | GPL
 

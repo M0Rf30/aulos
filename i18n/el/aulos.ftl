@@ -1374,6 +1374,8 @@ settings-startup-source-title = Πηγή εκκίνησης
 settings-startup-source-desc = Η βιβλιοθήκη με την οποία ανοίγει το Aulos.
 settings-autoplay-launch-title = Έναρξη αναπαραγωγής κατά την εκκίνηση
 settings-autoplay-launch-desc = Παίζει τη βιβλιοθήκη σας μόλις φορτωθεί.
+settings-remember-queue-title = Απομνημόνευση ουράς κατά την έξοδο
+settings-remember-queue-desc = Επαναφέρει την ουρά και τη θέση σας στην επόμενη εκκίνηση, σε παύση. Δεν ισχύει με MPD.
 
 # Settings page: desktop
 settings-desktop-note = Ενσωμάτωση στην επιφάνεια εργασίας
@@ -1409,7 +1411,7 @@ settings-kw-scrobbling = Scrobbling | Last.fm | ListenBrainz | Libre.fm | scrobb
 settings-kw-online = Βιογραφικά καλλιτεχνών | Φωτογραφίες καλλιτεχνών | Εικονίδια ραδιοφωνικών σταθμών | Διαδικτυακά δεδομένα | δίκτυο | προτάσεις | Επειδή ακούσατε
 settings-kw-tagger = AcoustID | Cover Art Archive
 settings-kw-appearance = Θέμα | Σκούρο | Φωτεινό | Σύστημα | Χρωματισμός | χρώμα εξωφύλλου | Μείωση κίνησης | κινούμενα εφέ
-settings-kw-startup = Έναρξη αναπαραγωγής κατά την εκκίνηση | αυτόματη αναπαραγωγή | autoplay | Εμφανιζόμενο όνομα | χαιρετισμός | όνομα χρήστη
+settings-kw-startup = Έναρξη αναπαραγωγής κατά την εκκίνηση | αυτόματη αναπαραγωγή | autoplay | Εμφανιζόμενο όνομα | χαιρετισμός | όνομα χρήστη | Απομνημόνευση ουράς κατά την έξοδο
 settings-kw-desktop = Επιφάνεια εργασίας | περιοχή ειδοποιήσεων | κλείσιμο παραθύρου
 settings-kw-about = έκδοση | άδεια χρήσης | GPL
 

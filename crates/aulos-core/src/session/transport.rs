@@ -319,6 +319,8 @@ impl Session {
         let mut update = PlaybackUpdate::none();
         if let Some(player) = &mut self.playback.player {
             if player.state() == PlayerState::Stopped {
+                // A restored queue picks up where it was left.
+                let parked = player.is_parked().then(|| player.position());
                 let result = if !player.queue_is_empty() {
                     player.resume_queue()
                 } else if !self.library.tracks.is_empty() {
@@ -327,6 +329,9 @@ impl Session {
                     Ok(None)
                 };
                 update = self.start_or_log(result, "Resume from stopped failed");
+                if let Some(position) = parked {
+                    self.playback.position = position;
+                }
             } else {
                 let was_playing = player.state() == PlayerState::Playing;
                 if let Err(e) = player.toggle_playback() {
@@ -719,8 +724,10 @@ impl Session {
         let history = self
             .track_play_history()
             .map(|_| PlaybackEvent::PlayRecorded);
+        let queue_save = self.save_queue_if_due();
         update.also(Effect::batch([
             position_save,
+            queue_save,
             server_scrobble,
             mpris,
             extras,
@@ -811,6 +818,10 @@ impl Session {
     /// server's own "now playing" (once per track) and scrobble (at 50% of
     /// the duration or 4 minutes, whichever comes first).
     fn handle_scrobble(&mut self, track: Track) -> Effect<PlaybackEvent> {
+        // A restored track has not started: nothing to report to a server.
+        if self.playback.is_parked() {
+            return Effect::none();
+        }
         if self.playback.is_playing() {
             self.playback
                 .scrobble
@@ -906,6 +917,12 @@ impl Session {
                     }
                 }
             }
+            PlaybackEvent::QueueSaved(result) => {
+                if let Err(e) = result {
+                    tracing::warn!("Could not save the queue: {e}");
+                }
+                PlaybackUpdate::none()
+            }
             PlaybackEvent::PodcastPositionSaved
             | PlaybackEvent::InhibitReleased
             | PlaybackEvent::ServerScrobbled => PlaybackUpdate::none(),
@@ -976,6 +993,7 @@ impl Session {
         let status = match player.map(Player::state) {
             Some(PlayerState::Playing) => MprisStatus::Playing,
             Some(PlayerState::Paused) => MprisStatus::Paused,
+            Some(PlayerState::Stopped) if self.playback.is_parked() => MprisStatus::Paused,
             Some(PlayerState::Stopped) | None => MprisStatus::Stopped,
         };
         let loop_mode = match self.config.config.repeat_mode {

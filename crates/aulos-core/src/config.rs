@@ -441,6 +441,10 @@ pub struct Config {
     pub stop_after_current: bool,
     /// Start playing the library when the app launches.
     pub auto_play_on_launch: bool,
+    /// Keep the play queue (with its position, shuffle and repeat) between
+    /// runs and restore it, paused, at the next launch. On by default; not
+    /// used with an MPD source, which keeps its own queue.
+    pub remember_queue: bool,
     /// Rescan the library when files in the music folders change.
     pub watch_for_changes: bool,
     /// Dark, light, or follow the operating system.
@@ -598,6 +602,7 @@ impl Default for Config {
             gapless: true,
             stop_after_current: false,
             auto_play_on_launch: false,
+            remember_queue: true,
             watch_for_changes: true,
             theme_mode: ThemeMode::System,
             tint_ui_with_cover: true,
@@ -983,6 +988,7 @@ mod persistence_tests {
             gapless: false,
             stop_after_current: true,
             auto_play_on_launch: true,
+            remember_queue: false,
             watch_for_changes: false,
             tint_ui_with_cover: false,
             follow_system_colors: true,

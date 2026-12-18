@@ -541,7 +541,10 @@ fn android_main(android: AndroidApp) {
             // The activity can go away without the app's own quit path: write the settings
             // (the debounced writer thread would not be waited for) before the process ends.
             cx.on_app_quit(move |cx| {
-                let flushed = window.update(cx, |app, _, _| app.session.config.flush());
+                let flushed = window.update(cx, |app, _, _| {
+                    app.session.save_queue_now();
+                    app.session.config.flush();
+                });
                 async move {
                     drop(flushed);
                 }

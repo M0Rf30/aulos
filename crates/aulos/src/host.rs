@@ -135,6 +135,7 @@ impl AulosApp {
             // `cx.quit()`: write the geometry and the debounced settings before the process goes.
             cx.on_app_quit(|app, _| {
                 app.flush_geometry();
+                app.session.save_queue_now();
                 app.session.config.flush();
                 async {}
             }),

@@ -1374,6 +1374,8 @@ settings-startup-source-title = Startbron
 settings-startup-source-desc = De bibliotheek waarmee Aulos opent.
 settings-autoplay-launch-title = Afspelen starten bij opstarten
 settings-autoplay-launch-desc = Speelt je bibliotheek af zodra deze is geladen.
+settings-remember-queue-title = Wachtrij onthouden bij afsluiten
+settings-remember-queue-desc = Herstelt de wachtrij en positie bij de volgende start, gepauzeerd. Niet gebruikt met MPD.
 
 # Settings page: desktop
 settings-desktop-note = Bureaubladintegratie
@@ -1409,7 +1411,7 @@ settings-kw-scrobbling = Scrobbelen | Last.fm | ListenBrainz | Libre.fm | scrobb
 settings-kw-online = Artiestbiografieën | Artiestfoto's | Pictogrammen van radiozenders | Online gegevens | netwerk | suggesties | Omdat je luisterde naar
 settings-kw-tagger = AcoustID | Cover Art Archive
 settings-kw-appearance = Thema | Donker | Licht | Systeem | Inkleuren | hoeskleur | Beweging beperken | animaties
-settings-kw-startup = Afspelen starten bij opstarten | automatisch afspelen | autoplay | Weergavenaam | begroeting | gebruikersnaam
+settings-kw-startup = Afspelen starten bij opstarten | automatisch afspelen | autoplay | Weergavenaam | begroeting | gebruikersnaam | Wachtrij onthouden bij afsluiten
 settings-kw-desktop = Bureaublad | systeemvak | venster sluiten
 settings-kw-about = versie | licentie | GPL
 

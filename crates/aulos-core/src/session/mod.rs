@@ -31,6 +31,7 @@ mod podcasts;
 mod preferences;
 mod properties;
 mod providers;
+mod queue_memory;
 mod radio;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -58,6 +59,7 @@ pub use providers::{
     MpdConnected, MpdIdleOutcome, ProviderEvent, ProviderInitError, ProviderReinit, ProviderStatus,
     ProvidersState, SourceHealth, SourceInfo, SourceSwitch,
 };
+pub use queue_memory::QueueMemory;
 pub use radio::{RadioEvent, RadioNotice, RadioState, RadioUpdate};
 pub use transport::{SEEK_STEP, VOLUME_STEP};
 

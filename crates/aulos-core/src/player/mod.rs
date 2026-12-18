@@ -26,6 +26,7 @@ pub mod pcm;
 #[cfg(all(feature = "visualizer", target_os = "linux"))]
 pub mod pw_capture;
 pub mod queue;
+pub mod saved_queue;
 // The browser output's clock arithmetic; plain code, so it is tested natively.
 #[cfg(any(target_arch = "wasm32", test))]
 mod web_timeline;
@@ -170,6 +171,11 @@ pub struct Player {
     gapless: bool,
     /// Crossfade length in seconds; a crossfade needs the look-ahead too.
     crossfade_secs: f32,
+    /// Where a restored queue (see [`Self::restore_queue`]) resumes in its
+    /// current track. While set, nothing is loaded: the backend is stopped
+    /// and the next play starts the track at this position. Any explicit
+    /// start or stop of a track clears it.
+    parked: Option<Duration>,
 }
 
 impl Player {
@@ -192,6 +198,7 @@ impl Player {
             stop_after_each: false,
             gapless: true,
             crossfade_secs: 0.0,
+            parked: None,
         })
     }
 
@@ -239,6 +246,7 @@ impl Player {
     pub fn play_track(&mut self, track: &Track, source: TrackSource) -> Result<(), String> {
         // Any explicit start of a track supersedes a pending "stop after".
         self.set_stop_after_flag(false);
+        self.parked = None;
         // Select the appropriate backend based on the track source.
         match &source {
             TrackSource::LocalFile(_)
@@ -320,6 +328,7 @@ impl Player {
     /// (position 0, state `Stopped`) so a later `resume_queue()` picks up
     /// exactly where the user left off — see the `Message::Stop` contract.
     pub fn stop(&mut self) -> Result<(), String> {
+        self.parked = None;
         self.active_mut().stop().map_err(|e| e.to_string())?;
         self.invalidate_pre_queue();
         Ok(())
@@ -342,11 +351,18 @@ impl Player {
     /// Seek to a position.
     #[tracing::instrument(skip(self), level = "debug")]
     pub fn seek(&mut self, position: Duration) -> Result<(), String> {
+        if self.parked.is_some() {
+            self.parked = Some(position);
+            return Ok(());
+        }
         self.active_mut().seek(position).map_err(|e| e.to_string())
     }
 
     /// Get the current playback position from the active backend.
     pub fn position(&self) -> Duration {
+        if let Some(parked) = self.parked {
+            return parked;
+        }
         self.active().position()
     }
 
@@ -428,7 +444,53 @@ impl Player {
     /// something — e.g. after `Stop` or after the queue ran out under
     /// `RepeatMode::None`).
     pub fn resume_queue(&mut self) -> Result<Option<Track>, String> {
-        self.play_current()
+        let parked = self.parked;
+        let track = self.play_current()?;
+        // A restored queue resumes where it was left; a seek that fails only
+        // costs the position.
+        if let Some(position) = parked.filter(|p| !p.is_zero())
+            && track.is_some()
+            && let Err(e) = self.seek(position)
+        {
+            tracing::warn!("Could not seek to the restored position: {e}");
+        }
+        Ok(track)
+    }
+
+    /// Replaces the queue with `parts` (see [`queue::PlayQueue::restore`])
+    /// without playing anything: its current track is selected and waits,
+    /// stopped, to resume at `position` (see [`Self::is_parked`]). Returns
+    /// that track, `None` when `parts` cannot make a queue.
+    pub fn restore_queue(&mut self, parts: queue::QueueParts, position: Duration) -> Option<Track> {
+        if !self.queue.restore(parts) {
+            return None;
+        }
+        self.invalidate_pre_queue();
+        let track = self.queue.current().cloned()?;
+        self.current_track = Some(NowPlaying {
+            duration: track.duration,
+            track: track.clone(),
+        });
+        self.parked = Some(position);
+        Some(track)
+    }
+
+    /// Whether the queue was restored and nothing was started since: the
+    /// player is stopped but shows (and resumes) the saved track and
+    /// position, like a paused one.
+    pub fn is_parked(&self) -> bool {
+        self.parked.is_some()
+    }
+
+    /// The play queue's change counter (see
+    /// [`queue::PlayQueue::revision`]).
+    pub fn queue_revision(&self) -> u64 {
+        self.queue.revision()
+    }
+
+    /// The play queue, taken apart for saving.
+    pub fn queue_parts(&self) -> queue::QueueParts {
+        self.queue.parts()
     }
 
     /// Append tracks to the end of the queue. If the queue was empty,
@@ -695,9 +757,7 @@ impl Player {
         }
         match self.queue.previous(position) {
             Some(PreviousAction::Restart) => {
-                self.active_mut()
-                    .seek(Duration::ZERO)
-                    .map_err(|e| e.to_string())?;
+                self.seek(Duration::ZERO)?;
                 Ok(Some(PreviousResult::Restarted))
             }
             Some(PreviousAction::Track(track)) => {
@@ -988,5 +1048,48 @@ mod stop_after_tests {
         assert!(!party::stop_after_flag());
         assert_eq!(p.now_playing().map(|n| n.track.id), Some(2));
         assert_eq!(p.upcoming_len(), 1);
+    }
+
+    /// A restored queue shows its track and position without loading
+    /// anything, and any explicit stop or seek keeps that consistent.
+    #[test]
+    fn a_restored_queue_waits_parked_at_its_position() {
+        let mut source = Player::new(None).expect("player");
+        source.queue.set(vec![track(1), track(2), track(3)], 1);
+        let parts = source.queue_parts();
+
+        let mut p = Player::new(None).expect("player");
+        let current = p
+            .restore_queue(parts, Duration::from_secs(7))
+            .expect("restored");
+        assert_eq!(current.id, 2);
+        assert!(p.is_parked());
+        assert_eq!(p.state(), PlaybackState::Stopped);
+        assert_eq!(p.queue_index(), 1);
+        assert_eq!(p.now_playing().map(|n| n.track.id), Some(2));
+        assert_eq!(p.position(), Duration::from_secs(7));
+
+        // Seeking moves the parked position; nothing is loaded for it.
+        p.seek(Duration::from_secs(3)).expect("seek while parked");
+        assert_eq!(p.position(), Duration::from_secs(3));
+        assert!(p.is_parked());
+
+        // Stop gives up the position.
+        p.stop().expect("stop");
+        assert!(!p.is_parked());
+        assert_eq!(p.position(), Duration::ZERO);
+        assert_eq!(p.queue_index(), 1);
+    }
+
+    #[test]
+    fn an_inconsistent_snapshot_restores_nothing() {
+        let mut source = Player::new(None).expect("player");
+        source.queue.set(vec![track(1)], 0);
+        let mut parts = source.queue_parts();
+        parts.index = 5;
+        let mut p = Player::new(None).expect("player");
+        assert!(p.restore_queue(parts, Duration::ZERO).is_none());
+        assert!(!p.is_parked());
+        assert!(p.queue_is_empty());
     }
 }

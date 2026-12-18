@@ -1374,6 +1374,8 @@ settings-startup-source-title = Startquelle
 settings-startup-source-desc = Die Mediathek, mit der Aulos startet.
 settings-autoplay-launch-title = Beim Start mit der Wiedergabe beginnen
 settings-autoplay-launch-desc = Spielt deine Mediathek ab, sobald sie geladen ist.
+settings-remember-queue-title = Warteschlange beim Beenden merken
+settings-remember-queue-desc = Stellt beim nächsten Start die Warteschlange und die Position wieder her, pausiert. Mit MPD nicht verfügbar.
 
 # Settings page: desktop
 settings-desktop-note = Desktop-Integration
@@ -1409,7 +1411,7 @@ settings-kw-scrobbling = Scrobbling | Last.fm | ListenBrainz | Libre.fm | scrobb
 settings-kw-online = Künstlerbiografien | Künstlerfotos | Symbole der Radiosender | Online-Daten | Netzwerk | Vorschläge | Weil du gehört hast
 settings-kw-tagger = AcoustID | Cover Art Archive
 settings-kw-appearance = Design | Dunkel | Hell | System | Einfärben | Coverfarbe | Bewegung reduzieren | Animationen
-settings-kw-startup = Beim Start abspielen | Autoplay | Anzeigename | Begrüßung | Benutzername
+settings-kw-startup = Beim Start abspielen | Autoplay | Anzeigename | Begrüßung | Benutzername | Warteschlange beim Beenden merken
 settings-kw-desktop = Desktop | Tray | Fenster schließen
 settings-kw-about = Version | Lizenz | GPL
 

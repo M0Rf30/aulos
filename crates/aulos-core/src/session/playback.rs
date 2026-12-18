@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Gianluca Boiano
 // SPDX-License-Identifier: GPL-3.0-only
 
+use super::queue_memory::QueueMemory;
 use crate::config::Config;
 use crate::desktop::inhibit::InhibitToken;
 use crate::library::{Lyrics, LyricsProvider, Track};
@@ -9,6 +10,7 @@ use crate::online::scrobble::ScrobbleController;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::player::ActiveBackend;
 use crate::player::extras::PlaybackExtrasState;
+use crate::player::saved_queue::QueueStore;
 use crate::player::{Player, clamp_display_position};
 use crate::task::Effect;
 #[cfg(feature = "visualizer")]
@@ -40,6 +42,9 @@ pub enum PlaybackEvent {
     FilesRead { seq: u64, tracks: Vec<Track> },
     /// A podcast position write finished (nothing to do).
     PodcastPositionSaved,
+    /// A write of the saved queue finished (see
+    /// [`QueueMemory`](super::QueueMemory)); a failure is logged.
+    QueueSaved(Result<(), String>),
     /// A Subsonic server's now-playing / scrobble request finished (nothing
     /// to do; failures are logged where they happen).
     ServerScrobbled,
@@ -219,6 +224,8 @@ pub struct PlaybackState {
     /// The launch still has to start playback ("auto-play on launch");
     /// consumed when the library has loaded.
     pub autoplay_pending: bool,
+    /// The queue kept between runs (see [`QueueMemory`]).
+    pub(super) queue_memory: QueueMemory,
     /// The PCM tap the audio engine writes the visualizer's samples to (and
     /// the MPD capture thread, `player::pw_capture`); it
     /// follows the player across [`Session::recreate_player`](super::Session::recreate_player).
@@ -244,6 +251,13 @@ impl PlaybackState {
         self.player
             .as_ref()
             .is_some_and(|p| p.state() == crate::player::PlaybackState::Playing)
+    }
+
+    /// Whether the player holds a restored queue that has not started yet:
+    /// stopped, but showing its track and position like a paused one (see
+    /// [`Player::restore_queue`]).
+    pub fn is_parked(&self) -> bool {
+        self.player.as_ref().is_some_and(Player::is_parked)
     }
 
     /// The MPD client, if the active backend is MPD.
@@ -358,6 +372,7 @@ impl PlaybackState {
             window_focused: false,
             seeking: false,
             autoplay_pending: config.auto_play_on_launch,
+            queue_memory: QueueMemory::new(QueueStore::standard()),
             #[cfg(feature = "visualizer")]
             pcm_buffer,
             #[cfg(feature = "visualizer")]

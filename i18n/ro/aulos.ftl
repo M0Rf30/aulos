@@ -1449,6 +1449,8 @@ settings-startup-source-title = Sursa de pornire
 settings-startup-source-desc = Biblioteca cu care se deschide Aulos.
 settings-autoplay-launch-title = Începe redarea la lansare
 settings-autoplay-launch-desc = Redă biblioteca ta imediat ce s-a încărcat.
+settings-remember-queue-title = Reține coada la ieșire
+settings-remember-queue-desc = Restaurează coada și poziția la următoarea pornire, în pauză. Nu se folosește cu MPD.
 
 # Settings page: desktop
 settings-desktop-note = Integrare cu desktopul
@@ -1484,7 +1486,7 @@ settings-kw-scrobbling = Scrobbling | Last.fm | ListenBrainz | Libre.fm | scrobb
 settings-kw-online = Biografii ale artiștilor | Fotografii ale artiștilor | Pictograme ale stațiilor radio | Date online | rețea | sugestii | Pentru că ai ascultat
 settings-kw-tagger = AcoustID | Cover Art Archive
 settings-kw-appearance = Temă | Întunecată | Luminoasă | Sistem | Culoare | culoarea coperții | Reduce mișcarea | animații
-settings-kw-startup = Începe redarea la lansare | redare automată | autoplay | Nume afișat | salut | nume de utilizator
+settings-kw-startup = Începe redarea la lansare | redare automată | autoplay | Nume afișat | salut | nume de utilizator | Reține coada la ieșire
 settings-kw-desktop = Desktop | zonă de notificare | tray | închiderea ferestrei
 settings-kw-about = versiune | licență | GPL
 
