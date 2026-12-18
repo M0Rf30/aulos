@@ -21,7 +21,7 @@ i18n-embed-fl.workspace = true
 tracing.workspace = true
 # The visualizer engine and its wgpu (31, the one gpui-ce's renderer is patched to, see the root
 # manifest); lactea-render selects the wgpu backends per target.
-lactea = "0.3.6"
+lactea = "0.3.7"
 wgpu = { version = "31", default-features = false }
 
 # The gpui-ce build: desktop (Linux, FreeBSD, macOS, Windows) and the browser.
