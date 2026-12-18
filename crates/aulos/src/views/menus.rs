@@ -78,6 +78,11 @@ pub enum MenuAction {
         tracks: Vec<Track>,
         action: TagAction,
     },
+    /// Opens every track of the artist `name` in the tag editor.
+    TagArtist {
+        name: String,
+        action: TagAction,
+    },
     ToggleStopAfter,
 }
 
@@ -146,37 +151,47 @@ fn playlist_item(app: &AulosApp, uris: Vec<String>) -> MenuItem {
     .submenu(entries)
 }
 
-/// The "Edit tags / MusicBrainz / AcoustID" rows, when `tracks` can be tagged.
-fn tag_rows(menu: Menu, tracks: &[Track]) -> Menu {
-    if !tracks.iter().any(is_taggable) {
+/// The "Edit tags / MusicBrainz / AcoustID" rows, when `taggable`; `tag` builds each row's action.
+/// The MusicBrainz row is left out unless `lookup`.
+fn tag_rows(
+    menu: Menu,
+    taggable: bool,
+    lookup: bool,
+    tag: impl Fn(TagAction) -> MenuAction,
+) -> Menu {
+    if !taggable {
         return menu;
     }
-    let tag = |icon, label: String, action| {
-        row(
-            icon,
-            label,
-            MenuAction::Tag {
-                tracks: tracks.to_vec(),
-                action,
-            },
-        )
-    };
-    menu.separator()
-        .item(tag(
-            Icon::Tag,
-            aulos_core::fl!("menu-edit-tags"),
-            TagAction::Edit,
-        ))
-        .item(tag(
+    let row = |icon, label: String, action| row(icon, label, tag(action));
+    let menu = menu.separator().item(row(
+        Icon::Tag,
+        aulos_core::fl!("menu-edit-tags"),
+        TagAction::Edit,
+    ));
+    let menu = if lookup {
+        menu.item(row(
             Icon::MagnifyingGlass,
             aulos_core::fl!("menu-lookup-musicbrainz"),
             TagAction::LookUp,
         ))
-        .item(tag(
-            Icon::Fingerprint,
-            aulos_core::fl!("menu-scan-acoustid"),
-            TagAction::AcoustId,
-        ))
+    } else {
+        menu
+    };
+    menu.item(row(
+        Icon::Fingerprint,
+        aulos_core::fl!("menu-scan-acoustid"),
+        TagAction::AcoustId,
+    ))
+}
+
+/// The tag rows of `tracks`, shown when any of them can be tagged.
+fn track_tag_rows(menu: Menu, tracks: &[Track]) -> Menu {
+    tag_rows(menu, tracks.iter().any(is_taggable), true, |action| {
+        MenuAction::Tag {
+            tracks: tracks.to_vec(),
+            action,
+        }
+    })
 }
 
 /// The menu of an album: play, queue, playlists, artist, properties, tags.
@@ -210,7 +225,7 @@ pub fn album_menu(app: &AulosApp, album: &Album) -> Menu {
         )
         .key("Alt ↵"),
     );
-    tag_rows(menu, &tracks)
+    track_tag_rows(menu, &tracks)
 }
 
 /// The menu of a track. `stop_after` is `Some(armed)` for the playing track's menu.
@@ -251,13 +266,13 @@ pub fn track_menu(app: &AulosApp, track: &Track, stop_after: Option<bool>) -> Me
             )
             .key("Alt ↵"),
         );
-    tag_rows(menu, &one())
+    track_tag_rows(menu, &one())
 }
 
-/// The menu of an artist.
-pub fn artist_menu(name: &str) -> Menu {
+/// The menu of an artist: play, queue, go to artist, tags (all its local tracks).
+pub fn artist_menu(app: &AulosApp, name: &str) -> Menu {
     let n = || name.to_owned();
-    play_rows(Menu::new(), |play| match play {
+    let menu = play_rows(Menu::new(), |play| match play {
         Play::Now => MenuAction::PlayArtist(n()),
         Play::Next | Play::Queue => MenuAction::QueueArtist {
             name: n(),
@@ -269,7 +284,23 @@ pub fn artist_menu(name: &str) -> Menu {
         Icon::Microphone,
         aulos_core::fl!("menu-go-to-artist"),
         MenuAction::Open(Route::Artist(n())),
-    ))
+    ));
+    // The tracks are gathered when a row is picked, not every time the menu opens.
+    let library = &app.session.library;
+    let artist = library.find_artist(name).map(|i| &library.artists[i]);
+    let taggable = artist.is_some_and(|artist| {
+        artist
+            .albums
+            .iter()
+            .flat_map(|album| album.tracks.iter())
+            .any(|t| is_taggable(t))
+    });
+    // A MusicBrainz lookup matches one release, so it only makes sense for a single album.
+    let lookup = artist.is_some_and(|artist| artist.album_count() == 1);
+    tag_rows(menu, taggable, lookup, |action| MenuAction::TagArtist {
+        name: n(),
+        action,
+    })
 }
 
 /// The menu of a genre.
@@ -436,24 +467,16 @@ pub fn apply(
             app.open_sheet(Sheet::Properties, cx);
         }
         MenuAction::Tag { tracks, action } => super::tagger::open_tracks(app, &tracks, action, cx),
+        MenuAction::TagArtist { name, action } => {
+            let tracks = artist_tracks(app, &name);
+            super::tagger::open_tracks(app, &tracks, action, cx);
+        }
     }
 }
 
 /// Every track of the artist `name`.
 fn artist_tracks(app: &AulosApp, name: &str) -> Vec<Track> {
-    app.session
-        .library
-        .artists
-        .iter()
-        .find(|artist| artist.name == name)
-        .map(|artist| {
-            artist
-                .albums
-                .iter()
-                .flat_map(|album| album.tracks.iter().map(|t| Track::clone(t)))
-                .collect()
-        })
-        .unwrap_or_default()
+    app.session.library.artist_tracks(name)
 }
 
 /// Creates the playlist `name`, and puts `uris` in it once the session lists it.

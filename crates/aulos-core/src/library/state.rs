@@ -795,6 +795,15 @@ impl LibraryState {
         find(name).or_else(|| primary_artist(name).and_then(find))
     }
 
+    /// Every track of the artist [`find_artist`](Self::find_artist) resolves
+    /// `name` to; empty when there is none.
+    #[must_use]
+    pub fn artist_tracks(&self, name: &str) -> Vec<Track> {
+        self.find_artist(name)
+            .map(|i| self.artists[i].tracks())
+            .unwrap_or_default()
+    }
+
     /// Index of the album with this `(artist, name)` identity, preferring
     /// the artist spelled exactly as given over a case-only variant.
     #[must_use]
@@ -1108,6 +1117,49 @@ mod tests {
         };
         assert_eq!(lib.find_artist("daft punk feat. Pharrell"), Some(0));
         assert_eq!(lib.find_artist("Nobody"), None);
+    }
+
+    #[test]
+    fn artist_tracks_resolves_names_case_insensitively() {
+        let track = |n: u32| Track {
+            id: 0,
+            path: format!("/m/{n}.flac").into(),
+            title: format!("t{n}"),
+            artist: "Daft Punk".into(),
+            album_artist: "Daft Punk".into(),
+            album: "Hits".into(),
+            genre: String::new(),
+            track_number: n,
+            disc_number: 1,
+            year: 0,
+            duration: std::time::Duration::from_secs(1),
+            bitrate: 0,
+            sample_rate: 0,
+            provider_id: Arc::from("local"),
+            source_uri: String::new(),
+            is_favorite: false,
+            rating: None,
+            rg_track_gain: None,
+            rg_album_gain: None,
+            bit_depth: 0,
+            release_type: String::new(),
+            suffix: String::new(),
+            added_at: 0,
+            favorited_at: 0,
+        };
+        let album = Album::new(
+            "Hits".into(),
+            "Daft Punk".into(),
+            2000,
+            vec![track(1), track(2)],
+            None,
+        );
+        let lib = LibraryState {
+            artists: vec![Artist::new("Daft Punk".into(), vec![Arc::new(album)])],
+            ..LibraryState::default()
+        };
+        assert_eq!(lib.artist_tracks("daft punk").len(), 2);
+        assert!(lib.artist_tracks("Nobody").is_empty());
     }
 
     #[test]

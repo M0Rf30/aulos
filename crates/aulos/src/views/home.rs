@@ -869,8 +869,8 @@ fn artist_card(
                 .bottom(dp(6.0)),
             )
             .child(
-                more_trigger("more", "card", 18.0, cx, move |_| {
-                    menus::artist_menu(&more_name)
+                more_trigger("more", "card", 18.0, cx, move |app| {
+                    menus::artist_menu(app, &more_name)
                 })
                 .top(dp(14.0))
                 .right(dp(14.0)),
@@ -911,7 +911,7 @@ fn artist_card(
         None => {
             let open = name.to_owned();
             let menu = name.to_owned();
-            card.on_context_menu(cx.entity(), move |_, _| menus::artist_menu(&menu))
+            card.on_context_menu(cx.entity(), move |app, _| menus::artist_menu(app, &menu))
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.navigate(Route::Artist(open.clone()), cx);
                 }))

@@ -424,6 +424,14 @@ impl Artist {
         self.albums.push(album);
     }
 
+    /// Every track of the artist, album by album.
+    pub fn tracks(&self) -> Vec<Track> {
+        self.albums
+            .iter()
+            .flat_map(|album| album.tracks.iter().map(|t| Track::clone(t)))
+            .collect()
+    }
+
     pub fn album_count(&self) -> usize {
         self.albums.len()
     }
