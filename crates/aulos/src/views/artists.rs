@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use aulos_core::config::ViewMode;
 use aulos_core::format::format_duration_coarse;
-use aulos_core::library::Track;
 use aulos_core::library::display::bio_preview;
+use aulos_core::library::{Artist, Track};
 use aulos_core::provider::ProviderType;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
@@ -717,13 +717,7 @@ fn artist_tracks(app: &AulosApp, idx: usize) -> Vec<Track> {
         .library
         .artists
         .get(idx)
-        .map(|artist| {
-            artist
-                .albums
-                .iter()
-                .flat_map(|album| album.tracks.iter().map(|t| Track::clone(t)))
-                .collect()
-        })
+        .map(Artist::tracks)
         .unwrap_or_default()
 }
 

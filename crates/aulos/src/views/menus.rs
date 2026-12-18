@@ -10,7 +10,7 @@
 //! directly (a "…" button, a double click).
 
 use aulos_core::library::queue_source::QueueSource;
-use aulos_core::library::{Album, Artist, Track, owned_tracks};
+use aulos_core::library::{Album, Track, owned_tracks};
 use aulos_core::session::{QueuePlacement, playlist_track_id};
 use aulos_core::tagger::{TagAction, is_taggable};
 use gpui::{Context, Window};
@@ -152,32 +152,41 @@ fn playlist_item(app: &AulosApp, uris: Vec<String>) -> MenuItem {
 }
 
 /// The "Edit tags / MusicBrainz / AcoustID" rows, when `taggable`; `tag` builds each row's action.
-fn tag_rows(menu: Menu, taggable: bool, tag: impl Fn(TagAction) -> MenuAction) -> Menu {
+/// The MusicBrainz row is left out unless `lookup`.
+fn tag_rows(
+    menu: Menu,
+    taggable: bool,
+    lookup: bool,
+    tag: impl Fn(TagAction) -> MenuAction,
+) -> Menu {
     if !taggable {
         return menu;
     }
     let row = |icon, label: String, action| row(icon, label, tag(action));
-    menu.separator()
-        .item(row(
-            Icon::Tag,
-            aulos_core::fl!("menu-edit-tags"),
-            TagAction::Edit,
-        ))
-        .item(row(
+    let menu = menu.separator().item(row(
+        Icon::Tag,
+        aulos_core::fl!("menu-edit-tags"),
+        TagAction::Edit,
+    ));
+    let menu = if lookup {
+        menu.item(row(
             Icon::MagnifyingGlass,
             aulos_core::fl!("menu-lookup-musicbrainz"),
             TagAction::LookUp,
         ))
-        .item(row(
-            Icon::Fingerprint,
-            aulos_core::fl!("menu-scan-acoustid"),
-            TagAction::AcoustId,
-        ))
+    } else {
+        menu
+    };
+    menu.item(row(
+        Icon::Fingerprint,
+        aulos_core::fl!("menu-scan-acoustid"),
+        TagAction::AcoustId,
+    ))
 }
 
 /// The tag rows of `tracks`, shown when any of them can be tagged.
 fn track_tag_rows(menu: Menu, tracks: &[Track]) -> Menu {
-    tag_rows(menu, tracks.iter().any(is_taggable), |action| {
+    tag_rows(menu, tracks.iter().any(is_taggable), true, |action| {
         MenuAction::Tag {
             tracks: tracks.to_vec(),
             action,
@@ -277,14 +286,18 @@ pub fn artist_menu(app: &AulosApp, name: &str) -> Menu {
         MenuAction::Open(Route::Artist(n())),
     ));
     // The tracks are gathered when a row is picked, not every time the menu opens.
-    let taggable = find_artist(app, name).is_some_and(|artist| {
+    let library = &app.session.library;
+    let artist = library.find_artist(name).map(|i| &library.artists[i]);
+    let taggable = artist.is_some_and(|artist| {
         artist
             .albums
             .iter()
             .flat_map(|album| album.tracks.iter())
             .any(|t| is_taggable(t))
     });
-    tag_rows(menu, taggable, |action| MenuAction::TagArtist {
+    // A MusicBrainz lookup matches one release, so it only makes sense for a single album.
+    let lookup = artist.is_some_and(|artist| artist.album_count() == 1);
+    tag_rows(menu, taggable, lookup, |action| MenuAction::TagArtist {
         name: n(),
         action,
     })
@@ -461,26 +474,9 @@ pub fn apply(
     }
 }
 
-/// The library entry of the artist `name`.
-fn find_artist<'a>(app: &'a AulosApp, name: &str) -> Option<&'a Artist> {
-    app.session
-        .library
-        .artists
-        .iter()
-        .find(|artist| artist.name == name)
-}
-
 /// Every track of the artist `name`.
 fn artist_tracks(app: &AulosApp, name: &str) -> Vec<Track> {
-    find_artist(app, name)
-        .map(|artist| {
-            artist
-                .albums
-                .iter()
-                .flat_map(|album| album.tracks.iter().map(|t| Track::clone(t)))
-                .collect()
-        })
-        .unwrap_or_default()
+    app.session.library.artist_tracks(name)
 }
 
 /// Creates the playlist `name`, and puts `uris` in it once the session lists it.
