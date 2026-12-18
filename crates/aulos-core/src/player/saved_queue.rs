@@ -11,8 +11,17 @@
 //! and Soulseek entries are never saved: live streams and a server's own
 //! queue have nothing to come back to.
 //!
-//! [`QueueStore`] is where it lives: a JSON file in the data directory, or
-//! `localStorage` in the browser.
+//! [`QueueStore`] is where it lives: JSON in the data directory, or
+//! `localStorage` in the browser. The queue itself (`queue.json`) is
+//! rewritten only when the queue changes; how far into the current track
+//! playback was goes to a small file beside it (`queue.position.json`), so
+//! the periodic and pause/seek saves do not rewrite and flush a long queue.
+//! The position belongs to one write of the queue (a [`SavedPosition`]
+//! names it by id) and is ignored when it belongs to another.
+//!
+//! Files stay readable across versions: fields this build does not know are
+//! skipped and ones it does not find take their defaults. A file written by
+//! a newer layout ([`VERSION`]) is neither restored nor overwritten.
 
 use super::queue::{QueueOrigin, QueueParts};
 use crate::library::Track;
@@ -25,13 +34,18 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-/// Bumped when the saved layout changes incompatibly; a file of another
-/// version is ignored.
+/// Bumped when the saved layout changes incompatibly (adding a field with a
+/// default is not one); a file of another version is not restored, and a
+/// newer one is not overwritten.
 const VERSION: u32 = 1;
 
 /// The queue file's name in the data directory.
 #[cfg(not(target_arch = "wasm32"))]
 const FILE_NAME: &str = "queue.json";
+
+/// The position file's name, beside the queue file.
+#[cfg(not(target_arch = "wasm32"))]
+const POSITION_EXTENSION: &str = "position.json";
 
 /// The metadata of a track saved whole; mirrors [`Track`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -136,11 +150,13 @@ enum SavedTrack {
 
 impl SavedTrack {
     /// How `track` is saved; `None` for what is never saved.
-    fn of(track: &Track) -> Option<Self> {
+    /// `is_server_library` tells whether a provider id is a server whose
+    /// library the track is found in again (a Subsonic source).
+    fn of(track: &Track, is_server_library: &impl Fn(&str) -> bool) -> Option<Self> {
         let provider = &*track.provider_id;
         let in_library = match provider {
             "local" => track.id > 0,
-            p if p.starts_with("subsonic") => true,
+            p if is_server_library(p) => true,
             // A live stream has no duration: nothing to come back to.
             "url" if !track.duration.is_zero() => false,
             "podcast" => false,
@@ -197,8 +213,12 @@ fn file_exists(_path: &Path) -> bool {
 
 /// The queue in a form that can be written down.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SavedQueue {
     version: u32,
+    /// Names this write of the queue, so the [`SavedPosition`] saved for it
+    /// is not mistaken for the one of another.
+    id: u64,
     /// Canonical order.
     tracks: Vec<SavedTrack>,
     /// Same length as `tracks`.
@@ -210,8 +230,49 @@ pub struct SavedQueue {
     /// Whether `order` is a shuffle.
     shuffled: bool,
     context_label: Option<String>,
-    /// How far into the current track playback was.
+    /// How far into the current track playback was when the queue was
+    /// written (the [`SavedPosition`] of the same `id` is newer).
     position_ms: u64,
+}
+
+impl Default for SavedQueue {
+    fn default() -> Self {
+        Self {
+            version: VERSION,
+            id: 0,
+            tracks: Vec::new(),
+            kinds: Vec::new(),
+            order: Vec::new(),
+            index: 0,
+            shuffled: false,
+            context_label: None,
+            position_ms: 0,
+        }
+    }
+}
+
+/// How far into the current track playback was, saved on its own (see the
+/// module docs).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedPosition {
+    /// The [`SavedQueue`] this position belongs to.
+    queue_id: u64,
+    position_ms: u64,
+}
+
+impl SavedPosition {
+    /// `position` in the queue written under `queue_id`.
+    pub fn new(queue_id: u64, position: Duration) -> Self {
+        Self {
+            queue_id,
+            position_ms: millis(position),
+        }
+    }
+}
+
+fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// A queue with some entries dropped (see [`compact`]).
@@ -275,17 +336,26 @@ fn compact<T>(
 impl SavedQueue {
     /// What to save of `parts` with playback `position` in the current track;
     /// `None` when nothing in the queue is worth keeping.
-    pub fn capture(parts: &QueueParts, position: Duration) -> Option<Self> {
+    /// `is_server_library` tells whether a provider id is a server whose
+    /// library its tracks are found in again (a Subsonic source).
+    pub fn capture(
+        parts: &QueueParts,
+        position: Duration,
+        is_server_library: impl Fn(&str) -> bool,
+    ) -> Option<Self> {
         let entries = parts
             .tracks
             .iter()
             .zip(&parts.kinds)
-            .map(|(track, &kind)| SavedTrack::of(track).map(|saved| (saved, kind)))
+            .map(|(track, &kind)| {
+                SavedTrack::of(track, &is_server_library).map(|saved| (saved, kind))
+            })
             .collect();
         let compacted = compact(entries, &parts.order, parts.index)?;
         let (tracks, kinds) = compacted.entries.into_iter().unzip();
         Some(Self {
             version: VERSION,
+            id: 0,
             tracks,
             kinds,
             order: compacted.order,
@@ -293,11 +363,28 @@ impl SavedQueue {
             shuffled: parts.shuffled,
             context_label: parts.context_label.clone(),
             position_ms: if compacted.current_kept {
-                u64::try_from(position.as_millis()).unwrap_or(u64::MAX)
+                millis(position)
             } else {
                 0
             },
         })
+    }
+
+    /// Names this write of the queue (see [`SavedPosition`]).
+    #[must_use]
+    pub fn with_id(mut self, id: u64) -> Self {
+        self.id = id;
+        self
+    }
+
+    /// The id the queue was written under.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// How many entries it holds.
+    pub fn track_count(&self) -> usize {
+        self.tracks.len()
     }
 
     /// The queue to rebuild and the position to resume at. `lookup` finds a
@@ -354,18 +441,109 @@ enum Target {
     /// Nothing is read or written.
     #[default]
     Nowhere,
+    /// `queue.json` and its position file beside it.
     #[cfg(not(target_arch = "wasm32"))]
     File(PathBuf),
     #[cfg(target_arch = "wasm32")]
     Browser,
 }
 
+/// The two things that are stored.
+#[derive(Debug, Clone, Copy)]
+enum Slot {
+    Queue,
+    Position,
+}
+
+impl Target {
+    /// What is stored in `slot`; `None` when there is nothing.
+    fn read(&self, slot: Slot) -> Result<Option<Vec<u8>>, String> {
+        match self {
+            Self::Nowhere => Ok(None),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::File(base) => {
+                let path = slot_path(base, slot);
+                match std::fs::read(&path) {
+                    Ok(bytes) => Ok(Some(bytes)),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                    Err(e) => Err(format!("could not read {}: {e}", path.display())),
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            Self::Browser => Ok(crate::web_storage::get(browser_key(slot)).map(String::into_bytes)),
+        }
+    }
+
+    fn store(&self, slot: Slot, json: &str) -> Result<(), String> {
+        match self {
+            Self::Nowhere => Ok(()),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::File(base) => {
+                crate::fs_atomic::write(&slot_path(base, slot), json.as_bytes(), true)
+                    .map_err(|e| e.to_string())
+            }
+            #[cfg(target_arch = "wasm32")]
+            Self::Browser => crate::web_storage::set(browser_key(slot), json),
+        }
+    }
+
+    fn remove(&self, slot: Slot) -> Result<(), String> {
+        match self {
+            Self::Nowhere => Ok(()),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::File(base) => match std::fs::remove_file(slot_path(base, slot)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+                _ => Ok(()),
+            },
+            #[cfg(target_arch = "wasm32")]
+            Self::Browser => {
+                crate::web_storage::remove(browser_key(slot));
+                Ok(())
+            }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn slot_path(base: &Path, slot: Slot) -> PathBuf {
+    match slot {
+        Slot::Queue => base.to_owned(),
+        Slot::Position => base.with_extension(POSITION_EXTENSION),
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn browser_key(slot: Slot) -> &'static str {
+    match slot {
+        Slot::Queue => crate::web_storage::QUEUE_KEY,
+        Slot::Position => crate::web_storage::QUEUE_POSITION_KEY,
+    }
+}
+
+/// Just the version of a saved queue, readable whatever else its layout
+/// holds.
+#[derive(Deserialize)]
+struct Header {
+    #[serde(default)]
+    version: u32,
+}
+
 #[derive(Debug, Default)]
 struct Writes {
-    /// The last ticket handed out.
-    issued: AtomicU64,
+    /// The last ticket handed out, for the queue and for the position.
+    queue_issued: AtomicU64,
+    position_issued: AtomicU64,
+    state: Mutex<WriteState>,
+}
+
+#[derive(Debug, Default)]
+struct WriteState {
     /// The newest ticket that was written; older ones are stale.
-    applied: Mutex<u64>,
+    queue_applied: u64,
+    position_applied: u64,
+    /// Whether the stored queue is of a newer layout than this build
+    /// knows (`None`: not looked yet). Such a file is left alone.
+    newer: Option<bool>,
 }
 
 impl QueueStore {
@@ -399,29 +577,38 @@ impl QueueStore {
         }
     }
 
-    /// The saved queue; `None` when there is none or it cannot be read.
+    /// The saved queue, with the newest saved position in it; `None` when
+    /// there is none, it cannot be read or it is of another layout version.
     pub fn load(&self) -> Option<SavedQueue> {
-        let bytes = match &self.target {
-            Target::Nowhere => return None,
-            #[cfg(not(target_arch = "wasm32"))]
-            Target::File(path) => match std::fs::read(path) {
-                Ok(bytes) => bytes,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-                Err(e) => {
-                    tracing::warn!("Could not read the saved queue {}: {e}", path.display());
-                    return None;
-                }
-            },
-            #[cfg(target_arch = "wasm32")]
-            Target::Browser => crate::web_storage::get(crate::web_storage::QUEUE_KEY)?.into_bytes(),
+        let bytes = match self.target.read(Slot::Queue) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => return None,
+            Err(e) => {
+                tracing::warn!("Could not read the saved queue: {e}");
+                return None;
+            }
         };
-        match serde_json::from_slice(&bytes) {
-            Ok(saved) => Some(saved),
+        let mut saved: SavedQueue = match serde_json::from_slice(&bytes) {
+            Ok(saved) => saved,
             Err(e) => {
                 tracing::warn!("Ignoring an unreadable saved queue: {e}");
-                None
+                return None;
             }
+        };
+        if saved.version != VERSION {
+            tracing::warn!(
+                "Ignoring a saved queue of version {} (this build reads {VERSION})",
+                saved.version
+            );
+            return None;
         }
+        if let Ok(Some(bytes)) = self.target.read(Slot::Position)
+            && let Ok(position) = serde_json::from_slice::<SavedPosition>(&bytes)
+            && position.queue_id == saved.id
+        {
+            saved.position_ms = position.position_ms;
+        }
+        Some(saved)
     }
 
     /// Whether the store keeps anything at all.
@@ -433,47 +620,100 @@ impl QueueStore {
     /// decided, not when it runs: of two writes in flight, the one decided
     /// later wins, whichever finishes first.
     pub fn ticket(&self) -> u64 {
-        self.writes.issued.fetch_add(1, Ordering::Relaxed) + 1
+        self.writes.queue_issued.fetch_add(1, Ordering::Relaxed) + 1
     }
 
-    /// Replaces the saved queue with `queue`, or removes it for `None`.
-    /// Skipped when a newer ticket was already written.
+    /// A ticket for the next [`Self::write_position`]; ordered apart from
+    /// the queue's.
+    pub fn position_ticket(&self) -> u64 {
+        self.writes.position_issued.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, WriteState> {
+        self.writes
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Whether the stored queue is of a newer layout, which is then never
+    /// overwritten. Looked at once and logged once.
+    fn is_newer(&self, state: &mut WriteState) -> bool {
+        *state.newer.get_or_insert_with(|| {
+            let newer = matches!(
+                self.target.read(Slot::Queue),
+                Ok(Some(bytes))
+                    if serde_json::from_slice::<Header>(&bytes).is_ok_and(|h| h.version > VERSION)
+            );
+            if newer {
+                tracing::warn!(
+                    "The saved queue was written by a newer Aulos; leaving it alone and not saving this one"
+                );
+            }
+            newer
+        })
+    }
+
+    /// Replaces the saved queue with `queue`, or removes it (and its
+    /// position) for `None`. Skipped when a newer ticket was already
+    /// written, and when the stored queue is of a newer layout.
     ///
     /// # Errors
     /// A message when the data cannot be stored.
     pub fn write(&self, ticket: u64, queue: Option<&SavedQueue>) -> Result<(), String> {
-        let mut applied = self
-            .writes
-            .applied
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if ticket < *applied {
+        let mut state = self.state();
+        if ticket < state.queue_applied {
             return Ok(());
         }
-        *applied = ticket;
-        match (&self.target, queue) {
-            (Target::Nowhere, _) => Ok(()),
-            #[cfg(not(target_arch = "wasm32"))]
-            (Target::File(path), Some(queue)) => {
-                let json = serde_json::to_vec(queue).map_err(|e| e.to_string())?;
-                crate::fs_atomic::write(path, &json, true).map_err(|e| e.to_string())
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            (Target::File(path), None) => match std::fs::remove_file(path) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
-                _ => Ok(()),
-            },
-            #[cfg(target_arch = "wasm32")]
-            (Target::Browser, Some(queue)) => {
+        state.queue_applied = ticket;
+        if self.is_newer(&mut state) {
+            return Ok(());
+        }
+        self.apply(queue)
+    }
+
+    /// Removes the saved queue whatever its layout: the user turned the
+    /// feature off.
+    ///
+    /// # Errors
+    /// A message when the data cannot be removed.
+    pub fn remove(&self) -> Result<(), String> {
+        let ticket = self.ticket();
+        let mut state = self.state();
+        state.queue_applied = state.queue_applied.max(ticket);
+        state.newer = None;
+        self.apply(None)
+    }
+
+    fn apply(&self, queue: Option<&SavedQueue>) -> Result<(), String> {
+        match queue {
+            Some(queue) => {
                 let json = serde_json::to_string(queue).map_err(|e| e.to_string())?;
-                crate::web_storage::set(crate::web_storage::QUEUE_KEY, &json)
+                self.target.store(Slot::Queue, &json)
             }
-            #[cfg(target_arch = "wasm32")]
-            (Target::Browser, None) => {
-                crate::web_storage::remove(crate::web_storage::QUEUE_KEY);
-                Ok(())
+            None => {
+                self.target.remove(Slot::Position)?;
+                self.target.remove(Slot::Queue)
             }
         }
+    }
+
+    /// Replaces the saved position. Skipped when a newer position ticket
+    /// was already written, and when the stored queue is of a newer layout.
+    ///
+    /// # Errors
+    /// A message when the data cannot be stored.
+    pub fn write_position(&self, ticket: u64, position: &SavedPosition) -> Result<(), String> {
+        let mut state = self.state();
+        if ticket < state.position_applied {
+            return Ok(());
+        }
+        state.position_applied = ticket;
+        if self.is_newer(&mut state) {
+            return Ok(());
+        }
+        let json = serde_json::to_string(position).map_err(|e| e.to_string())?;
+        self.target.store(Slot::Position, &json)
     }
 }
 
@@ -482,6 +722,11 @@ mod tests {
     use super::*;
     use crate::session::test_support::track;
     use std::collections::HashMap;
+
+    /// Capture with "sub" as the one Subsonic source.
+    fn capture(parts: &QueueParts, position: Duration) -> Option<SavedQueue> {
+        SavedQueue::capture(parts, position, |id| id == "sub")
+    }
 
     fn library(ids: &[i64]) -> HashMap<std::path::PathBuf, Arc<Track>> {
         ids.iter()
@@ -545,7 +790,7 @@ mod tests {
         let mut tracks = vec![track(1), track(2), track(3), track(4)];
         tracks.push(podcast_episode());
         let original = parts(tracks, vec![3, 0, 4, 2, 1], 2, true);
-        let saved = SavedQueue::capture(&original, Duration::from_millis(61_500)).unwrap();
+        let saved = capture(&original, Duration::from_millis(61_500)).unwrap();
         let json = serde_json::to_string(&saved).unwrap();
         let loaded: SavedQueue = serde_json::from_str(&json).unwrap();
 
@@ -570,7 +815,7 @@ mod tests {
     #[test]
     fn library_tracks_are_saved_by_identity_only() {
         let original = parts(vec![track(1), track(2)], vec![0, 1], 0, false);
-        let saved = SavedQueue::capture(&original, Duration::ZERO).unwrap();
+        let saved = capture(&original, Duration::ZERO).unwrap();
         let json = serde_json::to_string(&saved).unwrap();
         assert!(!json.contains("title 1"), "{json}");
 
@@ -591,7 +836,7 @@ mod tests {
             2,
             true,
         );
-        let saved = SavedQueue::capture(&original, Duration::from_secs(30)).unwrap();
+        let saved = capture(&original, Duration::from_secs(30)).unwrap();
         // Track 1 is gone from the library; the current one (4) is still there.
         let lib = library(&[2, 3, 4]);
         let (restored, position) = saved.restore(lookup(&lib)).unwrap();
@@ -608,7 +853,7 @@ mod tests {
     #[test]
     fn a_missing_current_track_hands_over_to_the_next_from_its_start() {
         let original = parts(vec![track(1), track(2), track(3)], vec![0, 1, 2], 1, false);
-        let saved = SavedQueue::capture(&original, Duration::from_secs(90)).unwrap();
+        let saved = capture(&original, Duration::from_secs(90)).unwrap();
         let lib = library(&[1, 3]);
         let (restored, position) = saved.restore(lookup(&lib)).unwrap();
         assert_eq!(
@@ -618,7 +863,7 @@ mod tests {
         assert_eq!(position, Duration::ZERO);
 
         // The last entry gone: fall back to the one before it.
-        let saved = SavedQueue::capture(
+        let saved = capture(
             &parts(vec![track(1), track(2)], vec![0, 1], 1, false),
             Duration::from_secs(5),
         )
@@ -635,7 +880,7 @@ mod tests {
     #[test]
     fn nothing_left_restores_nothing() {
         let original = parts(vec![track(1), track(2)], vec![1, 0], 0, true);
-        let saved = SavedQueue::capture(&original, Duration::ZERO).unwrap();
+        let saved = capture(&original, Duration::ZERO).unwrap();
         assert!(saved.restore(lookup(&library(&[]))).is_none());
     }
 
@@ -644,7 +889,7 @@ mod tests {
         let mut opened = track(0);
         opened.path = std::path::PathBuf::from("/definitely/not/here.flac");
         let original = parts(vec![opened, track(2)], vec![0, 1], 0, false);
-        let saved = SavedQueue::capture(&original, Duration::ZERO).unwrap();
+        let saved = capture(&original, Duration::ZERO).unwrap();
         let (restored, _) = saved.restore(lookup(&library(&[2]))).unwrap();
         assert_eq!(titles(&restored), ["title 2"]);
     }
@@ -656,20 +901,20 @@ mod tests {
         let mut mpd = track(0);
         mpd.provider_id = Arc::from("mpd-home");
         let original = parts(vec![radio.clone(), track(2), mpd], vec![0, 1, 2], 0, false);
-        let saved = SavedQueue::capture(&original, Duration::from_secs(10)).unwrap();
+        let saved = capture(&original, Duration::from_secs(10)).unwrap();
         // The current entry was a station: what is left starts from the top.
         let (restored, position) = saved.restore(lookup(&library(&[2]))).unwrap();
         assert_eq!(titles(&restored), ["title 2"]);
         assert_eq!(position, Duration::ZERO);
 
         let only_radio = parts(vec![radio], vec![0], 0, false);
-        assert!(SavedQueue::capture(&only_radio, Duration::ZERO).is_none());
+        assert!(capture(&only_radio, Duration::ZERO).is_none());
     }
 
     #[test]
     fn a_position_at_the_end_of_the_track_restarts_it() {
         let original = parts(vec![track(1)], vec![0], 0, false);
-        let saved = SavedQueue::capture(&original, Duration::from_secs(200)).unwrap();
+        let saved = capture(&original, Duration::from_secs(200)).unwrap();
         let (_, position) = saved.restore(lookup(&library(&[1]))).unwrap();
         assert_eq!(position, Duration::ZERO);
     }
@@ -677,7 +922,7 @@ mod tests {
     #[test]
     fn a_file_of_another_version_or_with_broken_indices_is_not_restored() {
         let original = parts(vec![track(1), track(2)], vec![0, 1], 0, false);
-        let saved = SavedQueue::capture(&original, Duration::ZERO).unwrap();
+        let saved = capture(&original, Duration::ZERO).unwrap();
         let lib = library(&[1, 2]);
 
         let mut other_version = saved.clone();
@@ -707,7 +952,7 @@ mod tests {
         assert!(store.load().is_none());
 
         let original = parts(vec![track(1), track(2)], vec![0, 1], 1, false);
-        let saved = SavedQueue::capture(&original, Duration::from_secs(3)).unwrap();
+        let saved = capture(&original, Duration::from_secs(3)).unwrap();
         store.write(store.ticket(), Some(&saved)).unwrap();
         let (restored, position) = store
             .load()
@@ -730,10 +975,8 @@ mod tests {
         let store = QueueStore::at(path.clone());
         let stale = store.ticket();
         let newer = store.ticket();
-        let one =
-            SavedQueue::capture(&parts(vec![track(1)], vec![0], 0, false), Duration::ZERO).unwrap();
-        let two =
-            SavedQueue::capture(&parts(vec![track(2)], vec![0], 0, false), Duration::ZERO).unwrap();
+        let one = capture(&parts(vec![track(1)], vec![0], 0, false), Duration::ZERO).unwrap();
+        let two = capture(&parts(vec![track(2)], vec![0], 0, false), Duration::ZERO).unwrap();
 
         store.write(newer, Some(&two)).unwrap();
         // The slower, older write lands afterwards and must be ignored.
@@ -755,5 +998,116 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, b"{ not json").unwrap();
         assert!(QueueStore::at(path).load().is_none());
+    }
+    #[test]
+    fn a_server_library_is_recognized_by_what_the_session_says_not_by_name() {
+        let mut named_like_one = track(1);
+        named_like_one.provider_id = Arc::from("subsonic-gone");
+        let mut server = track(2);
+        server.provider_id = Arc::from("sub");
+        server.path = "song-2".into();
+        server.id = 0;
+        let original = parts(vec![named_like_one, server], vec![0, 1], 1, false);
+        let saved = capture(&original, Duration::ZERO).unwrap();
+        // The unknown provider's track is not saved; the server's is, by
+        // identity.
+        let json = serde_json::to_string(&saved).unwrap();
+        assert!(json.contains("\"provider\":\"sub\""), "{json}");
+        assert!(!json.contains("subsonic-gone"), "{json}");
+        assert_eq!(saved.track_count(), 1);
+    }
+
+    #[test]
+    fn a_file_with_unknown_or_missing_fields_still_reads() {
+        let saved: SavedQueue =
+            serde_json::from_str(r#"{"version":1,"added_by_a_newer_build":[1,2]}"#).unwrap();
+        assert_eq!(saved.version, VERSION);
+        assert_eq!(saved.track_count(), 0);
+        assert!(saved.restore(lookup(&library(&[1]))).is_none());
+    }
+
+    #[test]
+    fn the_position_file_updates_the_position_without_touching_the_queue_file() {
+        let path = scratch("position").join("queue.json");
+        let store = QueueStore::at(path.clone());
+        let original = parts(vec![track(1), track(2)], vec![0, 1], 0, false);
+        let saved = capture(&original, Duration::from_secs(3))
+            .unwrap()
+            .with_id(7);
+        store.write(store.ticket(), Some(&saved)).unwrap();
+        // Marks the queue file: a rewrite would drop the trailing newline.
+        let mut marked = std::fs::read(&path).unwrap();
+        marked.push(b'\n');
+        std::fs::write(&path, &marked).unwrap();
+
+        let ticket = store.position_ticket();
+        store
+            .write_position(ticket, &SavedPosition::new(7, Duration::from_secs(90)))
+            .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), marked);
+        let (_, position) = store
+            .load()
+            .unwrap()
+            .restore(lookup(&library(&[1, 2])))
+            .unwrap();
+        assert_eq!(position, Duration::from_secs(90));
+
+        // A position of another write of the queue does not apply ...
+        store
+            .write_position(
+                store.position_ticket(),
+                &SavedPosition::new(8, Duration::from_secs(150)),
+            )
+            .unwrap();
+        let (_, position) = store
+            .load()
+            .unwrap()
+            .restore(lookup(&library(&[1, 2])))
+            .unwrap();
+        assert_eq!(position, Duration::from_secs(3));
+
+        // ... nor does an older one replace a newer one.
+        let stale = store.position_ticket();
+        let newer = store.position_ticket();
+        let at = |s| SavedPosition::new(7, Duration::from_secs(s));
+        store.write_position(newer, &at(120)).unwrap();
+        store.write_position(stale, &at(5)).unwrap();
+        let (_, position) = store
+            .load()
+            .unwrap()
+            .restore(lookup(&library(&[1, 2])))
+            .unwrap();
+        assert_eq!(position, Duration::from_secs(120));
+
+        // Removing the queue takes the position with it.
+        store.write(store.ticket(), None).unwrap();
+        assert!(!path.exists());
+        assert!(!path.with_extension(POSITION_EXTENSION).exists());
+    }
+
+    #[test]
+    fn a_queue_of_a_newer_layout_is_neither_restored_nor_overwritten() {
+        let path = scratch("newer").join("queue.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let future = br#"{"version":99,"tracks":"in a new shape"}"#;
+        std::fs::write(&path, future).unwrap();
+        let store = QueueStore::at(path.clone());
+        assert!(store.load().is_none());
+
+        let saved = capture(&parts(vec![track(1)], vec![0], 0, false), Duration::ZERO).unwrap();
+        store.write(store.ticket(), Some(&saved)).unwrap();
+        store.write(store.ticket(), None).unwrap();
+        store
+            .write_position(
+                store.position_ticket(),
+                &SavedPosition::new(0, Duration::from_secs(1)),
+            )
+            .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), future);
+        assert!(!path.with_extension(POSITION_EXTENSION).exists());
+
+        // Turning the feature off is the user's call and does remove it.
+        store.remove().unwrap();
+        assert!(!path.exists());
     }
 }

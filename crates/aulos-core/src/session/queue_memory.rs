@@ -5,38 +5,83 @@
 //! position in it between runs (see [`crate::player::saved_queue`]) and puts
 //! them back, paused, once the library of the next launch has loaded.
 //!
-//! Nothing is kept while an MPD source is in charge (the server holds its own
-//! queue), and a launch that restored nothing leaves the saved file alone
-//! until the user starts something else.
+//! The queue is written when it changes (any edit, a track change, the
+//! shuffle toggle), the position alone when playback pauses or stops, after a
+//! seek and every [`POSITION_SAVE_INTERVAL`] while music plays: the user
+//! actions of the session ask for a save as they go, and the playback tick
+//! covers the time in between. The two go to different files, so a position
+//! update never rewrites the queue.
+//!
+//! The saved file is protected until this launch replaces it: while the
+//! player's queue is empty and nothing was ever put in it, an empty queue
+//! (a restore that found nothing, an MPD source, a switch of source, a
+//! library that has not loaded) is not written over it. Once the queue has
+//! had entries, removing the last one is the user's doing and does delete the
+//! file. Nothing is kept while an MPD source is in charge (the server holds
+//! its own queue).
 
 use super::Session;
 use super::playback::{PlaybackEvent, PlaybackUpdate};
 use crate::library::Track;
 use crate::player::PlaybackState as PlayerState;
-use crate::player::saved_queue::{QueueStore, SavedQueue};
+use crate::player::saved_queue::{QueueStore, SavedPosition, SavedQueue};
 use crate::provider::ProviderType;
 use crate::task::Effect;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
-use web_time::Instant;
+use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// While music plays, the position is saved this often, so a crash or a
 /// killed process loses little.
 const POSITION_SAVE_INTERVAL: Duration = Duration::from_secs(30);
 
+/// What the store holds of the live queue.
+#[derive(Clone, Copy)]
+struct Saved {
+    /// The player's queue revision it was saved at.
+    revision: u64,
+    /// The position saved last.
+    position: Duration,
+    /// The id the queue was written under; `None` when nothing in the queue
+    /// is worth keeping, so nothing is stored.
+    queue_id: Option<u64>,
+}
+
+/// One write to the store, decided on the session's thread and run
+/// anywhere.
+enum Write {
+    Queue {
+        ticket: u64,
+        queue: Option<SavedQueue>,
+    },
+    Position {
+        ticket: u64,
+        position: SavedPosition,
+    },
+}
+
+impl Write {
+    fn run(self, store: &QueueStore) -> Result<(), String> {
+        match self {
+            Self::Queue { ticket, queue } => store.write(ticket, queue.as_ref()),
+            Self::Position { ticket, position } => store.write_position(ticket, &position),
+        }
+    }
+}
+
 /// The bookkeeping of the saved queue.
 pub struct QueueMemory {
     store: QueueStore,
-    /// The launch has not looked at the saved queue yet; until it does, an
-    /// empty queue is not written over it.
+    /// The launch has not looked at the saved queue to restore it yet.
     restore_pending: bool,
-    /// The queue's change counter at the last save (`None`: save at the
-    /// next chance).
-    saved_revision: Option<u64>,
-    /// Whether music was playing at the last look, to catch a pause.
-    was_playing: bool,
+    /// The stored queue may be one of an earlier run that this launch has not
+    /// replaced: an empty queue is not written over it.
+    protected: bool,
+    /// What the store holds of the live queue (`None`: unknown, so the next
+    /// save writes the whole queue).
+    saved: Option<Saved>,
     saved_at: Option<Instant>,
 }
 
@@ -45,11 +90,26 @@ impl QueueMemory {
         Self {
             store,
             restore_pending: true,
-            saved_revision: None,
-            was_playing: false,
+            protected: true,
+            saved: None,
             saved_at: None,
         }
     }
+
+    /// The player was replaced by a new one (another source): its queue is
+    /// empty and not the one that was saved, so the stored queue is kept
+    /// until the user queues something.
+    pub(super) fn player_replaced(&mut self) {
+        self.protected = true;
+        self.saved = None;
+    }
+}
+
+/// Names a write of the queue: unique enough between runs and writes.
+fn fresh_queue_id() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(1, |d| u64::try_from(d.as_micros()).unwrap_or(u64::MAX))
 }
 
 impl Session {
@@ -65,26 +125,25 @@ impl Session {
     }
 
     /// Turns "Remember queue on exit" on or off and saves it. Off removes
-    /// the saved queue; on saves the current one at the next tick.
+    /// the saved queue; on saves the current one with the next change.
     pub fn set_remember_queue(&mut self, on: bool) {
         self.config.config.remember_queue = on;
         self.config.save();
         let memory = &mut self.playback.queue_memory;
         // Whatever was saved is the user's to keep or drop from here on.
         memory.restore_pending = false;
-        memory.saved_revision = None;
-        if !on {
-            let ticket = memory.store.ticket();
-            if let Err(e) = memory.store.write(ticket, None) {
-                tracing::warn!("Could not remove the saved queue: {e}");
-            }
+        memory.protected = false;
+        memory.saved = None;
+        if !on && let Err(e) = memory.store.remove() {
+            tracing::warn!("Could not remove the saved queue: {e}");
         }
     }
 
     /// Once the library of the launch is loaded: puts the saved queue back
     /// (see the module docs), the track current and paused at its saved
     /// position. Does nothing a second time, when the setting is off, when
-    /// the user already started something, or with nothing left to restore.
+    /// the user already started something, or with nothing left to restore;
+    /// in those cases the saved file stays as it is.
     pub(super) fn restore_queue_on_launch(&mut self) -> PlaybackUpdate {
         if !self.playback.queue_memory.restore_pending {
             return PlaybackUpdate::none();
@@ -117,6 +176,8 @@ impl Session {
             .iter()
             .map(|t| (t.path.as_path(), t))
             .collect();
+        let queue_id = saved.id();
+        let saved_count = saved.track_count();
         let restored = saved.restore(|provider, path| {
             if provider == active {
                 by_path.get(path).map(|&t| Arc::clone(t))
@@ -127,10 +188,20 @@ impl Session {
         let Some((parts, position)) = restored else {
             return PlaybackUpdate::none();
         };
+        let complete = parts.tracks.len() == saved_count;
         let Some(track) = player.restore_queue(parts, position) else {
             return PlaybackUpdate::none();
         };
-        memory.saved_revision = Some(player.queue_revision());
+        // The user's queue is back: what is stored is this queue's from now
+        // on. When tracks were dropped it stays unknown, so the next save
+        // writes the queue as it is (and not the position of a different
+        // current track beside the longer stored queue).
+        memory.protected = false;
+        memory.saved = complete.then(|| Saved {
+            revision: player.queue_revision(),
+            position,
+            queue_id: Some(queue_id),
+        });
 
         self.playback.begin_track(track);
         self.playback.position = position;
@@ -141,65 +212,98 @@ impl Session {
         update
     }
 
-    /// Saves the queue when it changed since the last save, when playback
-    /// just paused or stopped, and every [`POSITION_SAVE_INTERVAL`] while it
-    /// plays. Called on every playback tick; mostly does nothing.
-    pub(super) fn save_queue_if_due(&mut self) -> Effect<PlaybackEvent> {
+    /// Decides what to write now, if anything: the whole queue when it
+    /// changed since the last save, else only the position when playback
+    /// paused or stopped, `after_seek`, or [`POSITION_SAVE_INTERVAL`] passed
+    /// while it plays. `None` when the store is up to date.
+    fn plan_queue_write(&mut self, after_seek: bool) -> Option<(QueueStore, Write)> {
         if !self.remembers_queue() {
-            return Effect::none();
+            return None;
         }
-        let Some(player) = &self.playback.player else {
-            return Effect::none();
-        };
+        let player = self.playback.player.as_ref()?;
         let memory = &mut self.playback.queue_memory;
-        if memory.restore_pending {
+        if memory.protected {
             if player.queue_is_empty() {
-                return Effect::none();
+                return None;
             }
-            // The user got going before the saved queue came back.
-            memory.restore_pending = false;
+            // The user got going before (or instead of) the saved queue
+            // coming back.
+            memory.protected = false;
         }
         let revision = player.queue_revision();
-        let playing = player.state() == PlayerState::Playing;
-        let paused = memory.was_playing && !playing;
-        memory.was_playing = playing;
-        let periodic = playing
-            && memory
-                .saved_at
-                .is_none_or(|t| t.elapsed() >= POSITION_SAVE_INTERVAL);
-        if memory.saved_revision == Some(revision) && !paused && !periodic {
-            return Effect::none();
-        }
-        memory.saved_revision = Some(revision);
-        memory.saved_at = Some(Instant::now());
-
-        let parts = player.queue_parts();
         let position = self.playback.position;
         let store = memory.store.clone();
-        let ticket = store.ticket();
-        Effect::blocking(
-            move || store.write(ticket, SavedQueue::capture(&parts, position).as_ref()),
-            PlaybackEvent::QueueSaved,
-        )
+        let write = match memory.saved {
+            Some(saved) if saved.revision == revision => {
+                // Only the position can have moved.
+                let queue_id = saved.queue_id?;
+                let playing = player.state() == PlayerState::Playing;
+                let due = position != saved.position
+                    && (!playing
+                        || after_seek
+                        || memory
+                            .saved_at
+                            .is_none_or(|t| t.elapsed() >= POSITION_SAVE_INTERVAL));
+                if !due {
+                    return None;
+                }
+                memory.saved = Some(Saved { position, ..saved });
+                Write::Position {
+                    ticket: store.position_ticket(),
+                    position: SavedPosition::new(queue_id, position),
+                }
+            }
+            _ => {
+                let registry = &self.providers.registry;
+                let queue = SavedQueue::capture(&player.queue_parts(), position, |id| {
+                    registry
+                        .get(id)
+                        .is_some_and(|p| p.provider_type() == ProviderType::Subsonic)
+                })
+                .map(|queue| queue.with_id(fresh_queue_id()));
+                memory.saved = Some(Saved {
+                    revision,
+                    position,
+                    queue_id: queue.as_ref().map(SavedQueue::id),
+                });
+                Write::Queue {
+                    ticket: store.ticket(),
+                    queue,
+                }
+            }
+        };
+        memory.saved_at = Some(Instant::now());
+        Some((store, write))
     }
 
-    /// Writes the queue now, before the process ends (nothing is left to run
-    /// a background write).
+    /// Saves what changed since the last save, in the background. Called
+    /// after every user action that can change the queue, the playback state
+    /// or the position, and on every playback tick; mostly does nothing.
+    pub(super) fn save_queue_if_due(&mut self) -> Effect<PlaybackEvent> {
+        self.queue_save_effect(false)
+    }
+
+    /// Like [`Self::save_queue_if_due`] after the position was moved on
+    /// purpose, which is saved even while music plays.
+    pub(super) fn save_queue_after_seek(&mut self) -> Effect<PlaybackEvent> {
+        self.queue_save_effect(true)
+    }
+
+    fn queue_save_effect(&mut self, after_seek: bool) -> Effect<PlaybackEvent> {
+        match self.plan_queue_write(after_seek) {
+            Some((store, write)) => {
+                Effect::blocking(move || write.run(&store), PlaybackEvent::QueueSaved)
+            }
+            None => Effect::none(),
+        }
+    }
+
+    /// Writes what is due now, before the process ends (nothing is left to
+    /// run a background write).
     pub fn save_queue_now(&mut self) {
-        if !self.remembers_queue() {
-            return;
-        }
-        let Some(player) = &self.playback.player else {
-            return;
-        };
-        let memory = &self.playback.queue_memory;
-        // The saved queue never came back and nothing replaced it.
-        if memory.restore_pending && player.queue_is_empty() {
-            return;
-        }
-        let saved = SavedQueue::capture(&player.queue_parts(), self.playback.position);
-        let ticket = memory.store.ticket();
-        if let Err(e) = memory.store.write(ticket, saved.as_ref()) {
+        if let Some((store, write)) = self.plan_queue_write(true)
+            && let Err(e) = write.run(&store)
+        {
             tracing::warn!("Could not save the queue: {e}");
         }
     }
@@ -211,6 +315,7 @@ mod tests {
     use super::*;
     use crate::player::Player;
     use crate::player::queue::{PlayQueue, QueueParts};
+    use futures::StreamExt;
 
     fn scratch_store(name: &str) -> (QueueStore, std::path::PathBuf) {
         let path = std::env::temp_dir()
@@ -224,7 +329,7 @@ mod tests {
         let mut queue = PlayQueue::new();
         queue.set(ids.iter().map(|&i| track(i)).collect(), index);
         let parts: QueueParts = queue.parts();
-        SavedQueue::capture(&parts, position).unwrap()
+        SavedQueue::capture(&parts, position, |_| false).unwrap()
     }
 
     /// A session with a player (the engine opens no device until it plays), the
@@ -235,6 +340,158 @@ mod tests {
         session.playback.queue_memory = QueueMemory::new(store);
         session.library.tracks = ids.iter().map(|&i| Arc::new(track(i))).collect();
         session
+    }
+
+    /// Runs what an action asked for, as the UI would. The test is not
+    /// async: the player owns a runtime, which cannot be dropped inside one.
+    fn run(update: PlaybackUpdate) {
+        let Some(mut events) = update.effect.into_stream() else {
+            return;
+        };
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async { while events.next().await.is_some() {} });
+    }
+
+    /// The titles of the stored queue in play order, its shuffle flag and
+    /// position.
+    fn stored(store: &QueueStore, ids: &[i64]) -> Option<(Vec<String>, bool, Duration)> {
+        let (parts, position) = store.load()?.restore(|_, path| {
+            ids.iter()
+                .map(|&i| track(i))
+                .find(|t| t.path == path)
+                .map(Arc::new)
+        })?;
+        let titles = parts
+            .order
+            .iter()
+            .map(|&i| parts.tracks[i].title.clone())
+            .collect();
+        Some((titles, parts.shuffled, position))
+    }
+
+    /// A session whose queue holds `ids` (stopped), saved with `position`.
+    fn session_with_saved_queue(
+        name: &str,
+        ids: &[i64],
+        position: Duration,
+    ) -> (Session, QueueStore, std::path::PathBuf) {
+        let (store, path) = scratch_store(name);
+        let mut session = session_with(store.clone(), ids);
+        session
+            .playback
+            .player
+            .as_mut()
+            .unwrap()
+            .queue_append(ids.iter().map(|&i| track(i)).collect())
+            .ok();
+        session.playback.position = position;
+        run(PlaybackUpdate::effect(session.save_queue_if_due()));
+        assert!(path.exists(), "the queue was saved");
+        (session, store, path)
+    }
+
+    /// Marks the queue file so that a rewrite shows (the marker is whitespace
+    /// JSON ignores).
+    fn mark(path: &std::path::Path) -> Vec<u8> {
+        let mut bytes = std::fs::read(path).unwrap();
+        bytes.push(b'\n');
+        std::fs::write(path, &bytes).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn queue_edits_while_stopped_are_saved() {
+        let (mut session, store, _) = session_with_saved_queue("edits", &[1, 2, 3], Duration::ZERO);
+        assert_eq!(
+            stored(&store, &[1, 2, 3]).unwrap().0,
+            ["title 1", "title 2", "title 3"]
+        );
+
+        run(session.queue_move(2, 1));
+        assert_eq!(
+            stored(&store, &[1, 2, 3]).unwrap().0,
+            ["title 1", "title 3", "title 2"]
+        );
+
+        let removed = session.queue_remove(1);
+        run(removed);
+        assert_eq!(
+            stored(&store, &[1, 2, 3]).unwrap().0,
+            ["title 1", "title 2"]
+        );
+    }
+
+    #[test]
+    fn the_shuffle_toggle_is_saved() {
+        let (mut session, store, _) =
+            session_with_saved_queue("shuffle", &[1, 2, 3], Duration::ZERO);
+        assert!(!stored(&store, &[1, 2, 3]).unwrap().1);
+        run(session.toggle_shuffle());
+        assert!(stored(&store, &[1, 2, 3]).unwrap().1);
+    }
+
+    #[test]
+    fn stopping_saves_the_position_and_not_the_queue_again() {
+        let (mut session, store, path) =
+            session_with_saved_queue("stop", &[1, 2], Duration::from_secs(42));
+        assert_eq!(stored(&store, &[1, 2]).unwrap().2, Duration::from_secs(42));
+        let marked = mark(&path);
+
+        run(session.stop());
+
+        assert_eq!(stored(&store, &[1, 2]).unwrap().2, Duration::ZERO);
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            marked,
+            "queue file rewritten"
+        );
+    }
+
+    #[test]
+    fn seeking_a_restored_queue_saves_the_position() {
+        let (store, path) = scratch_store("seek");
+        store
+            .write(
+                store.ticket(),
+                Some(&saved_queue(&[1, 2], 0, Duration::from_secs(10))),
+            )
+            .unwrap();
+        let mut session = session_with(store.clone(), &[1, 2]);
+        assert!(session.restore_queue_on_launch().track_changed);
+        assert!(session.playback.is_parked());
+        let marked = mark(&path);
+
+        run(session.seek_to(Duration::from_secs(80)));
+
+        assert_eq!(stored(&store, &[1, 2]).unwrap().2, Duration::from_secs(80));
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            marked,
+            "queue file rewritten"
+        );
+        // Nothing moved since: nothing to write.
+        assert!(session.save_queue_if_due().is_none());
+    }
+
+    #[test]
+    fn emptying_the_queue_removes_the_saved_one() {
+        let (mut session, _, path) = session_with_saved_queue("empty", &[1], Duration::ZERO);
+        run(session.queue_remove(0));
+        assert!(session.playback.player.as_ref().unwrap().queue_is_empty());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_new_player_does_not_wipe_the_saved_queue() {
+        let (mut session, _, path) = session_with_saved_queue("recreate", &[1, 2], Duration::ZERO);
+        // A switch of source: the player (and its queue) is replaced.
+        session.recreate_player();
+        assert!(session.save_queue_if_due().is_none());
+        session.save_queue_now();
+        assert!(path.exists());
     }
 
     #[test]
@@ -347,6 +604,33 @@ mod tests {
     }
 
     #[test]
+    fn a_restore_that_resolved_nothing_keeps_the_file_until_the_user_queues_something() {
+        let (store, path) = scratch_store("unresolved");
+        store
+            .write(store.ticket(), Some(&saved_queue(&[9], 0, Duration::ZERO)))
+            .unwrap();
+        // The library loaded, but the saved track is not in it.
+        let mut session = session_with(store.clone(), &[1]);
+        assert!(!session.restore_queue_on_launch().track_changed);
+        assert!(!session.playback.queue_memory.restore_pending);
+
+        assert!(session.save_queue_if_due().is_none());
+        session.save_queue_now();
+        assert!(path.exists(), "an empty queue replaced the saved one");
+
+        // The user queues something: that is the queue to keep now.
+        session
+            .playback
+            .player
+            .as_mut()
+            .unwrap()
+            .queue_append(vec![track(1)])
+            .ok();
+        session.save_queue_now();
+        assert_eq!(stored(&store, &[1]).unwrap().0, ["title 1"]);
+    }
+
+    #[test]
     fn a_changed_queue_is_saved_and_an_unchanged_one_is_not() {
         let (store, path) = scratch_store("save");
         let mut session = session_with(store.clone(), &[1, 2]);
@@ -359,23 +643,15 @@ mod tests {
             .queue_append(vec![track(1), track(2)])
             .ok();
 
-        assert!(!session.save_queue_if_due().is_none());
+        let write = session.save_queue_if_due();
+        assert!(!write.is_none());
+        run(PlaybackUpdate::effect(write));
+        assert_eq!(stored(&store, &[1, 2]).unwrap().0.len(), 2);
+        assert!(path.exists());
         // Nothing moved, nothing is playing: no second write.
         assert!(session.save_queue_if_due().is_none());
-
+        let marked = mark(&path);
         session.save_queue_now();
-        let saved = store.load().unwrap();
-        let (parts, _) = saved
-            .restore(|_, p| {
-                session
-                    .library
-                    .tracks
-                    .iter()
-                    .find(|t| t.path == p)
-                    .map(Arc::clone)
-            })
-            .unwrap();
-        assert_eq!(parts.tracks.len(), 2);
-        assert!(path.exists());
+        assert_eq!(std::fs::read(&path).unwrap(), marked);
     }
 }

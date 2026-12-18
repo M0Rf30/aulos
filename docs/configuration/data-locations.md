@@ -3,7 +3,7 @@
 | What | Linux | Windows | macOS |
 |---|---|---|---|
 | Config: settings (`settings.ron`), equalizer presets (`eq_presets/`) | `~/.config/aulos/` | `%APPDATA%\aulos\` | `~/Library/Application Support/aulos/` |
-| Data: library database (`library.db`), saved queue (`queue.json`), artist info, podcast downloads | `~/.local/share/aulos/` | `%LOCALAPPDATA%\aulos\` | `~/Library/Application Support/aulos/` |
+| Data: library database (`library.db`), saved queue (`queue.json`, with the playback position in `queue.position.json`), artist info, podcast downloads | `~/.local/share/aulos/` | `%LOCALAPPDATA%\aulos\` | `~/Library/Application Support/aulos/` |
 | Cache: AutoEq profiles, cover art for media controls | `~/.cache/aulos/` | `%LOCALAPPDATA%\aulos\cache\` | `~/Library/Caches/aulos/` |
 
 On Windows the user MilkDrop preset folder is `%APPDATA%\aulos\presets`; on macOS it is `~/Library/Application Support/aulos/presets` (see [visualizer](../usage/visualizer.md#presets)).

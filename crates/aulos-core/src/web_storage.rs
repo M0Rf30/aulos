@@ -15,6 +15,10 @@ pub const SETTINGS_BAD_KEY: &str = "aulos.settings.ron.bad";
 /// Key of the saved play queue (JSON, see [`crate::player::saved_queue`]).
 pub const QUEUE_KEY: &str = "aulos.queue.json";
 
+/// Key of the position in the saved play queue (JSON, see
+/// [`crate::player::saved_queue::SavedPosition`]).
+pub const QUEUE_POSITION_KEY: &str = "aulos.queue.position.json";
+
 fn storage() -> Result<web_sys::Storage, String> {
     web_sys::window()
         .ok_or("no window")?

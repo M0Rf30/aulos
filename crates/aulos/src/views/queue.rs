@@ -203,8 +203,8 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
     .height(28.0)
     .enabled(!plan.groups.is_empty())
     .on_click(cx.listener(|app, _, _, cx| {
-        app.session.queue_clear();
-        cx.notify();
+        let update = app.session.queue_clear();
+        app.run(update, cx);
     }))
     .into_any_element();
     let header = super::chrome::sheet_header(
@@ -507,8 +507,8 @@ fn up_row(app: &mut AulosApp, abs: usize, cx: &mut Context<AulosApp>) -> AnyElem
         .child(reorder.handle("queue-grip", abs, move |from, slot, _, cx| {
             if let Some(to) = super::drop_target(from, slot) {
                 move_this.update(cx, |app, cx| {
-                    app.session.queue_move(from, to);
-                    cx.notify();
+                    let update = app.session.queue_move(from, to);
+                    app.run(update, cx);
                 });
             }
         }));
@@ -563,8 +563,8 @@ fn up_row(app: &mut AulosApp, abs: usize, cx: &mut Context<AulosApp>) -> AnyElem
             if let Some(to) = super::drop_target(drag.from, slot) {
                 let from = drag.from;
                 drop_this.update(cx, |app, cx| {
-                    app.session.queue_move(from, to);
-                    cx.notify();
+                    let update = app.session.queue_move(from, to);
+                    app.run(update, cx);
                 });
             }
         })
