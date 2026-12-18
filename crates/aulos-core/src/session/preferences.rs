@@ -133,14 +133,16 @@ impl Session {
 
     /// Once the library of a launch is loaded, plays it when the
     /// "auto-play on launch" setting asks for it (from the first track, or
-    /// a random one with shuffle on). Does nothing the second time, or with
+    /// a random one with shuffle on; a queue restored by "Remember queue on
+    /// exit" is resumed instead). Does nothing the second time, or with
     /// nothing to play.
     pub(super) fn autoplay_on_launch(&mut self) -> SessionUpdate {
         if !std::mem::take(&mut self.playback.autoplay_pending) || self.library.tracks.is_empty() {
             return SessionUpdate::none();
         }
         let idle = self.playback.player.as_ref().is_some_and(|p| {
-            p.queue_is_empty() && p.state() == crate::player::PlaybackState::Stopped
+            (p.queue_is_empty() && p.state() == crate::player::PlaybackState::Stopped)
+                || p.is_parked()
         });
         if idle {
             self.toggle_playback().into()

@@ -73,7 +73,7 @@ pub enum PreviousAction {
 }
 
 /// Why a track is in the queue: what the queue sheet groups by.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum QueueOrigin {
     /// Part of the list the queue was started from (an album, a playlist…).
     Context,
@@ -98,6 +98,25 @@ pub struct QueueGroup {
     pub wrapped: bool,
 }
 
+/// A queue taken apart, to save it and to rebuild it with
+/// [`PlayQueue::restore`].
+#[derive(Debug, Clone)]
+pub struct QueueParts {
+    /// The tracks in canonical (never-shuffled) order.
+    pub tracks: Vec<Arc<Track>>,
+    /// Why each of `tracks` is queued.
+    pub kinds: Vec<QueueOrigin>,
+    /// The play order: `order[i]` is the index into `tracks` of the `i`-th
+    /// track to play.
+    pub order: Vec<usize>,
+    /// The current position in play order.
+    pub index: usize,
+    /// Whether `order` is a shuffle (otherwise it is `0..tracks.len()`).
+    pub shuffled: bool,
+    /// See [`PlayQueue`]'s context label.
+    pub context_label: Option<String>,
+}
+
 /// A pure, backend-free playback queue: tracks in play order, the current
 /// position, shuffle state (with the pre-shuffle order preserved for
 /// un-shuffling), and repeat mode.
@@ -119,6 +138,10 @@ pub struct PlayQueue {
     shuffle: bool,
     repeat: RepeatMode,
     rng: XorShift64,
+    /// Bumped by every edit of the entries, the current position or the
+    /// shuffle mode, so a caller can tell cheaply whether the queue changed
+    /// since it last looked (see [`Self::revision`]).
+    revision: u64,
 }
 
 impl Default for PlayQueue {
@@ -140,6 +163,7 @@ impl PlayQueue {
             shuffle: false,
             repeat: RepeatMode::None,
             rng: XorShift64::seeded(),
+            revision: 0,
         }
     }
 
@@ -248,6 +272,72 @@ impl PlayQueue {
         !self.order.is_empty()
     }
 
+    /// A counter that changes whenever the queue's entries, order, current
+    /// position or shuffle mode do; two equal readings mean nothing moved.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// The queue as [`QueueParts`], for saving it.
+    pub fn parts(&self) -> QueueParts {
+        QueueParts {
+            tracks: self.unshuffled.clone(),
+            kinds: self.kinds.clone(),
+            order: self.origin.clone(),
+            index: self.index,
+            shuffled: self.shuffle,
+            context_label: self.context_label.clone(),
+        }
+    }
+
+    /// Replaces the queue with `parts` (see [`Self::parts`]), keeping the
+    /// queue's own shuffle and repeat mode: a saved shuffled order is used
+    /// only while shuffle is on, otherwise the canonical order is restored
+    /// with the same track current; a saved plain order under shuffle is
+    /// shuffled around the current track. Returns `false`, leaving the queue
+    /// as it was, when `parts` is inconsistent (lengths differ, `order` is
+    /// not a permutation, `index` is out of range) or empty.
+    pub fn restore(&mut self, parts: QueueParts) -> bool {
+        let QueueParts {
+            tracks,
+            kinds,
+            order,
+            index,
+            shuffled,
+            context_label,
+        } = parts;
+        let len = tracks.len();
+        if len == 0 || kinds.len() != len || order.len() != len || index >= len {
+            return false;
+        }
+        let mut seen = vec![false; len];
+        for &canonical in &order {
+            match seen.get_mut(canonical) {
+                Some(slot) if !*slot => *slot = true,
+                _ => return false,
+            }
+        }
+        self.revision += 1;
+        self.context_label = context_label;
+        self.kinds = kinds;
+        if shuffled == self.shuffle {
+            self.order = order.iter().map(|&c| Arc::clone(&tracks[c])).collect();
+            self.origin = order;
+            self.index = index;
+            self.unshuffled = tracks;
+        } else {
+            // Canonical order, with the track that was current still current.
+            self.index = if shuffled { order[index] } else { index };
+            self.order = tracks.clone();
+            self.unshuffled = tracks;
+            self.origin = (0..len).collect();
+            if self.shuffle {
+                self.reshuffle_pinning_current();
+            }
+        }
+        true
+    }
+
     // -- Mutating: replace / add / remove / reorder --
 
     /// Apply `f` to every queued track whose provider is `provider_id` and
@@ -272,6 +362,7 @@ impl PlayQueue {
     /// queue is immediately shuffled with the `start` entry pinned as the
     /// current one.
     pub fn set(&mut self, tracks: Vec<impl Into<Arc<Track>>>, start: usize) {
+        self.revision += 1;
         let tracks: Vec<Arc<Track>> = tracks.into_iter().map(Into::into).collect();
         self.context_label = common_album(&tracks);
         self.kinds = vec![QueueOrigin::Context; tracks.len()];
@@ -292,6 +383,7 @@ impl PlayQueue {
     /// canonical order — appending has one unambiguous meaning regardless
     /// of shuffle state).
     pub fn append(&mut self, new: Vec<impl Into<Arc<Track>>>) {
+        self.revision += 1;
         let new: Vec<Arc<Track>> = new.into_iter().map(Into::into).collect();
         if new.is_empty() {
             return;
@@ -308,6 +400,7 @@ impl PlayQueue {
     /// order. Falls back to [`Self::append`] when the queue is empty (no
     /// "current" to insert after).
     pub fn insert_next(&mut self, new: Vec<impl Into<Arc<Track>>>) {
+        self.revision += 1;
         let new: Vec<Arc<Track>> = new.into_iter().map(Into::into).collect();
         if new.is_empty() {
             return;
@@ -342,6 +435,7 @@ impl PlayQueue {
     /// Remove the entry at PLAY-order index `play_idx`. Returns `None` if
     /// out of bounds.
     pub fn remove(&mut self, play_idx: usize) -> Option<RemoveOutcome> {
+        self.revision += 1;
         if play_idx >= self.order.len() {
             return None;
         }
@@ -384,6 +478,7 @@ impl PlayQueue {
     /// the current index so it keeps pointing at the same *track* (not
     /// the same numeric slot) when the move crosses it.
     pub fn move_item(&mut self, from: usize, to: usize) {
+        self.revision += 1;
         let len = self.order.len();
         if from == to || from >= len || to >= len {
             return;
@@ -416,6 +511,7 @@ impl PlayQueue {
     /// Drop every entry except the currently-playing one (which becomes
     /// the sole, canonical entry at index 0).
     pub fn clear_upcoming(&mut self) {
+        self.revision += 1;
         if self.order.is_empty() {
             return;
         }
@@ -430,6 +526,7 @@ impl PlayQueue {
     /// Jump to a PLAY-order position directly (no reordering). Returns
     /// `false` if out of bounds.
     pub fn jump(&mut self, play_idx: usize) -> bool {
+        self.revision += 1;
         if play_idx >= self.order.len() {
             return false;
         }
@@ -450,6 +547,7 @@ impl PlayQueue {
     /// the start; [`RepeatMode::None`] returns `None` and rewinds the
     /// index to `0` so a later resume restarts the queue from the top.
     pub fn advance(&mut self, auto: bool) -> Option<Track> {
+        self.revision += 1;
         if self.order.is_empty() {
             return None;
         }
@@ -495,6 +593,7 @@ impl PlayQueue {
     /// no wraparound repeat, restart too (there's nothing "before" the
     /// first track).
     pub fn previous(&mut self, position: Duration) -> Option<PreviousAction> {
+        self.revision += 1;
         if self.order.is_empty() {
             return None;
         }
@@ -524,6 +623,7 @@ impl PlayQueue {
     /// PLAY-order position 0. Turning it off restores the canonical order
     /// and relocates the current track back to its original position.
     pub fn set_shuffle(&mut self, enabled: bool) {
+        self.revision += 1;
         if self.shuffle == enabled {
             return;
         }
@@ -1321,5 +1421,109 @@ mod tests {
         );
         q.jump(0);
         assert!(q.upcoming_groups().iter().all(|g| !g.wrapped));
+    }
+
+    fn play_titles(q: &PlayQueue) -> Vec<String> {
+        q.order().iter().map(|t| t.title.clone()).collect()
+    }
+
+    #[test]
+    fn restore_brings_back_a_shuffled_queue_exactly() {
+        let mut q = PlayQueue::new();
+        q.set_shuffle(true);
+        q.set(tracks(&[1, 2, 3, 4, 5, 6]), 2);
+        q.insert_next(tracks(&[9]));
+        q.jump(3);
+        let parts = q.parts();
+
+        let mut fresh = PlayQueue::new();
+        fresh.set_shuffle(true);
+        assert!(fresh.restore(parts));
+        assert_eq!(play_titles(&fresh), play_titles(&q));
+        assert_eq!(fresh.index(), q.index());
+        assert_eq!(fresh.current().map(|t| t.id), q.current().map(|t| t.id));
+        // The play-next entry keeps its group, and un-shuffling still works.
+        assert_eq!(fresh.upcoming_groups(), q.upcoming_groups());
+        let current = fresh.current().map(|t| t.id);
+        fresh.set_shuffle(false);
+        assert_eq!(fresh.current().map(|t| t.id), current);
+        assert_eq!(fresh.len(), 7);
+    }
+
+    #[test]
+    fn restore_follows_the_queues_own_shuffle_mode() {
+        let mut shuffled = PlayQueue::new();
+        shuffled.set_shuffle(true);
+        shuffled.set(tracks(&[1, 2, 3, 4, 5]), 3);
+        shuffled.advance(false);
+        let current = shuffled.current().map(|t| t.id);
+
+        // Saved shuffled, restored with shuffle off: canonical order, same track.
+        let mut plain = PlayQueue::new();
+        assert!(plain.restore(shuffled.parts()));
+        assert_eq!(plain.current().map(|t| t.id), current);
+        let ids: Vec<i64> = plain.order().iter().map(|t| t.id).collect();
+        assert_eq!(ids, [1, 2, 3, 4, 5]);
+
+        // Saved plain, restored with shuffle on: shuffled around the same track.
+        let mut again = PlayQueue::new();
+        again.set_shuffle(true);
+        assert!(again.restore(plain.parts()));
+        assert_eq!(again.current().map(|t| t.id), current);
+        assert_eq!(again.index(), 0);
+        assert_eq!(again.len(), 5);
+    }
+
+    #[test]
+    fn restore_refuses_parts_that_do_not_fit() {
+        let mut q = PlayQueue::new();
+        q.set(tracks(&[1, 2, 3]), 1);
+        let good = q.parts();
+        let before = q.revision();
+
+        let mut bad_index = good.clone();
+        bad_index.index = 3;
+        let mut repeated = good.clone();
+        repeated.order = vec![0, 0, 2];
+        let mut out_of_range = good.clone();
+        out_of_range.order = vec![0, 1, 3];
+        let mut short_kinds = good.clone();
+        short_kinds.kinds.pop();
+        let mut empty = good;
+        empty.tracks.clear();
+        empty.kinds.clear();
+        empty.order.clear();
+        empty.index = 0;
+
+        for parts in [bad_index, repeated, out_of_range, short_kinds, empty] {
+            assert!(!q.restore(parts));
+        }
+        assert_eq!(play_titles(&q), ["Track 1", "Track 2", "Track 3"]);
+        assert_eq!(q.index(), 1);
+        assert_eq!(q.revision(), before);
+    }
+
+    #[test]
+    fn revision_moves_with_every_queue_change() {
+        let mut q = PlayQueue::new();
+        let mut last = q.revision();
+        let mut changed = |q: &PlayQueue| {
+            let moved = q.revision() != last;
+            last = q.revision();
+            moved
+        };
+        q.set(tracks(&[1, 2, 3]), 0);
+        assert!(changed(&q));
+        q.append(tracks(&[4]));
+        assert!(changed(&q));
+        q.advance(false);
+        assert!(changed(&q));
+        q.move_item(0, 2);
+        assert!(changed(&q));
+        q.set_shuffle(true);
+        assert!(changed(&q));
+        q.remove(0);
+        assert!(changed(&q));
+        assert!(!changed(&q), "reading changes nothing");
     }
 }

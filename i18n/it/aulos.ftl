@@ -1375,6 +1375,8 @@ settings-startup-source-title = Sorgente di avvio
 settings-startup-source-desc = La libreria con cui si apre Aulos.
 settings-autoplay-launch-title = Avvia la riproduzione all'apertura
 settings-autoplay-launch-desc = Riproduce la libreria non appena è stata caricata.
+settings-remember-queue-title = Ricorda la coda all'uscita
+settings-remember-queue-desc = Ripristina la coda e la posizione al prossimo avvio, in pausa. Non usato con MPD.
 
 # Settings page: desktop
 settings-desktop-note = Integrazione con il desktop
@@ -1410,7 +1412,7 @@ settings-kw-scrobbling = Scrobbling | Last.fm | ListenBrainz | Libre.fm | scrobb
 settings-kw-online = Biografie degli artisti | Foto degli artisti | Icone delle stazioni radio | Dati online | rete | suggerimenti | Perché hai ascoltato
 settings-kw-tagger = AcoustID | Cover Art Archive
 settings-kw-appearance = Tema | Scuro | Chiaro | Sistema | Colore | colore della copertina | Riduci movimento | animazioni
-settings-kw-startup = Avvia la riproduzione all'apertura | riproduzione automatica | autoplay | Nome visualizzato | saluto | nome utente
+settings-kw-startup = Avvia la riproduzione all'apertura | riproduzione automatica | autoplay | Nome visualizzato | saluto | nome utente | Ricorda la coda all'uscita
 settings-kw-desktop = Desktop | area di notifica | chiusura finestra
 settings-kw-about = versione | licenza | GPL
 

@@ -12,6 +12,13 @@ pub const SETTINGS_KEY: &str = "aulos.settings.ron";
 /// replace it are never saved over the user's data.
 pub const SETTINGS_BAD_KEY: &str = "aulos.settings.ron.bad";
 
+/// Key of the saved play queue (JSON, see [`crate::player::saved_queue`]).
+pub const QUEUE_KEY: &str = "aulos.queue.json";
+
+/// Key of the position in the saved play queue (JSON, see
+/// [`crate::player::saved_queue::SavedPosition`]).
+pub const QUEUE_POSITION_KEY: &str = "aulos.queue.position.json";
+
 fn storage() -> Result<web_sys::Storage, String> {
     web_sys::window()
         .ok_or("no window")?
@@ -34,4 +41,12 @@ pub fn set(key: &str, value: &str) -> Result<(), String> {
     storage()?
         .set_item(key, value)
         .map_err(|_| "the browser refused to store the data".to_owned())
+}
+
+/// Removes what is stored under `key`; a no-op when there is nothing or
+/// storage is unavailable.
+pub fn remove(key: &str) {
+    if let Ok(storage) = storage() {
+        let _ = storage.remove_item(key);
+    }
 }

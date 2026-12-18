@@ -1508,6 +1508,8 @@ settings-startup-source-title = Zdroj při spuštění
 settings-startup-source-desc = Knihovna, se kterou se Aulos otevře.
 settings-autoplay-launch-title = Začít přehrávat při spuštění
 settings-autoplay-launch-desc = Přehraje vaši knihovnu, jakmile se načte.
+settings-remember-queue-title = Pamatovat si frontu při ukončení
+settings-remember-queue-desc = Při příštím spuštění obnoví frontu a místo, kde jste skončili, v pozastaveném stavu. S MPD se nepoužívá.
 
 # Settings page: desktop
 settings-desktop-note = Integrace s plochou
@@ -1543,7 +1545,7 @@ settings-kw-scrobbling = Scrobblování | Last.fm | ListenBrainz | Libre.fm | sc
 settings-kw-online = Životopisy interpretů | Fotografie interpretů | Ikony rozhlasových stanic | Online data | síť | návrhy | Protože posloucháte
 settings-kw-tagger = AcoustID | Cover Art Archive
 settings-kw-appearance = Motiv | Tmavý | Světlý | Systémový | Podbarvení | barva obalu | Omezit pohyb | animace
-settings-kw-startup = Začít přehrávat při spuštění | automatické přehrávání | Zobrazované jméno | pozdrav | uživatelské jméno
+settings-kw-startup = Začít přehrávat při spuštění | automatické přehrávání | Zobrazované jméno | pozdrav | uživatelské jméno | Pamatovat si frontu při ukončení
 settings-kw-desktop = Plocha | systémová oblast | zavření okna
 settings-kw-about = verze | licence | GPL
 

@@ -97,13 +97,14 @@ impl Session {
 
     /// Like [`Self::start_track`] for a player result: a started track
     /// becomes current, `None` changes nothing, an error is logged as
-    /// `failure` and surfaced as [`PlaybackNotice::PlayFailed`].
+    /// `failure` and surfaced as [`PlaybackNotice::PlayFailed`]. Whatever
+    /// the player did to the queue is saved.
     fn start_or_log(
         &mut self,
         result: Result<Option<Track>, String>,
         failure: &str,
     ) -> PlaybackUpdate {
-        match result {
+        let update = match result {
             Ok(Some(track)) => self.start_track(track),
             Ok(None) => PlaybackUpdate::none(),
             Err(e) => {
@@ -112,7 +113,8 @@ impl Session {
                 update.notice = Some(PlaybackNotice::PlayFailed(e));
                 update
             }
-        }
+        };
+        update.also(self.save_queue_if_due())
     }
 
     /// Bookkeeping whenever the current track changes (queue advance, jump
@@ -125,7 +127,8 @@ impl Session {
         let mpd = self.playback.mpd_after_play();
         let mpris = self.publish_mpris();
         let notify = self.notify_track_changed();
-        let mut update = PlaybackUpdate::effect(Effect::batch([mpd, mpris, notify]));
+        let queue_save = self.save_queue_if_due();
+        let mut update = PlaybackUpdate::effect(Effect::batch([mpd, mpris, notify, queue_save]));
         update.track_changed = true;
         update
     }
@@ -319,6 +322,8 @@ impl Session {
         let mut update = PlaybackUpdate::none();
         if let Some(player) = &mut self.playback.player {
             if player.state() == PlayerState::Stopped {
+                // A restored queue picks up where it was left.
+                let parked = player.is_parked().then(|| player.position());
                 let result = if !player.queue_is_empty() {
                     player.resume_queue()
                 } else if !self.library.tracks.is_empty() {
@@ -327,6 +332,9 @@ impl Session {
                     Ok(None)
                 };
                 update = self.start_or_log(result, "Resume from stopped failed");
+                if let Some(position) = parked {
+                    self.playback.position = position;
+                }
             } else {
                 let was_playing = player.state() == PlayerState::Playing;
                 if let Err(e) = player.toggle_playback() {
@@ -337,8 +345,10 @@ impl Session {
             }
         }
         // Refreshed on every path: pausing is exactly when the periodic
-        // publish stops running.
-        update.also(self.publish_mpris())
+        // publish stops running (and the position is saved).
+        update
+            .also(self.publish_mpris())
+            .also(self.save_queue_if_due())
     }
 
     /// Skips to the next track.
@@ -368,7 +378,9 @@ impl Session {
                     Some(client) => mpd::seek(client, Duration::ZERO),
                     None => Effect::none(),
                 };
-                PlaybackUpdate::effect(seek).also(self.publish_mpris())
+                PlaybackUpdate::effect(seek)
+                    .also(self.publish_mpris())
+                    .also(self.save_queue_after_seek())
             }
             Ok(Some(PreviousResult::Track(track))) => {
                 let podcast_save = self.leave_podcast_episode(false);
@@ -402,6 +414,7 @@ impl Session {
         PlaybackUpdate::effect(mpd)
             .also(podcast_save)
             .also(self.publish_mpris())
+            .also(self.save_queue_if_due())
     }
 
     /// Seeks to the seek-bar `fraction` (0..=1) of the current track.
@@ -423,10 +436,11 @@ impl Session {
         match player.seek(target) {
             Ok(()) => {
                 self.playback.position = target;
-                match self.playback.mpd_client() {
+                let seek = match self.playback.mpd_client() {
                     Some(client) => PlaybackUpdate::effect(mpd::seek(client, target)),
                     None => PlaybackUpdate::none(),
-                }
+                };
+                seek.also(self.save_queue_after_seek())
             }
             Err(e) => {
                 tracing::warn!("Seek failed: {e}");
@@ -517,7 +531,7 @@ impl Session {
             player.set_shuffle(self.config.config.shuffle);
         }
         self.config.save();
-        PlaybackUpdate::effect(self.publish_mpris())
+        PlaybackUpdate::effect(self.publish_mpris()).also(self.save_queue_if_due())
     }
 
     /// Steps the repeat mode (config, saved, + queue).
@@ -554,7 +568,7 @@ impl Session {
         let Some(player) = &mut self.playback.player else {
             return PlaybackUpdate::none();
         };
-        match player.queue_remove(index) {
+        let update = match player.queue_remove(index) {
             Ok(QueueEditOutcome::NowPlaying(track)) => {
                 let podcast_save = self.leave_podcast_episode(false);
                 self.start_track(track).also(podcast_save)
@@ -570,21 +584,24 @@ impl Session {
                 tracing::error!("Queue remove failed: {e}");
                 PlaybackUpdate::none()
             }
-        }
+        };
+        update.also(self.save_queue_if_due())
     }
 
     /// Moves a queue entry between two play-order indices.
-    pub fn queue_move(&mut self, from: usize, to: usize) {
+    pub fn queue_move(&mut self, from: usize, to: usize) -> PlaybackUpdate {
         if let Some(player) = &mut self.playback.player {
             player.queue_move(from, to);
         }
+        PlaybackUpdate::effect(self.save_queue_if_due())
     }
 
     /// Drops every queue entry except the one currently playing.
-    pub fn queue_clear(&mut self) {
+    pub fn queue_clear(&mut self) -> PlaybackUpdate {
         if let Some(player) = &mut self.playback.player {
             player.queue_clear_upcoming();
         }
+        PlaybackUpdate::effect(self.save_queue_if_due())
     }
 
     /// Queues `tracks` (right after the current track, or at the end). When
@@ -609,7 +626,7 @@ impl Session {
         match result {
             Ok(Some(track)) => self.start_track(track),
             Ok(None) => {
-                let mut update = PlaybackUpdate::none();
+                let mut update = PlaybackUpdate::effect(self.save_queue_if_due());
                 update.notice = Some(PlaybackNotice::Queued(added));
                 update
             }
@@ -719,8 +736,10 @@ impl Session {
         let history = self
             .track_play_history()
             .map(|_| PlaybackEvent::PlayRecorded);
+        let queue_save = self.save_queue_if_due();
         update.also(Effect::batch([
             position_save,
+            queue_save,
             server_scrobble,
             mpris,
             extras,
@@ -811,6 +830,10 @@ impl Session {
     /// server's own "now playing" (once per track) and scrobble (at 50% of
     /// the duration or 4 minutes, whichever comes first).
     fn handle_scrobble(&mut self, track: Track) -> Effect<PlaybackEvent> {
+        // A restored track has not started: nothing to report to a server.
+        if self.playback.is_parked() {
+            return Effect::none();
+        }
         if self.playback.is_playing() {
             self.playback
                 .scrobble
@@ -906,6 +929,12 @@ impl Session {
                     }
                 }
             }
+            PlaybackEvent::QueueSaved(result) => {
+                if let Err(e) = result {
+                    tracing::warn!("Could not save the queue: {e}");
+                }
+                PlaybackUpdate::none()
+            }
             PlaybackEvent::PodcastPositionSaved
             | PlaybackEvent::InhibitReleased
             | PlaybackEvent::ServerScrobbled => PlaybackUpdate::none(),
@@ -976,6 +1005,7 @@ impl Session {
         let status = match player.map(Player::state) {
             Some(PlayerState::Playing) => MprisStatus::Playing,
             Some(PlayerState::Paused) => MprisStatus::Paused,
+            Some(PlayerState::Stopped) if self.playback.is_parked() => MprisStatus::Paused,
             Some(PlayerState::Stopped) | None => MprisStatus::Stopped,
         };
         let loop_mode = match self.config.config.repeat_mode {
@@ -1170,6 +1200,8 @@ impl Session {
                 self.playback.player = None;
             }
         }
+        // Its queue is empty, not the saved one.
+        self.playback.queue_memory.player_replaced();
     }
 
     // -- Extras: stop-after, party, auto-play, inhibit, notifications ---

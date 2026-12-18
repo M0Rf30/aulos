@@ -1331,6 +1331,8 @@ settings-startup-source-title = 启动来源
 settings-startup-source-desc = Aulos 启动时打开的音乐库。
 settings-autoplay-launch-title = 启动时开始播放
 settings-autoplay-launch-desc = 音乐库加载完成后立即播放。
+settings-remember-queue-title = 退出时记住队列
+settings-remember-queue-desc = 下次启动时以暂停状态恢复队列和播放位置。MPD 下不适用。
 
 # Settings page: desktop
 settings-desktop-note = 桌面集成
@@ -1366,7 +1368,7 @@ settings-kw-scrobbling = 听歌记录 | Last.fm | ListenBrainz | Libre.fm | scro
 settings-kw-online = 艺术家简介 | 艺术家照片 | 电台图标 | 在线数据 | 网络 | 推荐 | 因为你听过
 settings-kw-tagger = AcoustID | Cover Art Archive
 settings-kw-appearance = 主题 | 深色 | 浅色 | 系统 | 着色 | 封面颜色 | 减少动态效果 | 动画
-settings-kw-startup = 启动时开始播放 | 自动播放 | 显示名称 | 问候 | 用户名
+settings-kw-startup = 启动时开始播放 | 自动播放 | 显示名称 | 问候 | 用户名 | 退出时记住队列
 settings-kw-desktop = 桌面 | 托盘 | 关闭窗口
 settings-kw-about = 版本 | 许可证 | GPL
 

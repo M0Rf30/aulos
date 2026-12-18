@@ -769,7 +769,9 @@ impl Session {
                 let mut update = SessionUpdate::from(self.load_home(true));
                 update.changes.covers = covers;
                 update.changes.library_loaded = true;
-                update.also(self.autoplay_on_launch())
+                update
+                    .also(self.restore_queue_on_launch())
+                    .also(self.autoplay_on_launch())
             }
             LibraryApplied::Batch { covers, staged } => {
                 let mut update = SessionUpdate::none();
@@ -781,7 +783,9 @@ impl Session {
             LibraryApplied::Completed { covers } => {
                 let mut update = SessionUpdate::from(self.load_home(true));
                 update.changes.covers = covers;
-                update.also(self.autoplay_on_launch())
+                update
+                    .also(self.restore_queue_on_launch())
+                    .also(self.autoplay_on_launch())
             }
             LibraryApplied::ActionFailed(reason) => {
                 SessionUpdate::notice(SessionNotice::ProviderActionFailed(reason))
