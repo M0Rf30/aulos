@@ -5025,118 +5025,118 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/lactea/lactea-0.3.6.crate",
-        "sha256": "a98a0f5d21ebcf0f2fa2a37027f5b273a22dd7363cd50ff16510c1fb9ccf98b0",
-        "dest": "cargo/vendor/lactea-0.3.6"
+        "url": "https://static.crates.io/crates/lactea/lactea-0.3.7.crate",
+        "sha256": "9c2246ce2710562373b07b88381a05e06ec99f460853c92ff641d1e79fa9c467",
+        "dest": "cargo/vendor/lactea-0.3.7"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"a98a0f5d21ebcf0f2fa2a37027f5b273a22dd7363cd50ff16510c1fb9ccf98b0\", \"files\": {}}",
-        "dest": "cargo/vendor/lactea-0.3.6",
+        "contents": "{\"package\": \"9c2246ce2710562373b07b88381a05e06ec99f460853c92ff641d1e79fa9c467\", \"files\": {}}",
+        "dest": "cargo/vendor/lactea-0.3.7",
         "dest-filename": ".cargo-checksum.json"
     },
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/lactea-abi/lactea-abi-0.3.6.crate",
-        "sha256": "55062c0f123ee681278c98baba419ad471ff5359295a4125f63607217def763f",
-        "dest": "cargo/vendor/lactea-abi-0.3.6"
+        "url": "https://static.crates.io/crates/lactea-abi/lactea-abi-0.3.7.crate",
+        "sha256": "07dac5da4110b2e7ab853b8b9b3398650c9dafeaffd4c2df36548e139c90dea9",
+        "dest": "cargo/vendor/lactea-abi-0.3.7"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"55062c0f123ee681278c98baba419ad471ff5359295a4125f63607217def763f\", \"files\": {}}",
-        "dest": "cargo/vendor/lactea-abi-0.3.6",
+        "contents": "{\"package\": \"07dac5da4110b2e7ab853b8b9b3398650c9dafeaffd4c2df36548e139c90dea9\", \"files\": {}}",
+        "dest": "cargo/vendor/lactea-abi-0.3.7",
         "dest-filename": ".cargo-checksum.json"
     },
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/lactea-audio/lactea-audio-0.3.6.crate",
-        "sha256": "36e52103526c6a2014b364c6c514c8522d7e22f2e80c90e34aed220d24918c74",
-        "dest": "cargo/vendor/lactea-audio-0.3.6"
+        "url": "https://static.crates.io/crates/lactea-audio/lactea-audio-0.3.7.crate",
+        "sha256": "452c3c095ae41ed06e9b66059a9f54c2d3b13d55b7baf05a99222264c60e63dc",
+        "dest": "cargo/vendor/lactea-audio-0.3.7"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"36e52103526c6a2014b364c6c514c8522d7e22f2e80c90e34aed220d24918c74\", \"files\": {}}",
-        "dest": "cargo/vendor/lactea-audio-0.3.6",
+        "contents": "{\"package\": \"452c3c095ae41ed06e9b66059a9f54c2d3b13d55b7baf05a99222264c60e63dc\", \"files\": {}}",
+        "dest": "cargo/vendor/lactea-audio-0.3.7",
         "dest-filename": ".cargo-checksum.json"
     },
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/lactea-eel/lactea-eel-0.3.6.crate",
-        "sha256": "2f2ef3e5d4a4fc7abe7a8d032d255439ce332c8c995c14556b638f17eaf79507",
-        "dest": "cargo/vendor/lactea-eel-0.3.6"
+        "url": "https://static.crates.io/crates/lactea-eel/lactea-eel-0.3.7.crate",
+        "sha256": "19fee881b2d759bd1de70f5b4ba959535088cb2fd59ff8c94e97067063aa70af",
+        "dest": "cargo/vendor/lactea-eel-0.3.7"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"2f2ef3e5d4a4fc7abe7a8d032d255439ce332c8c995c14556b638f17eaf79507\", \"files\": {}}",
-        "dest": "cargo/vendor/lactea-eel-0.3.6",
+        "contents": "{\"package\": \"19fee881b2d759bd1de70f5b4ba959535088cb2fd59ff8c94e97067063aa70af\", \"files\": {}}",
+        "dest": "cargo/vendor/lactea-eel-0.3.7",
         "dest-filename": ".cargo-checksum.json"
     },
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/lactea-hlsl/lactea-hlsl-0.3.6.crate",
-        "sha256": "f0bcd262a4178789b508723caca6282c8638b4386d0da8057b43fd2025eb74d8",
-        "dest": "cargo/vendor/lactea-hlsl-0.3.6"
+        "url": "https://static.crates.io/crates/lactea-hlsl/lactea-hlsl-0.3.7.crate",
+        "sha256": "0ab77a157d1e67557513fb761e80ab02a492bacd74002a2cda9c4715f46fcbed",
+        "dest": "cargo/vendor/lactea-hlsl-0.3.7"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"f0bcd262a4178789b508723caca6282c8638b4386d0da8057b43fd2025eb74d8\", \"files\": {}}",
-        "dest": "cargo/vendor/lactea-hlsl-0.3.6",
+        "contents": "{\"package\": \"0ab77a157d1e67557513fb761e80ab02a492bacd74002a2cda9c4715f46fcbed\", \"files\": {}}",
+        "dest": "cargo/vendor/lactea-hlsl-0.3.7",
         "dest-filename": ".cargo-checksum.json"
     },
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/lactea-host/lactea-host-0.3.6.crate",
-        "sha256": "0a7a3c12bed2b6f5393a4a2ce890ad3e92ad2ca27dcf0a7bc2ddf36c3495bcb6",
-        "dest": "cargo/vendor/lactea-host-0.3.6"
+        "url": "https://static.crates.io/crates/lactea-host/lactea-host-0.3.7.crate",
+        "sha256": "93b42efe3fc61aaed399ce44e916ebe3df543f117a0b6df464914d272e5fc455",
+        "dest": "cargo/vendor/lactea-host-0.3.7"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"0a7a3c12bed2b6f5393a4a2ce890ad3e92ad2ca27dcf0a7bc2ddf36c3495bcb6\", \"files\": {}}",
-        "dest": "cargo/vendor/lactea-host-0.3.6",
+        "contents": "{\"package\": \"93b42efe3fc61aaed399ce44e916ebe3df543f117a0b6df464914d272e5fc455\", \"files\": {}}",
+        "dest": "cargo/vendor/lactea-host-0.3.7",
         "dest-filename": ".cargo-checksum.json"
     },
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/lactea-jpeg/lactea-jpeg-0.3.6.crate",
-        "sha256": "982b48619434885bc1718b5729e86556cbb8dd4be070d26684a42118681f3cbc",
-        "dest": "cargo/vendor/lactea-jpeg-0.3.6"
+        "url": "https://static.crates.io/crates/lactea-jpeg/lactea-jpeg-0.3.7.crate",
+        "sha256": "070b29462ede3c6c4711a221379d40c78562aff54d88ec16282f4c2f6321f9a3",
+        "dest": "cargo/vendor/lactea-jpeg-0.3.7"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"982b48619434885bc1718b5729e86556cbb8dd4be070d26684a42118681f3cbc\", \"files\": {}}",
-        "dest": "cargo/vendor/lactea-jpeg-0.3.6",
+        "contents": "{\"package\": \"070b29462ede3c6c4711a221379d40c78562aff54d88ec16282f4c2f6321f9a3\", \"files\": {}}",
+        "dest": "cargo/vendor/lactea-jpeg-0.3.7",
         "dest-filename": ".cargo-checksum.json"
     },
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/lactea-preset/lactea-preset-0.3.6.crate",
-        "sha256": "d235ff1ae0bf8a6aa39d04e854004750cdbcf9e6d1d3e491708413786f9f6b5c",
-        "dest": "cargo/vendor/lactea-preset-0.3.6"
+        "url": "https://static.crates.io/crates/lactea-preset/lactea-preset-0.3.7.crate",
+        "sha256": "a3aeebaf67fa37f859d9d8f092b2594b763d4c1404cb9eadd7e00817a8832b61",
+        "dest": "cargo/vendor/lactea-preset-0.3.7"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"d235ff1ae0bf8a6aa39d04e854004750cdbcf9e6d1d3e491708413786f9f6b5c\", \"files\": {}}",
-        "dest": "cargo/vendor/lactea-preset-0.3.6",
+        "contents": "{\"package\": \"a3aeebaf67fa37f859d9d8f092b2594b763d4c1404cb9eadd7e00817a8832b61\", \"files\": {}}",
+        "dest": "cargo/vendor/lactea-preset-0.3.7",
         "dest-filename": ".cargo-checksum.json"
     },
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/lactea-render/lactea-render-0.3.6.crate",
-        "sha256": "9afc06413ce1240dadaffbbe462e2dd57bfee9b3907d11f93c7b5d3dbd9ce00b",
-        "dest": "cargo/vendor/lactea-render-0.3.6"
+        "url": "https://static.crates.io/crates/lactea-render/lactea-render-0.3.7.crate",
+        "sha256": "5f63ef0aed00d01a19fd6608071ecf86461847b08c08b9a4ceb4ec4f40c8b4b6",
+        "dest": "cargo/vendor/lactea-render-0.3.7"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"9afc06413ce1240dadaffbbe462e2dd57bfee9b3907d11f93c7b5d3dbd9ce00b\", \"files\": {}}",
-        "dest": "cargo/vendor/lactea-render-0.3.6",
+        "contents": "{\"package\": \"5f63ef0aed00d01a19fd6608071ecf86461847b08c08b9a4ceb4ec4f40c8b4b6\", \"files\": {}}",
+        "dest": "cargo/vendor/lactea-render-0.3.7",
         "dest-filename": ".cargo-checksum.json"
     },
     {
