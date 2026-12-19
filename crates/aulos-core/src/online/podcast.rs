@@ -104,36 +104,65 @@ pub fn feed_to_podcast_meta(feed: &Feed) -> PodcastMeta {
 /// `<itunes:duration>`), falling back to an Atom `<link rel="enclosure">`.
 /// Returns `(url, mime, duration_secs)`.
 fn find_enclosure(entry: &Entry) -> Option<(String, String, i64)> {
+    // Feeds may list artwork or video as `media:content` before the audio:
+    // take the first audio-looking item, then any non-image one.
+    let mut fallback = None;
     for media in &entry.media {
         for content in &media.content {
-            if let Some(url) = &content.url {
-                let mime = content
-                    .content_type
-                    .as_ref()
-                    .map(|m| m.as_str().to_string())
-                    .unwrap_or_default();
-                // `try_into` + clamp instead of a raw `as` cast: an
-                // absurd/hostile `<itunes:duration>` value near u64::MAX
-                // would otherwise wrap around to a negative duration.
-                let duration = media
-                    .duration
-                    .map(|d| d.as_secs().try_into().unwrap_or(i64::MAX))
-                    .unwrap_or(0);
-                return Some((url.to_string(), mime, duration));
+            let Some(url) = &content.url else { continue };
+            let mime = content
+                .content_type
+                .as_ref()
+                .map(|m| m.as_str().to_string())
+                .unwrap_or_default();
+            // `try_into` + clamp instead of a raw `as` cast: an
+            // absurd/hostile `<itunes:duration>` value near u64::MAX
+            // would otherwise wrap around to a negative duration.
+            let duration = media
+                .duration
+                .map(|d| d.as_secs().try_into().unwrap_or(i64::MAX))
+                .unwrap_or(0);
+            let found = (url.to_string(), mime.clone(), duration);
+            if mime.to_ascii_lowercase().starts_with("audio/") || has_audio_extension(url.as_str())
+            {
+                return Some(found);
+            }
+            if !mime.to_ascii_lowercase().starts_with("image/") && fallback.is_none() {
+                fallback = Some(found);
             }
         }
     }
-    entry
-        .links
-        .iter()
-        .find(|link| link.rel.as_deref() == Some("enclosure"))
-        .map(|link| {
-            (
-                link.href.clone(),
-                link.media_type.clone().unwrap_or_default(),
-                0,
-            )
-        })
+    fallback.or_else(|| {
+        entry
+            .links
+            .iter()
+            .find(|link| link.rel.as_deref() == Some("enclosure"))
+            .map(|link| {
+                (
+                    link.href.clone(),
+                    link.media_type.clone().unwrap_or_default(),
+                    0,
+                )
+            })
+    })
+}
+
+/// Extensions an episode file may be saved with (anything else becomes mp3,
+/// so a hostile URL cannot pick `.exe` or a ten-kilobyte "extension").
+const EPISODE_EXTENSIONS: &[&str] = &[
+    "mp3", "m4a", "m4b", "aac", "ogg", "oga", "opus", "flac", "wav", "mp4", "webm",
+];
+
+fn url_extension(url: &str) -> Option<String> {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    std::path::Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+}
+
+fn has_audio_extension(url: &str) -> bool {
+    url_extension(url).is_some_and(|e| EPISODE_EXTENSIONS.contains(&e.as_str()))
 }
 
 /// `entry.id` when present, otherwise the enclosure URL. Defensive only:
@@ -296,9 +325,16 @@ pub async fn subscribe(feed_url: &str) -> Result<String, String> {
     .await
 }
 
+/// Feeds fetched at the same time by [`refresh`].
+const REFRESH_CONCURRENCY: usize = 4;
+
 /// Re-fetches a subscribed podcast's feed and updates its metadata and
 /// episodes in the online store.
 pub async fn refresh(id: i64, feed_url: &str) -> Result<(), String> {
+    // "Refresh all" starts every show at once: only a few feeds are fetched
+    // and parsed at a time.
+    static GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(REFRESH_CONCURRENCY);
+    let _permit = GATE.acquire().await.map_err(|e| e.to_string())?;
     let (meta, episodes) = fetch_feed(crate::http::api(), feed_url).await?;
     OnlineStore::run(move |store| {
         store.touch_podcast_refresh(id, &meta, crate::unix_now())?;
@@ -348,24 +384,61 @@ fn remove_download_files(dir: &std::path::Path, episode_ids: &[i64]) {
 /// Infers the file extension for a downloaded episode from its MIME type,
 /// falling back to the enclosure URL's own extension, then `mp3`.
 fn episode_file_extension(mime: &str, enclosure_url: &str) -> String {
-    match mime {
-        "audio/mpeg" => return "mp3".to_string(),
-        "audio/mp4" | "audio/x-m4a" => return "m4a".to_string(),
-        "audio/ogg" => return "ogg".to_string(),
-        "audio/flac" => return "flac".to_string(),
-        "audio/wav" => return "wav".to_string(),
-        _ => {}
-    }
-    let path_part = enclosure_url
-        .split(['?', '#'])
+    let essence = mime
+        .split(';')
         .next()
-        .unwrap_or(enclosure_url);
-    std::path::Path::new(path_part)
-        .extension()
-        .and_then(|e| e.to_str())
-        .filter(|e| !e.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| "mp3".to_string())
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let from_mime = match essence.as_str() {
+        "audio/mpeg" | "audio/mp3" => Some("mp3"),
+        "audio/mp4" | "audio/x-m4a" | "audio/m4a" => Some("m4a"),
+        "audio/aac" | "audio/x-aac" => Some("aac"),
+        "audio/ogg" => Some("ogg"),
+        "audio/opus" => Some("opus"),
+        "audio/flac" | "audio/x-flac" => Some("flac"),
+        "audio/wav" | "audio/x-wav" | "audio/wave" => Some("wav"),
+        "audio/webm" | "video/webm" => Some("webm"),
+        "video/mp4" => Some("mp4"),
+        _ => None,
+    };
+    if let Some(ext) = from_mime {
+        return ext.to_owned();
+    }
+    url_extension(enclosure_url)
+        .filter(|e| EPISODE_EXTENSIONS.contains(&e.as_str()))
+        .unwrap_or_else(|| "mp3".to_owned())
+}
+
+/// Moves the finished `.part` file into place, and only then records the
+/// path with `record` (so a failed rename can never leave the library
+/// pointing at a file that does not exist). If nothing may refer to the file
+/// any more (`record` returned `false` or failed), it is removed again.
+fn finish_download(
+    part: &std::path::Path,
+    dest: &std::path::Path,
+    record: impl FnOnce(&str) -> Result<bool, String>,
+) -> Result<(), DownloadError> {
+    if let Err(e) = std::fs::rename(part, dest) {
+        let _ = std::fs::remove_file(part);
+        return Err(DownloadError::Failed(format!(
+            "Finalize download error: {e}"
+        )));
+    }
+    match record(&dest.to_string_lossy()) {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            // The show was unsubscribed mid-transfer: nothing refers to the file.
+            let _ = std::fs::remove_file(dest);
+            Err(DownloadError::Failed(
+                "Download discarded: the episode is no longer subscribed".to_owned(),
+            ))
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(dest);
+            Err(DownloadError::Failed(e))
+        }
+    }
 }
 
 /// Why [`download_episode`] did not produce a file.
@@ -425,25 +498,11 @@ pub fn download_episode(
     }
 
     let path = dest.to_string_lossy().into_owned();
-    let recorded = OnlineStore::open_default()
-        .and_then(|store| store.set_episode_downloaded_path(episode.id, &path));
-    match recorded {
-        Ok(true) => std::fs::rename(&part, &dest).map(|()| path).map_err(|e| {
-            let _ = std::fs::remove_file(&part);
-            DownloadError::Failed(format!("Finalize download error: {e}"))
-        }),
-        Ok(false) => {
-            // The show was unsubscribed mid-transfer: nothing refers to the file.
-            let _ = std::fs::remove_file(&part);
-            Err(DownloadError::Failed(
-                "Download discarded: the episode is no longer subscribed".to_owned(),
-            ))
-        }
-        Err(e) => {
-            let _ = std::fs::remove_file(&part);
-            Err(DownloadError::Failed(e))
-        }
-    }
+    finish_download(&part, &dest, |path| {
+        OnlineStore::open_default()
+            .and_then(|store| store.set_episode_downloaded_path(episode.id, path))
+    })
+    .map(|()| path)
 }
 
 /// Copies `reader` to `writer` in chunks, reporting progress and honouring
@@ -661,6 +720,62 @@ fn format_epoch_date(epoch_secs: i64) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn episode_extensions_are_whitelisted() {
+        assert_eq!(episode_file_extension("audio/mpeg; charset=x", "u"), "mp3");
+        assert_eq!(episode_file_extension("AUDIO/X-M4A", "u"), "m4a");
+        assert_eq!(
+            episode_file_extension("", "https://h/a/ep.OPUS?x=1"),
+            "opus"
+        );
+        assert_eq!(episode_file_extension("", "https://h/a/setup.exe"), "mp3");
+        assert_eq!(
+            episode_file_extension("", "https://h/a/ep.mp3:stream"),
+            "mp3"
+        );
+        assert_eq!(episode_file_extension("", "https://h/a/noext"), "mp3");
+    }
+
+    #[test]
+    fn the_audio_enclosure_wins_over_artwork_and_other_media() {
+        let feed = feed_rs::parser::parse(
+            br#"<?xml version="1.0"?><rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+            <channel><title>S</title><item><title>E</title><guid>g</guid>
+            <media:content url="https://h/cover.jpg" type="image/jpeg"/>
+            <media:content url="https://h/ep.mp3" type="audio/mpeg"/>
+            </item></channel></rss>"#
+                .as_slice(),
+        )
+        .unwrap();
+        let (url, mime, _) = find_enclosure(&feed.entries[0]).unwrap();
+        assert_eq!(url, "https://h/ep.mp3");
+        assert_eq!(mime, "audio/mpeg");
+    }
+
+    #[test]
+    fn a_failed_rename_leaves_no_recorded_path() {
+        let dir = std::env::temp_dir().join(format!("aulos-dl-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut recorded = false;
+        // The part file does not exist, so the rename fails.
+        let result = finish_download(&dir.join("1.mp3.part"), &dir.join("1.mp3"), |_| {
+            recorded = true;
+            Ok(true)
+        });
+        assert!(result.is_err());
+        assert!(
+            !recorded,
+            "the path must not be recorded before the file is in place"
+        );
+
+        // An unsubscribed show: the moved file is removed again.
+        std::fs::write(dir.join("2.mp3.part"), b"x").unwrap();
+        let result = finish_download(&dir.join("2.mp3.part"), &dir.join("2.mp3"), |_| Ok(false));
+        assert!(result.is_err());
+        assert!(!dir.join("2.mp3").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn ep(
         played: bool,

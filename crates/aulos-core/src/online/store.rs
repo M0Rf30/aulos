@@ -256,38 +256,31 @@ impl OnlineStore {
             .unchecked_transaction()
             .map_err(|e| format!("Upsert episodes transaction error: {e}"))?;
         {
-            let mut insert_stmt = tx
+            let mut upsert_stmt = tx
                 .prepare(
-                    "INSERT OR IGNORE INTO podcast_episodes
+                    "INSERT INTO podcast_episodes
                      (podcast_id, guid, title, enclosure_url, mime, duration_secs, pub_date, description)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                )
-                .map_err(|e| format!("Upsert episodes prepare error: {e}"))?;
-            let mut update_stmt = tx
-                .prepare(
-                    "UPDATE podcast_episodes SET
-                        title=?3, enclosure_url=?4, mime=?5, duration_secs=?6, pub_date=?7, description=?8
-                     WHERE podcast_id=?1 AND guid=?2",
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                     ON CONFLICT(podcast_id, guid) DO UPDATE SET
+                        title=excluded.title, enclosure_url=excluded.enclosure_url,
+                        mime=excluded.mime, duration_secs=excluded.duration_secs,
+                        pub_date=excluded.pub_date, description=excluded.description",
                 )
                 .map_err(|e| format!("Upsert episodes prepare error: {e}"))?;
 
             for ep in episodes {
-                let args = params![
-                    podcast_id,
-                    ep.guid,
-                    ep.title,
-                    ep.enclosure_url,
-                    ep.mime,
-                    ep.duration_secs,
-                    ep.pub_date,
-                    ep.description
-                ];
-                insert_stmt
-                    .execute(args)
-                    .map_err(|e| format!("Upsert episode insert error: {e}"))?;
-                update_stmt
-                    .execute(args)
-                    .map_err(|e| format!("Upsert episode update error: {e}"))?;
+                upsert_stmt
+                    .execute(params![
+                        podcast_id,
+                        ep.guid,
+                        ep.title,
+                        ep.enclosure_url,
+                        ep.mime,
+                        ep.duration_secs,
+                        ep.pub_date,
+                        ep.description
+                    ])
+                    .map_err(|e| format!("Upsert episode error: {e}"))?;
             }
         }
         tx.commit()
