@@ -644,7 +644,6 @@ fn android_main(android: AndroidApp) {
         let _guard = runtime.enter();
         let spawner = aulos_core::task::Spawner::new(runtime.handle().clone());
         gpui_mobile::android::jni::run_native_activity(android, move |cx: &mut gpui::App| {
-            use gpui::AppContext as _;
             crate::app::setup(cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
