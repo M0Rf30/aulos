@@ -16,6 +16,8 @@ use std::time::Duration;
 /// [`RadioState::apply_event`].
 #[derive(Debug, Clone)]
 pub enum RadioEvent {
+    /// The directory was told about a play; nothing to update.
+    ClickRegistered,
     StationsLoaded(Vec<RadioStation>),
     /// `generation` pairs with the request that kicked it off, so a slow,
     /// since-superseded query's results (or error) can be recognized and
@@ -233,11 +235,21 @@ impl RadioState {
         let Some(result) = self.search_results.iter().find(|r| r.stationuuid == uuid) else {
             return Effect::none();
         };
-        Self::resolve(
+        let resolve = Self::resolve(
             result.name.clone(),
             result.favicon.clone(),
             result.url.clone(),
-        )
+        );
+        // The directory asks clients to report each play of one of its
+        // stations; it is fire-and-forget and must not delay playback.
+        let uuid = result.stationuuid.clone();
+        Effect::batch([
+            resolve,
+            Effect::future(async move {
+                radio::register_click(&uuid).await;
+                RadioEvent::ClickRegistered
+            }),
+        ])
     }
 
     /// Resolves a station URL and reports `RadioEvent::StreamResolved`.
@@ -408,6 +420,7 @@ impl RadioState {
                 }
                 Err(reason) => RadioUpdate::notice(RadioNotice::PlayFailed { reason }),
             },
+            RadioEvent::ClickRegistered => RadioUpdate::none(),
             RadioEvent::FormatLearned(result) => match result {
                 Ok(Some(stations)) => self.apply_event(RadioEvent::StationsLoaded(stations)),
                 Ok(None) => RadioUpdate::none(),

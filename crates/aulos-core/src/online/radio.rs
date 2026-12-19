@@ -9,6 +9,7 @@
 
 use super::store::{NewStation, OnlineStore, RadioStation};
 use serde::Deserialize;
+use std::sync::atomic::Ordering;
 
 /// A radio-browser.info directory search result.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -183,12 +184,12 @@ pub struct StationQuery {
 /// large result set.
 const MAX_JSON_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
 
-/// Build the `/json/stations/search` request URL for `query`. Split out
+/// Build the `/json/stations/search` request path for `query`. Split out
 /// from [`search_stations`] so the query-string assembly (which params get
 /// included/omitted) is unit-testable without a network round trip.
 fn build_search_url(query: &StationQuery) -> String {
     let mut url = format!(
-        "https://all.api.radio-browser.info/json/stations/search?hidebroken=true&reverse={}&limit={}&order={}",
+        "/json/stations/search?hidebroken=true&reverse={}&limit={}&order={}",
         query.order.descending(),
         query.limit.max(1),
         query.order.as_param()
@@ -436,38 +437,155 @@ pub fn rename_saved(id: i64, name: &str) -> Result<Vec<RadioStation>, String> {
 }
 
 fn top_click_url(limit: u32) -> String {
-    format!(
-        "https://all.api.radio-browser.info/json/stations/topclick/{}?hidebroken=true",
-        limit.max(1)
-    )
+    format!("/json/stations/topclick/{}?hidebroken=true", limit.max(1))
 }
 
 fn top_vote_url(limit: u32) -> String {
-    format!(
-        "https://all.api.radio-browser.info/json/stations/topvote/{}?hidebroken=true",
-        limit.max(1)
+    format!("/json/stations/topvote/{}?hidebroken=true", limit.max(1))
+}
+
+/// The directory's servers, tried in order: the round-robin alias first,
+/// then fixed mirrors. [`discover_servers`] replaces the mirrors with the
+/// list the directory publishes.
+fn initial_hosts() -> Vec<String> {
+    ["all", "de1", "de2", "nl1", "fi1"]
+        .iter()
+        .map(|name| format!("{name}.api.radio-browser.info"))
+        .collect()
+}
+
+/// Directory servers known so far; the one that last answered is first.
+static HOSTS: parking_lot::Mutex<Vec<String>> = parking_lot::Mutex::new(Vec::new());
+static DISCOVERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn known_hosts() -> Vec<String> {
+    let mut hosts = HOSTS.lock();
+    if hosts.is_empty() {
+        *hosts = initial_hosts();
+    }
+    hosts.clone()
+}
+
+/// Makes `host` the first one tried next time.
+fn prefer_host(host: &str) {
+    let mut hosts = HOSTS.lock();
+    if let Some(i) = hosts.iter().position(|h| h == host)
+        && i > 0
+    {
+        hosts.swap(0, i);
+    }
+}
+
+/// A hostname the directory may publish: its own domain only, so a
+/// compromised listing cannot point requests elsewhere.
+fn is_directory_host(name: &str) -> bool {
+    name.ends_with(".radio-browser.info")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+}
+
+/// Hostnames out of `/json/servers`, in published order, without duplicates.
+fn parse_server_list(body: &[u8]) -> Vec<String> {
+    #[derive(Deserialize)]
+    struct Server {
+        #[serde(default)]
+        name: String,
+    }
+    let servers: Vec<Server> = serde_json::from_slice(body).unwrap_or_default();
+    let mut hosts: Vec<String> = Vec::new();
+    for server in servers {
+        let name = server.name.trim().to_ascii_lowercase();
+        if is_directory_host(&name) && !hosts.contains(&name) {
+            hosts.push(name);
+        }
+    }
+    hosts
+}
+
+/// Asks `host` for the directory's server list and adopts it (keeping `host`
+/// first). Best effort: a failure keeps the built-in list.
+async fn discover_servers(client: &reqwest::Client, host: &str) {
+    if DISCOVERED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let Ok(Ok(response)) = crate::task::timeout(
+        std::time::Duration::from_secs(5),
+        client.get(format!("https://{host}/json/servers")).send(),
     )
+    .await
+    else {
+        DISCOVERED.store(false, Ordering::Relaxed);
+        return;
+    };
+    let Ok(body) = super::read_capped_response(response, MAX_JSON_RESPONSE_BYTES).await else {
+        return;
+    };
+    let mut found = parse_server_list(&body);
+    if found.is_empty() {
+        return;
+    }
+    found.retain(|h| h != host);
+    found.insert(0, host.to_owned());
+    *HOSTS.lock() = found;
+}
+
+/// GETs `path` (starting with `/json/`) from the directory, failing over to
+/// the next server when one is unreachable or answers 5xx. Returns the body
+/// of the first good answer.
+async fn directory_get(client: &reqwest::Client, path: &str) -> Result<Vec<u8>, String> {
+    let mut last_error = String::from("Radio search failed");
+    for host in known_hosts() {
+        let url = format!("https://{host}{path}");
+        let request = client.get(&url);
+        // A browser forbids setting `User-Agent` and would drop it anyway.
+        #[cfg(not(target_arch = "wasm32"))]
+        let request = request.header("User-Agent", concat!("aulos/", env!("CARGO_PKG_VERSION")));
+        let response = match request.send().await {
+            Ok(response) => response,
+            Err(e) => {
+                last_error = super::request_error("Radio search failed", &url, e);
+                continue;
+            }
+        };
+        let status = response.status();
+        if status.is_server_error() {
+            last_error = format!("Radio search returned HTTP {status}");
+            continue;
+        }
+        if !status.is_success() {
+            return Err(format!("Radio search returned HTTP {status}"));
+        }
+        let body = super::read_capped_response(response, MAX_JSON_RESPONSE_BYTES).await?;
+        prefer_host(&host);
+        discover_servers(client, &host).await;
+        return Ok(body);
+    }
+    Err(last_error)
 }
 
 async fn fetch_stations(
     client: &reqwest::Client,
-    url: &str,
+    path: &str,
 ) -> Result<Vec<StationSearchResult>, String> {
-    let request = client.get(url);
-    // A browser forbids setting `User-Agent` and would drop it anyway.
-    #[cfg(not(target_arch = "wasm32"))]
-    let request = request.header("User-Agent", concat!("aulos/", env!("CARGO_PKG_VERSION")));
-    let response = request
-        .send()
-        .await
-        .map_err(|e| super::request_error("Radio search failed", url, e))?;
-    if !response.status().is_success() {
-        return Err(format!("Radio search returned HTTP {}", response.status()));
-    }
-    let body = super::read_capped_response(response, MAX_JSON_RESPONSE_BYTES).await?;
+    let body = directory_get(client, path).await?;
     let raw: Vec<StationRaw> =
         serde_json::from_slice(&body).map_err(|e| format!("Radio response parse failed: {e}"))?;
     Ok(map_station_results(raw))
+}
+
+/// Tells the directory a station was played (`/json/url/<uuid>`), as its API
+/// etiquette asks: the click count drives the "popular" ranking. Best effort
+/// and bounded to a few seconds; the result is never needed.
+pub async fn register_click(uuid: &str) {
+    if uuid.is_empty() || !uuid.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+        return;
+    }
+    let _ = crate::task::timeout(
+        std::time::Duration::from_secs(4),
+        directory_get(crate::http::api(), &format!("/json/url/{uuid}")),
+    )
+    .await;
 }
 
 fn map_station_results(raw: Vec<StationRaw>) -> Vec<StationSearchResult> {
@@ -667,6 +785,39 @@ pub async fn resolve_stream_url(client: &reqwest::Client, url: &str) -> Result<S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_published_server_list_keeps_only_directory_hosts() {
+        let body = br#"[{"name":"de1.api.radio-browser.info"},{"name":"evil.example.com"},
+            {"name":"DE2.api.radio-browser.info"},{"name":"de1.api.radio-browser.info"},
+            {"name":"a/b.radio-browser.info"}]"#;
+        assert_eq!(
+            parse_server_list(body),
+            ["de1.api.radio-browser.info", "de2.api.radio-browser.info"]
+        );
+        assert!(parse_server_list(b"not json").is_empty());
+    }
+
+    #[test]
+    fn the_last_answering_server_is_tried_first() {
+        // Operates on its own copy of the order: the shared list is only
+        // touched through `prefer_host`, so use a host unknown to it first.
+        *HOSTS.lock() = initial_hosts();
+        prefer_host("de2.api.radio-browser.info");
+        assert_eq!(known_hosts()[0], "de2.api.radio-browser.info");
+        assert_eq!(known_hosts().len(), initial_hosts().len());
+        prefer_host("not-listed.radio-browser.info");
+        assert_eq!(known_hosts()[0], "de2.api.radio-browser.info");
+        *HOSTS.lock() = initial_hosts();
+    }
+
+    #[test]
+    fn clicks_are_only_registered_for_uuid_shaped_ids() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        // Rejected before any request is made, so this returns at once.
+        runtime.block_on(register_click("../../etc"));
+        runtime.block_on(register_click(""));
+    }
 
     /// Serves `routes` (path -> (content type, body)) on a local port.
     fn serve(routes: Vec<(&'static str, &'static str, String)>) -> u16 {
@@ -916,14 +1067,14 @@ mod tests {
     }
 
     #[test]
-    fn top_click_and_top_vote_urls_hit_the_expected_global_endpoints() {
+    fn top_click_and_top_vote_paths_hit_the_expected_endpoints() {
         assert_eq!(
             top_click_url(50),
-            "https://all.api.radio-browser.info/json/stations/topclick/50?hidebroken=true"
+            "/json/stations/topclick/50?hidebroken=true"
         );
         assert_eq!(
             top_vote_url(50),
-            "https://all.api.radio-browser.info/json/stations/topvote/50?hidebroken=true"
+            "/json/stations/topvote/50?hidebroken=true"
         );
         // Never request a zero-sized list.
         assert!(top_click_url(0).contains("/topclick/1?"));
