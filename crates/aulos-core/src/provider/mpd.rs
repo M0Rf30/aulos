@@ -50,6 +50,7 @@ const KEEPALIVE_IDLE: Duration = Duration::from_secs(30);
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
 /// How long written data may stay unacknowledged before the kernel drops the
 /// connection (Linux/Android `TCP_USER_TIMEOUT`).
+#[cfg(any(target_os = "linux", target_os = "android"))]
 const USER_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// Songs per `find` when resolving favorites: keeps each filter expression
