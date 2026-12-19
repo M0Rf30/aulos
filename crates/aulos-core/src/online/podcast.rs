@@ -518,7 +518,7 @@ fn download_to_part(
     cancel: &AtomicBool,
     on_progress: &mut impl FnMut(u64, Option<u64>),
 ) -> Result<(), DownloadError> {
-    let request_error = |e: reqwest::Error| {
+    let request_error = |e: crate::http::Error| {
         DownloadError::Failed(format!("Download request error: {}", e.without_url()))
     };
     let mut have = std::fs::metadata(part).map_or(0, |m| m.len());
@@ -563,7 +563,7 @@ fn download_to_part(
 }
 
 /// The first byte a `206` response's `Content-Range: bytes <start>-…` starts at.
-fn content_range_start(response: &reqwest::blocking::Response) -> Option<u64> {
+fn content_range_start(response: &crate::http::blocking::Response) -> Option<u64> {
     let value = response
         .headers()
         .get(reqwest::header::CONTENT_RANGE)?
