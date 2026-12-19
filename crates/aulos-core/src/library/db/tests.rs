@@ -1040,3 +1040,153 @@ fn a_library_of_twenty_thousand_tracks_lists_quickly() {
         started.elapsed()
     );
 }
+
+#[test]
+fn migration_v19_backfills_the_album_identity_and_adds_the_new_tables() {
+    let db = LibraryDb::open_memory().unwrap();
+    let first = insert_local(&db, Path::new("/music/a.flac"));
+    let second = insert_local(&db, Path::new("/music/b.flac"));
+    db.conn
+        .execute_batch(&format!(
+            "UPDATE tracks SET album = 'LP', album_artist = 'Band', artist = 'Band'
+               WHERE id IN ({first}, {second});
+             DROP INDEX idx_tracks_browse;
+             DROP INDEX idx_tracks_provider_album;
+             DROP INDEX idx_tracks_recent;
+             DROP INDEX idx_tracks_missing;
+             DROP INDEX idx_tracks_fingerprint;
+             DROP TABLE probe_failures;
+             ALTER TABLE tracks DROP COLUMN missing_since;
+             ALTER TABLE tracks DROP COLUMN size;
+             ALTER TABLE tracks DROP COLUMN group_artist;
+             PRAGMA user_version=18;"
+        ))
+        .unwrap();
+    assert!(!db.column_exists("tracks", "group_artist").unwrap());
+
+    db.run_migration().unwrap();
+
+    for column in ["missing_since", "size", "group_artist"] {
+        assert!(db.column_exists("tracks", column).unwrap(), "{column}");
+    }
+    let rows: Vec<(String, i64, i64)> = db
+        .conn
+        .prepare("SELECT group_artist, size, missing_since FROM tracks ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(rows, vec![("Band".into(), 0, 0), ("Band".into(), 0, 0)]);
+    let objects: i64 = db
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name IN
+               ('probe_failures', 'idx_tracks_browse', 'idx_tracks_recent',
+                'idx_tracks_missing', 'idx_tracks_fingerprint')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(objects, 5);
+}
+
+#[test]
+fn a_migration_of_a_file_database_leaves_a_snapshot_of_the_old_one() {
+    let root = temp_root("snapshot");
+    let path = root.join("library.db");
+    {
+        let db = LibraryDb::open(&path).unwrap();
+        db.upsert_track(&local_track("/m/a.flac", "A"), 1).unwrap();
+        db.conn
+            .execute_batch(
+                "DROP INDEX idx_tracks_browse;
+                 DROP INDEX idx_tracks_provider_album;
+                 DROP INDEX idx_tracks_recent;
+                 DROP INDEX idx_tracks_missing;
+                 DROP INDEX idx_tracks_fingerprint;
+                 DROP TABLE probe_failures;
+                 ALTER TABLE tracks DROP COLUMN missing_since;
+                 ALTER TABLE tracks DROP COLUMN size;
+                 ALTER TABLE tracks DROP COLUMN group_artist;
+                 PRAGMA user_version=18;",
+            )
+            .unwrap();
+    }
+    LibraryDb::forget(&path);
+
+    let db = LibraryDb::open(&path).unwrap();
+    assert_eq!(db.track_count(None), 1);
+    let snapshots: Vec<_> = fs::read_dir(&root)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().contains("pre-v19"))
+        .collect();
+    assert_eq!(snapshots.len(), 1, "one snapshot taken before v19");
+    drop(db);
+    LibraryDb::forget(&path);
+    fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn a_moved_file_takes_over_the_row_of_the_missing_one() {
+    let db = LibraryDb::open_memory().unwrap();
+    let stamp = FileStamp {
+        mtime: 5,
+        size: 1000,
+    };
+    let old = local_track("/m/old/a.flac", "A");
+    let Upserted::Inserted(id) = db.upsert_scanned(&old, stamp).unwrap() else {
+        panic!("a new file is inserted");
+    };
+    db.toggle_favorite(id).unwrap();
+    db.set_rating(id, 5).unwrap();
+    db.mark_missing_path("/m/old/a.flac").unwrap();
+
+    let moved = local_track("/m/new/a.flac", "A");
+    assert_eq!(
+        db.upsert_scanned(&moved, stamp).unwrap(),
+        Upserted::Relocated(id)
+    );
+    let tracks = db.all_tracks(Some("local")).unwrap();
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(tracks[0].id, id);
+    assert_eq!(tracks[0].path, Path::new("/m/new/a.flac"));
+    assert!(tracks[0].is_favorite);
+    assert_eq!(tracks[0].rating, Some(5));
+
+    // A different recording does not claim the history of a missing one.
+    db.mark_missing_path("/m/new/a.flac").unwrap();
+    let other = local_track("/m/other/b.flac", "B");
+    assert!(matches!(
+        db.upsert_scanned(&other, stamp).unwrap(),
+        Upserted::Inserted(_)
+    ));
+}
+
+#[test]
+fn a_database_file_backup_imports_like_an_export() {
+    let root = temp_root("db-import");
+    let source = LibraryDb::open_memory().unwrap();
+    source
+        .upsert_track(&local_track("/m/a.flac", "A"), 1)
+        .unwrap();
+    let a = source.all_tracks(Some("local")).unwrap()[0].id;
+    source.toggle_favorite(a).unwrap();
+    source.set_rating(a, 3).unwrap();
+    source.create_playlist("Road").unwrap();
+    let backup = root.join("backup.db");
+    source.backup_to(&backup).unwrap();
+
+    let fresh = LibraryDb::open_memory().unwrap();
+    fresh
+        .upsert_track(&local_track("/m/a.flac", "A"), 1)
+        .unwrap();
+    let summary = fresh.import_user_data_from(&backup).unwrap();
+    let _ = summary;
+    let track = &fresh.all_tracks(Some("local")).unwrap()[0];
+    assert!(track.is_favorite);
+    assert_eq!(track.rating, Some(3));
+    assert_eq!(fresh.list_playlists().unwrap().len(), 1);
+    fs::remove_dir_all(root).ok();
+}

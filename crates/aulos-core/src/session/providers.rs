@@ -327,6 +327,31 @@ fn open_library(path: &std::path::Path) -> Result<(LibraryDb, Option<String>), S
     LibraryDb::open(path).map(|db| (db, None))
 }
 
+/// Opens the library database at `db_path` and registers the local provider
+/// on it. What the user must be told comes back as init errors: a damaged
+/// database that was set aside for a new one (the local provider then runs
+/// on the new one), or a database that could not be opened at all (then
+/// there is no local provider).
+fn register_library(
+    registry: &mut ProviderRegistry,
+    db_path: &std::path::Path,
+    music_dirs: &[std::path::PathBuf],
+) -> Vec<ProviderInitError> {
+    match open_library(db_path) {
+        Ok((db, recovered)) => {
+            registry.register(Arc::new(LocalProvider::new(db, music_dirs.to_vec())));
+            recovered
+                .map(|notice| (crate::fl!("library-database"), notice))
+                .into_iter()
+                .collect()
+        }
+        Err(reason) => {
+            tracing::error!("Failed to open library database: {reason}");
+            vec![(crate::fl!("library-database"), reason)]
+        }
+    }
+}
+
 impl ProvidersState {
     /// Opens the library database, registers the local provider plus one
     /// MPD/Subsonic provider per configured server (browsing returns
@@ -339,20 +364,7 @@ impl ProvidersState {
         }
 
         let mut registry = ProviderRegistry::new();
-        let mut library_errors = Vec::new();
-        match open_library(&db_path) {
-            Ok((db, recovered)) => {
-                if let Some(notice) = recovered {
-                    library_errors.push((crate::fl!("library-database"), notice));
-                }
-                let local = LocalProvider::new(db, config.music_dirs.clone());
-                registry.register(Arc::new(local));
-            }
-            Err(reason) => {
-                tracing::error!("Failed to open library database: {reason}");
-                library_errors.push((crate::fl!("library-database"), reason));
-            }
-        }
+        let library_errors = register_library(&mut registry, &db_path, &config.music_dirs);
 
         let mut state = Self {
             registry,
@@ -1391,6 +1403,58 @@ impl Session {
 mod tests {
     use super::super::test_support::test_session;
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn temp_db(label: &str) -> (PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "aulos-providers-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        (root.join("library.db"), root)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_library_that_cannot_be_opened_is_reported_and_has_no_local_provider() {
+        let (path, root) = temp_db("newer");
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.pragma_update(
+                None,
+                "user_version",
+                crate::library::LATEST_SCHEMA_VERSION + 1,
+            )
+            .unwrap();
+        }
+        let mut registry = ProviderRegistry::new();
+        let errors = register_library(&mut registry, &path, &[]);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].0, fl!("library-database"));
+        assert!(registry.list().is_empty());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_damaged_library_is_replaced_and_reported() {
+        let (path, root) = temp_db("damaged");
+        std::fs::write(&path, b"not a database, just some text").unwrap();
+        let mut registry = ProviderRegistry::new();
+        let errors = register_library(&mut registry, &path, &[]);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].0, fl!("library-database"));
+        assert_eq!(
+            registry.list().len(),
+            1,
+            "the local provider runs on the new file"
+        );
+        std::fs::remove_dir_all(root).ok();
+    }
 
     #[test]
     fn saving_a_card_with_an_unread_keyring_password_keeps_its_reference() {
