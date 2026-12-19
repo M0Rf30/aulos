@@ -318,6 +318,8 @@ impl PlaybackState {
 
     /// Starts the track the optimistic MPD backend is waiting to play (see
     /// [`Self::mpd_play`]).
+    // The browser build has no MPD client: it is `()` there.
+    #[cfg_attr(target_arch = "wasm32", allow(clippy::unit_arg))]
     pub(super) fn mpd_after_play(&mut self) -> Effect<PlaybackEvent> {
         if let Some(player) = &mut self.player
             && let Some(mpd) = player.mpd_backend_mut()
