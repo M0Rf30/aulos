@@ -15,6 +15,7 @@ previous = 上一首
 shuffle = 随机播放
 repeat = 循环播放
 volume = 音量
+seek = 进度
 search = 搜索
 settings = 设置
 save = 保存
@@ -47,6 +48,8 @@ startup-provider-description = Aulos 启动时选中的音乐来源
 # RowFoundation
 favorite-add = 添加到收藏
 favorite-remove = 取消收藏
+track-rate = 评 { $stars } 星（满分 5 星）
+track-more = 更多操作
 rate-track = 评分
 
 equalizer-section-preset = 预设
@@ -724,6 +727,7 @@ menus-prompt-name = 名称
 menus-prompt-name-hint = 播放列表名称
 menus-prompt-create = 创建
 menus-key-enter = Enter
+key-esc = Esc
 
 # artists (views/artists.rs)
 artists-filter-album-artists = 专辑艺术家
@@ -1376,6 +1380,7 @@ settings-kw-about = 版本 | 许可证 | GPL
 # app: toasts and notices
 app-toast-undo = 撤销
 app-toast-allow = 允许
+toast-dismiss = 关闭
 app-toast-queued =
     { $count ->
        *[other] 已将 { $count } 首曲目添加到队列
@@ -1537,6 +1542,10 @@ widgets-column-title = 标题
 widgets-column-artist = 艺术家
 widgets-column-album = 专辑
 widgets-column-quality = 音质
+quality-lossy = 有损
+quality-cd = CD
+quality-hires = HI-RES
+quality-dsd = DSD
 widgets-column-rating = 评分
 
 # --- tagger-.ftl ---

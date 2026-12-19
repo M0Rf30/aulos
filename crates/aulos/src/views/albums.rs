@@ -620,7 +620,7 @@ fn search_banner(
                 .gap(dp(8.0))
                 .text_color(pal.text_2)
                 .child(aulos_core::fl!("albums-search-clears"))
-                .children((!app.compact()).then(|| keycap("Esc", pal))),
+                .children((!app.compact()).then(|| keycap(aulos_core::fl!("key-esc"), pal))),
         )
         .into_any_element()
 }

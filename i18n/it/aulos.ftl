@@ -15,6 +15,7 @@ previous = Precedente
 shuffle = Casuale
 repeat = Ripeti
 volume = Volume
+seek = Posizione
 search = Cerca
 settings = Impostazioni
 save = Salva
@@ -47,6 +48,8 @@ startup-provider-description = La sorgente musicale selezionata all'apertura di 
 # RowFoundation
 favorite-add = Aggiungi ai preferiti
 favorite-remove = Rimuovi dai preferiti
+track-rate = Valuta { $stars } su 5
+track-more = Altre azioni
 rate-track = Valuta
 
 equalizer-section-preset = Preset
@@ -745,6 +748,7 @@ menus-prompt-name = Nome
 menus-prompt-name-hint = Nome della playlist
 menus-prompt-create = Crea
 menus-key-enter = Invio
+key-esc = Esc
 
 # artists (views/artists.rs)
 artists-filter-album-artists = Artisti dell'album
@@ -1420,6 +1424,7 @@ settings-kw-about = versione | licenza | GPL
 # app: toasts and notices
 app-toast-undo = Annulla
 app-toast-allow = Consenti
+toast-dismiss = Chiudi
 app-toast-queued =
     { $count ->
         [one] Aggiunto 1 brano alla coda
@@ -1587,6 +1592,10 @@ widgets-column-title = TITOLO
 widgets-column-artist = ARTISTA
 widgets-column-album = ALBUM
 widgets-column-quality = QUALITÀ
+quality-lossy = LOSSY
+quality-cd = CD
+quality-hires = HI-RES
+quality-dsd = DSD
 widgets-column-rating = VALUTAZIONE
 
 # --- tagger-.ftl ---

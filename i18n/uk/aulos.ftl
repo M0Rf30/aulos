@@ -15,6 +15,7 @@ previous = Назад
 shuffle = Перемішати
 repeat = Повтор
 volume = Гучність
+seek = Перемотування
 search = Пошук
 settings = Налаштування
 save = Зберегти
@@ -47,6 +48,8 @@ startup-provider-description = Джерело музики, яке вибран�
 # RowFoundation
 favorite-add = Додати до улюблених
 favorite-remove = Вилучити з улюблених
+track-rate = Оцінити на { $stars } з 5
+track-more = Інші дії
 rate-track = Оцінити
 
 equalizer-section-preset = Пресет
@@ -835,6 +838,7 @@ menus-prompt-name = Назва
 menus-prompt-name-hint = Назва плейлиста
 menus-prompt-create = Створити
 menus-key-enter = Enter
+key-esc = Esc
 
 # artists (views/artists.rs)
 artists-filter-album-artists = Виконавці альбомів
@@ -1553,6 +1557,7 @@ settings-kw-about = версія | ліцензія | GPL
 # app: toasts and notices
 app-toast-undo = Скасувати
 app-toast-allow = Дозволити
+toast-dismiss = Закрити
 app-toast-queued =
     { $count ->
         [one] До черги додано 1 композицію
@@ -1732,6 +1737,10 @@ widgets-column-title = НАЗВА
 widgets-column-artist = ВИКОНАВЕЦЬ
 widgets-column-album = АЛЬБОМ
 widgets-column-quality = ЯКІСТЬ
+quality-lossy = LOSSY
+quality-cd = CD
+quality-hires = HI-RES
+quality-dsd = DSD
 widgets-column-rating = ОЦІНКА
 
 # --- tagger-.ftl ---

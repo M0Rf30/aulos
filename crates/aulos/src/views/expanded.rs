@@ -473,7 +473,11 @@ pub(super) fn new_seek(
     cx: &mut Context<AulosApp>,
 ) -> (Entity<Slider>, Subscription) {
     let fill = app.accent.fill;
-    let slider = cx.new(|_| Slider::new(id, rail, fill, white(0.16)));
+    let slider = cx.new(|_| {
+        Slider::new(id, rail, fill, white(0.16))
+            .label(aulos_core::fl!("seek"))
+            .step(0.02)
+    });
     let sub = cx.subscribe(&slider, |app, _, event: &SliderEvent, cx| match *event {
         SliderEvent::Change(_) => app.session.set_seeking(true),
         SliderEvent::Commit(fraction) => {
@@ -490,8 +494,10 @@ fn sync_sliders(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     if app.views.expanded.seek.is_none() {
         let (seek, s1) = new_seek("expanded-seek", 6.0, app, cx);
         let fill = app.accent.fill;
-        let volume =
-            cx.new(|_| Slider::new("expanded-volume", 4.0, gpui::rgb(0xffffff), white(0.16)));
+        let volume = cx.new(|_| {
+            Slider::new("expanded-volume", 4.0, gpui::rgb(0xffffff), white(0.16))
+                .label(aulos_core::fl!("volume"))
+        });
         let s2 = cx.subscribe(&volume, |app, _, event: &SliderEvent, cx| match *event {
             SliderEvent::Change(volume) => {
                 let update = app.session.set_volume(volume);

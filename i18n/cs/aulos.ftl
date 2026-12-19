@@ -15,6 +15,7 @@ previous = Předchozí
 shuffle = Náhodně
 repeat = Opakovat
 volume = Hlasitost
+seek = Posun
 search = Hledat
 settings = Nastavení
 save = Uložit
@@ -47,6 +48,8 @@ startup-provider-description = Zdroj hudby vybraný po otevření Aulos
 # RowFoundation
 favorite-add = Přidat do oblíbených
 favorite-remove = Odebrat z oblíbených
+track-rate = Hodnocení { $stars } z 5
+track-more = Další akce
 rate-track = Ohodnotit
 
 equalizer-section-preset = Předvolba
@@ -835,6 +838,7 @@ menus-prompt-name = Název
 menus-prompt-name-hint = Název seznamu skladeb
 menus-prompt-create = Vytvořit
 menus-key-enter = Enter
+key-esc = Esc
 
 # artists (views/artists.rs)
 artists-filter-album-artists = Interpreti alb
@@ -1553,6 +1557,7 @@ settings-kw-about = verze | licence | GPL
 # app: toasts and notices
 app-toast-undo = Zpět
 app-toast-allow = Povolit
+toast-dismiss = Zavřít
 app-toast-queued =
     { $count ->
         [one] Do fronty přidána 1 skladba
@@ -1732,6 +1737,10 @@ widgets-column-title = NÁZEV
 widgets-column-artist = INTERPRET
 widgets-column-album = ALBUM
 widgets-column-quality = KVALITA
+quality-lossy = LOSSY
+quality-cd = CD
+quality-hires = HI-RES
+quality-dsd = DSD
 widgets-column-rating = HODNOCENÍ
 
 # --- tagger-.ftl ---

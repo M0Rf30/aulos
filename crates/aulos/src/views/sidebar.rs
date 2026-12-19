@@ -12,7 +12,7 @@ use super::chrome::Tween;
 use crate::app::AulosApp;
 use crate::route::{LIBRARY, LISTEN, Route};
 use crate::theme::{Palette, dp, font_mono, motion, radius, size};
-use crate::widgets::{Icon, icon, tip};
+use crate::widgets::{ControlExt, Icon, icon, tip};
 
 /// Whether the sidebar is drawn as the icon rail.
 pub fn is_rail(app: &AulosApp) -> bool {
@@ -139,6 +139,9 @@ fn wide_row(
     let fg = if selected { pal.text } else { rest };
     let mut row = div()
         .id(id("nav", route.key()))
+        .control(&pal, gpui::Role::Link)
+        .aria_label(route.label())
+        .aria_selected(selected)
         .flex()
         .items_center()
         .gap(dp(10.0))
@@ -178,6 +181,9 @@ fn rail_row(app: &AulosApp, route: Route, cx: &mut Context<AulosApp>) -> gpui::S
     let fg = if selected { pal.text } else { pal.text_2 };
     let row = div()
         .id(id("rail", route.key()))
+        .control(&pal, gpui::Role::Link)
+        .aria_label(route.label())
+        .aria_selected(selected)
         .flex()
         .flex_none()
         .items_center()
@@ -405,6 +411,9 @@ fn playlist_rows(app: &AulosApp, pal: &Palette, cx: &mut Context<AulosApp>) -> V
             let fg = if selected { pal.text } else { pal.text_2 };
             let row = div()
                 .id(id("playlist", &format!("{is_smart}-{playlist}")))
+                .control(&pal, gpui::Role::Link)
+                .aria_label(name.clone())
+                .aria_selected(selected)
                 .flex()
                 .items_center()
                 .gap(dp(10.0))

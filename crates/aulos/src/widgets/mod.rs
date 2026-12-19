@@ -1,6 +1,7 @@
 //! The widget kit: reusable building blocks written against the palette (`cx.pal()`), not against
 //! any view.
 
+mod a11y;
 mod axis_slider;
 mod badge;
 mod bar;
@@ -25,6 +26,7 @@ mod toggle;
 mod tooltip;
 mod track_row;
 
+pub use a11y::ControlExt;
 pub use axis_slider::{AxisEvent, AxisSlider};
 pub use badge::{keycap, quality_badge, tag_badge};
 pub use bar::progress_bar;
@@ -33,7 +35,7 @@ pub use cover::{
     CoverCache, avatar_tile, bgra_image, cover, placeholder, render_image, seed_colors, tilt,
     tilt_box_scale,
 };
-pub use drag::{RowDrag, TouchReorder, draggable};
+pub use drag::{TouchReorder, auto_scroll, drop_target, reorderable};
 pub use icon::{Icon, icon};
 pub use input::{
     EditMenuRequest, InputCancel, InputField, OpenEditMenu, TextField,
@@ -50,9 +52,9 @@ pub use popup::{AnchorProbe, ContextMenuExt, render as render_menu};
 pub use rating::RatingStars;
 pub use secret::SecretField;
 pub use select::{Dropdown, Seg, Segmented};
-pub use slider::{Slider, SliderEvent};
+pub use slider::{Slider, SliderEvent, bind_keys as bind_slider_keys};
 pub use states::{EmptyState, skeleton};
 pub use text::{caps_label, ellipsis, mono, page_title};
 pub use toggle::Toggle;
 pub use tooltip::tip;
-pub use track_row::{Columns, HEADER_HEIGHT, Phone, TrackHeader, row_height};
+pub use track_row::{Columns, HEADER_HEIGHT, Phone, TrackHeader, TrackRow, row_height};

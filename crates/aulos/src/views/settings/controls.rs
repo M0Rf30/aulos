@@ -187,14 +187,11 @@ pub fn toggle_row(
     value: bool,
     on_change: impl Fn(&mut AulosApp, bool, &mut Window, &mut Context<AulosApp>) + 'static,
 ) -> Div {
-    row(
-        env,
-        title,
-        desc,
-        net,
-        34.0,
-        Toggle::new(id, value).on_change(env.act(on_change)),
-    )
+    let title = title.into();
+    let toggle = Toggle::new(id, value)
+        .label(title.clone())
+        .on_change(env.act(on_change));
+    row(env, title, desc, net, 34.0, toggle)
 }
 
 pub fn seg_row(

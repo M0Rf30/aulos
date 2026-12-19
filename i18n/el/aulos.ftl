@@ -15,6 +15,7 @@ previous = Προηγούμενο
 shuffle = Τυχαία σειρά
 repeat = Επανάληψη
 volume = Ένταση
+seek = Αναζήτηση θέσης
 search = Αναζήτηση
 settings = Ρυθμίσεις
 save = Αποθήκευση
@@ -47,6 +48,8 @@ startup-provider-description = Η πηγή μουσικής που επιλέγ�
 # RowFoundation
 favorite-add = Προσθήκη στα αγαπημένα
 favorite-remove = Αφαίρεση από τα αγαπημένα
+track-rate = Βαθμολογία { $stars } από 5
+track-more = Περισσότερες ενέργειες
 rate-track = Βαθμολόγηση
 
 equalizer-section-preset = Προεπιλογή
@@ -745,6 +748,7 @@ menus-prompt-name = Όνομα
 menus-prompt-name-hint = Όνομα λίστας αναπαραγωγής
 menus-prompt-create = Δημιουργία
 menus-key-enter = Enter
+key-esc = Esc
 
 # artists (views/artists.rs)
 artists-filter-album-artists = Καλλιτέχνες άλμπουμ
@@ -1419,6 +1423,7 @@ settings-kw-about = έκδοση | άδεια χρήσης | GPL
 # app: toasts and notices
 app-toast-undo = Αναίρεση
 app-toast-allow = Να επιτραπεί
+toast-dismiss = Απόρριψη
 app-toast-queued =
     { $count ->
         [one] Προστέθηκε 1 κομμάτι στην ουρά
@@ -1586,6 +1591,10 @@ widgets-column-title = ΤΙΤΛΟΣ
 widgets-column-artist = ΚΑΛΛΙΤΕΧΝΗΣ
 widgets-column-album = ΑΛΜΠΟΥΜ
 widgets-column-quality = ΠΟΙΟΤΗΤΑ
+quality-lossy = LOSSY
+quality-cd = CD
+quality-hires = HI-RES
+quality-dsd = DSD
 widgets-column-rating = ΒΑΘΜΟΛΟΓΙΑ
 
 # --- tagger-.ftl ---

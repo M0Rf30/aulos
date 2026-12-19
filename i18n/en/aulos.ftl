@@ -15,6 +15,7 @@ previous = Previous
 shuffle = Shuffle
 repeat = Repeat
 volume = Volume
+seek = Seek
 search = Search
 settings = Settings
 save = Save
@@ -47,6 +48,8 @@ startup-provider-description = The music source selected when Aulos opens
 # RowFoundation
 favorite-add = Add to favorites
 favorite-remove = Remove from favorites
+track-rate = Rate { $stars } of 5
+track-more = More actions
 rate-track = Rate
 
 equalizer-section-preset = Preset
@@ -745,6 +748,7 @@ menus-prompt-name = Name
 menus-prompt-name-hint = Playlist name
 menus-prompt-create = Create
 menus-key-enter = Enter
+key-esc = Esc
 
 # artists (views/artists.rs)
 artists-filter-album-artists = Album artists
@@ -1419,6 +1423,7 @@ settings-kw-about = version | license | GPL
 # app: toasts and notices
 app-toast-undo = Undo
 app-toast-allow = Allow
+toast-dismiss = Dismiss
 app-toast-queued =
     { $count ->
         [one] Added 1 track to the queue
@@ -1586,6 +1591,10 @@ widgets-column-title = TITLE
 widgets-column-artist = ARTIST
 widgets-column-album = ALBUM
 widgets-column-quality = QUALITY
+quality-lossy = LOSSY
+quality-cd = CD
+quality-hires = HI-RES
+quality-dsd = DSD
 widgets-column-rating = RATING
 
 # --- tagger-.ftl ---

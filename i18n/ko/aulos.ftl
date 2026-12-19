@@ -15,6 +15,7 @@ previous = 이전
 shuffle = 셔플
 repeat = 반복
 volume = 볼륨
+seek = 탐색
 search = 검색
 settings = 설정
 save = 저장
@@ -47,6 +48,8 @@ startup-provider-description = Aulos를 열 때 선택되는 음악 소스
 # RowFoundation
 favorite-add = 즐겨찾기에 추가
 favorite-remove = 즐겨찾기에서 제거
+track-rate = 5점 만점에 { $stars }점 주기
+track-more = 더 많은 작업
 rate-track = 평점
 
 equalizer-section-preset = 프리셋
@@ -721,6 +724,7 @@ menus-prompt-name = 이름
 menus-prompt-name-hint = 재생목록 이름
 menus-prompt-create = 만들기
 menus-key-enter = Enter
+key-esc = Esc
 
 # artists (views/artists.rs)
 artists-filter-album-artists = 앨범 아티스트
@@ -1352,6 +1356,7 @@ settings-kw-about = 버전 | 라이선스 | GPL
 # app: toasts and notices
 app-toast-undo = 실행 취소
 app-toast-allow = 허용
+toast-dismiss = 닫기
 app-toast-queued =
     { $count ->
        *[other] 트랙 { $count }개를 대기열에 추가했습니다
@@ -1513,6 +1518,10 @@ widgets-column-title = 제목
 widgets-column-artist = 아티스트
 widgets-column-album = 앨범
 widgets-column-quality = 음질
+quality-lossy = 손실
+quality-cd = CD
+quality-hires = HI-RES
+quality-dsd = DSD
 widgets-column-rating = 평점
 
 # --- tagger-.ftl ---

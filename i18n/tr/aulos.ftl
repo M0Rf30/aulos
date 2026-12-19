@@ -15,6 +15,7 @@ previous = Önceki
 shuffle = Karıştır
 repeat = Tekrarla
 volume = Ses
+seek = Konum
 search = Ara
 settings = Ayarlar
 save = Kaydet
@@ -47,6 +48,8 @@ startup-provider-description = Aulos açıldığında seçili olan müzik kayna�
 # RowFoundation
 favorite-add = Favorilere ekle
 favorite-remove = Favorilerden kaldır
+track-rate = 5 üzerinden { $stars } ver
+track-more = Diğer eylemler
 rate-track = Puanla
 
 equalizer-section-preset = Ön ayar
@@ -745,6 +748,7 @@ menus-prompt-name = Ad
 menus-prompt-name-hint = Çalma listesi adı
 menus-prompt-create = Oluştur
 menus-key-enter = Enter
+key-esc = Esc
 
 # artists (views/artists.rs)
 artists-filter-album-artists = Albüm sanatçıları
@@ -1419,6 +1423,7 @@ settings-kw-about = sürüm | lisans | GPL
 # app: toasts and notices
 app-toast-undo = Geri al
 app-toast-allow = İzin ver
+toast-dismiss = Kapat
 app-toast-queued =
     { $count ->
         [one] Sıraya 1 parça eklendi
@@ -1586,6 +1591,10 @@ widgets-column-title = BAŞLIK
 widgets-column-artist = SANATÇI
 widgets-column-album = ALBÜM
 widgets-column-quality = KALİTE
+quality-lossy = LOSSY
+quality-cd = CD
+quality-hires = HI-RES
+quality-dsd = DSD
 widgets-column-rating = PUAN
 
 # --- tagger-.ftl ---

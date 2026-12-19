@@ -15,6 +15,7 @@ previous = Föregående
 shuffle = Blanda
 repeat = Upprepa
 volume = Volym
+seek = Spola
 search = Sök
 settings = Inställningar
 save = Spara
@@ -47,6 +48,8 @@ startup-provider-description = Musikkällan som väljs när Aulos öppnas
 # RowFoundation
 favorite-add = Lägg till i favoriter
 favorite-remove = Ta bort från favoriter
+track-rate = Betygsätt { $stars } av 5
+track-more = Fler åtgärder
 rate-track = Betygsätt
 
 equalizer-section-preset = Förval
@@ -745,6 +748,7 @@ menus-prompt-name = Namn
 menus-prompt-name-hint = Spellistans namn
 menus-prompt-create = Skapa
 menus-key-enter = Enter
+key-esc = Esc
 
 # artists (views/artists.rs)
 artists-filter-album-artists = Albumartister
@@ -1419,6 +1423,7 @@ settings-kw-about = version | licens | GPL
 # app: toasts and notices
 app-toast-undo = Ångra
 app-toast-allow = Tillåt
+toast-dismiss = Stäng
 app-toast-queued =
     { $count ->
         [one] 1 spår lades till i kön
@@ -1586,6 +1591,10 @@ widgets-column-title = TITEL
 widgets-column-artist = ARTIST
 widgets-column-album = ALBUM
 widgets-column-quality = KVALITET
+quality-lossy = LOSSY
+quality-cd = CD
+quality-hires = HI-RES
+quality-dsd = DSD
 widgets-column-rating = BETYG
 
 # --- tagger-.ftl ---

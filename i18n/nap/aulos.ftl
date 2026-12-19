@@ -15,6 +15,7 @@ previous = Pricedente
 shuffle = Mmescola
 repeat = Rripete
 volume = Vulume
+seek = Pusizione
 search = Cerca
 settings = Mpostazione
 save = Sarva
@@ -47,6 +48,8 @@ startup-provider-description = 'A surgente 'e museca scelta quanno s'arape Aulos
 # RowFoundation
 favorite-add = Mett' ê preferite
 favorite-remove = Lleva d' ê preferite
+track-rate = Vota { $stars } ncopp' a 5
+track-more = Cchiù azzioni
 rate-track = Vota
 
 equalizer-section-preset = Preset
@@ -745,6 +748,7 @@ menus-prompt-name = Nomme
 menus-prompt-name-hint = Nomme d' â playlist
 menus-prompt-create = Crea
 menus-key-enter = Mmetti
+key-esc = Esc
 
 # artists (views/artists.rs)
 artists-filter-album-artists = Artiste d' 'album
@@ -1419,6 +1423,7 @@ settings-kw-about = versione | licenza | GPL
 # app: toasts and notices
 app-toast-undo = Annulla
 app-toast-allow = Cunzente
+toast-dismiss = Chiudi
 app-toast-queued =
     { $count ->
         [one] Aggiunta 1 traccia â coda
@@ -1586,6 +1591,10 @@ widgets-column-title = TITULO
 widgets-column-artist = ARTISTA
 widgets-column-album = ALBUM
 widgets-column-quality = QUALITÀ
+quality-lossy = LOSSY
+quality-cd = CD
+quality-hires = HI-RES
+quality-dsd = DSD
 widgets-column-rating = VOTO
 
 # --- tagger-.ftl ---

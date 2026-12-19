@@ -15,6 +15,7 @@ previous = Vorige
 shuffle = Willekeurig
 repeat = Herhalen
 volume = Volume
+seek = Zoeken in nummer
 search = Zoeken
 settings = Instellingen
 save = Opslaan
@@ -47,6 +48,8 @@ startup-provider-description = De muziekbron die wordt geselecteerd wanneer Aulo
 # RowFoundation
 favorite-add = Toevoegen aan favorieten
 favorite-remove = Verwijderen uit favorieten
+track-rate = Beoordeel met { $stars } van 5
+track-more = Meer acties
 rate-track = Beoordelen
 
 equalizer-section-preset = Voorinstelling
@@ -745,6 +748,7 @@ menus-prompt-name = Naam
 menus-prompt-name-hint = Naam van afspeellijst
 menus-prompt-create = Aanmaken
 menus-key-enter = Enter
+key-esc = Esc
 
 # artists (views/artists.rs)
 artists-filter-album-artists = Albumartiesten
@@ -1419,6 +1423,7 @@ settings-kw-about = versie | licentie | GPL
 # app: toasts and notices
 app-toast-undo = Ongedaan maken
 app-toast-allow = Toestaan
+toast-dismiss = Sluiten
 app-toast-queued =
     { $count ->
         [one] 1 nummer toegevoegd aan de wachtrij
@@ -1586,6 +1591,10 @@ widgets-column-title = TITEL
 widgets-column-artist = ARTIEST
 widgets-column-album = ALBUM
 widgets-column-quality = KWALITEIT
+quality-lossy = LOSSY
+quality-cd = CD
+quality-hires = HI-RES
+quality-dsd = DSD
 widgets-column-rating = BEOORDELING
 
 # --- tagger-.ftl ---

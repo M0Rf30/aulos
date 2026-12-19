@@ -15,6 +15,7 @@ previous = Anterior
 shuffle = Aleatorio
 repeat = Repetir
 volume = Volumen
+seek = Buscar posición
 search = Buscar
 settings = Ajustes
 save = Guardar
@@ -47,6 +48,8 @@ startup-provider-description = La fuente de música seleccionada al abrir Aulos
 # RowFoundation
 favorite-add = Añadir a favoritos
 favorite-remove = Quitar de favoritos
+track-rate = Valorar con { $stars } de 5
+track-more = Más acciones
 rate-track = Valorar
 
 equalizer-section-preset = Preajuste
@@ -745,6 +748,7 @@ menus-prompt-name = Nombre
 menus-prompt-name-hint = Nombre de la lista de reproducción
 menus-prompt-create = Crear
 menus-key-enter = Intro
+key-esc = Esc
 
 # artists (views/artists.rs)
 artists-filter-album-artists = Artistas del álbum
@@ -1419,6 +1423,7 @@ settings-kw-about = versión | licencia | GPL
 # app: toasts and notices
 app-toast-undo = Deshacer
 app-toast-allow = Permitir
+toast-dismiss = Descartar
 app-toast-queued =
     { $count ->
         [one] Se añadió 1 canción a la cola
@@ -1586,6 +1591,10 @@ widgets-column-title = TÍTULO
 widgets-column-artist = ARTISTA
 widgets-column-album = ÁLBUM
 widgets-column-quality = CALIDAD
+quality-lossy = LOSSY
+quality-cd = CD
+quality-hires = HI-RES
+quality-dsd = DSD
 widgets-column-rating = VALORACIÓN
 
 # --- tagger-.ftl ---
