@@ -168,8 +168,7 @@ pub fn more_trigger(
             .invisible()
             .group_hover(group, |s| s.visible())
     };
-    more
-        .cursor_pointer()
+    more.cursor_pointer()
         .hover(|s| s.bg(gpui::rgba(0x0F0E0DCC)))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
@@ -437,7 +436,11 @@ fn drag_of(app: &AulosApp, track: &Arc<Track>) -> TrackDrag {
     if selection.len() > 1 && selection.contains(&track.key()) {
         TrackDrag {
             tracks: selection.items(),
-            label: aulos_core::fl!("selection-count", count = i64::try_from(selection.len()).unwrap_or(0)).into(),
+            label: aulos_core::fl!(
+                "selection-count",
+                count = i64::try_from(selection.len()).unwrap_or(0)
+            )
+            .into(),
         }
     } else {
         TrackDrag {
@@ -492,18 +495,14 @@ pub fn selection_bar(app: &AulosApp, cx: &mut Context<AulosApp>) -> Option<AnyEl
     let count = selection.len();
     let compact = app.compact();
     let height = if compact { 40.0 } else { 30.0 };
-    let play = Pill::new(
-        "selection-play",
-        aulos_core::fl!("play"),
-        PillKind::Primary,
-    )
-    .icon(Icon::Play)
-    .height(height)
-    .on_click(cx.listener(|app, _, _, cx| {
-        let tracks = owned(&app.views.selection.items());
-        let update = app.session.play_tracks(tracks, 0);
-        app.run(update, cx);
-    }));
+    let play = Pill::new("selection-play", aulos_core::fl!("play"), PillKind::Primary)
+        .icon(Icon::Play)
+        .height(height)
+        .on_click(cx.listener(|app, _, _, cx| {
+            let tracks = owned(&app.views.selection.items());
+            let update = app.session.play_tracks(tracks, 0);
+            app.run(update, cx);
+        }));
     let queue = Pill::new(
         "selection-queue",
         aulos_core::fl!("queue-add"),
@@ -562,7 +561,10 @@ pub fn selection_bar(app: &AulosApp, cx: &mut Context<AulosApp>) -> Option<AnyEl
                     .text_size(dp(13.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(pal.text)
-                    .child(aulos_core::fl!("selection-count", count = i64::try_from(count).unwrap_or(0))),
+                    .child(aulos_core::fl!(
+                        "selection-count",
+                        count = i64::try_from(count).unwrap_or(0)
+                    )),
             )
             .child(play)
             .child(queue)

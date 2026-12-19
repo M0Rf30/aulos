@@ -99,7 +99,13 @@ fn refresh_rows(app: &mut AulosApp) {
     let lib = &app.session.library;
     let tracks = &lib.genre_tracks;
     let from = (lib.selected_genre, tracks.len(), tracks.as_ptr() as usize);
-    if app.views.genres.rows.as_ref().is_some_and(|r| r.from == from) {
+    if app
+        .views
+        .genres
+        .rows
+        .as_ref()
+        .is_some_and(|r| r.from == from)
+    {
         return;
     }
     let shared = tracks.iter().cloned().map(Arc::new).collect();
@@ -185,7 +191,10 @@ fn refresh_meta(app: &mut AulosApp) {
     let lib = &app.session.library;
     let generation = lib.generation();
     let state = &mut app.views.genres;
-    if state.meta.as_ref().is_some_and(|m| m.generation == generation)
+    if state
+        .meta
+        .as_ref()
+        .is_some_and(|m| m.generation == generation)
         || state.meta_pending == Some(generation)
     {
         return;
@@ -704,7 +713,13 @@ fn detail(app: &mut AulosApp, name: &str, cx: &mut Context<AulosApp>) -> AnyElem
                     .into_any_element();
             }
             let i = ix - 1;
-            let Some(track) = app.views.genres.rows.as_ref().and_then(|r| r.tracks.get(i)).cloned()
+            let Some(track) = app
+                .views
+                .genres
+                .rows
+                .as_ref()
+                .and_then(|r| r.tracks.get(i))
+                .cloned()
             else {
                 return div().into_any_element();
             };
@@ -939,10 +954,7 @@ pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {
     if tracks.is_empty() {
         return;
     }
-    let at = app
-        .views
-        .selection
-        .cursor_in(tracks, |t, k| t.has_key(k));
+    let at = app.views.selection.cursor_in(tracks, |t, k| t.has_key(k));
     let target = match key {
         PageKey::Down => at.map_or(0, |i| (i + 1).min(tracks.len() - 1)),
         PageKey::Up => at.map_or(0, |i| i.saturating_sub(1)),

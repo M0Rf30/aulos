@@ -245,10 +245,7 @@ pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {
     if tracks.is_empty() {
         return;
     }
-    let at = app
-        .views
-        .selection
-        .cursor_in(tracks, |t, k| t.has_key(k));
+    let at = app.views.selection.cursor_in(tracks, |t, k| t.has_key(k));
     let target = match key {
         PageKey::Down => at.map_or(0, |i| (i + 1).min(tracks.len() - 1)),
         PageKey::Up => at.map_or(0, |i| i.saturating_sub(1)),

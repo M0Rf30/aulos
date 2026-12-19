@@ -13,7 +13,8 @@ use aulos_core::library::release_kind::ReleaseKind;
 use gpui::{
     AnyElement, ClickEvent, Context, ElementId, FontWeight, InteractiveElement, IntoElement,
     ListAlignment, ListState, MouseButton, ParentElement, Role, Stateful,
-    StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div, px, relative, uniform_list,
+    StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div, px, relative,
+    uniform_list,
 };
 
 use super::{PageKey, menus};
@@ -22,10 +23,10 @@ use crate::overlay::{CustomDialog, Menu, MenuAnchor};
 use crate::route::Route;
 use crate::theme::{Palette, dp, font_mono, radius};
 use crate::widgets::{
-    AnchorProbe, ControlExt, Chip, Columns, ContextMenuExt, EmptyState, Icon, Pill, PillKind, TrackHeader,
-    brand_mark, cover, cover_scrim, current_key, icon, keycap, more_trigger, picked, play_disc,
-    quality_badge, quality_of, row_click, scanning_banner, selection_bar, skeleton, title_count,
-    track_row,
+    AnchorProbe, Chip, Columns, ContextMenuExt, ControlExt, EmptyState, Icon, Pill, PillKind,
+    TrackHeader, brand_mark, cover, cover_scrim, current_key, icon, keycap, more_trigger, picked,
+    play_disc, quality_badge, quality_of, row_click, scanning_banner, selection_bar, skeleton,
+    title_count, track_row,
 };
 
 pub const MIN_CARD: f32 = 148.0;
@@ -966,7 +967,7 @@ fn album_row(
     let mut row = div()
         .id(("album-row", slot))
         .control(&pal, Role::Link)
-        .aria_label(card_label(&album))
+        .aria_label(card_label(album))
         .group("arow")
         .flex()
         .flex_row()
@@ -1438,10 +1439,7 @@ pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {
         return;
     }
     let rows = detail_rows(album);
-    let at = app
-        .views
-        .selection
-        .cursor_in(tracks, |t, k| t.has_key(k));
+    let at = app.views.selection.cursor_in(tracks, |t, k| t.has_key(k));
     match key {
         PageKey::Down => {
             let i = at.map_or(0, |i| (i + 1).min(tracks.len() - 1));

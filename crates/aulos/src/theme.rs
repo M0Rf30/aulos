@@ -1,6 +1,7 @@
 //! Colours, spacing and fonts.
 
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{App, ColorExt, Global, Rems, Rgba, SharedString, rems, rgb};
 
@@ -350,6 +351,20 @@ pub struct Theme {
 }
 
 impl Global for Theme {}
+
+static MOTION_REDUCED: AtomicBool = AtomicBool::new(false);
+
+/// Applies the reduce-motion setting: gpui's flag (read through `cx.reduce_motion()`) and the
+/// process-wide one [`motion_reduced`] reads, for helpers that have no `App` at hand.
+pub fn set_reduce_motion(cx: &mut App, on: bool) {
+    MOTION_REDUCED.store(on, Ordering::Relaxed);
+    cx.set_reduce_motion(on);
+}
+
+/// Whether looping and decorative animations are off.
+pub fn motion_reduced() -> bool {
+    MOTION_REDUCED.load(Ordering::Relaxed)
+}
 
 /// `cx.pal()` / `cx.accent()` anywhere an `App` (or a `Context`) is at hand.
 pub trait ThemeExt {

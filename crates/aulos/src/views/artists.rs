@@ -11,8 +11,8 @@ use aulos_core::library::{Artist, Track};
 use aulos_core::provider::ProviderType;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Role, ScrollHandle, StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div, point,
-    px, relative, uniform_list,
+    Role, ScrollHandle, StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div,
+    point, px, relative, uniform_list,
 };
 
 use super::{PageKey, menus};
@@ -21,10 +21,10 @@ use crate::overlay::MenuAnchor;
 use crate::route::Route;
 use crate::theme::{dp, font_mono, lerp_color, radius};
 use crate::widgets::{
-    Chip, Columns, ContextMenuExt, ControlExt, EmptyState, Icon, IconButton, Pill, PillKind, avatar, cover,
-    cover_scrim, cover_track_row, current_key, hero_gradient, icon, more_trigger, phone_more,
-    TrackAt, picked, play_disc, row_click, scanning_banner, section_title, seed_colors, selection_bar,
-    skeleton, title_count,
+    Chip, Columns, ContextMenuExt, ControlExt, EmptyState, Icon, IconButton, Pill, PillKind,
+    TrackAt, avatar, cover, cover_scrim, cover_track_row, current_key, hero_gradient, icon,
+    more_trigger, phone_more, picked, play_disc, row_click, scanning_banner, section_title,
+    seed_colors, selection_bar, skeleton, title_count,
 };
 
 /// Height of the tinted hero gradient on detail pages.
@@ -1188,10 +1188,7 @@ pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {
     if ranked.is_empty() {
         return;
     }
-    let at = app
-        .views
-        .selection
-        .cursor_in(&ranked, |t, k| t.has_key(k));
+    let at = app.views.selection.cursor_in(&ranked, |t, k| t.has_key(k));
     match key {
         PageKey::Down => {
             let i = at.map_or(0, |i| (i + 1).min(ranked.len() - 1));

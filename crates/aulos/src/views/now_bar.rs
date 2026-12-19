@@ -15,11 +15,11 @@ use gpui::{
 };
 
 use crate::app::AulosApp;
-use crate::overlay::Sheet;
+use crate::overlay::{Menu, Sheet};
 use crate::theme::{Quality, dp, font_mono, radius, size};
 use crate::widgets::gesture::{self, PanPhase, Swipe};
 use crate::widgets::{
-    ContextMenuExt, Icon, IconButton, Marquee, RatingStars, cover, icon, quality_badge,
+    ContextMenuExt, Icon, IconButton, Marquee, RatingStars, TrackDrag, cover, icon, quality_badge,
 };
 
 use super::menus;
@@ -114,7 +114,6 @@ fn track_info(
         .unwrap_or(track.is_favorite);
     let current = track.rating.unwrap_or(0);
 
-    let heart_track = track.clone();
     let heart = IconButton::new(
         "nowbar-heart",
         Icon::Heart,
@@ -128,19 +127,24 @@ fn track_info(
         aulos_core::fl!("nowbar-favorite-add")
     })
     .when(fav, IconButton::filled)
-    .on_click(cx.listener(move |app, _, _, cx| app.toggle_favorite(&heart_track, cx)));
-    let rate_track = track.clone();
+    .on_click(cx.listener(move |app, _, _, cx| {
+        if let Some(track) = app.session.playback.current_track.clone() {
+            app.toggle_favorite(&track, cx);
+        }
+    }));
     let this = cx.entity();
     let stars = RatingStars::new("nowbar-rating", current, cx)
         .size(20.0)
         .colors(accent.fill, pal.text_3, pal.text)
         .backdrop(pal.bg_bar)
         .on_rate(move |stars, _, cx| {
-            let track = rate_track.clone();
-            this.update(cx, |app, cx| app.rate(&track, stars, cx));
+            this.update(cx, |app, cx| {
+                if let Some(track) = app.session.playback.current_track.clone() {
+                    app.rate(&track, stars, cx);
+                }
+            });
         });
 
-    let menu_track = track.clone();
     let mut text = div()
         .flex_1()
         .min_w_0()
@@ -181,10 +185,13 @@ fn track_info(
         .items_center()
         .gap(dp(12.0))
         .w(dp(width))
-        .on_context_menu(cx.entity(), move |app, _| {
+        .on_context_menu(cx.entity(), |app, _| {
+            let Some(track) = app.session.playback.current_track.clone() else {
+                return Menu::new();
+            };
             menus::track_menu(
                 app,
-                &menu_track,
+                &track,
                 Some(aulos_core::player::party::stop_after_flag()),
             )
         })
@@ -340,10 +347,19 @@ fn side_controls(app: &mut AulosApp, width: f32, cx: &mut Context<AulosApp>) -> 
         .gap(dp(2.0))
         .w(dp(width))
         .child(
-            IconButton::toggle("queue", Icon::Queue, sheet == Some(Sheet::Queue), cx)
-                .size(30.0, 16.0)
-                .tip(aulos_core::fl!("nowbar-queue"))
-                .on_click(cx.listener(|app, _, _, cx| app.toggle_sheet(Sheet::Queue, cx))),
+            // Tracks dropped on the button join the queue.
+            div()
+                .id("queue-drop")
+                .drag_over::<TrackDrag>(move |s, _, _, _| s.bg(pal.surface_sel).rounded(dp(6.0)))
+                .on_drop(cx.listener(|app, drag: &TrackDrag, _, cx| {
+                    menus::drop_on_queue(app, drag, cx);
+                }))
+                .child(
+                    IconButton::toggle("queue", Icon::Queue, sheet == Some(Sheet::Queue), cx)
+                        .size(30.0, 16.0)
+                        .tip(aulos_core::fl!("nowbar-queue"))
+                        .on_click(cx.listener(|app, _, _, cx| app.toggle_sheet(Sheet::Queue, cx))),
+                ),
         )
         .child(
             IconButton::ghost("lyrics", Icon::MicrophoneStage, cx)
@@ -668,38 +684,41 @@ pub fn render_compact(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElem
     };
     // A tap opens the expanded view; on touch a swipe up does too, a swipe sideways skips, and
     // a long press opens the track's menu.
-    let info =
-        info.id("mini-open")
-            .relative()
-            .cursor_pointer()
-            .when_some(track.clone(), |d, track| {
-                let this = cx.entity();
-                d.on_click(cx.listener(|app, _, _, cx| app.set_expanded(true, cx)))
-                    .on_context_menu(this.clone(), move |app, _| {
-                        menus::track_menu(
-                            app,
-                            &track,
-                            Some(aulos_core::player::party::stop_after_flag()),
-                        )
-                    })
-                    .child(gesture::pan_zone(
-                        "bar-swipe",
-                        None,
-                        |_| true,
-                        move |update, _, cx| {
-                            if let PanPhase::Ended(release) = update.phase {
-                                let swipe = release.swipe();
-                                log::debug!(target: "aulos::touch", "now bar released: {swipe:?}");
-                                this.update(cx, |app, cx| match swipe {
-                                    Some(Swipe::Up) => app.set_expanded(true, cx),
-                                    Some(Swipe::Left) => app.next_track(cx),
-                                    Some(Swipe::Right) => app.previous_track(cx),
-                                    _ => {}
-                                });
-                            }
-                        },
-                    ))
-            });
+    let info = info
+        .id("mini-open")
+        .relative()
+        .cursor_pointer()
+        .when(has_track, |d| {
+            let this = cx.entity();
+            d.on_click(cx.listener(|app, _, _, cx| app.set_expanded(true, cx)))
+                .on_context_menu(this.clone(), |app, _| {
+                    let Some(track) = app.session.playback.current_track.clone() else {
+                        return Menu::new();
+                    };
+                    menus::track_menu(
+                        app,
+                        &track,
+                        Some(aulos_core::player::party::stop_after_flag()),
+                    )
+                })
+                .child(gesture::pan_zone(
+                    "bar-swipe",
+                    None,
+                    |_| true,
+                    move |update, _, cx| {
+                        if let PanPhase::Ended(release) = update.phase {
+                            let swipe = release.swipe();
+                            log::debug!(target: "aulos::touch", "now bar released: {swipe:?}");
+                            this.update(cx, |app, cx| match swipe {
+                                Some(Swipe::Up) => app.set_expanded(true, cx),
+                                Some(Swipe::Left) => app.next_track(cx),
+                                Some(Swipe::Right) => app.previous_track(cx),
+                                _ => {}
+                            });
+                        }
+                    },
+                ))
+        });
 
     let play = IconButton::new(
         "mini-play",

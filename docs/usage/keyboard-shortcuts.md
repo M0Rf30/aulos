@@ -39,6 +39,8 @@ Single-letter shortcuts and the arrow keys stand down while you type in a text f
 
 Menus and dialogs: while a menu is open, `↑` / `↓` move through its rows, `→` opens a submenu and `←` leaves it, `Enter` picks the row and `Esc` closes the menu. A dialog keeps `Tab` inside itself; `Enter` accepts it and `Esc` cancels.
 
+A focused button or toggle is pressed with `Space` or `Enter`; on a focused slider the arrow keys step it and `Home` / `End` jump to its ends. Clicking a button with the pointer leaves `Space` meaning play / pause.
+
 In the visualizer: `←` / `→` previous / next preset, `L` lock, `P` preset browser, `F` or double-click fullscreen, `Esc` close. See [visualizer](visualizer.md).
 
 Back to the [documentation index](../README.md).

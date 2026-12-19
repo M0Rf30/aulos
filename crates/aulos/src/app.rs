@@ -53,6 +53,8 @@ pub enum Incoming {
 
 /// The app's own asynchronous results.
 pub enum AppEvent {
+    /// Song counts and covers per genre, counted off the UI thread (see `views::genres`).
+    GenreMeta(crate::views::genres::GenreMeta),
     /// Decoded art of the track whose cover key is `key`: blurred backdrop, accent colour and
     /// the large cover, as `(width, height, rgba)`. `generation` is the app's `art_gen` when the
     /// decode started; a result of an older one (the cover or the density changed meanwhile) is
@@ -60,6 +62,7 @@ pub enum AppEvent {
     Art {
         key: String,
         generation: u64,
+        /// BGRA pixels (swapped on the decoding thread).
         backdrop: Option<(u32, u32, Vec<u8>)>,
         accent: Option<palette::Accent>,
         large: Option<(u32, u32, Vec<u8>)>,
@@ -82,6 +85,10 @@ pub struct AulosApp {
     pub(crate) accent_to: Accent,
     pub(crate) accent_start: Instant,
     pub(crate) accent_task: Option<Task<()>>,
+    /// The pending save of a volume changed from the keyboard (a held key repeats quickly).
+    pub(crate) volume_save: Option<Task<()>>,
+    /// The playing track's list and cover keys, built once per track rather than per row.
+    now_keys: std::cell::RefCell<Option<NowKeys>>,
     /// The dominant colour of the current cover, before normalisation.
     pub(crate) cover_tint: Option<[f32; 3]>,
     /// Layout width in dp (the window's width divided by the zoom) and its class.
@@ -144,7 +151,7 @@ impl AulosApp {
         let pal = Palette::new(is_dark(config.theme_mode, window));
         let accent = Accent::from_cover(None, &pal);
         cx.set_global(Theme { pal, accent });
-        cx.set_reduce_motion(config.reduce_motion);
+        crate::theme::set_reduce_motion(cx, config.reduce_motion);
         let start_route = Route::startup(
             &config.startup_page,
             &config.last_view,
@@ -234,6 +241,8 @@ impl AulosApp {
             accent_to: accent,
             accent_start: Instant::now(),
             accent_task: None,
+            volume_save: None,
+            now_keys: std::cell::RefCell::new(None),
             cover_tint: None,
             width: 1180.0,
             class: WidthClass::Expanded,
@@ -338,6 +347,10 @@ impl AulosApp {
                     quiet &= tick && is_quiet(&update);
                     self.present(update, cx);
                 }
+                Incoming::App(AppEvent::GenreMeta(meta)) => {
+                    quiet = false;
+                    views::genres::apply_meta(self, meta, cx);
+                }
                 Incoming::App(event) => {
                     quiet = false;
                     self.apply_art(event, window, cx);
@@ -381,6 +394,24 @@ impl AulosApp {
         self.run(update, cx);
     }
 
+    /// Files dropped on the window (and not taken by a page's own drop zone): playlist files
+    /// are imported as playlists, audio files play.
+    #[cfg(desktop)]
+    pub fn open_dropped(&mut self, paths: &[std::path::PathBuf], cx: &mut Context<Self>) {
+        let (playlists, audio): (Vec<_>, Vec<_>) = paths
+            .iter()
+            .filter(|p| p.is_file())
+            .cloned()
+            .partition(|p| aulos_core::library::m3u::is_playlist_path(p));
+        if !playlists.is_empty() {
+            let effect = aulos_core::session::import_playlist_files(playlists);
+            self.run(effect, cx);
+        }
+        if !audio.is_empty() {
+            self.open_files(audio, cx);
+        }
+    }
+
     /// Plays `file://` or `http(s)://` URIs handed over by another app (MPRIS `OpenUri`,
     /// Finder's "Open With").
     pub fn open_uris(&mut self, uris: &[String], cx: &mut Context<Self>) {
@@ -410,10 +441,10 @@ impl AulosApp {
         }
         let covers = changes.covers;
         if covers.cleared {
-            self.covers.clear_thumbs(cx);
+            self.covers.clear_thumbs();
         }
         for key in covers.removed.iter().chain(&covers.changed) {
-            self.covers.remove_thumb(key, cx);
+            self.covers.remove_thumb(key);
             if self.now_key.as_deref() == Some(key) {
                 self.invalidate_art();
             }
@@ -548,13 +579,37 @@ impl AulosApp {
     }
 
     /// The cover key of the current track.
-    pub fn now_playing_key(&self) -> Option<String> {
-        self.session
-            .playback
-            .current_track
-            .as_ref()
-            .map(|t| t.cover_key())
+    pub fn now_playing_key(&self) -> Option<Arc<str>> {
+        self.now_keys().map(|k| k.1)
     }
+
+    /// The list key (for `Track::has_key`) and the cover key of the current track. Cloning the
+    /// two `Arc`s is all a row pays; the strings are rebuilt only when the track or its album
+    /// changes.
+    pub fn now_keys(&self) -> Option<(Arc<str>, Arc<str>)> {
+        let track = self.session.playback.current_track.as_ref()?;
+        let mut cache = self.now_keys.borrow_mut();
+        let fresh = cache.as_ref().is_some_and(|c| {
+            track.has_key(&c.list) && c.album == track.album && c.artist == track.grouping_artist()
+        });
+        if !fresh {
+            *cache = Some(NowKeys {
+                list: track.key().into(),
+                cover: track.cover_key().into(),
+                album: track.album.clone(),
+                artist: track.grouping_artist().to_owned(),
+            });
+        }
+        cache.as_ref().map(|c| (c.list.clone(), c.cover.clone()))
+    }
+}
+
+/// What [`AulosApp::now_keys`] remembers about the playing track.
+struct NowKeys {
+    list: Arc<str>,
+    cover: Arc<str>,
+    album: String,
+    artist: String,
 }
 
 impl Focusable for AulosApp {
@@ -686,4 +741,28 @@ pub fn setup(cx: &mut App) {
     bind_input_keys(cx);
     bind_slider_keys(cx);
     shortcuts::bind(cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A position tick that changes nothing the UI shows must stay "quiet" (only the seek row is
+    /// redrawn); every change the UI presents must break that.
+    #[test]
+    fn a_tick_is_quiet_unless_it_changes_what_shows() {
+        assert!(is_quiet(&SessionUpdate::none()));
+        for set in [
+            (|c: &mut aulos_core::session::SessionChanges| c.track_changed = true) as fn(&mut _),
+            |c| c.library_loaded = true,
+            |c| c.cover_bytes_loaded = true,
+            |c| c.artist_photos_cleared = true,
+            |c| c.playlist_created = true,
+            |c| c.playlist_deleted = true,
+        ] {
+            let mut update = SessionUpdate::none();
+            set(&mut update.changes);
+            assert!(!is_quiet(&update));
+        }
+    }
 }

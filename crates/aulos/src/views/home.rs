@@ -29,8 +29,8 @@ use crate::overlay::Menu;
 use crate::route::Route;
 use crate::theme::{FiguresExt, dp, radius};
 use crate::widgets::{
-    ContextMenuExt, ControlExt, EmptyState, Icon, IconButton, Pill, PillKind, avatar, brand_mark, cover,
-    cover_scrim, diagonal, more_trigger, play_disc, seed_colors, skeleton, tip,
+    ContextMenuExt, ControlExt, EmptyState, Icon, IconButton, Pill, PillKind, avatar, brand_mark,
+    cover, cover_scrim, diagonal, more_trigger, play_disc, seed_colors, skeleton, tip,
 };
 
 const CARD: f32 = 148.0;

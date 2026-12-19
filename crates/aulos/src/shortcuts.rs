@@ -25,6 +25,8 @@ actions!(
         Confirm,
         SelectPrevious,
         SelectNext,
+        /// Ctrl+A: every row of the page's list.
+        SelectAllRows,
         PreviousPreset,
         NextPreset,
         ToggleLock,
@@ -176,6 +178,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("enter", Confirm, enter),
         KeyBinding::new("up", SelectPrevious, app),
         KeyBinding::new("down", SelectNext, app),
+        KeyBinding::new("secondary-a", SelectAllRows, typing),
         KeyBinding::new("tab", FocusNext, app),
         KeyBinding::new("shift-tab", FocusPrevious, app),
         KeyBinding::new("left", SeekBackward, typing),
@@ -249,6 +252,9 @@ impl AulosApp {
             }
         } else if self.views.expanded.open {
             self.set_expanded(false, cx);
+        } else if !self.views.selection.is_empty() {
+            self.views.selection.clear();
+            cx.notify();
         } else if self.can_go_back() {
             self.go_back(cx);
         } else {
@@ -302,9 +308,17 @@ impl AulosApp {
         }
     }
 
+    /// Steps the volume; the config is written once the key stops repeating, not per press.
     fn nudge_volume(&mut self, delta: f32, cx: &mut Context<Self>) {
-        let update = self.session.nudge_volume(delta);
+        let target = (self.current_volume() + delta).clamp(0.0, 1.0);
+        let update = self.session.set_volume(target);
         self.run(update, cx);
+        self.volume_save = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(400))
+                .await;
+            this.update(cx, |app, _| app.session.commit_volume()).ok();
+        }));
     }
 
     /// Moves focus to the next or previous control; inside a dialog it stays in the dialog.
@@ -400,6 +414,11 @@ impl AulosApp {
         .on_action(cx.listener(|app, _: &Confirm, window, cx| app.enter_key(window, cx)))
         .on_action(cx.listener(|app, _: &SelectPrevious, _, cx| app.page_key(PageKey::Up, cx)))
         .on_action(cx.listener(|app, _: &SelectNext, _, cx| app.page_key(PageKey::Down, cx)))
+        .on_action(cx.listener(|app, _: &SelectAllRows, _, cx| {
+            if app.layers().vertical() == Dest::Page {
+                views::select_all(app, cx);
+            }
+        }))
         .on_action(cx.listener(|app, _: &PreviousPreset, _, cx| {
             app.visualizer.update(cx, |v, cx| v.previous(cx));
         }))
