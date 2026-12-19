@@ -10,6 +10,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, div, uniform_list,
 };
 
+use super::keys as page_keys;
 use super::ui::{FieldDropdown, GAP, TagInput, caps, first_line, hint};
 use super::{act, input, send};
 use crate::app::AulosApp;
@@ -95,6 +96,7 @@ pub(super) fn card(
     }
     let count = app.session.tagger.rows().len();
     if pinned {
+        let scroll = app.views.tagger.rows_scroll.clone();
         column = column.child(
             uniform_list(
                 "tagger-rows",
@@ -105,6 +107,7 @@ pub(super) fn card(
                         .collect()
                 }),
             )
+            .track_scroll(&scroll)
             .flex_1()
             .min_h_0(),
         );
@@ -336,6 +339,21 @@ fn new_cell(
     let want = app.session.tagger.input_text(row);
     let id = format!("f:{}", row.key);
     let field = input(app, window, &id, want, cx);
+    // Tab, Enter or an arrow key asked for this row's field.
+    if app.views.tagger.pending_focus.as_deref() == Some(id.as_str()) {
+        app.views.tagger.pending_focus = None;
+        field.focus(window, cx);
+    }
+    let entity = cx.entity();
+    let on_submit = {
+        let entity = entity.clone();
+        move |window: &mut Window, cx: &mut gpui::App| {
+            entity.update(cx, |app, cx| page_keys::submit_row(app, window, cx));
+        }
+    };
+    let on_cancel = move |window: &mut Window, cx: &mut gpui::App| {
+        entity.update(cx, |app, cx| page_keys::cancel_row(app, window, cx));
+    };
     let placeholder = if row.new.is_mixed() {
         aulos_core::fl!("tagger-different-values")
     } else {
@@ -346,7 +364,9 @@ fn new_cell(
         TagInput::new(id, &field)
             .placeholder(placeholder)
             .changed(row.changed)
-            .right_pad(if editable { ACTIONS_W } else { 0.0 }),
+            .right_pad(if editable { ACTIONS_W } else { 0.0 })
+            .on_submit(on_submit)
+            .on_cancel(on_cancel),
     );
     if editable {
         let group: SharedString = format!("tagrow-{}", row.key).into();

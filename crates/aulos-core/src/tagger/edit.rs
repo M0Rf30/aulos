@@ -267,27 +267,9 @@ pub fn revert_field(edited: &mut Metadata, original: &Metadata, key: &str) {
 
 // --- Pictures ---------------------------------------------------------------
 
-/// The picture types offered when adding an image (every type the Cover Art
-/// Archive and tag formats know except "unknown"), front cover first.
-pub const PICTURE_KINDS: [ImageType; 17] = [
-    ImageType::Front,
-    ImageType::Back,
-    ImageType::Booklet,
-    ImageType::Medium,
-    ImageType::Obi,
-    ImageType::Spine,
-    ImageType::Track,
-    ImageType::Other,
-    ImageType::Tray,
-    ImageType::Sticker,
-    ImageType::Poster,
-    ImageType::Liner,
-    ImageType::Watermark,
-    ImageType::RawUnedited,
-    ImageType::MatrixRunout,
-    ImageType::Top,
-    ImageType::Bottom,
-];
+/// The picture types offered when adding an image: every Cover Art Archive
+/// type, front cover first.
+pub const PICTURE_KINDS: [ImageType; 18] = ImageType::ALL;
 
 /// A content hash identifying a picture across files and edits (SipHash
 /// of the image bytes).

@@ -1627,6 +1627,56 @@ impl LibraryDb {
         Ok(moved)
     }
 
+    /// Re-points stored local tracks at the files they were renamed to
+    /// (`(old path, new path)` pairs, applied together so names may be
+    /// swapped). The tracks keep their ids, so playlists, favourites and
+    /// history survive. Paths the library does not hold are skipped; returns
+    /// how many tracks moved.
+    pub fn move_track_paths(&self, moves: &[(PathBuf, PathBuf)]) -> Result<usize, String> {
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| format!("Move transaction error: {e}"))?;
+        let mut found: Vec<(i64, String)> = Vec::new();
+        for (old, new) in moves {
+            let id: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM tracks WHERE provider = 'local' AND path = ?1",
+                    params![old.to_string_lossy()],
+                    |row| row.get(0),
+                )
+                .ok();
+            if let Some(id) = id {
+                found.push((id, new.to_string_lossy().into_owned()));
+            }
+        }
+        // Via a path nobody has, so two files can trade names.
+        for (id, new) in &found {
+            let temp = format!("{new}\u{1}{id}");
+            tx.execute(
+                "UPDATE tracks SET path = ?1,
+                    provider_track_id = CASE WHEN provider_track_id = path THEN ?1
+                                             ELSE provider_track_id END
+                 WHERE id = ?2",
+                params![temp, id],
+            )
+            .map_err(|e| format!("Move update error: {e}"))?;
+        }
+        for (id, new) in &found {
+            let temp = format!("{new}\u{1}{id}");
+            tx.execute(
+                "UPDATE tracks SET path = ?1,
+                    provider_track_id = CASE WHEN provider_track_id = ?3 THEN ?1
+                                             ELSE provider_track_id END
+                 WHERE id = ?2",
+                params![new, id, temp],
+            )
+            .map_err(|e| format!("Move update error: {e}"))?;
+        }
+        tx.commit().map_err(|e| format!("Move commit error: {e}"))?;
+        Ok(found.len())
+    }
+
     /// The stored local track at `path`, if any.
     pub fn track_by_path(&self, path: &str) -> Result<Option<Track>, String> {
         let mut stmt = self

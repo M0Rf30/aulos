@@ -102,25 +102,34 @@ pub fn picture_kind_label(kind: ImageType) -> String {
         ImageType::Booklet => fl!("tagger-picture-leaflet"),
         ImageType::Medium => fl!("tagger-picture-media"),
         ImageType::Other => fl!("tagger-picture-other"),
-        other => fl!("tagger-picture-type", kind = other.name().to_owned()),
+        ImageType::Tray => fl!("tagger-picture-tray"),
+        ImageType::Liner => fl!("tagger-picture-liner"),
+        ImageType::Spine => fl!("tagger-picture-spine"),
+        ImageType::Track => fl!("tagger-picture-track"),
+        ImageType::Obi => fl!("tagger-picture-obi"),
+        ImageType::Sticker => fl!("tagger-picture-sticker"),
+        ImageType::Poster => fl!("tagger-picture-poster"),
+        ImageType::Watermark => fl!("tagger-picture-watermark"),
+        ImageType::RawUnedited => fl!("tagger-picture-raw"),
+        ImageType::MatrixRunout => fl!("tagger-picture-matrix"),
+        ImageType::Top => fl!("tagger-picture-top"),
+        ImageType::Bottom => fl!("tagger-picture-bottom"),
+        ImageType::Unknown => fl!("tagger-picture-unknown"),
     }
 }
 
-/// The type choices for a picture of `kind`: the ones the editor offers,
-/// plus the picture's own when it is none of them. Returns the labels and
-/// the index of `kind` among them.
+/// The type choices for a picture of `kind`: the labels of every type the
+/// editor offers, and the index of `kind` among them.
 #[must_use]
 pub fn picture_kind_choices(kind: ImageType) -> (Vec<String>, Option<usize>) {
-    let mut names: Vec<String> = super::edit::PICTURE_KINDS
+    let names: Vec<String> = super::edit::PICTURE_KINDS
         .iter()
         .map(|k| picture_kind_label(*k))
         .collect();
-    let mut selected = super::edit::PICTURE_KINDS.iter().position(|k| *k == kind);
-    if selected.is_none() {
-        names.push(picture_kind_label(kind));
-        selected = Some(names.len() - 1);
-    }
-    (names, selected)
+    (
+        names,
+        super::edit::PICTURE_KINDS.iter().position(|k| *k == kind),
+    )
 }
 
 /// Why the "add field" form refused, in words.
@@ -161,6 +170,23 @@ pub fn format_size(bytes: usize) -> String {
     match size_text(bytes) {
         SizeText::Kilobytes(value) => fl!("tagger-size-kb", value = value),
         SizeText::Megabytes(value) => fl!("tagger-size-mb", value = value),
+    }
+}
+
+/// A release track as a menu line: its number (with the disc on multi-disc
+/// releases) and title.
+pub fn release_track_label(tags: &Metadata) -> String {
+    let title = tags.get(keys::TITLE).unwrap_or_default();
+    let number = tags.get(keys::TRACKNUMBER).unwrap_or_default().trim();
+    let discs = tags
+        .get(keys::TOTALDISCS)
+        .and_then(|v| split_position(v).0)
+        .unwrap_or(1);
+    let disc = tags.get(keys::DISCNUMBER).unwrap_or_default().trim();
+    match (number.is_empty(), discs > 1 && !disc.is_empty()) {
+        (true, _) => title.to_owned(),
+        (false, true) => format!("{disc}-{number}  {title}"),
+        (false, false) => format!("{number}  {title}"),
     }
 }
 
@@ -265,10 +291,13 @@ mod tests {
     }
 
     #[test]
-    fn picture_choices_append_a_kind_the_editor_does_not_offer() {
-        let (names, selected) = picture_kind_choices(ImageType::Unknown);
-        assert_eq!(names.len(), super::super::edit::PICTURE_KINDS.len() + 1);
-        assert_eq!(selected, Some(names.len() - 1));
+    fn every_picture_type_can_be_chosen() {
+        for kind in ImageType::ALL {
+            let (names, selected) = picture_kind_choices(kind);
+            assert_eq!(names.len(), ImageType::ALL.len());
+            assert!(selected.is_some(), "{kind:?}");
+            assert!(!picture_kind_label(kind).is_empty());
+        }
     }
 
     #[test]

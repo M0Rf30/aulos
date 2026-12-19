@@ -20,7 +20,8 @@ use crate::widgets::{Icon, IconButton, Pill, PillKind, cover, icon};
 
 const CANDIDATE_H: f32 = 44.0;
 const CANDIDATE_STEP: f32 = CANDIDATE_H + 4.0;
-const CANDIDATES_SHOWN: usize = 5;
+/// Rows of the release list in view before it scrolls (all candidates are in it).
+const CANDIDATES_VISIBLE: usize = 6;
 
 /// All side cards, `width` dp wide each.
 pub(super) fn cards(
@@ -30,7 +31,7 @@ pub(super) fn cards(
     width: f32,
     cx: &mut Context<AulosApp>,
 ) -> Vec<AnyElement> {
-    let mut out = vec![cover_card(app, selection_editable, width, cx)];
+    let mut out = vec![cover_card(app, window, selection_editable, width, cx)];
     if app.session.tagger.lookup().is_some() {
         out.push(lookup_card(app, window, cx));
     }
@@ -42,6 +43,7 @@ pub(super) fn cards(
 
 fn cover_card(
     app: &mut AulosApp,
+    window: &mut Window,
     editable: bool,
     width: f32,
     cx: &mut Context<AulosApp>,
@@ -80,6 +82,12 @@ fn cover_card(
     }
     let selected = PICTURE_KINDS.iter().position(|k| *k == new_kind);
     let entity = cx.entity();
+    let url_want = app.views.tagger.tools.text("t:cover-url").to_owned();
+    let url_field = input(app, window, "t:cover-url", url_want.clone(), cx);
+    let url_entity = entity.clone();
+    let add_url = move |_: &mut Window, cx: &mut gpui::App| {
+        url_entity.update(cx, add_picture_url);
+    };
     body = body.child(
         div()
             .flex()
@@ -120,6 +128,31 @@ fn cover_card(
         div()
             .flex()
             .flex_row()
+            .items_center()
+            .gap(dp(6.0))
+            .child(
+                div().flex_1().min_w_0().child(
+                    TagInput::new("t:cover-url", &url_field)
+                        .placeholder(aulos_core::fl!("tagger-cover-url-placeholder"))
+                        .leading(Icon::Link)
+                        .on_submit(add_url),
+                ),
+            )
+            .child(
+                Pill::new(
+                    "tagger-add-picture-url",
+                    aulos_core::fl!("tagger-cover-url-add"),
+                    PillKind::Secondary,
+                )
+                .height(28.0)
+                .enabled(editable && !url_want.trim().is_empty())
+                .on_click(cx.listener(|app, _, _, cx| add_picture_url(app, cx))),
+            ),
+    );
+    body = body.child(
+        div()
+            .flex()
+            .flex_row()
             .flex_wrap()
             .gap(dp(6.0))
             .child(
@@ -149,6 +182,14 @@ fn cover_card(
         body = body.child(hint(aulos_core::fl!("tagger-ui-cover-fetch-hint"), &pal));
     }
     body.into_any_element()
+}
+
+/// Adds the picture at the address in the cover card's address box.
+fn add_picture_url(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
+    let url = app.views.tagger.tools.text("t:cover-url").trim().to_owned();
+    if !url.is_empty() {
+        send(app, TaggerMessage::AddPictureUrl(url), cx);
+    }
 }
 
 fn picture_cell(
@@ -404,13 +445,17 @@ fn candidates_body(
             hint(aulos_core::fl!("tagger-lookup-none"), pal).into_any_element()
         }
         Remote::Ready(items) => {
-            let shown = items.len().min(CANDIDATES_SHOWN);
+            let shown = items.len().min(CANDIDATES_VISIBLE);
             let mut list = div()
                 .id("tag-candidates")
                 .flex()
                 .flex_col()
                 .max_h(dp(shown as f32 * CANDIDATE_STEP - 4.0))
                 .overflow_y_scroll();
+            let found = hint(
+                aulos_core::fl!("tagger-lookup-found", count = items.len()),
+                pal,
+            );
             for (ix, candidate) in items.iter().enumerate() {
                 let chosen = lookup.chosen.as_deref() == Some(candidate.id.id.as_str());
                 let id = candidate.id.id.clone();
@@ -477,7 +522,13 @@ fn candidates_body(
                         }),
                 );
             }
-            list.into_any_element()
+            div()
+                .flex()
+                .flex_col()
+                .gap(dp(6.0))
+                .child(found)
+                .child(list)
+                .into_any_element()
         }
     }
 }
