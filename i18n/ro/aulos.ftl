@@ -449,6 +449,7 @@ notify-track-change = Notificări la schimbarea piesei
 notify-track-change-description = Arată coperta și detaliile piesei când fereastra este în fundal.
 inhibit-suspend = Împiedică suspendarea în timpul redării
 inhibit-suspend-description = Menține calculatorul activ și ecranul aprins cât timp se redă muzică.
+inhibit-reason = Se redă muzică
 background-playback = Continuă redarea când fereastra este închisă
 background-playback-description = Închiderea ferestrei minimizează Aulos cât timp se redă muzică, în loc să îl închidă.
 
@@ -1203,7 +1204,7 @@ converter-filter-name = Fișiere audio, video și CUE
 converter-pick-files-title = Selectează fișiere audio sau video ori o fișă CUE
 converter-pick-folder-title = Selectează dosarul de ieșire
 converter-web-downloads = Descărcări din browser
-converter-web-output-hint = Fără un dosar ales, browserul descarcă fiecare fișier convertit. Etichetele și copertele nu sunt copiate în browser.
+converter-web-output-hint = Fără un dosar ales, browserul descarcă fișierele convertite: un fișier așa cum este, mai multe într-un singur zip. Etichetele și copertele nu sunt copiate în browser.
 converter-web-too-large = { $count ->
     [one] Un fișier este prea mare pentru a fi deschis în browser și a fost omis.
     [few] { $count } fișiere sunt prea mari pentru a fi deschise în browser și au fost omise.
@@ -1234,6 +1235,9 @@ settings-loved-synced = Piese îndrăgite sincronizate: { $added } adăugate aic
 settings-pick-folder-title = Selectează directorul de muzică
 settings-add-folder-failed = Dosarul nu a putut fi adăugat: { $reason }
 settings-folder-access-denied = Accesul la dosar nu a fost acordat
+android-no-activity = Aplicația nu are nicio activitate
+android-edit-no-grant = Aulos nu are voie să modifice fișierele din acest dosar. Adaugă din nou dosarul în Setări › Bibliotecă și permite accesul.
+android-edit-no-source = Acest fișier a fost deschis fără permisiunea de a-l modifica, așa că etichetele lui nu au fost salvate. Adaugă în schimb dosarul lui în Setări › Bibliotecă.
 settings-folders-need-access-subject = Dosarele de muzică
 settings-folders-need-access-suffix = au nevoie de permisiunea ta pentru a fi citite din nou
 settings-folders-repick-notice = Alege din nou dosarul de muzică în Setări › Bibliotecă pentru a reda fișierele tale
@@ -1532,6 +1536,10 @@ app-toast-station-save-failed = Stația nu a putut fi salvată: { $reason }
 app-toast-station-play-failed = Stația nu a putut fi redată: { $reason }
 app-toast-visualizer-needs-gpu = Vizualizatorul necesită randarea pe GPU
 app-web-start-failed = Aulos nu a putut porni: acest browser necesită WebGL2 sau WebGPU.
+open-browser-failed = Browserul nu a putut fi deschis: { $reason }
+open-browser-tab-blocked = Browserul nu a putut fi deschis: fila nouă a fost blocată
+open-path-failed = Nu s-a putut deschide { $path }: { $reason }
+open-path-unsupported = Fișierele și dosarele locale nu pot fi deschise din browser
 
 # now bar
 nowbar-nothing-playing = Nimic nu se redă

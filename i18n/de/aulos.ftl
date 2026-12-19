@@ -407,6 +407,7 @@ notify-track-change = Benachrichtigungen bei Titelwechsel
 notify-track-change-description = Cover und Titeldetails anzeigen, wenn das Fenster im Hintergrund ist.
 inhibit-suspend = Ruhezustand während der Wiedergabe verhindern
 inhibit-suspend-description = Den Computer wach halten und verhindern, dass der Bildschirm abschaltet, solange Musik spielt.
+inhibit-reason = Musikwiedergabe
 background-playback = Wiedergabe bei geschlossenem Fenster fortsetzen
 background-playback-description = Beim Schließen des Fensters wird Aulos minimiert, solange Musik spielt, statt beendet zu werden.
 
@@ -1134,7 +1135,7 @@ converter-filter-name = Audio-, Video- und CUE-Dateien
 converter-pick-files-title = Audio- oder Videodateien oder ein CUE-Sheet auswählen
 converter-pick-folder-title = Ausgabeordner auswählen
 converter-web-downloads = Browser-Downloads
-converter-web-output-hint = Ohne ausgewählten Ordner lädt der Browser jede konvertierte Datei herunter. Tags und Cover werden im Browser nicht kopiert.
+converter-web-output-hint = Ohne ausgewählten Ordner lädt der Browser die konvertierten Dateien herunter: eine Datei unverändert, mehrere als ein ZIP. Tags und Cover werden im Browser nicht kopiert.
 converter-web-too-large = { $count ->
     [one] Eine Datei ist zu groß, um im Browser geöffnet zu werden, und wurde übersprungen.
    *[other] { $count } Dateien sind zu groß, um im Browser geöffnet zu werden, und wurden übersprungen.
@@ -1163,6 +1164,9 @@ settings-loved-synced = Lieblingstitel synchronisiert: { $added } hier hinzugef�
 settings-pick-folder-title = Musikverzeichnis auswählen
 settings-add-folder-failed = Ordner konnte nicht hinzugefügt werden: { $reason }
 settings-folder-access-denied = Der Zugriff auf den Ordner wurde nicht gewährt
+android-no-activity = Die App hat keine Activity
+android-edit-no-grant = Aulos darf Dateien in diesem Ordner nicht ändern. Füge den Ordner unter Einstellungen › Mediathek erneut hinzu und erlaube den Zugriff.
+android-edit-no-source = Diese Datei wurde ohne Berechtigung zum Ändern geöffnet, deshalb wurden ihre Tags nicht gespeichert. Füge stattdessen ihren Ordner unter Einstellungen › Mediathek hinzu.
 settings-folders-need-access-subject = Musikordner
 settings-folders-need-access-suffix = benötigen deine Erlaubnis, um erneut gelesen zu werden
 settings-folders-repick-notice = Wähle deinen Musikordner unter Einstellungen › Mediathek erneut aus, um deine Dateien abzuspielen
@@ -1453,6 +1457,10 @@ app-toast-station-save-failed = Sender konnte nicht gespeichert werden: { $reaso
 app-toast-station-play-failed = Sender konnte nicht abgespielt werden: { $reason }
 app-toast-visualizer-needs-gpu = Der Visualizer benötigt den GPU-Renderer
 app-web-start-failed = Aulos konnte nicht gestartet werden: Dieser Browser benötigt WebGL2 oder WebGPU.
+open-browser-failed = Der Browser konnte nicht geöffnet werden: { $reason }
+open-browser-tab-blocked = Der Browser konnte nicht geöffnet werden: Der neue Tab wurde blockiert
+open-path-failed = { $path } konnte nicht geöffnet werden: { $reason }
+open-path-unsupported = Lokale Dateien und Ordner lassen sich nicht aus dem Browser öffnen
 
 # now bar
 nowbar-nothing-playing = Keine Wiedergabe

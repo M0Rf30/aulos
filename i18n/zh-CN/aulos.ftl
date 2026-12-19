@@ -397,6 +397,7 @@ notify-track-change = 切歌通知
 notify-track-change-description = 窗口在后台时显示封面和曲目详情。
 inhibit-suspend = 播放时阻止休眠
 inhibit-suspend-description = 播放音乐时保持电脑唤醒，并防止屏幕进入空闲状态。
+inhibit-reason = 正在播放音乐
 background-playback = 关闭窗口后继续播放
 background-playback-description = 播放音乐时，关闭窗口会将 Aulos 最小化而不是退出。
 
@@ -1097,7 +1098,7 @@ converter-filter-name = 音频、视频和 CUE 文件
 converter-pick-files-title = 选择音频或视频文件，或 CUE 文件
 converter-pick-folder-title = 选择输出文件夹
 converter-web-downloads = 浏览器下载
-converter-web-output-hint = 未选择文件夹时,浏览器会下载每个转换后的文件。标签和封面不会在浏览器中复制。
+converter-web-output-hint = 未选择文件夹时，浏览器会下载转换后的文件：单个文件原样下载，多个文件打包为一个 zip。标签和封面不会在浏览器中复制。
 converter-web-too-large = { $count ->
    *[other] 有 { $count } 个文件太大,无法在浏览器中打开,已跳过。
 }
@@ -1124,6 +1125,9 @@ settings-loved-synced = 已同步喜欢的曲目：此处新增 { $added } 首�
 settings-pick-folder-title = 选择音乐目录
 settings-add-folder-failed = 无法添加文件夹：{ $reason }
 settings-folder-access-denied = 未获得文件夹访问权限
+android-no-activity = 应用没有活动
+android-edit-no-grant = Aulos 无权修改此文件夹中的文件。请在 设置 › 音乐库 中重新添加该文件夹并允许访问。
+android-edit-no-source = 此文件打开时没有修改权限，因此标签未保存。请改为在 设置 › 音乐库 中添加它所在的文件夹。
 settings-folders-need-access-subject = 音乐文件夹
 settings-folders-need-access-suffix = 需要你的授权才能再次读取
 settings-folders-repick-notice = 请在 设置 › 音乐库 中重新选择音乐文件夹以播放你的文件
@@ -1406,6 +1410,10 @@ app-toast-station-save-failed = 无法保存电台：{ $reason }
 app-toast-station-play-failed = 无法播放电台：{ $reason }
 app-toast-visualizer-needs-gpu = 可视化需要 GPU 渲染器
 app-web-start-failed = Aulos 无法启动：此浏览器需要 WebGL2 或 WebGPU。
+open-browser-failed = 无法打开浏览器：{ $reason }
+open-browser-tab-blocked = 无法打开浏览器：新标签页被阻止
+open-path-failed = 无法打开 { $path }：{ $reason }
+open-path-unsupported = 无法从浏览器打开本地文件和文件夹
 
 # now bar
 nowbar-nothing-playing = 未在播放

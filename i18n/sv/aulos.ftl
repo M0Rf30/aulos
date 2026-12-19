@@ -407,6 +407,7 @@ notify-track-change = Aviseringar vid spårbyte
 notify-track-change-description = Visa omslaget och spårinformation när fönstret ligger i bakgrunden.
 inhibit-suspend = Förhindra viloläge under uppspelning
 inhibit-suspend-description = Håll datorn vaken och skärmen tänd medan musik spelas.
+inhibit-reason = Spelar musik
 background-playback = Fortsätt spela när fönstret stängs
 background-playback-description = När fönstret stängs minimeras Aulos medan musik spelas i stället för att avslutas.
 
@@ -1134,7 +1135,7 @@ converter-filter-name = Ljud-, video- och CUE-filer
 converter-pick-files-title = Välj ljud- eller videofiler, eller en CUE-fil
 converter-pick-folder-title = Välj utdatamapp
 converter-web-downloads = Webbläsarnedladdningar
-converter-web-output-hint = Utan vald mapp laddar webbläsaren ned varje konverterad fil. Taggar och omslag kopieras inte i webbläsaren.
+converter-web-output-hint = Utan vald mapp laddar webbläsaren ned de konverterade filerna: en fil som den är, flera som en zip-fil. Taggar och omslag kopieras inte i webbläsaren.
 converter-web-too-large = { $count ->
     [one] En fil är för stor för att öppnas i webbläsaren och hoppades över.
    *[other] { $count } filer är för stora för att öppnas i webbläsaren och hoppades över.
@@ -1163,6 +1164,9 @@ settings-loved-synced = Synkroniserade älskade spår: { $added } tillagda här,
 settings-pick-folder-title = Välj musikmapp
 settings-add-folder-failed = Kunde inte lägga till mappen: { $reason }
 settings-folder-access-denied = Åtkomst till mappen beviljades inte
+android-no-activity = Appen har ingen aktivitet
+android-edit-no-grant = Aulos får inte ändra filer i den här mappen. Lägg till mappen igen under Inställningar › Bibliotek och tillåt åtkomst.
+android-edit-no-source = Den här filen öppnades utan behörighet att ändra den, så dess taggar sparades inte. Lägg i stället till dess mapp under Inställningar › Bibliotek.
 settings-folders-need-access-subject = Musikmappar
 settings-folders-need-access-suffix = behöver ditt tillstånd för att kunna läsas igen
 settings-folders-repick-notice = Välj din musikmapp igen under Inställningar › Bibliotek för att spela dina filer
@@ -1453,6 +1457,10 @@ app-toast-station-save-failed = Kunde inte spara stationen: { $reason }
 app-toast-station-play-failed = Kunde inte spela stationen: { $reason }
 app-toast-visualizer-needs-gpu = Visualiseringen kräver GPU-renderaren
 app-web-start-failed = Aulos kunde inte starta: den här webbläsaren kräver WebGL2 eller WebGPU.
+open-browser-failed = Det gick inte att öppna webbläsaren: { $reason }
+open-browser-tab-blocked = Det gick inte att öppna webbläsaren: den nya fliken blockerades
+open-path-failed = Det gick inte att öppna { $path }: { $reason }
+open-path-unsupported = Lokala filer och mappar kan inte öppnas från webbläsaren
 
 # now bar
 nowbar-nothing-playing = Inget spelas

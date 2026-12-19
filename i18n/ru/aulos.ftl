@@ -475,6 +475,7 @@ notify-track-change = Уведомления о смене трека
 notify-track-change-description = Показывать обложку и сведения о треке, когда окно в фоне.
 inhibit-suspend = Не засыпать во время воспроизведения
 inhibit-suspend-description = Не давать компьютеру уходить в сон, а экрану гаснуть, пока играет музыка.
+inhibit-reason = Воспроизведение музыки
 background-playback = Продолжать воспроизведение при закрытии окна
 background-playback-description = Пока играет музыка, закрытие окна сворачивает Aulos вместо выхода.
 
@@ -1256,7 +1257,7 @@ converter-filter-name = Аудио, видео и файлы CUE
 converter-pick-files-title = Выберите аудио- или видеофайлы либо CUE-лист
 converter-pick-folder-title = Выберите папку вывода
 converter-web-downloads = Загрузки браузера
-converter-web-output-hint = Если папка не выбрана, браузер скачивает каждый преобразованный файл. Теги и обложки в браузере не копируются.
+converter-web-output-hint = Если папка не выбрана, браузер скачивает преобразованные файлы: один файл как есть, несколько — одним zip-архивом. Теги и обложки в браузере не копируются.
 converter-web-too-large = { $count ->
     [one] Один файл слишком велик для открытия в браузере и был пропущен.
     [few] { $count } файла слишком велики для открытия в браузере и были пропущены.
@@ -1289,6 +1290,9 @@ settings-loved-synced = Любимые треки синхронизирован
 settings-pick-folder-title = Выберите папку с музыкой
 settings-add-folder-failed = Не удалось добавить папку: { $reason }
 settings-folder-access-denied = Доступ к папке не предоставлен
+android-no-activity = У приложения нет активности
+android-edit-no-grant = Aulos не может изменять файлы в этой папке. Добавьте папку заново в «Настройки › Медиатека» и разрешите доступ.
+android-edit-no-source = Этот файл был открыт без права на изменение, поэтому его теги не сохранены. Добавьте вместо этого его папку в «Настройки › Медиатека».
 settings-folders-need-access-subject = Папкам с музыкой
 settings-folders-need-access-suffix = нужно ваше разрешение, чтобы прочитать их снова
 settings-folders-repick-notice = Выберите папку с музыкой заново в «Настройки › Медиатека», чтобы воспроизводить ваши файлы
@@ -1595,6 +1599,10 @@ app-toast-station-save-failed = Не удалось сохранить стан�
 app-toast-station-play-failed = Не удалось воспроизвести станцию: { $reason }
 app-toast-visualizer-needs-gpu = Для визуализации нужен GPU-рендерер
 app-web-start-failed = Не удалось запустить Aulos: этому браузеру нужен WebGL2 или WebGPU.
+open-browser-failed = Не удалось открыть браузер: { $reason }
+open-browser-tab-blocked = Не удалось открыть браузер: новая вкладка заблокирована
+open-path-failed = Не удалось открыть { $path }: { $reason }
+open-path-unsupported = Локальные файлы и папки нельзя открыть из браузера
 
 # now bar
 nowbar-nothing-playing = Ничего не играет

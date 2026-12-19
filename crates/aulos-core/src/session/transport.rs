@@ -1313,7 +1313,7 @@ impl Session {
         let want = self.wants_inhibit();
         match self.playback.extras.sync_inhibit(want, Instant::now()) {
             InhibitStep::Acquire => Effect::future(async {
-                PlaybackEvent::InhibitAcquired(inhibit::acquire(inhibit::REASON).await)
+                PlaybackEvent::InhibitAcquired(inhibit::acquire(&inhibit::reason()).await)
             }),
             InhibitStep::Release(token) => release_inhibit(token),
             InhibitStep::None => Effect::none(),

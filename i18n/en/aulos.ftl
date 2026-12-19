@@ -407,6 +407,7 @@ notify-track-change = Track change notifications
 notify-track-change-description = Show the cover art and track details when the window is in the background.
 inhibit-suspend = Prevent sleep while playing
 inhibit-suspend-description = Keep the computer awake and the screen from idling while music plays.
+inhibit-reason = Playing music
 background-playback = Keep playing when the window is closed
 background-playback-description = Closing the window minimizes Aulos while music plays instead of quitting.
 
@@ -1134,7 +1135,7 @@ converter-filter-name = Audio, video and CUE files
 converter-pick-files-title = Select audio or video files, or a CUE sheet
 converter-pick-folder-title = Select the output folder
 converter-web-downloads = Browser downloads
-converter-web-output-hint = Without a chosen folder, the browser downloads each converted file. Tags and covers are not copied in the browser.
+converter-web-output-hint = Without a chosen folder, the browser downloads the converted files: one file as it is, several as one zip. Tags and covers are not copied in the browser.
 converter-web-too-large = { $count ->
     [one] One file is too large to open in the browser and was skipped.
    *[other] { $count } files are too large to open in the browser and were skipped.
@@ -1163,6 +1164,9 @@ settings-loved-synced = Synced loved tracks: { $added } added here, { $pushed } 
 settings-pick-folder-title = Select Music Directory
 settings-add-folder-failed = Could not add the folder: { $reason }
 settings-folder-access-denied = Folder access was not granted
+android-no-activity = The app has no activity
+android-edit-no-grant = Aulos may not change files in this folder. Add the folder again in Settings › Library and allow access.
+android-edit-no-source = This file was opened without permission to change it, so its tags were not saved. Add its folder in Settings › Library instead.
 settings-folders-need-access-subject = Music folders
 settings-folders-need-access-suffix = need your permission to be read again
 settings-folders-repick-notice = Pick your music folder again in Settings › Library to play your files
@@ -1453,6 +1457,10 @@ app-toast-station-save-failed = Could not save the station: { $reason }
 app-toast-station-play-failed = Could not play the station: { $reason }
 app-toast-visualizer-needs-gpu = The visualizer needs the GPU renderer
 app-web-start-failed = Aulos could not start: this browser needs WebGL2 or WebGPU.
+open-browser-failed = Could not open the browser: { $reason }
+open-browser-tab-blocked = Could not open the browser: the new tab was blocked
+open-path-failed = Could not open { $path }: { $reason }
+open-path-unsupported = Local files and folders cannot be opened from the browser
 
 # now bar
 nowbar-nothing-playing = Nothing playing

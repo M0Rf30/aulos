@@ -10,15 +10,17 @@
 //! thread ever blocks on the user (waiting for an activity result there would deadlock Android's
 //! pause/resume handshake, see gpui_ce_mobile's `document_picker.rs`).
 //!
-//! Writes: [`commit_save`] finishes a [`save_file`], and [`Staging`] (installed into the
-//! converter by [`install`]) moves converter output into a folder the app cannot create files in
-//! by path.
+//! Writes: [`commit_save`] finishes a [`save_file`], [`Staging`] (installed into the converter by
+//! [`install`]) moves converter output into a folder the app cannot create files in by path, and
+//! [`Editing`] does the same for the tag editor rewriting an existing file, or writes the edit of
+//! a picker's copy back into the document it came from.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use aulos_core::convert::OutputStaging;
+use aulos_core::edit_staging::{EditPlan, EditStaging};
 use futures::channel::oneshot;
 use jni::errors::Result as JniResult;
 use jni::objects::{JClass, JObject, JString, JValue};
@@ -90,27 +92,9 @@ fn native_result(env: &mut Env, _class: JClass, id: jint, payload: JString) -> J
     Ok(())
 }
 
-/// Loads `Storage` through the activity's class loader (`FindClass` on a native thread only sees
-/// the boot class path) and binds its native method.
+/// Loads `Storage` and binds its native method.
 fn storage_class<'l>(env: &mut Env<'l>, activity: &JObject) -> JniResult<JClass<'l>> {
-    let loader = env
-        .call_method(
-            activity,
-            jni_str!("getClassLoader"),
-            jni_sig!("()Ljava/lang/ClassLoader;"),
-            &[],
-        )?
-        .l()?;
-    let name = env.new_string(CLASS)?;
-    let class = env
-        .call_method(
-            &loader,
-            jni_str!("loadClass"),
-            jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"),
-            &[JValue::Object(&name)],
-        )?
-        .l()?;
-    let class = env.cast_local::<JClass>(class)?;
+    let class = super::load_class(env, activity, CLASS)?;
     // SAFETY: `native_result` matches `Storage.nativeResult(ILjava/lang/String;)V`.
     unsafe { env.register_native_methods(&class, &[NATIVE_RESULT])? };
     Ok(class)
@@ -168,7 +152,7 @@ async fn ask(kind: jint, extensions: &[String], multiple: bool, name: &str) -> A
     let failure = match started {
         Some(Ok(())) => None,
         Some(Err(error)) => Some(error.to_string()),
-        None => Some("the app has no activity".to_owned()),
+        None => Some(aulos_core::fl!("android-no-activity")),
     };
     if let Some(failure) = failure {
         if let Some(senders) = WAITING
@@ -250,7 +234,7 @@ fn call_with_paths(method: &JNIStr, paths: &[&Path]) -> Result<(), String> {
         Some(Ok(None)) => Ok(()),
         Some(Ok(Some(message))) => Err(message),
         Some(Err(error)) => Err(error.to_string()),
-        None => Err("the app has no activity".to_owned()),
+        None => Err(aulos_core::fl!("android-no-activity")),
     }
 }
 
@@ -292,8 +276,65 @@ impl OutputStaging for Staging {
     }
 }
 
-/// Lets the converter write into folders only a tree grant reaches.
+/// What `Storage.editPlan` answers when the app cannot change a file (`E` plus one of these).
+const NO_GRANT: &str = "no-grant";
+const NO_SOURCE: &str = "no-source";
+
+/// The tag editor rewriting files the app cannot rewrite by path.
+struct Editing;
+
+impl Editing {
+    /// The user-facing reason for one of `Storage`'s refusal codes, or the message itself.
+    fn reason(code: &str) -> String {
+        match code {
+            NO_GRANT => aulos_core::fl!("android-edit-no-grant"),
+            NO_SOURCE => aulos_core::fl!("android-edit-no-source"),
+            message => message.to_owned(),
+        }
+    }
+}
+
+impl EditStaging for Editing {
+    fn plan(&self, file: &Path) -> EditPlan {
+        let outcome = with_activity(|env, activity| {
+            env.with_local_frame(16, |env| -> JniResult<Option<String>> {
+                let class = storage_class(env, activity)?;
+                let file = env.new_string(file.to_string_lossy())?;
+                let result = env
+                    .call_static_method(
+                        &class,
+                        jni_str!("editPlan"),
+                        jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;"),
+                        &[JValue::Object(activity), JValue::Object(&file)],
+                    )?
+                    .l()?;
+                string_result(env, result)
+            })
+        });
+        match outcome {
+            Some(Ok(None)) => EditPlan::InPlace,
+            Some(Ok(Some(answer))) => match answer.split_at_checked(1) {
+                Some(("S", dir)) => EditPlan::Staged {
+                    dir: PathBuf::from(dir),
+                },
+                Some(("E", code)) => EditPlan::Unavailable(Self::reason(code)),
+                _ => EditPlan::Unavailable(format!("unexpected answer {answer:?}")),
+            },
+            Some(Err(error)) => EditPlan::Unavailable(error.to_string()),
+            None => EditPlan::Unavailable(aulos_core::fl!("android-no-activity")),
+        }
+    }
+
+    fn deliver(&self, original: &Path, staged: &Path) -> Result<(), String> {
+        call_with_paths(jni_str!("commitEdit"), &[original, staged])
+            .map_err(|message| Self::reason(&message))
+    }
+}
+
+/// Lets the converter write into folders only a tree grant reaches, and the tag editor change
+/// files the same way (or write a picked copy's tags back to its document).
 pub fn install() {
-    // A relaunch in the same process has installed it already.
+    // A relaunch in the same process has installed them already.
     aulos_core::convert::set_output_staging(Staging);
+    aulos_core::edit_staging::set_edit_staging(Editing);
 }

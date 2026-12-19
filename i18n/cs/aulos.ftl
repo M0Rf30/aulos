@@ -475,6 +475,7 @@ notify-track-change = Oznámení o změně skladby
 notify-track-change-description = Zobrazí obal a podrobnosti o skladbě, když je okno na pozadí.
 inhibit-suspend = Zabránit uspání během přehrávání
 inhibit-suspend-description = Udržuje počítač vzhůru a obrazovku aktivní, dokud hraje hudba.
+inhibit-reason = Přehrávání hudby
 background-playback = Pokračovat v přehrávání po zavření okna
 background-playback-description = Zavření okna během přehrávání minimalizuje Aulos místo ukončení.
 
@@ -1256,7 +1257,7 @@ converter-filter-name = Zvukové soubory, videosoubory a CUE listy
 converter-pick-files-title = Vyberte zvukové soubory, videosoubory nebo CUE list
 converter-pick-folder-title = Vyberte výstupní složku
 converter-web-downloads = Stahování v prohlížeči
-converter-web-output-hint = Bez vybrané složky prohlížeč stáhne každý převedený soubor. Značky a obaly se v prohlížeči nekopírují.
+converter-web-output-hint = Bez vybrané složky prohlížeč stáhne převedené soubory: jeden soubor tak, jak je, více souborů jako jeden zip. Značky a obaly se v prohlížeči nekopírují.
 converter-web-too-large = { $count ->
     [one] Jeden soubor je příliš velký na otevření v prohlížeči a byl přeskočen.
     [few] { $count } soubory jsou příliš velké na otevření v prohlížeči a byly přeskočeny.
@@ -1267,7 +1268,7 @@ converter-web-too-large = { $count ->
 # --- settings-.ftl ---
 # Settings page: sections and navigation
 settings-sec-sources = Zdroje
-settings-sec-online = Online data
+settings-sec-online = Data z internetu
 settings-sec-tagger = Klíče editoru značek
 settings-sec-startup = Úvodní stránka
 settings-sec-desktop = Přehrávání na pozadí
@@ -1289,6 +1290,9 @@ settings-loved-synced = Oblíbené skladby synchronizovány: { $added } přidán
 settings-pick-folder-title = Vyberte hudební adresář
 settings-add-folder-failed = Složku se nepodařilo přidat: { $reason }
 settings-folder-access-denied = Přístup ke složce nebyl udělen
+android-no-activity = Aplikace nemá žádnou aktivitu
+android-edit-no-grant = Aulos nesmí měnit soubory v této složce. Přidejte složku znovu v Nastavení › Knihovna a povolte přístup.
+android-edit-no-source = Tento soubor byl otevřen bez oprávnění ke změně, proto se jeho značky neuložily. Přidejte místo toho jeho složku v Nastavení › Knihovna.
 settings-folders-need-access-subject = Složky s hudbou
 settings-folders-need-access-suffix = potřebují vaše oprávnění, aby je bylo možné znovu číst
 settings-folders-repick-notice = Pro přehrávání souborů vyberte složku s hudbou znovu v Nastavení › Knihovna
@@ -1595,6 +1599,10 @@ app-toast-station-save-failed = Stanici se nepodařilo uložit: { $reason }
 app-toast-station-play-failed = Stanici se nepodařilo přehrát: { $reason }
 app-toast-visualizer-needs-gpu = Vizualizér vyžaduje vykreslování na GPU
 app-web-start-failed = Aulos se nepodařilo spustit: tento prohlížeč vyžaduje WebGL2 nebo WebGPU.
+open-browser-failed = Prohlížeč se nepodařilo otevřít: { $reason }
+open-browser-tab-blocked = Prohlížeč se nepodařilo otevřít: nová karta byla zablokována
+open-path-failed = Nepodařilo se otevřít { $path }: { $reason }
+open-path-unsupported = Místní soubory a složky nelze otevřít z prohlížeče
 
 # now bar
 nowbar-nothing-playing = Nic nehraje

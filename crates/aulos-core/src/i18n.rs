@@ -3,10 +3,10 @@
 
 //! Provides localization support for this crate.
 
+pub use i18n_embed::unic_langid::LanguageIdentifier;
 use i18n_embed::{
     DefaultLocalizer, LanguageLoader, Localizer,
     fluent::{FluentLanguageLoader, fluent_language_loader},
-    unic_langid::LanguageIdentifier,
 };
 use rust_embed::RustEmbed;
 use std::sync::LazyLock;
@@ -20,11 +20,29 @@ pub fn init(requested_languages: &[LanguageIdentifier]) {
     LANGUAGE_LOADER.set_use_isolating(false);
 }
 
+/// Where Android's language preferences come from: the host app reads them from the system
+/// (Android sets no locale environment variables, which is all the desktop requester knows).
+#[cfg(target_os = "android")]
+static SYSTEM_LANGUAGES: std::sync::OnceLock<fn() -> Vec<LanguageIdentifier>> =
+    std::sync::OnceLock::new();
+
+/// Registers how [`init_from_system`] reads the user's languages on Android, most preferred
+/// first. Called once at startup by the host app.
+#[cfg(target_os = "android")]
+pub fn set_system_languages(source: fn() -> Vec<LanguageIdentifier>) {
+    let _ = SYSTEM_LANGUAGES.set(source);
+}
+
 /// [`init`] with the desktop's preferred languages (locale environment
-/// variables, or the settings portal where there is one), or the browser's
-/// `navigator.languages`.
+/// variables, or the settings portal where there is one), the system's
+/// language list on Android, or the browser's `navigator.languages`.
 pub fn init_from_system() {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(target_os = "android")]
+    let requested = SYSTEM_LANGUAGES.get().map_or_else(
+        i18n_embed::DesktopLanguageRequester::requested_languages,
+        |source| source(),
+    );
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     let requested = i18n_embed::DesktopLanguageRequester::requested_languages();
     #[cfg(target_arch = "wasm32")]
     let requested = i18n_embed::WebLanguageRequester::requested_languages();

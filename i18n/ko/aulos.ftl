@@ -394,6 +394,7 @@ notify-track-change = 트랙 변경 알림
 notify-track-change-description = 창이 백그라운드에 있을 때 커버 아트와 트랙 정보를 표시합니다.
 inhibit-suspend = 재생 중 절전 방지
 inhibit-suspend-description = 음악이 재생되는 동안 컴퓨터를 깨어 있게 하고 화면이 꺼지지 않게 합니다.
+inhibit-reason = 음악 재생 중
 background-playback = 창을 닫아도 계속 재생
 background-playback-description = 음악이 재생 중일 때 창을 닫으면 종료하지 않고 Aulos를 최소화합니다.
 
@@ -1076,7 +1077,7 @@ converter-filter-name = 오디오, 비디오 및 CUE 파일
 converter-pick-files-title = 오디오 또는 비디오 파일이나 CUE 시트 선택
 converter-pick-folder-title = 출력 폴더 선택
 converter-web-downloads = 브라우저 다운로드
-converter-web-output-hint = 폴더를 선택하지 않으면 브라우저가 변환된 각 파일을 다운로드합니다. 태그와 커버는 브라우저에서 복사되지 않습니다.
+converter-web-output-hint = 폴더를 선택하지 않으면 브라우저가 변환된 파일을 다운로드합니다. 파일 하나는 그대로, 여러 개는 하나의 zip으로 받습니다. 태그와 커버는 브라우저에서 복사되지 않습니다.
 converter-web-too-large = { $count ->
    *[other] 파일 { $count }개가 너무 커서 브라우저에서 열 수 없어 건너뛰었습니다.
 }
@@ -1103,6 +1104,9 @@ settings-loved-synced = 좋아요 표시한 트랙 동기화 완료: 여기에 {
 settings-pick-folder-title = 음악 디렉터리 선택
 settings-add-folder-failed = 폴더를 추가할 수 없습니다: { $reason }
 settings-folder-access-denied = 폴더 접근이 허용되지 않았습니다
+android-no-activity = 앱에 액티비티가 없습니다
+android-edit-no-grant = Aulos가 이 폴더의 파일을 변경할 수 없습니다. 설정 › 라이브러리에서 폴더를 다시 추가하고 접근을 허용하세요.
+android-edit-no-source = 이 파일은 변경 권한 없이 열려서 태그가 저장되지 않았습니다. 대신 설정 › 라이브러리에서 해당 폴더를 추가하세요.
 settings-folders-need-access-subject = 음악 폴더
 settings-folders-need-access-suffix = 을(를) 다시 읽으려면 권한이 필요합니다
 settings-folders-repick-notice = 파일을 재생하려면 설정 › 라이브러리에서 음악 폴더를 다시 선택하세요
@@ -1382,6 +1386,10 @@ app-toast-station-save-failed = 방송국을 저장할 수 없습니다: { $reas
 app-toast-station-play-failed = 방송국을 재생할 수 없습니다: { $reason }
 app-toast-visualizer-needs-gpu = 비주얼라이저에는 GPU 렌더러가 필요합니다
 app-web-start-failed = Aulos를 시작할 수 없습니다. 이 브라우저에는 WebGL2 또는 WebGPU가 필요합니다.
+open-browser-failed = 브라우저를 열 수 없습니다: { $reason }
+open-browser-tab-blocked = 브라우저를 열 수 없습니다: 새 탭이 차단되었습니다
+open-path-failed = { $path }을(를) 열 수 없습니다: { $reason }
+open-path-unsupported = 로컬 파일과 폴더는 브라우저에서 열 수 없습니다
 
 # now bar
 nowbar-nothing-playing = 재생 중인 곡 없음
