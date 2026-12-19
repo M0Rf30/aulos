@@ -12,7 +12,7 @@ The converter is off by default; turn it on in Settings.
   - **ReplayGain** can keep the source tags, apply them to the audio, measure the loudness (EBU R128) and write new tags, or normalise to a target loudness. Opus outputs get `R128_*` tags instead of `REPLAYGAIN_*`.
   - **If the file exists**: keep both (rename), skip, or overwrite. Existing files are never touched until a new file is complete.
   - **CUE sheets** are split sample-exactly, including multi-file sheets and the hidden track before the first INDEX 01; **CUE gaps** decides whether pre-gaps go to the previous track, the next one or are dropped. Tracks are encoded in parallel. A split that fails or is cancelled leaves no files and no empty folders behind.
-- **Settings**: each queued job runs with the settings in force when you pressed Start, whatever you change afterwards. The gapless setting for MP3/AAC sources (`convert_options.gapless`) is independent of playback. Presets of settings are stored in the settings file (`convert_presets`).
+- **Settings**: each queued job runs with the settings in force when you pressed Start, whatever you change afterwards. The gapless setting for MP3/AAC sources (`convert_options.gapless`) is independent of playback.
 - **Progress**: the overall progress and time left are weighted by track length. Quitting Aulos cancels running conversions and removes their partial files.
 - **In the browser**: add files with the file picker; each one is read into memory, so files over 1 GiB are skipped. On Chromium-based browsers you can choose an output folder for the session; otherwise every converted file is downloaded. Tags and covers are not copied, so outputs are named from the source file name. The page is busy while a file converts.
 
