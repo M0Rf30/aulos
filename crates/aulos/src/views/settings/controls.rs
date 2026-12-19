@@ -11,7 +11,7 @@ use gpui::{
 use crate::app::AulosApp;
 use crate::overlay::{Menu, MenuAnchor, MenuItem};
 use crate::theme::{Accent, Palette, dp, font, font_mono};
-use crate::widgets::{AnchorProbe, AxisSlider, Icon, Seg, Segmented, Toggle, icon};
+use crate::widgets::{AnchorProbe, AxisSlider, ControlExt, Icon, Seg, Segmented, Toggle, icon};
 
 /// What the sections need to draw: the palette, the layout class and the app to act on.
 #[derive(Clone)]
@@ -328,6 +328,8 @@ impl RenderOnce for SelectBox {
         let shown = self.current;
         div()
             .id(self.id)
+            .control(&p, gpui::Role::Button)
+            .aria_label(current.clone())
             .relative()
             .flex()
             .flex_none()

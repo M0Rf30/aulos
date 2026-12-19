@@ -7,11 +7,16 @@ use std::rc::Rc;
 
 use gpui::{
     Bounds, Context, DispatchPhase, ElementId, EventEmitter, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, ParentElement, Pixels, Render, Rgba, Styled, Window, canvas, div,
-    relative,
+    MouseButton, MouseDownEvent, Orientation, ParentElement, Pixels, Render, Rgba, Role,
+    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, relative,
 };
 
-use crate::theme::dp;
+use super::a11y::ControlExt;
+use super::slider::{StepDown, StepUp, ToEnd, ToStart};
+use crate::theme::{ThemeExt, dp};
+
+/// One arrow press, as a fraction of the axis.
+const STEP: f32 = 0.05;
 
 /// What the slider tells its owner.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -36,6 +41,8 @@ pub struct AxisSlider {
     track: Rgba,
     /// Centre line colour of a bipolar band.
     mid: Rgba,
+    /// The name a screen reader announces.
+    label: SharedString,
     bounds: Rc<Cell<Bounds<Pixels>>>,
 }
 
@@ -71,8 +78,23 @@ impl AxisSlider {
             thumb,
             track,
             mid,
+            label: SharedString::default(),
             bounds: Rc::default(),
         }
+    }
+
+    /// What a screen reader calls the slider.
+    pub fn label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = label.into();
+        self
+    }
+
+    /// Moves the value with the keyboard: `fraction` along the axis, reported like a drag.
+    fn nudge(&mut self, fraction: f32, cx: &mut Context<Self>) {
+        let value = fraction.clamp(0.0, 1.0);
+        self.value = value;
+        cx.emit(AxisEvent::Moved(value));
+        cx.notify();
     }
 
     /// Moves the thumb, unless the user is dragging it.
@@ -118,6 +140,7 @@ impl AxisSlider {
 
 impl Render for AxisSlider {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pal = cx.pal();
         let bounds = Rc::clone(&self.bounds);
         let this = cx.entity();
         let (moved, released) = (this.clone(), this);
@@ -168,7 +191,40 @@ impl Render for AxisSlider {
                 .rounded(dp(7.0));
             root.w_full().h(dp(18.0)).items_center().px(dp(7.0))
         };
+        // "Up" raises a vertical band, whose fraction counts from the top.
+        let (up, down) = if self.vertical {
+            (-STEP, STEP)
+        } else {
+            (STEP, -STEP)
+        };
+        let reading = if self.vertical {
+            1.0 - self.value
+        } else {
+            self.value
+        };
         root.child(rail.child(filled).child(knob))
+            .control(&pal, Role::Slider)
+            .key_context("Control Slider")
+            .aria_label(self.label.clone())
+            .aria_orientation(if self.vertical {
+                Orientation::Vertical
+            } else {
+                Orientation::Horizontal
+            })
+            .aria_min_numeric_value(0.0)
+            .aria_max_numeric_value(100.0)
+            .aria_numeric_value(f64::from(reading) * 100.0)
+            .aria_numeric_value_step(f64::from(STEP) * 100.0)
+            .on_action(cx.listener(move |this, _: &StepUp, _, cx| this.nudge(this.value + up, cx)))
+            .on_action(
+                cx.listener(move |this, _: &StepDown, _, cx| this.nudge(this.value + down, cx)),
+            )
+            .on_action(cx.listener(move |this, _: &ToStart, _, cx| {
+                this.nudge(if this.vertical { 1.0 } else { 0.0 }, cx);
+            }))
+            .on_action(cx.listener(move |this, _: &ToEnd, _, cx| {
+                this.nudge(if this.vertical { 0.0 } else { 1.0 }, cx);
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
