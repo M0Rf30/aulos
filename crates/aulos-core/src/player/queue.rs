@@ -35,6 +35,7 @@
 //! reordering the shuffled play sequence shouldn't redefine what
 //! "unshuffled" means.
 
+use super::party::Rng;
 use crate::config::RepeatMode;
 use crate::fl;
 use crate::format::format_duration_coarse;
@@ -137,7 +138,7 @@ pub struct PlayQueue {
     index: usize,
     shuffle: bool,
     repeat: RepeatMode,
-    rng: XorShift64,
+    rng: Rng,
     /// Bumped by every edit of the entries, the current position or the
     /// shuffle mode, so a caller can tell cheaply whether the queue changed
     /// since it last looked (see [`Self::revision`]).
@@ -162,7 +163,7 @@ impl PlayQueue {
             index: 0,
             shuffle: false,
             repeat: RepeatMode::None,
-            rng: XorShift64::seeded(),
+            rng: Rng::seeded(),
             revision: 0,
         }
     }
@@ -668,59 +669,15 @@ fn common_album(tracks: &[Arc<Track>]) -> Option<String> {
     (!first.is_empty() && tracks.iter().all(|t| t.album == first)).then(|| first.to_owned())
 }
 
-/// Tiny xorshift64* PRNG — avoids pulling in the `rand` crate for the one
-/// place aulos needs randomness (queue shuffling).
-#[derive(Debug, Clone)]
-struct XorShift64(u64);
-
-impl XorShift64 {
-    fn seeded() -> Self {
-        use std::collections::hash_map::RandomState;
-        use std::hash::{BuildHasher, Hasher};
-        use web_time::{SystemTime, UNIX_EPOCH};
-
-        let time_seed = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
-            .unwrap_or(0x9E37_79B9_7F4A_7C15);
-        // `RandomState` seeds itself from the OS RNG per-instance, so
-        // hashing anything through it gives a second, independent source
-        // of entropy without a `rand` dependency.
-        let hash_seed = RandomState::new().build_hasher().finish();
-        let seed = time_seed ^ hash_seed.rotate_left(17) ^ 0xD1B5_4A32_D192_ED03;
-        Self(if seed == 0 {
-            0x9E37_79B9_7F4A_7C15
-        } else {
-            seed
-        })
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        let mut x = self.0;
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        self.0 = x;
-        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
-    }
-
-    /// Uniform value in `0..bound`. `bound` must be > 0. Plain modulo is
-    /// fine here — playback queues top out in the low thousands, far below
-    /// where modulo bias would be observable.
-    fn next_below(&mut self, bound: usize) -> usize {
-        (self.next_u64() % bound as u64) as usize
-    }
-}
-
 /// Fisher-Yates shuffle of the half-open range `[lo, hi)`, applied in
 /// lockstep to two same-length slices (keeps `order`/`origin` in sync).
-fn fisher_yates_range<T, U>(a: &mut [T], b: &mut [U], lo: usize, hi: usize, rng: &mut XorShift64) {
+fn fisher_yates_range<T, U>(a: &mut [T], b: &mut [U], lo: usize, hi: usize, rng: &mut Rng) {
     if hi <= lo + 1 || hi > a.len() || hi > b.len() {
         return;
     }
     for i in (lo + 1..hi).rev() {
         let span = i - lo + 1;
-        let j = lo + rng.next_below(span);
+        let j = lo + rng.below(span);
         a.swap(i, j);
         b.swap(i, j);
     }
