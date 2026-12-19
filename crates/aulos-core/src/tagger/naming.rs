@@ -77,8 +77,13 @@ pub struct RenamePlan {
     pub entries: Vec<RenameEntry>,
 }
 
+/// The name a path is compared by: lower case, and rebuilt from its components so
+/// that `/m/a.flac` and `/m\a.flac` (a joined path on Windows) are the same name.
 fn key_of(path: &Path) -> String {
-    path.to_string_lossy().to_lowercase()
+    path.components()
+        .collect::<PathBuf>()
+        .to_string_lossy()
+        .to_lowercase()
 }
 
 impl RenamePlan {
