@@ -836,6 +836,12 @@ tagger-match-take-all = Взять всё из релиза
 tagger-match-reapply = Применить снова
 tagger-match-undone = Релиз больше не применён к файлам.
 tagger-match-nochange = Релиз не меняет ни одного поля.
+tagger-match-versions = Другие версии
+tagger-match-versions-load = Показать
+tagger-match-versions-loading = Загрузка списка версий…
+tagger-match-versions-failed = Не удалось получить список версий: { $error }
+tagger-match-versions-none = У этого релиза нет других версий.
+tagger-match-versions-current = Текущая
 tagger-lookup-found = Найдено релизов: { $count }
 
 ## Tag editor: field names

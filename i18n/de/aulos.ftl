@@ -754,6 +754,12 @@ tagger-match-take-all = Alle vom Release übernehmen
 tagger-match-reapply = Erneut anwenden
 tagger-match-undone = Das Release ist nicht mehr auf die Dateien angewendet.
 tagger-match-nochange = Das Release ändert kein Feld.
+tagger-match-versions = Andere Versionen
+tagger-match-versions-load = Anzeigen
+tagger-match-versions-loading = Versionen werden aufgelistet …
+tagger-match-versions-failed = Die Versionen konnten nicht aufgelistet werden: { $error }
+tagger-match-versions-none = Dieses Release hat keine anderen Versionen.
+tagger-match-versions-current = Aktuell
 tagger-lookup-found = Gefundene Releases: { $count }
 
 ## Tag editor: field names

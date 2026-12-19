@@ -737,6 +737,12 @@ tagger-match-take-all = 全部采用发行版的值
 tagger-match-reapply = 重新应用
 tagger-match-undone = 发行版已不再应用到这些文件。
 tagger-match-nochange = 发行版不会更改任何字段。
+tagger-match-versions = 其他版本
+tagger-match-versions-load = 显示
+tagger-match-versions-loading = 正在列出版本…
+tagger-match-versions-failed = 无法列出版本：{ $error }
+tagger-match-versions-none = 此发行版没有其他版本。
+tagger-match-versions-current = 当前
 tagger-lookup-found = 找到的发行版：{ $count }
 
 ## Tag editor: field names

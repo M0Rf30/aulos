@@ -754,6 +754,12 @@ tagger-match-take-all = Sürümden hepsini al
 tagger-match-reapply = Yeniden uygula
 tagger-match-undone = Sürüm artık dosyalara uygulanmış değil.
 tagger-match-nochange = Sürüm hiçbir alanı değiştirmiyor.
+tagger-match-versions = Diğer sürümler
+tagger-match-versions-load = Göster
+tagger-match-versions-loading = Sürümler listeleniyor…
+tagger-match-versions-failed = Sürümler listelenemedi: { $error }
+tagger-match-versions-none = Bu yayının başka sürümü yok.
+tagger-match-versions-current = Geçerli
 tagger-lookup-found = Bulunan sürümler: { $count }
 
 ## Tag editor: field names

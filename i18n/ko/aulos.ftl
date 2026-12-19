@@ -734,6 +734,12 @@ tagger-match-take-all = 릴리스 값 모두 사용
 tagger-match-reapply = 다시 적용
 tagger-match-undone = 릴리스가 더 이상 파일에 적용되어 있지 않습니다.
 tagger-match-nochange = 릴리스로 바뀌는 필드가 없습니다.
+tagger-match-versions = 다른 버전
+tagger-match-versions-load = 보기
+tagger-match-versions-loading = 버전 목록을 가져오는 중…
+tagger-match-versions-failed = 버전 목록을 가져오지 못했습니다: { $error }
+tagger-match-versions-none = 이 릴리스에는 다른 버전이 없습니다.
+tagger-match-versions-current = 현재
 tagger-lookup-found = 찾은 릴리스: { $count }개
 
 ## Tag editor: field names

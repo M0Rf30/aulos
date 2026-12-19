@@ -229,6 +229,11 @@ pub(super) fn dispatch(app: &mut AulosApp, msg: TaggerMessage, cx: &mut Context<
         M::ToggleKeep(key) => app.session.tagger.toggle_keep(&key),
         M::KeepAll(keep) => app.session.tagger.set_keep_all(keep),
         M::AssignTrack { file, track } => app.session.tagger.reassign_track(file, track),
+        M::LoadVersions => {
+            if let Some(request) = app.session.tagger.begin_versions() {
+                spawn(app, cx, work::versions(request));
+            }
+        }
         M::ReapplyRelease => app.session.tagger.reapply_release(),
 
         // Save / revert.
@@ -333,6 +338,9 @@ fn apply_event(app: &mut AulosApp, event: TaggerEvent, cx: &mut Context<AulosApp
                 app.views.tagger.thumb_images.push(Arc::clone(image));
             }
             app.views.tagger.thumbs.insert(hash, image);
+        }
+        E::VersionsFetched { request, result } => {
+            app.session.tagger.finish_versions(request, result);
         }
         E::SearchFinished { request, result } => app.session.tagger.finish_search(request, result),
         E::ReleaseFetched { request, result } => {

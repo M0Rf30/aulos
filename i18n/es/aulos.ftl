@@ -754,6 +754,12 @@ tagger-match-take-all = Tomar todo de la edición
 tagger-match-reapply = Aplicar de nuevo
 tagger-match-undone = La edición ya no está aplicada a los archivos.
 tagger-match-nochange = La edición no cambia ningún campo.
+tagger-match-versions = Otras versiones
+tagger-match-versions-load = Mostrar
+tagger-match-versions-loading = Listando las versiones…
+tagger-match-versions-failed = No se pudieron listar las versiones: { $error }
+tagger-match-versions-none = Este lanzamiento no tiene otras versiones.
+tagger-match-versions-current = Actual
 tagger-lookup-found = Ediciones encontradas: { $count }
 
 ## Tag editor: field names

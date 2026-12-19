@@ -803,6 +803,12 @@ tagger-match-take-all = Ia tot din ediție
 tagger-match-reapply = Aplică din nou
 tagger-match-undone = Ediția nu mai este aplicată fișierelor.
 tagger-match-nochange = Ediția nu schimbă niciun câmp.
+tagger-match-versions = Alte versiuni
+tagger-match-versions-load = Arată
+tagger-match-versions-loading = Se încarcă versiunile…
+tagger-match-versions-failed = Versiunile nu au putut fi încărcate: { $error }
+tagger-match-versions-none = Această ediție nu are alte versiuni.
+tagger-match-versions-current = Curentă
 tagger-lookup-found = Ediții găsite: { $count }
 
 ## Tag editor: field names

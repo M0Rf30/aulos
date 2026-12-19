@@ -46,7 +46,7 @@ pub use state::{
     AddFieldDraft, AddFieldError, Confirm, EditPreview, FieldChange, LoadRequest, LoadedFile,
     LookupSource, LookupState, MatchField, Notice, Remote, RenameJob, RenameSummary, SaveJob,
     SaveMode, SaveSummary, ScanFileResult, ScanPhase, ScanStart, ScanState, ScanStep, SeedFile,
-    SubmitJob, SubmitResult, SubmitStart, TaggerState,
+    SubmitJob, SubmitResult, SubmitStart, TaggerState, VersionsRequest,
 };
 pub use tagcore::keys;
 pub use tagcore::{ImageType, settings::MetadataSettings};

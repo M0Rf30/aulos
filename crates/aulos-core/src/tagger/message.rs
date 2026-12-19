@@ -13,6 +13,7 @@ use super::file::FileId;
 use super::naming::{FilenamePattern, MoveOutcome, RenameOptions};
 use super::state::{LoadedFile, ScanFileResult, SubmitResult};
 use std::path::PathBuf;
+use tagcore::mb::ReleaseVersion;
 use tagcore::naming::Script;
 use tagcore::{CoverImage, ImageType, Release, ReleaseCandidate};
 
@@ -152,6 +153,9 @@ pub enum TaggerMessage {
         file: FileId,
         track: Option<usize>,
     },
+    /// List the other versions (releases of the same group) of the chosen
+    /// release.
+    LoadVersions,
     /// Apply the chosen release again after it was undone.
     ReapplyRelease,
     /// Hide the lookup panel (applied tags stay as edits).
@@ -213,6 +217,10 @@ pub enum TaggerEvent {
         request: u64,
         /// Boxed: a release is far larger than every other event payload.
         result: Result<Box<Release>, String>,
+    },
+    VersionsFetched {
+        request: u64,
+        result: Result<Vec<ReleaseVersion>, String>,
     },
     CoverFetched {
         request: u64,

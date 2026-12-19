@@ -17,7 +17,9 @@ use super::disk::{self, SaveError};
 use super::jobs::{self, LOAD_CHUNK};
 use super::lookup;
 use super::naming::{self, MoveOutcome, RenameOptions};
-use super::state::{CoverRequest, ReleaseRequest, RenameJob, SearchRequest, SeedFile};
+use super::state::{
+    CoverRequest, ReleaseRequest, RenameJob, SearchRequest, SeedFile, VersionsRequest,
+};
 use super::{
     FileId, LoadRequest, LoadedFile, SaveJob, ScanFileResult, ScanStart, SubmitJob, SubmitResult,
     SubmitStart, TaggerEvent, edit, thumbs,
@@ -202,6 +204,20 @@ pub async fn release(request: ReleaseRequest) -> TaggerEvent {
         request,
         result: result.map(Box::new),
     }
+}
+
+/// Lists the releases of a release group.
+pub async fn versions(request: VersionsRequest) -> TaggerEvent {
+    let VersionsRequest {
+        request,
+        release_group_id,
+        cancel,
+    } = request;
+    let result = blocking_unless(&cancel, move || {
+        tagcore::mb::release_group_versions(&release_group_id, None).map_err(|e| e.to_string())
+    })
+    .await;
+    TaggerEvent::VersionsFetched { request, result }
 }
 
 /// Fetches a release's Cover Art Archive cover art.

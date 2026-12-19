@@ -836,6 +836,12 @@ tagger-match-take-all = Převzít vše z vydání
 tagger-match-reapply = Použít znovu
 tagger-match-undone = Vydání už není na soubory použito.
 tagger-match-nochange = Vydání nemění žádné pole.
+tagger-match-versions = Další verze
+tagger-match-versions-load = Zobrazit
+tagger-match-versions-loading = Načítání verzí…
+tagger-match-versions-failed = Verze se nepodařilo načíst: { $error }
+tagger-match-versions-none = Toto vydání nemá další verze.
+tagger-match-versions-current = Aktuální
 tagger-lookup-found = Nalezená vydání: { $count }
 
 ## Tag editor: field names

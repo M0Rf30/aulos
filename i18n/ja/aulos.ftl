@@ -686,6 +686,12 @@ tagger-match-take-all = すべてリリースの値にする
 tagger-match-reapply = もう一度適用
 tagger-match-undone = リリースはファイルに適用されていません。
 tagger-match-nochange = リリースによって変わる項目はありません。
+tagger-match-versions = 他のバージョン
+tagger-match-versions-load = 表示
+tagger-match-versions-loading = バージョンを取得中…
+tagger-match-versions-failed = バージョンを取得できませんでした: { $error }
+tagger-match-versions-none = このリリースに他のバージョンはありません。
+tagger-match-versions-current = 現在
 tagger-lookup-found = 見つかったリリース：{ $count } 件
 
 ## Tag editor: field names

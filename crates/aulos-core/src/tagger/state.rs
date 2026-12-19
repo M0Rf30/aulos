@@ -30,6 +30,7 @@ use tagcore::acoustid::LookupResult;
 use tagcore::file::Container;
 use tagcore::fingerprint::Fingerprint;
 use tagcore::keys::{self, KNOWN_KEYS};
+use tagcore::mb::ReleaseVersion;
 use tagcore::release::Artwork;
 use tagcore::settings::MetadataSettings;
 use tagcore::{CoverImage, ImageType, Metadata, Release, ReleaseCandidate};
@@ -110,6 +111,14 @@ pub struct ReleaseRequest {
     pub release_id: String,
     /// The release preferences the tags are built with.
     pub settings: Arc<MetadataSettings>,
+    pub cancel: CancelToken,
+}
+
+/// The releases of a release group to list ("other versions").
+#[derive(Debug, Clone)]
+pub struct VersionsRequest {
+    pub request: u64,
+    pub release_group_id: String,
     pub cancel: CancelToken,
 }
 
@@ -280,6 +289,12 @@ pub struct LookupState {
     /// The other image types the settings ask for (back, booklet…), fetched
     /// with the front cover and applied to the matched files.
     pub extra_covers: Vec<CoverImage>,
+    /// The other releases of the chosen release's group ("other versions"),
+    /// once asked for.
+    pub versions: Remote<Vec<ReleaseVersion>>,
+    /// The release group `versions` lists; it stays while the chosen release
+    /// changes within the group.
+    versions_group: Option<String>,
     /// The AcoustID scan's pick, for the summary line.
     pub acoustid_choice: Option<ReleaseChoice>,
     /// Whether the plan's cover is added to the matched files.
@@ -291,10 +306,12 @@ pub struct LookupState {
     search_request: u64,
     release_request: u64,
     cover_request: u64,
+    versions_request: u64,
     /// Stop the matching request when it is replaced or the lookup closed.
     search_cancel: CancelToken,
     release_cancel: CancelToken,
     cover_cancel: CancelToken,
+    versions_cancel: CancelToken,
     cover_target: CoverTarget,
     /// The targets' edits before the first release was applied; every
     /// release applied afterwards starts from these, so switching release
@@ -314,6 +331,7 @@ impl Drop for LookupState {
         self.search_cancel.cancel();
         self.release_cancel.cancel();
         self.cover_cancel.cancel();
+        self.versions_cancel.cancel();
     }
 }
 
@@ -325,6 +343,18 @@ fn renew(token: &mut CancelToken) -> CancelToken {
 }
 
 impl LookupState {
+    /// The release group of the loaded release, which has the other versions
+    /// of the same album (MusicBrainz releases only).
+    #[must_use]
+    pub fn release_group_id(&self) -> Option<&str> {
+        match &self.release.ready()?.artwork {
+            Artwork::CoverArtArchive {
+                release_group_id, ..
+            } => release_group_id.as_deref(),
+            _ => None,
+        }
+    }
+
     /// Whether a release's tags are applied to the files.
     #[must_use]
     pub fn applied(&self) -> bool {
@@ -1711,15 +1741,19 @@ impl TaggerState {
             plan: None,
             cover: Remote::Idle,
             extra_covers: Vec::new(),
+            versions: Remote::Idle,
+            versions_group: None,
             acoustid_choice: None,
             use_cover: true,
             keep: BTreeSet::new(),
             search_request: request,
             release_request: 0,
             cover_request: 0,
+            versions_request: 0,
             search_cancel: CancelToken::new(),
             release_cancel: CancelToken::new(),
             cover_cancel: CancelToken::new(),
+            versions_cancel: CancelToken::new(),
             cover_target: CoverTarget::Matched,
             baseline: HashMap::new(),
             applied_tags: HashMap::new(),
@@ -1832,6 +1866,45 @@ impl TaggerState {
         })
     }
 
+    /// "Other versions": lists the releases of the chosen release's group.
+    /// `None` when there is no such release, or the list is there already.
+    pub fn begin_versions(&mut self) -> Option<VersionsRequest> {
+        let request = self.request_id();
+        let lookup = self.lookup.as_mut()?;
+        if lookup.versions.is_loading() {
+            return None;
+        }
+        let group = lookup.release_group_id()?.to_owned();
+        if lookup.versions_group.as_deref() == Some(group.as_str())
+            && matches!(lookup.versions, Remote::Ready(_))
+        {
+            return None;
+        }
+        lookup.versions = Remote::Loading;
+        lookup.versions_group = Some(group.clone());
+        lookup.versions_request = request;
+        Some(VersionsRequest {
+            request,
+            release_group_id: group,
+            cancel: renew(&mut lookup.versions_cancel),
+        })
+    }
+
+    /// Records the versions of a finished listing.
+    pub fn finish_versions(&mut self, request: u64, result: Result<Vec<ReleaseVersion>, String>) {
+        let Some(lookup) = &mut self.lookup else {
+            return;
+        };
+        if lookup.versions_request != request {
+            tracing::debug!(request, "dropping stale version list");
+            return;
+        }
+        lookup.versions = match result {
+            Ok(versions) => Remote::Ready(versions),
+            Err(error) => Remote::Failed(error),
+        };
+    }
+
     /// A fetched release: match the files to it and apply its tags to their
     /// edits (the previous release's, if any, is replaced). Closes the scan
     /// that asked for it, and returns the cover download the release wants
@@ -1868,6 +1941,12 @@ impl TaggerState {
             Ok(release) => {
                 let release = Arc::new(release);
                 lookup.release = Remote::Ready(Arc::clone(&release));
+                // The listed versions belong to one release group.
+                if lookup.release_group_id() != lookup.versions_group.as_deref() {
+                    renew(&mut lookup.versions_cancel);
+                    lookup.versions = Remote::Idle;
+                    lookup.versions_group = None;
+                }
                 let targets = lookup.targets.clone();
                 let hints = lookup.hints.clone();
                 let files: Vec<&TagFile> = targets.iter().filter_map(|id| self.file(*id)).collect();
@@ -2114,6 +2193,9 @@ impl TaggerState {
         lookup.cover = Remote::Idle;
         lookup.release_request = 0;
         lookup.cover_request = 0;
+        renew(&mut lookup.versions_cancel);
+        lookup.versions = Remote::Idle;
+        lookup.versions_group = None;
         let before = self.edited_snapshot(|f| baseline.contains_key(&f.id));
         for (id, tags) in baseline {
             if let Some(file) = self.file_mut(id).filter(|f| f.status != FileStatus::Saving) {
@@ -2230,7 +2312,12 @@ impl TaggerState {
     /// and cover): their results are dropped and what was loading becomes
     /// idle, so the panel can be used again.
     pub fn cancel_lookup(&mut self) {
-        let ids = [self.request_id(), self.request_id(), self.request_id()];
+        let ids = [
+            self.request_id(),
+            self.request_id(),
+            self.request_id(),
+            self.request_id(),
+        ];
         let Some(lookup) = &mut self.lookup else {
             return;
         };
@@ -2249,6 +2336,12 @@ impl TaggerState {
             lookup.cover_request = ids[2];
             renew(&mut lookup.cover_cancel);
             lookup.cover = Remote::Idle;
+        }
+        if lookup.versions.is_loading() {
+            lookup.versions_request = ids[3];
+            renew(&mut lookup.versions_cancel);
+            lookup.versions = Remote::Idle;
+            lookup.versions_group = None;
         }
         if let Some(scan) = &mut self.scan
             && scan.phase == ScanPhase::Resolving
@@ -2375,15 +2468,19 @@ impl TaggerState {
             plan: None,
             cover: Remote::Idle,
             extra_covers: Vec::new(),
+            versions: Remote::Idle,
+            versions_group: None,
             acoustid_choice: Some(choice.clone()),
             use_cover: true,
             keep: BTreeSet::new(),
             search_request: 0,
             release_request: request,
             cover_request: 0,
+            versions_request: 0,
             search_cancel: CancelToken::new(),
             release_cancel: cancel.clone(),
             cover_cancel: CancelToken::new(),
+            versions_cancel: CancelToken::new(),
             cover_target: CoverTarget::Matched,
             baseline: HashMap::new(),
             applied_tags: HashMap::new(),
@@ -3516,6 +3613,82 @@ mod tests {
             );
         }
         assert_eq!(state.lookup().unwrap().extra_covers.len(), 2);
+    }
+
+    fn version(id: &str) -> ReleaseVersion {
+        ReleaseVersion {
+            id: id.into(),
+            name: id.into(),
+            extra: String::new(),
+            totaltracks: 10,
+            countries: Vec::new(),
+            formats: Vec::new(),
+            date: String::new(),
+            tracks: "10".into(),
+            country: "??".into(),
+            format: "CD".into(),
+            label: String::new(),
+            catalog_number: String::new(),
+            barcode: String::new(),
+            packaging: String::new(),
+            disambiguation: String::new(),
+        }
+    }
+
+    #[test]
+    fn versions_are_listed_once_per_release_group_and_follow_the_group() {
+        let mut state = moderat_state();
+        state.begin_lookup().unwrap();
+        assert!(state.begin_versions().is_none(), "no release yet");
+
+        let req = state.choose_release("a").unwrap();
+        state.finish_release(
+            req.request,
+            Ok(release_with_artwork(None, Some("group-1"))),
+            false,
+        );
+        let list = state.begin_versions().unwrap();
+        assert_eq!(list.release_group_id, "group-1");
+        assert!(state.lookup().unwrap().versions.is_loading());
+        assert!(state.begin_versions().is_none(), "already loading");
+        state.finish_versions(list.request, Ok(vec![version("a"), version("b")]));
+        assert_eq!(state.lookup().unwrap().versions.ready().unwrap().len(), 2);
+        assert!(state.begin_versions().is_none(), "already listed");
+
+        // Another version of the same group keeps the list…
+        let req = state.choose_release("b").unwrap();
+        state.finish_release(
+            req.request,
+            Ok(release_with_artwork(None, Some("group-1"))),
+            false,
+        );
+        assert!(state.lookup().unwrap().versions.ready().is_some());
+        // …a release of another group drops it.
+        let req = state.choose_release("c").unwrap();
+        state.finish_release(
+            req.request,
+            Ok(release_with_artwork(None, Some("group-2"))),
+            false,
+        );
+        assert!(matches!(state.lookup().unwrap().versions, Remote::Idle));
+    }
+
+    #[test]
+    fn a_stale_or_cancelled_version_list_changes_nothing() {
+        let mut state = moderat_state();
+        state.begin_lookup().unwrap();
+        let req = state.choose_release("a").unwrap();
+        state.finish_release(
+            req.request,
+            Ok(release_with_artwork(None, Some("group-1"))),
+            false,
+        );
+        let list = state.begin_versions().unwrap();
+        state.cancel_lookup();
+        assert!(list.cancel.is_cancelled());
+        assert!(matches!(state.lookup().unwrap().versions, Remote::Idle));
+        state.finish_versions(list.request, Ok(vec![version("a")]));
+        assert!(matches!(state.lookup().unwrap().versions, Remote::Idle));
     }
 
     #[test]

@@ -8,14 +8,15 @@
 use std::rc::Rc;
 
 use aulos_core::tagger::edit::join_values;
-use aulos_core::tagger::{FieldValue, MatchField, TaggerMessage, labels};
+use aulos_core::tagger::labels::Tone;
+use aulos_core::tagger::{FieldValue, MatchField, Remote, TaggerMessage, labels};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div,
 };
 
-use super::ui::{FieldDropdown, GAP, caps, first_line, hint, link, mono_text};
+use super::ui::{FieldDropdown, GAP, caps, first_line, hint, link, mono_text, tone_hint};
 use super::{act, send};
 use crate::app::AulosApp;
 use crate::theme::{dp, radius};
@@ -53,6 +54,96 @@ fn section(title: String, app: &AulosApp) -> Div {
         .items_center()
         .gap(dp(GAP))
         .child(caps(title, &app.pal))
+}
+
+/// The "Other versions" block: the other releases of the chosen release's group, listed on
+/// request; picking one switches the lookup to it. `None` when the release has no group.
+fn versions(app: &AulosApp, applied: bool, cx: &mut Context<AulosApp>) -> Option<Div> {
+    let pal = app.pal;
+    let lookup = app.session.tagger.lookup()?;
+    lookup.release_group_id()?;
+    let mut body = div().flex().flex_col();
+    let mut load = None;
+    match &lookup.versions {
+        Remote::Idle => {
+            load = Some(act(cx, TaggerMessage::LoadVersions));
+        }
+        Remote::Loading => {
+            body = body.child(hint(aulos_core::fl!("tagger-match-versions-loading"), &pal));
+        }
+        Remote::Failed(error) => {
+            body = body.child(tone_hint(
+                aulos_core::fl!("tagger-match-versions-failed", error = error.clone()),
+                Tone::Danger,
+                &pal,
+            ));
+            load = Some(act(cx, TaggerMessage::LoadVersions));
+        }
+        Remote::Ready(versions) if versions.is_empty() => {
+            body = body.child(hint(aulos_core::fl!("tagger-match-versions-none"), &pal));
+        }
+        Remote::Ready(versions) => {
+            for (ix, version) in versions.iter().enumerate() {
+                let current = lookup.chosen.as_deref() == Some(version.id.as_str());
+                let id = version.id.clone();
+                let tooltip = version.extra.clone();
+                let row = div()
+                    .id(("tagger-match-version", ix))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(dp(GAP))
+                    .h(dp(ROW_H))
+                    .px(dp(4.0))
+                    .rounded(dp(radius::SM))
+                    .text_size(dp(12.5))
+                    .text_color(if current { pal.text } else { pal.text_2 })
+                    .when(!tooltip.is_empty(), |d| d.tooltip(tip(tooltip.clone())))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(version.name.clone()),
+                    )
+                    .when(current, |d| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .text_size(dp(11.0))
+                                .text_color(pal.text_3)
+                                .child(aulos_core::fl!("tagger-match-versions-current")),
+                        )
+                    })
+                    .when(!current && applied, |d| {
+                        d.cursor_pointer()
+                            .hover(move |s| s.bg(pal.hover))
+                            .on_click(act(cx, TaggerMessage::ChooseRelease(id)))
+                    });
+                body = body.child(row);
+            }
+        }
+    }
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap(dp(4.0))
+            .child(
+                section(aulos_core::fl!("tagger-match-versions"), app)
+                    .child(div().flex_1())
+                    .when_some(load, |d, handler| {
+                        d.child(link(
+                            "tagger-match-versions-load",
+                            aulos_core::fl!("tagger-match-versions-load"),
+                            true,
+                            &pal,
+                            handler,
+                        ))
+                    }),
+            )
+            .child(body),
+    )
 }
 
 pub(super) fn panel(
@@ -248,6 +339,7 @@ pub(super) fn panel(
         }
     }
 
+    let versions = versions(app, applied, cx);
     let keep_all = diff.iter().any(|f| !f.keep);
     let body = div()
         .id("tagger-match-body")
@@ -290,7 +382,8 @@ pub(super) fn panel(
                 .gap(dp(4.0))
                 .child(section(aulos_core::fl!("tagger-match-files"), app))
                 .child(files),
-        );
+        )
+        .children(versions);
     div()
         .flex()
         .flex_col()

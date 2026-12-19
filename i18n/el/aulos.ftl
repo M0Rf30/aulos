@@ -754,6 +754,12 @@ tagger-match-take-all = Λήψη όλων από την κυκλοφορία
 tagger-match-reapply = Εφαρμογή ξανά
 tagger-match-undone = Η κυκλοφορία δεν εφαρμόζεται πια στα αρχεία.
 tagger-match-nochange = Η κυκλοφορία δεν αλλάζει κανένα πεδίο.
+tagger-match-versions = Άλλες εκδόσεις
+tagger-match-versions-load = Εμφάνιση
+tagger-match-versions-loading = Φόρτωση εκδόσεων…
+tagger-match-versions-failed = Δεν ήταν δυνατή η φόρτωση των εκδόσεων: { $error }
+tagger-match-versions-none = Αυτή η κυκλοφορία δεν έχει άλλες εκδόσεις.
+tagger-match-versions-current = Τρέχουσα
 tagger-lookup-found = Κυκλοφορίες που βρέθηκαν: { $count }
 
 ## Tag editor: field names

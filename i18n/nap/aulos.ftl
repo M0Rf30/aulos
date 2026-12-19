@@ -754,6 +754,12 @@ tagger-match-take-all = Piglia tutto d' 'a release
 tagger-match-reapply = Applica n'ata vota
 tagger-match-undone = 'A release nun è cchiù applicata 'e file.
 tagger-match-nochange = 'A release nun cagna nisciun campo.
+tagger-match-versions = Ate versione
+tagger-match-versions-load = Mmostra
+tagger-match-versions-loading = Piglio 'e versione…
+tagger-match-versions-failed = Nun se songo pututo piglià 'e versione: { $error }
+tagger-match-versions-none = Sta release nun tene ate versione.
+tagger-match-versions-current = Currente
 tagger-lookup-found = Release truvate: { $count }
 
 ## Tag editor: field names
