@@ -288,10 +288,7 @@ fn transcode(
     }
     let mixer = Mixer::new(src_channels, channels);
     let mut mixed = Vec::new();
-    let dst_rate = format
-        .fixed_rate()
-        .or(settings(job).target_rate)
-        .unwrap_or(src_rate);
+    let dst_rate = format.resolve_rate(settings(job).target_rate.unwrap_or(src_rate));
     let mut resampler = (dst_rate != src_rate)
         .then(|| {
             StreamResampler::new(
@@ -305,15 +302,17 @@ fn transcode(
 
     let tmp_path = temp_out_path(out_path, job.id);
     let mut tmp_guard = TempFileGuard::new(tmp_path.clone());
-    let mut sink = encoder::create_sink(
+    let mut sink = encoder::create_sink(&encoder::SinkSpec {
         format,
-        &tmp_path,
+        path: &tmp_path,
         channels,
-        dst_rate,
-        source.bits_per_sample,
-        settings(job).flac_options,
-        settings(job).lossy_options,
-    )?;
+        sample_rate: dst_rate,
+        input_rate: src_rate,
+        source_bits: source.bits_per_sample,
+        flac: settings(job).flac_options,
+        lossy: settings(job).lossy_options,
+        dither: false,
+    })?;
 
     // Frame budget for the `[start, end)` window, in source-domain frames.
     let max_frames =
@@ -931,15 +930,17 @@ mod tests {
 
     /// Writes a mono 44.1kHz sine FLAC of `num_frames` samples, untagged.
     fn write_test_flac_frames(path: &Path, num_frames: u32) {
-        let mut sink = encoder::create_sink(
-            encoder::OutputFormat::Flac,
+        let mut sink = encoder::create_sink(&encoder::SinkSpec {
+            format: encoder::OutputFormat::Flac,
             path,
-            1,
-            44_100,
-            Some(16),
-            encoder::FlacOptions::default(),
-            encoder::LossyOptions::default(),
-        )
+            channels: 1,
+            sample_rate: 44_100,
+            input_rate: 44_100,
+            source_bits: Some(16),
+            flac: encoder::FlacOptions::default(),
+            lossy: encoder::LossyOptions::default(),
+            dither: false,
+        })
         .unwrap();
         let samples: Vec<f32> = (0..num_frames)
             .map(|i| (TAU * 440.0 * i as f32 / 44_100.0).sin())

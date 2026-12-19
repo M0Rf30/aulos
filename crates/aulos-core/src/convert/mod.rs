@@ -17,11 +17,14 @@
 //! ripped file into per-track outputs from a CUE sheet. All file access
 //! goes through `fs`, which is in memory in the browser (see `web`).
 
+mod aiff;
 pub mod channels;
 pub mod cue;
+mod dsp;
 pub mod encoder;
 pub mod estimate;
 pub mod ffmpeg;
+mod flac;
 mod fs;
 pub mod naming;
 pub mod options;
