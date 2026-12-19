@@ -271,7 +271,7 @@ pub(super) fn right_column(
                     hex(SUB)
                 })
                 .when(selected, |d| d.bg(white(0.14)))
-                .when(!selected, |d| d.hover(|s| s.bg(white(0.06))))
+                .when(!selected, |d| d.hover_style(|s| s.bg(white(0.06))))
                 .child(label)
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.views.expanded.show_lyrics = i == 0;
@@ -432,7 +432,7 @@ pub(super) fn queue_row(
         .px(dp(4.0))
         .rounded(dp(6.0))
         .cursor_pointer()
-        .hover(|s| s.bg(white(0.06)))
+        .hover_style(|s| s.bg(white(0.06)))
         .on_click(cx.listener(move |app, _, _, cx| {
             let update = app.session.queue_jump(abs);
             app.run(update, cx);

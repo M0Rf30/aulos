@@ -22,6 +22,8 @@ use gpui::{
     WeakEntity, Window, div,
 };
 
+use gpui::context::AppContextEntity as _;
+
 use aulos_core::task::Spawner;
 
 use crate::app::AulosApp;

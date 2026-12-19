@@ -20,7 +20,7 @@ use gpui::ColorExt as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ElementId, Entity, FocusHandle, Focusable, Global,
+    AnyElement, App, context::AppContextEntity as _, Bounds, ElementId, Entity, FocusHandle, Focusable,
     InteractiveElement, IntoElement, LongPressEvent, ParentElement, Pixels, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, TouchPhase, Window, actions, canvas, div,
 };
@@ -51,7 +51,6 @@ pub struct EditMenuRequest {
     pub bounds: Bounds<Pixels>,
 }
 
-impl Global for EditMenuRequest {}
 
 type Callback = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 
@@ -301,10 +300,13 @@ impl RenderOnce for TextField {
                             window.prevent_default();
                             cx.stop_propagation();
                             field.focus(window, cx);
-                            cx.set_global(EditMenuRequest {
-                                field: field.clone(),
-                                bounds,
-                            });
+                            crate::globals::set_global(
+                                cx,
+                                EditMenuRequest {
+                                    field: field.clone(),
+                                    bounds,
+                                },
+                            );
                             window.dispatch_action(Box::new(OpenEditMenu), cx);
                         });
                     },

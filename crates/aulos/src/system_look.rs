@@ -6,7 +6,7 @@
 //! The colours are only drawn with when the "Follow system colours" setting is on (see
 //! `art.rs`); the text scale and the installed fonts always apply.
 
-use gpui::{Global, Rgba};
+use gpui::Rgba;
 
 #[cfg(target_os = "linux")]
 pub mod portal;
@@ -56,7 +56,6 @@ impl Default for SystemLook {
     }
 }
 
-impl Global for SystemLook {}
 
 impl SystemLook {
     /// The accent colour: the palette's, else the one of `org.freedesktop.appearance`.
@@ -80,5 +79,5 @@ pub fn install(look: SystemLook, cx: &mut gpui::App) {
             .map(|name| SharedString::from(name.clone()))
     };
     theme::set_fonts(pick(&look.ui_font), pick(&look.mono_font));
-    cx.set_global(look);
+    crate::globals::set_global(cx, look);
 }

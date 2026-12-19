@@ -345,7 +345,7 @@ fn row(
     if !item.enabled {
         return el.opacity(0.45).into_any_element();
     }
-    el = el.cursor_pointer().hover(move |s| s.bg(pal.hover));
+    el = el.cursor_pointer().hover_style(move |s| s.bg(pal.hover));
     if highlighted {
         el = el.bg(pal.hover);
     }

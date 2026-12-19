@@ -393,7 +393,7 @@ fn new_cell(
                 .child(
                     div()
                         .opacity(0.0)
-                        .group_hover(group, |s| s.opacity(1.0))
+                        .group_hover_style(group, |s| s.opacity(1.0))
                         .child(
                             IconButton::ghost(
                                 SharedString::from(format!("tag-delete-{key}")),
@@ -431,7 +431,7 @@ fn add_footer(
         .text_size(dp(12.5))
         .text_color(pal.text_2)
         .cursor_pointer()
-        .hover(move |s| s.bg(pal.hover))
+        .hover_style(move |s| s.bg(pal.hover))
         .on_click(cx.listener(move |app, _, _, cx| {
             app.views.tagger.add_open = !app.views.tagger.add_open;
             cx.notify();

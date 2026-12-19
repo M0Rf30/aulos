@@ -5,7 +5,7 @@
 //! (decoded RGBA). Pages never touch it directly: `AulosApp::cover_image(key, cx)`,
 //! `artist_photo(name)` and `online_icon(url)` return what [`cover`] takes.
 
-use gpui::AppContext as _;
+use gpui::context::AppContextTask as _;
 use gpui::ColorExt as _;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};

@@ -519,7 +519,7 @@ fn banner(
                 .text_color(pal.text_1)
                 .underline()
                 .cursor_pointer()
-                .hover(move |s| s.text_color(pal.text))
+                .hover_style(move |s| s.text_color(pal.text))
                 .child(label)
                 .on_click(env.click(intent)),
         );
@@ -1103,7 +1103,7 @@ fn queue(app: &AulosApp, env: &Env) -> Div {
         .rounded(dp(radius::LG))
         .border_1()
         .border_color(gpui::rgba(0))
-        .drag_over::<ExternalPaths>(move |s, _, _, _| {
+        .on_drag_over::<ExternalPaths>(move |s, _, _, _| {
             s.border_color(accent.fill.opacity(0.7))
                 .bg(accent.fill.opacity(0.05))
         })
@@ -1727,7 +1727,7 @@ fn dropdown(
     }
     field
         .cursor_pointer()
-        .hover(move |s| s.border_color(pal.stroke_strong))
+        .hover_style(move |s| s.border_color(pal.stroke_strong))
         .on_click(move |_, window, cx| {
             let bounds = probe.bounds();
             let width = (bounds.size.width / window.rem_size()) * 16.0;
@@ -1855,7 +1855,7 @@ fn format_section(env: &Env, current: OutputFormat) -> Div {
         } else {
             cell.text_color(pal.text_1)
                 .font_weight(FontWeight::MEDIUM)
-                .hover(move |s| s.bg(pal.hover))
+                .hover_style(move |s| s.bg(pal.hover))
         });
     }
 

@@ -107,7 +107,7 @@ pub(super) fn show_row(
         .px(dp(8.0))
         .rounded(dp(10.0))
         .cursor_pointer()
-        .hover(move |s| s.bg(pal.hover))
+        .hover_style(move |s| s.bg(pal.hover))
         .child(art)
         .child(
             div()

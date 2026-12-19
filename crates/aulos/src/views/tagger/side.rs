@@ -557,7 +557,7 @@ fn candidates_body(
                         .border_1()
                         .border_color(if chosen { pal.text_5 } else { gpui::rgba(0) })
                         .when(chosen, |d| d.bg(pal.surface_sel))
-                        .when(!chosen, |d| d.hover(move |s| s.bg(pal.hover)))
+                        .when(!chosen, |d| d.hover_style(move |s| s.bg(pal.hover)))
                         .on_click(act(cx, TaggerMessage::ChooseRelease(id)))
                         .child(
                             div()

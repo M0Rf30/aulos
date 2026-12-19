@@ -1,7 +1,7 @@
 //! Hover tooltips: `element.tooltip(tip("Back"))`.
 
 use gpui::{
-    AnyView, App, AppContext, Context, IntoElement, ParentElement, Render, SharedString, Styled,
+    AnyView, App, context::AppContextEntity as _, Context, IntoElement, ParentElement, Render, SharedString, Styled,
     Window, div,
 };
 
