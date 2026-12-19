@@ -29,6 +29,7 @@ fn command(
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use super::*;
+    use crate::provider::MusicProvider;
     use crate::provider::mpd::MpdProvider;
     use std::sync::Arc;
 
@@ -55,6 +56,12 @@ mod native {
                 .await
                 .map_err(|e| format!("MPD set_pause: {e}"))
         })
+    }
+
+    /// Makes the status poll forward the server's real state at once (see
+    /// [`crate::provider::mpd_streams::request_status_refresh`]).
+    pub(in crate::session) fn refresh_status(provider: &Provider) {
+        crate::provider::mpd_streams::request_status_refresh(provider.id());
     }
 
     pub(in crate::session) fn stop(client: Client) -> Effect<PlaybackEvent> {
@@ -93,8 +100,8 @@ mod native {
         use mpd_client::commands::{
             Add, ClearQueue, Play, SetRandom, SetRepeat, SetSingle, SingleMode,
         };
-        command(async move {
-            client
+        Effect::future(async move {
+            let sent = client
                 .command_list((
                     ClearQueue,
                     Add::uri(&uri),
@@ -103,9 +110,11 @@ mod native {
                     SetSingle(SingleMode::Disabled),
                     Play::current(),
                 ))
-                .await
-                .map_err(|e| format!("MPD play {uri}: {e}"))?;
-            Ok(())
+                .await;
+            match sent {
+                Ok(_) => PlaybackEvent::MpdCommand(Ok(())),
+                Err(e) => PlaybackEvent::MpdPlayFailed(format!("MPD play {uri}: {e}")),
+            }
         })
     }
 
@@ -174,6 +183,8 @@ mod web {
     pub(in crate::session) fn set_pause(_client: Client, _paused: bool) -> Effect<PlaybackEvent> {
         Effect::none()
     }
+
+    pub(in crate::session) fn refresh_status(_provider: &Provider) {}
 
     pub(in crate::session) fn stop(_client: Client) -> Effect<PlaybackEvent> {
         Effect::none()

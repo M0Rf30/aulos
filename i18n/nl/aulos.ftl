@@ -1258,6 +1258,9 @@ settings-server-saved = Server opgeslagen
 # Settings page: playback
 settings-off = Uit
 settings-seconds = { $value } s
+settings-output-device-title = Uitvoerapparaat
+settings-output-device-desc = De geluidskaart of DAC waarmee wordt afgespeeld. Geldt vanaf het volgende nummer.
+settings-output-device-default = Systeemstandaard
 settings-gapless-title = Gapless afspelen
 settings-gapless-desc = Bereid het volgende nummer voor zodat opeenvolgende nummers zonder pauze doorlopen.
 settings-stop-after-title = Stoppen na huidig nummer

@@ -25,6 +25,15 @@ pub enum PlaybackEvent {
     /// runs a playback tick right away so the position/state catches up; the
     /// status poll corrects it otherwise.
     MpdCommand(Result<(), String>),
+    /// The command list that starts a track on the MPD server failed (the
+    /// server refused the file, or the connection dropped midway): the
+    /// optimistic "playing" state is withdrawn and the failure reported,
+    /// instead of the next status poll taking the idle server for a track
+    /// that ended and skipping through the queue.
+    MpdPlayFailed(String),
+    /// The audio output devices a scan found (see
+    /// [`Session::scan_output_devices`](super::Session::scan_output_devices)).
+    OutputDevices(Vec<crate::player::OutputDevice>),
     /// A play was written to the library history (nothing to do beyond
     /// refreshing what depends on it).
     PlayRecorded,
@@ -100,6 +109,17 @@ impl PlaybackUpdate {
             notice: None,
             effect,
         }
+    }
+
+    /// Folds a later `other` into this update: the track changed if either
+    /// says so, the later notice wins, both effects run.
+    pub(super) fn merge(&mut self, other: PlaybackUpdate) {
+        self.track_changed |= other.track_changed;
+        if other.notice.is_some() {
+            self.notice = other.notice;
+        }
+        let first = std::mem::replace(&mut self.effect, Effect::none());
+        self.effect = Effect::batch([first, other.effect]);
     }
 
     /// Also run `effect`.
@@ -208,6 +228,13 @@ pub struct PlaybackState {
     pub scrobble: ScrobbleController,
     pub lyrics: Option<Lyrics>,
     pub lyrics_loading: bool,
+    /// The audio output devices of the last scan; `None` before the first.
+    pub output_devices: Option<Vec<crate::player::OutputDevice>>,
+    /// A device scan is running.
+    pub(super) output_devices_scanning: bool,
+    /// When the last scan finished (never set in the browser, which has no
+    /// devices to scan).
+    pub(super) output_devices_at: Option<std::time::Instant>,
     /// Ordering of the reads of files opened from outside the library.
     pub(super) open_files: OpenFilesBatch,
     /// Runtime state of the playback/desktop extras (auto-play RNG,
@@ -295,9 +322,15 @@ impl PlaybackState {
     pub(super) fn mpd_after_play(&mut self) -> Effect<PlaybackEvent> {
         if let Some(player) = &mut self.player
             && let Some(mpd) = player.mpd_backend_mut()
-            && let Some(uri) = mpd.take_play_uri()
         {
-            return self.mpd_play(uri);
+            // The player went on to another source: the server keeps playing
+            // until told otherwise (the active client is not MPD's then).
+            if mpd.take_stop_pending() {
+                return super::mpd::stop(mpd.client());
+            }
+            if let Some(uri) = mpd.take_play_uri() {
+                return self.mpd_play(uri);
+            }
         }
         Effect::none()
     }
@@ -367,6 +400,9 @@ impl PlaybackState {
             scrobble: ScrobbleController::new(config),
             lyrics: None,
             lyrics_loading: false,
+            output_devices: None,
+            output_devices_scanning: false,
+            output_devices_at: None,
             open_files: OpenFilesBatch::default(),
             extras: PlaybackExtrasState::default(),
             window_focused: false,

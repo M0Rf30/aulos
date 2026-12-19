@@ -335,7 +335,7 @@ impl AulosApp {
     /// Keeps the tray menu's "Stop after current song" checkmark in step with the player (it
     /// clears itself when the track ends).
     pub(crate) fn sync_tray_stop_after(&mut self) {
-        let on = aulos_core::player::party::stop_after_flag();
+        let on = self.session.stop_after_armed();
         if on != self.host.tray_stop_after
             && let TrayState::Active { icon, .. } = &self.host.tray
         {

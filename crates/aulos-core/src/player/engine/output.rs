@@ -19,9 +19,10 @@
 //! let the visualizer see (and react to) audio up to that whole buffer
 //! depth before it's actually heard.
 
+use crate::channel_mix::Mixer;
 use crate::player::backend::PlayerError;
 use crate::player::engine::cpal_utils::CpalDeviceConfig;
-use crate::player::engine::sample_buffer::{ChunkPool, SampleBuffer, recycle_channel};
+use crate::player::engine::sample_buffer::{ChunkPool, OutputClock, SampleBuffer, recycle_channel};
 #[cfg(feature = "visualizer")]
 use crate::player::pcm::PcmBuffer;
 use cpal::traits::{DeviceTrait, StreamTrait};
@@ -33,6 +34,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::time::Duration;
+
+/// Record the device's playback delay the callback was told about.
+fn note_latency(clock: &OutputClock, info: &cpal::OutputCallbackInfo) {
+    let timestamp = info.timestamp();
+    clock.set_latency(timestamp.playback.duration_since(timestamp.callback));
+}
 
 pub type Result<T, E = PlayerError> = std::result::Result<T, E>;
 
@@ -333,6 +340,16 @@ pub struct CpalOutput {
     /// Chunks the device callback has played, for [`Self::write`] to refill
     /// (set by [`Self::start`]).
     chunk_pool: Option<ChunkPool<f32>>,
+    /// Folds the source's channels into the device's when the device cannot
+    /// take them as they are (see [`Self::write`]).
+    mixer: Option<Mixer>,
+    /// Scratch for the mixer's output.
+    mix_buf: Vec<f32>,
+    /// What the device callback has played, for [`Self::delay`].
+    clock: Arc<OutputClock>,
+    /// Samples (device rate and channels) sent to the device so far, minus
+    /// those flushed away: with the clock's count, how much is still queued.
+    written: u64,
 }
 
 impl CpalOutput {
@@ -366,6 +383,14 @@ impl CpalOutput {
         requested_device_rate: u32,
     ) -> Result<Self> {
         let device_config = CpalDeviceConfig::new(requested_device_rate, format.channels as u16)?;
+        let device_channels = device_config.config.channels;
+        let mixer = Mixer::new(format.channels as u16, device_channels);
+        if mixer.is_some() {
+            tracing::info!(
+                "output device takes {device_channels} channels; mixing the source's {}",
+                format.channels
+            );
+        }
 
         // If the device could not take the requested rate, CpalDeviceConfig
         // selected a supported one; resample to bridge the difference so the
@@ -381,7 +406,7 @@ impl CpalOutput {
             let rs = StreamResampler::new(
                 format.sample_rate,
                 device_rate,
-                format.channels as usize,
+                usize::from(device_channels),
                 quality,
             );
             if rs.is_none() {
@@ -414,6 +439,10 @@ impl CpalOutput {
             flush_gen: Arc::new(AtomicU64::new(0)),
             volume: None,
             chunk_pool: None,
+            mixer,
+            mix_buf: Vec::new(),
+            clock: Arc::new(OutputClock::default()),
+            written: 0,
         })
     }
 
@@ -547,7 +576,9 @@ impl CpalOutput {
             SampleFormat::F32 => {
                 let mut buf = SampleBuffer::new(rx)
                     .with_recycle(recycle_tx.clone())
-                    .with_flush(self.flush_gen.clone());
+                    .with_flush(self.flush_gen.clone())
+                    .with_clock(self.clock.clone());
+                let clock = self.clock.clone();
                 let mut ramp = self.new_fade_ramp();
                 let volume = self.volume.clone();
                 #[cfg(feature = "visualizer")]
@@ -557,7 +588,8 @@ impl CpalOutput {
                 self.device
                     .build_output_stream(
                         self.config,
-                        move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
+                        move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
+                            note_latency(&clock, info);
                             ramp.begin();
                             buf.poll_flush();
                             let volume = callback_volume(&volume);
@@ -580,7 +612,9 @@ impl CpalOutput {
             SampleFormat::I16 => {
                 let mut buf = SampleBuffer::new(rx)
                     .with_recycle(recycle_tx.clone())
-                    .with_flush(self.flush_gen.clone());
+                    .with_flush(self.flush_gen.clone())
+                    .with_clock(self.clock.clone());
+                let clock = self.clock.clone();
                 let mut ramp = self.new_fade_ramp();
                 let volume = self.volume.clone();
                 #[cfg(feature = "visualizer")]
@@ -592,7 +626,8 @@ impl CpalOutput {
                 self.device
                     .build_output_stream(
                         self.config,
-                        move |data: &mut [i16], _: &cpal::OutputCallbackInfo| {
+                        move |data: &mut [i16], info: &cpal::OutputCallbackInfo| {
+                            note_latency(&clock, info);
                             ramp.begin();
                             buf.poll_flush();
                             let volume = callback_volume(&volume);
@@ -623,7 +658,9 @@ impl CpalOutput {
             SampleFormat::I32 => {
                 let mut buf = SampleBuffer::new(rx)
                     .with_recycle(recycle_tx.clone())
-                    .with_flush(self.flush_gen.clone());
+                    .with_flush(self.flush_gen.clone())
+                    .with_clock(self.clock.clone());
+                let clock = self.clock.clone();
                 let mut ramp = self.new_fade_ramp();
                 let volume = self.volume.clone();
                 #[cfg(feature = "visualizer")]
@@ -635,7 +672,8 @@ impl CpalOutput {
                 self.device
                     .build_output_stream(
                         self.config,
-                        move |data: &mut [i32], _: &cpal::OutputCallbackInfo| {
+                        move |data: &mut [i32], info: &cpal::OutputCallbackInfo| {
+                            note_latency(&clock, info);
                             ramp.begin();
                             buf.poll_flush();
                             let volume = callback_volume(&volume);
@@ -699,6 +737,15 @@ impl CpalOutput {
             return Ok(0);
         }
 
+        // Fold the source's channels into the device's first, so the
+        // resampler (built for the device's channel count) sees them.
+        let mixed = self.mixer.as_ref().map(|mixer| {
+            let mut scratch = std::mem::take(&mut self.mix_buf);
+            mixer.process(samples, &mut scratch);
+            scratch
+        });
+        let samples = mixed.as_deref().unwrap_or(samples);
+
         // Resample to the device rate when required (bridges unsupported rates).
         let out = match (&mut self.resampler, &self.chunk_pool) {
             (Some(rs), pool) => {
@@ -713,6 +760,9 @@ impl CpalOutput {
             (None, None) => samples.to_vec(),
         };
         let n = out.len();
+        if let Some(scratch) = mixed {
+            self.mix_buf = scratch;
+        }
 
         match &self.sample_sender {
             Some(sender) => {
@@ -754,6 +804,7 @@ impl CpalOutput {
                         }
                     }
                     self.last_chunk_len = n;
+                    self.written += n as u64;
                 }
                 Ok(n)
             }
@@ -792,6 +843,20 @@ impl CpalOutput {
             let _ = resampler.flush();
         }
         self.flush_gen.fetch_add(1, Ordering::Release);
+        // What was queued is not going to be played: the baseline is what
+        // the callback has consumed so far.
+        self.written = self.clock.consumed();
+    }
+
+    /// How far behind the last sample handed to [`Self::write`] the speakers
+    /// are: the audio still queued for the device plus the device's own
+    /// delay. Subtracted from the decoder's position it gives what is
+    /// being heard.
+    pub fn delay(&self) -> Duration {
+        let queued = self.written.saturating_sub(self.clock.consumed());
+        let per_second =
+            u64::from(self.config.sample_rate) * u64::from(self.config.channels).max(1);
+        Duration::from_secs_f64(queued as f64 / per_second.max(1) as f64) + self.clock.latency()
     }
 
     pub fn stop(&mut self) -> Result<()> {
@@ -832,7 +897,11 @@ impl CpalOutput {
                 let per_second =
                     u64::from(self.config.sample_rate) * u64::from(self.config.channels).max(1);
                 let tail_ms = (last as u64 * 1000 / per_second.max(1)).min(250);
-                sleep_unless_stopped(Duration::from_millis(tail_ms), self.stop_flag.as_deref());
+                sleep_unless_stopped(
+                    Duration::from_millis(tail_ms)
+                        + self.clock.latency().min(Duration::from_millis(250)),
+                    self.stop_flag.as_deref(),
+                );
             }
         }
         if let Some(stream) = self.stream.take() {

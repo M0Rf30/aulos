@@ -10,6 +10,7 @@
 use std::path::PathBuf;
 
 pub mod autoeq;
+pub mod channel_mix;
 pub mod config;
 pub mod convert;
 pub mod credentials;

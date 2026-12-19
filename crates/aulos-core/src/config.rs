@@ -375,6 +375,9 @@ pub struct Config {
     pub crossfade_duration_secs: f32,
     /// Replay gain mode.
     pub replay_gain_mode: ReplayGainMode,
+    /// The audio output device (an id from `player::list_output_devices`);
+    /// `None` follows the system default.
+    pub output_device: Option<String>,
     /// Layout mode for the albums view.
     pub albums_view_mode: ViewMode,
     /// Layout mode for the artists view.
@@ -578,6 +581,7 @@ impl Default for Config {
             soulseek_servers: Vec::new(),
             crossfade_duration_secs: 0.0,
             replay_gain_mode: ReplayGainMode::Off,
+            output_device: None,
             albums_view_mode: ViewMode::Grid,
             artists_view_mode: ViewMode::List,
             genres_view_mode: ViewMode::Grid,

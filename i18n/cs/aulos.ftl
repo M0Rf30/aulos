@@ -1390,6 +1390,9 @@ settings-server-saved = Server uložen
 # Settings page: playback
 settings-off = Vypnuto
 settings-seconds = { $value } s
+settings-output-device-title = Výstupní zařízení
+settings-output-device-desc = Zvuková karta nebo DAC, přes který se přehrává. Platí od další skladby.
+settings-output-device-default = Výchozí systémové
 settings-gapless-title = Přehrávání bez mezer
 settings-gapless-desc = Připraví další skladbu, aby po sobě následující skladby navazovaly bez pauzy.
 settings-stop-after-title = Zastavit po aktuální skladbě

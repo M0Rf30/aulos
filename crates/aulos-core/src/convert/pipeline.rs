@@ -45,13 +45,13 @@ use playcore::resample::{ResamplerQuality, StreamResampler};
 use tagcore::file::{self as tag_file, WriteOptions};
 use tagcore::{ImageType, Metadata, keys};
 
-use super::channels::Mixer;
 use super::cue;
 use super::encoder;
 use super::fs::{self, File};
 use super::naming::{self, NameFields};
 use super::source::cue_audio_path;
 use super::{ConvertError, ConvertJob, JobId, JobKind, JobSettings};
+use crate::channel_mix::Mixer;
 
 /// How often a paused job re-checks its pause/cancel flags.
 const PAUSE_POLL: std::time::Duration = std::time::Duration::from_millis(100);

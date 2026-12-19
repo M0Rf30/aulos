@@ -1258,6 +1258,9 @@ settings-server-saved = Servern sparades
 # Settings page: playback
 settings-off = Av
 settings-seconds = { $value } s
+settings-output-device-title = Utgångsenhet
+settings-output-device-desc = Ljudkortet eller DAC:en som spelar upp. Gäller från nästa spår.
+settings-output-device-default = Systemstandard
 settings-gapless-title = Uppspelning utan glapp
 settings-gapless-desc = Förbered nästa spår så att efterföljande spår följer utan paus.
 settings-stop-after-title = Stoppa efter aktuellt spår
