@@ -53,6 +53,40 @@ pub enum PlaybackState {
     Paused,
 }
 
+/// An audio output device the user can pick.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputDevice {
+    /// The value to store and hand to [`set_output_device`] (the backend's
+    /// device id, e.g. the ALSA PCM name).
+    pub id: String,
+    /// What to show: the device's human-readable description.
+    pub description: String,
+}
+
+/// The output devices of the audio host. May take a moment (the backends
+/// probe every device): call it off the UI thread. The browser has no choice
+/// to offer.
+#[must_use]
+pub fn list_output_devices() -> Vec<OutputDevice> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        engine::cpal_utils::list_output_devices()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        Vec::new()
+    }
+}
+
+/// Plays through `device` (an id from [`list_output_devices`]) from the next
+/// track opened on; `None` follows the system default.
+pub fn set_output_device(device: Option<&str>) {
+    #[cfg(not(target_arch = "wasm32"))]
+    engine::cpal_utils::set_configured_device(device.map(str::to_owned));
+    #[cfg(target_arch = "wasm32")]
+    let _ = device;
+}
+
 /// Resolve a `Track` to its `TrackSource` based on the provider_id field.
 ///
 /// This avoids coupling the Player to the ProviderRegistry.

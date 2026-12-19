@@ -1254,6 +1254,9 @@ settings-server-saved = Server sarvato
 # Settings page: playback
 settings-off = Stutato
 settings-seconds = { $value } s
+settings-output-device-title = Dispusitivo 'e asciuta
+settings-output-device-desc = 'A scheda audio o 'o DAC pe sunà. Vale d'a canzone appriesso.
+settings-output-device-default = Predefinito d'o sistema
 settings-gapless-title = Riproduzzione gapless
 settings-gapless-desc = Prepara 'a traccia appriesso pe fa seguì 'e tracce senza pausa.
 settings-stop-after-title = Fermate doppo 'a traccia currente

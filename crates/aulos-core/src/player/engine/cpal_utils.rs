@@ -9,6 +9,7 @@
 //! with [`set_configured_device`] and read back by the resolution functions,
 //! which fall back to the system default when it is unset or gone.
 
+use crate::player::OutputDevice;
 use crate::player::backend::PlayerError;
 use cpal::traits::{DeviceTrait, HostTrait};
 use cpal::{Device, SampleFormat, SampleRate, StreamConfig};
@@ -30,20 +31,10 @@ pub fn configured_device() -> Option<String> {
     CONFIGURED_DEVICE.read().clone()
 }
 
-/// An output device the user can pick.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OutputDeviceInfo {
-    /// The value to store and hand to [`set_configured_device`] (cpal's id,
-    /// e.g. the ALSA PCM name).
-    pub id: String,
-    /// What to show: the device's human-readable description.
-    pub description: String,
-}
-
 /// The output devices of the default audio host. May take a moment (the
 /// backends probe every device): call it off the UI thread.
 #[must_use]
-pub fn list_output_devices() -> Vec<OutputDeviceInfo> {
+pub fn list_output_devices() -> Vec<OutputDevice> {
     let host = cpal::default_host();
     let Ok(devices) = host.output_devices() else {
         return Vec::new();
@@ -51,7 +42,7 @@ pub fn list_output_devices() -> Vec<OutputDeviceInfo> {
     devices
         .filter_map(|device| {
             let id = device.id().ok()?.id().to_owned();
-            Some(OutputDeviceInfo {
+            Some(OutputDevice {
                 id,
                 description: device.to_string(),
             })

@@ -1256,6 +1256,9 @@ settings-server-saved = Servidor salvo
 # Settings page: playback
 settings-off = Desativado
 settings-seconds = { $value } s
+settings-output-device-title = Dispositivo de saída
+settings-output-device-desc = A placa de som ou DAC usado na reprodução. Vale a partir da próxima faixa.
+settings-output-device-default = Padrão do sistema
 settings-gapless-title = Reprodução sem pausas
 settings-gapless-desc = Prepara a próxima faixa para que faixas consecutivas toquem sem pausa.
 settings-stop-after-title = Parar após a faixa atual

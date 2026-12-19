@@ -1212,6 +1212,9 @@ settings-server-saved = 服务器已保存
 # Settings page: playback
 settings-off = 关闭
 settings-seconds = { $value } 秒
+settings-output-device-title = 输出设备
+settings-output-device-desc = 用于播放的声卡或 DAC。从下一首曲目起生效。
+settings-output-device-default = 系统默认
 settings-gapless-title = 无缝播放
 settings-gapless-desc = 预先准备下一首曲目，使连续的曲目之间没有停顿。
 settings-stop-after-title = 当前曲目播完后停止

@@ -1101,6 +1101,9 @@ settings-server-saved = サーバーを保存しました
 # Settings page: playback
 settings-off = オフ
 settings-seconds = { $value } 秒
+settings-output-device-title = 出力デバイス
+settings-output-device-desc = 再生に使うサウンドカードまたは DAC。次の曲から反映されます。
+settings-output-device-default = システムの既定
 settings-gapless-title = ギャップレス再生
 settings-gapless-desc = 次のトラックを準備して、連続するトラックを途切れなくつなぎます。
 settings-stop-after-title = 現在のトラックの後で停止

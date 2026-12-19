@@ -1254,6 +1254,9 @@ settings-server-saved = Sunucu kaydedildi
 # Settings page: playback
 settings-off = Kapalı
 settings-seconds = { $value } sn
+settings-output-device-title = Çıkış aygıtı
+settings-output-device-desc = Çalmak için kullanılan ses kartı veya DAC. Bir sonraki parçadan itibaren geçerli olur.
+settings-output-device-default = Sistem varsayılanı
 settings-gapless-title = Aralıksız oynatma
 settings-gapless-desc = Art arda gelen parçalar duraksamadan çalsın diye sonraki parçayı hazırlar.
 settings-stop-after-title = Geçerli parçadan sonra durdur

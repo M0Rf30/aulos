@@ -25,6 +25,15 @@ pub enum PlaybackEvent {
     /// runs a playback tick right away so the position/state catches up; the
     /// status poll corrects it otherwise.
     MpdCommand(Result<(), String>),
+    /// The command list that starts a track on the MPD server failed (the
+    /// server refused the file, or the connection dropped midway): the
+    /// optimistic "playing" state is withdrawn and the failure reported,
+    /// instead of the next status poll taking the idle server for a track
+    /// that ended and skipping through the queue.
+    MpdPlayFailed(String),
+    /// The audio output devices a scan found (see
+    /// [`Session::scan_output_devices`](super::Session::scan_output_devices)).
+    OutputDevices(Vec<crate::player::OutputDevice>),
     /// A play was written to the library history (nothing to do beyond
     /// refreshing what depends on it).
     PlayRecorded,
@@ -219,6 +228,13 @@ pub struct PlaybackState {
     pub scrobble: ScrobbleController,
     pub lyrics: Option<Lyrics>,
     pub lyrics_loading: bool,
+    /// The audio output devices of the last scan; `None` before the first.
+    pub output_devices: Option<Vec<crate::player::OutputDevice>>,
+    /// A device scan is running.
+    pub(super) output_devices_scanning: bool,
+    /// When the last scan finished (never set in the browser, which has no
+    /// devices to scan).
+    pub(super) output_devices_at: Option<std::time::Instant>,
     /// Ordering of the reads of files opened from outside the library.
     pub(super) open_files: OpenFilesBatch,
     /// Runtime state of the playback/desktop extras (auto-play RNG,
@@ -378,6 +394,9 @@ impl PlaybackState {
             scrobble: ScrobbleController::new(config),
             lyrics: None,
             lyrics_loading: false,
+            output_devices: None,
+            output_devices_scanning: false,
+            output_devices_at: None,
             open_files: OpenFilesBatch::default(),
             extras: PlaybackExtrasState::default(),
             window_focused: false,

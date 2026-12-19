@@ -1191,6 +1191,9 @@ settings-server-saved = 서버를 저장했습니다
 # Settings page: playback
 settings-off = 끔
 settings-seconds = { $value }초
+settings-output-device-title = 출력 장치
+settings-output-device-desc = 재생에 사용할 사운드 카드 또는 DAC입니다. 다음 곡부터 적용됩니다.
+settings-output-device-default = 시스템 기본값
 settings-gapless-title = 갭리스 재생
 settings-gapless-desc = 다음 트랙을 미리 준비해 연속된 트랙이 끊김 없이 이어지게 합니다.
 settings-stop-after-title = 현재 트랙 후 정지

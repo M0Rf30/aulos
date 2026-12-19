@@ -908,6 +908,30 @@ impl Session {
         })
     }
 
+    /// An MPD command failed. The UI already showed its effect (the player
+    /// is optimistic), so the user is told and the real state is fetched at
+    /// once. A track that did not start (`started`) also takes back the
+    /// optimistic "playing" state, so the idle server is not mistaken for a
+    /// finished track.
+    fn mpd_command_failed(&mut self, reason: String, started: bool) -> PlaybackUpdate {
+        tracing::error!("Async MPD command failed: {reason}");
+        if started
+            && let Some(player) = &mut self.playback.player
+            && let Err(e) = player.stop()
+        {
+            tracing::warn!("Stopping after a failed MPD play failed: {e}");
+        }
+        if started {
+            self.playback.position = Duration::ZERO;
+        }
+        if let Some(provider) = self.active_mpd_provider() {
+            mpd::refresh_status(&provider);
+        }
+        let mut update = PlaybackUpdate::effect(self.publish_mpris());
+        update.notice = Some(PlaybackNotice::PlayFailed(reason));
+        update
+    }
+
     /// Applies the result of earlier asynchronous work.
     pub fn apply_playback_event(&mut self, event: PlaybackEvent) -> PlaybackUpdate {
         match event {
@@ -915,12 +939,18 @@ impl Session {
                 // The status poll confirms the command's effect, but the
                 // position/state catch up right away.
                 Ok(()) => self.playback_tick(),
-                Err(e) => {
-                    // The next status poll corrects the UI state.
-                    tracing::error!("Async MPD command failed: {e}");
-                    PlaybackUpdate::none()
-                }
+                Err(reason) => self.mpd_command_failed(reason, false),
             },
+            PlaybackEvent::MpdPlayFailed(reason) => self.mpd_command_failed(reason, true),
+            PlaybackEvent::OutputDevices(devices) => {
+                self.playback.output_devices_scanning = false;
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    self.playback.output_devices_at = Some(std::time::Instant::now());
+                }
+                self.playback.output_devices = Some(devices);
+                PlaybackUpdate::none()
+            }
             PlaybackEvent::PlayRecorded => {
                 self.home.cache.invalidate();
                 PlaybackUpdate::none()
@@ -1547,7 +1577,12 @@ mod tests {
         session.playback.current_track = Some(track(7));
         // The tick feeds the play-history tracker, which starts following
         // the current track.
-        let _ = session.apply_playback_event(PlaybackEvent::MpdCommand(Err("boom".into())));
+        let failed = session.apply_playback_event(PlaybackEvent::MpdCommand(Err("boom".into())));
+        assert_eq!(
+            failed.notice,
+            Some(PlaybackNotice::PlayFailed("boom".into())),
+            "a failed command is reported, not just logged"
+        );
         assert_eq!(session.home.tracked_track, None);
         let _ = session.apply_playback_event(PlaybackEvent::MpdCommand(Ok(())));
         assert_eq!(session.home.tracked_track, Some(7));

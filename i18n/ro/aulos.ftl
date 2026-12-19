@@ -1328,6 +1328,9 @@ settings-server-saved = Server salvat
 # Settings page: playback
 settings-off = Oprit
 settings-seconds = { $value } s
+settings-output-device-title = Dispozitiv de ieșire
+settings-output-device-desc = Placa de sunet sau DAC-ul prin care se redă. Se aplică de la piesa următoare.
+settings-output-device-default = Implicit al sistemului
 settings-gapless-title = Redare fără pauze
 settings-gapless-desc = Pregătește piesa următoare pentru ca piesele consecutive să se succeadă fără pauză.
 settings-stop-after-title = Oprește după piesa curentă

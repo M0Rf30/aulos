@@ -1386,6 +1386,9 @@ settings-server-saved = Сервер збережено
 # Settings page: playback
 settings-off = Вимк.
 settings-seconds = { $value } с
+settings-output-device-title = Пристрій виводу
+settings-output-device-desc = Звукова карта або ЦАП для відтворення. Застосовується з наступного треку.
+settings-output-device-default = Системний за замовчуванням
 settings-gapless-title = Відтворення без пауз
 settings-gapless-desc = Готувати наступну композицію, щоб послідовні композиції йшли без паузи.
 settings-stop-after-title = Зупинити після поточної композиції

@@ -9,6 +9,7 @@
 //! cpal stream on a background thread, completely separate from the playback
 //! engine, so it never touches the queue, now-playing state, EQ or MPRIS.
 
+use crate::channel_mix::Mixer;
 use crate::player::engine::cpal_utils::CpalDeviceConfig;
 use cpal::SampleFormat;
 use cpal::traits::{DeviceTrait, StreamTrait};
@@ -75,6 +76,16 @@ fn play_blocking() -> Result<(), String> {
     let mut device = CpalDeviceConfig::new(src_rate, channels as u16).map_err(|e| e.0)?;
     let format = device.find_pcm_format().map_err(|e| e.0)?;
     let dst_rate = device.config.sample_rate;
+
+    // The device may not take the jingle's channel layout as is.
+    let (samples, channels) = match Mixer::new(channels as u16, device.config.channels) {
+        Some(mixer) => {
+            let mut mixed = Vec::new();
+            mixer.process(&samples, &mut mixed);
+            (mixed, usize::from(device.config.channels))
+        }
+        None => (samples, channels),
+    };
 
     // Bridge the device's rate if it can't play 44.1 kHz directly.
     let samples = if dst_rate == src_rate {
