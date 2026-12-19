@@ -42,7 +42,7 @@ pub mod web_scanner;
 
 pub use cover_art::{CoverArt, disc_parent, is_disc_folder_name, pick_cover_file};
 pub use db::LibraryDb;
-pub use lyrics::{LyricsProvider, find_current_line_index, parse_lrc};
+pub use lyrics::{LyricsProvider, LyricsQuery, find_current_line_index, parse_lrc};
 pub use scanner::LibraryScanner;
 
 use std::path::PathBuf;

@@ -24,6 +24,7 @@ mod events;
 mod home;
 mod icons;
 mod library;
+mod lyrics;
 mod mpd;
 mod playback;
 mod playlists;
