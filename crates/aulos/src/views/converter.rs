@@ -22,7 +22,8 @@ use aulos_core::convert::options::{
 };
 use aulos_core::convert::source::khz;
 use aulos_core::convert::{
-    self, ChannelMode, ConvertJob, JobCounts, JobId, JobKind, JobState, OutputFormat, naming,
+    self, ChannelMode, ConvertJob, ExistingPolicy, GainMode, JobCounts, JobId, JobKind, JobState,
+    OutputFormat, PregapMode, ResamplerSetting, naming,
 };
 use aulos_core::session::ConvertState;
 use gpui::{
@@ -88,6 +89,12 @@ pub struct State {
 #[derive(Clone)]
 enum Intent {
     AddFiles,
+    AddFolder,
+    Existing(ExistingPolicy),
+    Resampler(ResamplerSetting),
+    Gain(GainMode),
+    Pregap(PregapMode),
+    Strict(bool),
     ChangeDir,
     OpenDir(PathBuf),
     Format(OutputFormat),
@@ -112,13 +119,39 @@ enum Intent {
     Pane(usize),
 }
 
+/// Queues library tracks for conversion and opens the converter ("Convert…" in the track menus).
+/// Tracks that are not local files (streams, remote libraries) are left out.
+pub fn open_tracks(
+    app: &mut AulosApp,
+    tracks: &[aulos_core::library::Track],
+    cx: &mut Context<AulosApp>,
+) {
+    let files: Vec<PathBuf> = tracks
+        .iter()
+        .filter(|t| t.path.is_file())
+        .map(|t| t.path.clone())
+        .collect();
+    app.navigate(Route::Converter, cx);
+    if !files.is_empty() {
+        let probes = app.session.convert.enqueue(files);
+        app.run(probes, cx);
+    }
+}
+
 /// The route was entered: probe for ffmpeg (a no-op once known) and keep the progress moving. A
 /// format this platform cannot write (an `ffmpeg` one where none can run) falls back to FLAC.
 pub fn enter(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     if !app.session.config.config.convert_format.is_available() {
         set_config(app, cx, |c| c.convert_format = OutputFormat::Flac);
     }
-    let probe = ConvertState::detect_ffmpeg();
+    let probe = ConvertState::detect_ffmpeg(
+        app.session
+            .config
+            .config
+            .convert_options
+            .ffmpeg_path
+            .clone(),
+    );
     app.run(probe, cx);
     pattern_field(app, cx);
     app.views.converter._tick = Some(cx.spawn(async move |this, cx| {
@@ -218,12 +251,14 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
         .pt(dp(4.0))
         .pb(dp(16.0))
         .on_drop(cx.listener(|app, paths: &ExternalPaths, _, cx| {
-            let files: Vec<PathBuf> = paths
-                .paths()
-                .iter()
-                .filter(|p| p.is_file())
-                .cloned()
-                .collect();
+            let files = convert::source::collect_sources(
+                paths
+                    .paths()
+                    .iter()
+                    .filter(|p| p.is_file() || p.is_dir())
+                    .cloned()
+                    .collect(),
+            );
             if !files.is_empty() {
                 let probes = app.session.convert.enqueue(files);
                 app.run(probes, cx);
@@ -245,7 +280,10 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
         ));
     }
     if config.convert_format.requires_ffmpeg() {
-        match convert::ffmpeg::cached(None).map(|caps| caps.is_some()) {
+        match convert::ffmpeg::cached(config.convert_options.ffmpeg_path.as_deref()).map(|caps| {
+            caps.as_ref()
+                .is_some_and(|c| c.supports(config.convert_format))
+        }) {
             Some(true) => {}
             Some(false) => {
                 let text = aulos_core::fl!(
@@ -583,10 +621,22 @@ fn row_model(pal: &Palette, config: &Config, job: &ConvertJob) -> RowModel {
     };
     let status = match &job.state {
         JobState::Running => running_status(job),
-        JobState::Done => job.output_bytes.map_or_else(
-            || aulos_core::fl!("convert-state-done"),
-            |bytes| aulos_core::fl!("converter-done-size", size = estimate::format_bytes(bytes)),
-        ),
+        JobState::Done => {
+            let mut status = if job.outputs.is_empty() && job.skipped > 0 {
+                aulos_core::fl!("converter-skipped")
+            } else {
+                job.output_bytes.map_or_else(
+                    || aulos_core::fl!("convert-state-done"),
+                    |bytes| {
+                        aulos_core::fl!("converter-done-size", size = estimate::format_bytes(bytes))
+                    },
+                )
+            };
+            if !job.warnings.is_empty() {
+                status.push_str(&format!(" · ⚠ {}", job.warnings.len()));
+            }
+            status
+        }
         JobState::Queued => aulos_core::fl!("convert-state-queued"),
         JobState::Failed(reason) => reason.clone(),
         JobState::Cancelled => aulos_core::fl!("convert-state-cancelled"),
@@ -886,6 +936,19 @@ fn queue(app: &AulosApp, env: &Env) -> Div {
                 .tip(aulos_core::fl!("convert-add-files"))
                 .on_click(env.click(Intent::AddFiles)),
             )
+            .when(!IN_BROWSER, |d| {
+                d.child(
+                    IconButton::new(
+                        "converter-add-folder-icon",
+                        Icon::FolderOpen,
+                        pal.text_1,
+                        pal.text.opacity(0.07),
+                    )
+                    .size(28.0, 16.0)
+                    .tip(aulos_core::fl!("convert-add-folder"))
+                    .on_click(env.click(Intent::AddFolder)),
+                )
+            })
             .child(pause_pill(env, app.session.convert.is_paused()));
     } else {
         head = head.child(
@@ -898,6 +961,18 @@ fn queue(app: &AulosApp, env: &Env) -> Div {
             .height(28.0)
             .on_click(env.click(Intent::AddFiles)),
         );
+        if !IN_BROWSER {
+            head = head.child(
+                Pill::new(
+                    "converter-add-folder",
+                    aulos_core::fl!("convert-add-folder"),
+                    PillKind::Secondary,
+                )
+                .icon(Icon::FolderOpen)
+                .height(28.0)
+                .on_click(env.click(Intent::AddFolder)),
+            );
+        }
     }
 
     let mut col = div()
@@ -1395,6 +1470,135 @@ fn settings_grid(env: &Env, config: &Config) -> Div {
         .child(line().child(depth).child(channels))
 }
 
+/// A labelled dropdown over every value of a converter option.
+fn option_dropdown<T: Copy + PartialEq>(
+    env: &Env,
+    id: &'static str,
+    label: String,
+    current: T,
+    all: &[T],
+    text: fn(T) -> String,
+    intent: fn(T) -> Intent,
+) -> Div {
+    let choices: Vec<Choice> = all
+        .iter()
+        .map(|v| (text(*v), *v == current, intent(*v)))
+        .collect();
+    labelled(
+        &env.pal,
+        label,
+        false,
+        dropdown(env, id, text(current), true, choices),
+    )
+}
+
+fn existing_label(policy: ExistingPolicy) -> String {
+    match policy {
+        ExistingPolicy::Rename => aulos_core::fl!("converter-existing-rename"),
+        ExistingPolicy::Skip => aulos_core::fl!("converter-existing-skip"),
+        ExistingPolicy::Overwrite => aulos_core::fl!("converter-existing-overwrite"),
+    }
+}
+
+fn resampler_label(q: ResamplerSetting) -> String {
+    match q {
+        ResamplerSetting::Fast => aulos_core::fl!("converter-resampler-fast"),
+        ResamplerSetting::Balanced => aulos_core::fl!("converter-resampler-balanced"),
+        ResamplerSetting::Best => aulos_core::fl!("converter-resampler-best"),
+    }
+}
+
+fn gain_label(mode: GainMode) -> String {
+    match mode {
+        GainMode::Keep => aulos_core::fl!("converter-gain-keep"),
+        GainMode::Apply => aulos_core::fl!("converter-gain-apply"),
+        GainMode::Scan => aulos_core::fl!("converter-gain-scan"),
+        GainMode::Normalize => aulos_core::fl!("converter-gain-normalize"),
+    }
+}
+
+fn pregap_label(mode: PregapMode) -> String {
+    match mode {
+        PregapMode::Append => aulos_core::fl!("converter-pregap-append"),
+        PregapMode::Prepend => aulos_core::fl!("converter-pregap-prepend"),
+        PregapMode::Discard => aulos_core::fl!("converter-pregap-discard"),
+    }
+}
+
+/// What happens to existing files, resampling quality, loudness, CUE gaps and how strictly
+/// damaged sources are treated.
+fn options_section(env: &Env, config: &Config) -> Div {
+    let o = &config.convert_options;
+    let line = || div().flex().flex_row().gap(dp(10.0)).w_full();
+    div()
+        .flex()
+        .flex_col()
+        .gap(dp(14.0))
+        .child(
+            line()
+                .child(option_dropdown(
+                    env,
+                    "converter-existing",
+                    aulos_core::fl!("converter-existing"),
+                    o.existing,
+                    &[
+                        ExistingPolicy::Rename,
+                        ExistingPolicy::Skip,
+                        ExistingPolicy::Overwrite,
+                    ],
+                    existing_label,
+                    Intent::Existing,
+                ))
+                .child(option_dropdown(
+                    env,
+                    "converter-resampler",
+                    aulos_core::fl!("converter-resampler"),
+                    o.resampler,
+                    &[
+                        ResamplerSetting::Fast,
+                        ResamplerSetting::Balanced,
+                        ResamplerSetting::Best,
+                    ],
+                    resampler_label,
+                    Intent::Resampler,
+                )),
+        )
+        .child(
+            line()
+                .child(option_dropdown(
+                    env,
+                    "converter-gain",
+                    aulos_core::fl!("converter-gain"),
+                    o.gain,
+                    &[
+                        GainMode::Keep,
+                        GainMode::Apply,
+                        GainMode::Scan,
+                        GainMode::Normalize,
+                    ],
+                    gain_label,
+                    Intent::Gain,
+                ))
+                .child(option_dropdown(
+                    env,
+                    "converter-pregap",
+                    aulos_core::fl!("converter-pregap"),
+                    o.pregap,
+                    &[PregapMode::Append, PregapMode::Prepend, PregapMode::Discard],
+                    pregap_label,
+                    Intent::Pregap,
+                )),
+        )
+        .child(switch_row(
+            env,
+            "converter-strict",
+            aulos_core::fl!("converter-strict"),
+            aulos_core::fl!("converter-strict-hint"),
+            o.strict,
+            Intent::Strict,
+        ))
+}
+
 /// The file name pattern field (committed on Enter / focus loss) with a token reminder.
 fn pattern_section(env: &Env, field: &InputField) -> Div {
     let pal = env.pal;
@@ -1542,6 +1746,7 @@ fn output_card(app: &AulosApp, env: &Env, field: &InputField, full: bool) -> Div
         .child(format_section(env, config.convert_format))
         .child(settings_grid(env, config))
         .child(pattern_section(env, field))
+        .child(options_section(env, config))
         .child(switch_row(
             env,
             "converter-split-cue",
@@ -1564,8 +1769,9 @@ fn output_card(app: &AulosApp, env: &Env, field: &InputField, full: bool) -> Div
         .child(folder_section(env, config));
 
     let counts = JobCounts::compute(jobs);
-    let ffmpeg_blocked =
-        config.convert_format.requires_ffmpeg() && convert::ffmpeg::cached(None).is_none_or(|caps| caps.is_none());
+    let ffmpeg_blocked = config.convert_format.requires_ffmpeg()
+        && convert::ffmpeg::cached(config.convert_options.ffmpeg_path.as_deref())
+            .is_none_or(|caps| !caps.is_some_and(|c| c.supports(config.convert_format)));
     let ready = counts.queued > 0 && !ffmpeg_blocked;
     let summary = if counts.queued == 0 {
         aulos_core::fl!("converter-nothing-queued")
@@ -1691,7 +1897,7 @@ fn apply(app: &mut AulosApp, intent: Intent, cx: &mut Context<AulosApp>) {
                 aulos_core::fl!("converter-filter-name"),
                 playcore::format::SUPPORTED_EXTENSIONS
                     .iter()
-                    .chain(["cue", "mkv", "mov", "avi"].iter())
+                    .chain(convert::source::EXTRA_EXTENSIONS.iter())
                     .copied(),
             );
             app.pick_files(
@@ -1712,6 +1918,25 @@ fn apply(app: &mut AulosApp, intent: Intent, cx: &mut Context<AulosApp>) {
                 |app, dir, cx| set_config(app, cx, |c| c.convert_out_dir = Some(dir)),
             );
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        Intent::AddFolder => {
+            app.pick_folder(
+                aulos_core::fl!("converter-pick-source-folder-title"),
+                cx,
+                |app, dir, cx| {
+                    let files = convert::source::collect_sources(vec![dir]);
+                    let probes = app.session.convert.enqueue(files);
+                    app.run(probes, cx);
+                },
+            );
+        }
+        #[cfg(target_arch = "wasm32")]
+        Intent::AddFolder => {}
+        Intent::Existing(policy) => set_config(app, cx, |c| c.convert_options.existing = policy),
+        Intent::Resampler(q) => set_config(app, cx, |c| c.convert_options.resampler = q),
+        Intent::Gain(mode) => set_config(app, cx, |c| c.convert_options.gain = mode),
+        Intent::Pregap(mode) => set_config(app, cx, |c| c.convert_options.pregap = mode),
+        Intent::Strict(on) => set_config(app, cx, |c| c.convert_options.strict = on),
         Intent::OpenDir(dir) => {
             if let Err(error) = aulos_core::desktop::browser::open_path(&dir) {
                 app.toast_error(error, cx);

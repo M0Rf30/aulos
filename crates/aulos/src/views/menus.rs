@@ -72,6 +72,8 @@ pub enum MenuAction {
     /// Asks for a name, creates the playlist and adds `uris` to it.
     NewPlaylist(Vec<String>),
     Open(Route),
+    /// Queues the tracks in the converter and opens it.
+    Convert(Vec<Track>),
     TrackProperties(Track),
     AlbumProperties(Album),
     Tag {
@@ -185,13 +187,23 @@ fn tag_rows(
 }
 
 /// The tag rows of `tracks`, shown when any of them can be tagged.
-fn track_tag_rows(menu: Menu, tracks: &[Track]) -> Menu {
-    tag_rows(menu, tracks.iter().any(is_taggable), true, |action| {
+fn track_tag_rows(app: &AulosApp, menu: Menu, tracks: &[Track]) -> Menu {
+    let menu = tag_rows(menu, tracks.iter().any(is_taggable), true, |action| {
         MenuAction::Tag {
             tracks: tracks.to_vec(),
             action,
         }
-    })
+    });
+    // The converter reads files from disk, and is an experimental page.
+    if app.session.config.config.experimental_converter && tracks.iter().any(is_taggable) {
+        menu.item(row(
+            Icon::ArrowsLeftRight,
+            aulos_core::fl!("convert"),
+            MenuAction::Convert(tracks.iter().filter(|t| is_taggable(t)).cloned().collect()),
+        ))
+    } else {
+        menu
+    }
 }
 
 /// The menu of an album: play, queue, playlists, artist, properties, tags.
@@ -225,7 +237,7 @@ pub fn album_menu(app: &AulosApp, album: &Album) -> Menu {
         )
         .key("Alt ↵"),
     );
-    track_tag_rows(menu, &tracks)
+    track_tag_rows(app, menu, &tracks)
 }
 
 /// The menu of a track. `stop_after` is `Some(armed)` for the playing track's menu.
@@ -266,7 +278,7 @@ pub fn track_menu(app: &AulosApp, track: &Track, stop_after: Option<bool>) -> Me
             )
             .key("Alt ↵"),
         );
-    track_tag_rows(menu, &one())
+    track_tag_rows(app, menu, &one())
 }
 
 /// The menu of an artist: play, queue, go to artist, tags (all its local tracks).
@@ -466,6 +478,7 @@ pub fn apply(
             app.run(effect, cx);
             app.open_sheet(Sheet::Properties, cx);
         }
+        MenuAction::Convert(tracks) => super::converter::open_tracks(app, &tracks, cx),
         MenuAction::Tag { tracks, action } => super::tagger::open_tracks(app, &tracks, action, cx),
         MenuAction::TagArtist { name, action } => {
             let tracks = artist_tracks(app, &name);

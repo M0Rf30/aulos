@@ -171,8 +171,8 @@ impl OutputFormat {
         let Some(list) = self.rate_list() else {
             return requested.clamp(1, flac::MAX_RATE);
         };
-        let family_441 = requested % 11_025 == 0;
-        let same_family = |r: &&u32| (**r % 11_025 == 0) == family_441;
+        let family_441 = requested.is_multiple_of(11_025);
+        let same_family = |r: &&u32| r.is_multiple_of(11_025) == family_441;
         list.iter()
             .filter(same_family)
             .filter(|r| **r <= requested)

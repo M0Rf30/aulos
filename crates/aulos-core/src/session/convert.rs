@@ -79,9 +79,6 @@ pub struct ConvertState {
     /// Error from the last failed output-directory validation; cleared on
     /// every new start.
     pub dir_error: Option<String>,
-    /// Settings snapshot of the last Start: what every job it scheduled runs
-    /// with, even when it only gets a slot later.
-    run_settings: Option<JobSettings>,
     /// Queue-wide pause switch, shared with every job.
     pause: Arc<AtomicBool>,
 }
@@ -92,7 +89,6 @@ impl ConvertState {
             jobs: Vec::new(),
             next_id: 0,
             dir_error: None,
-            run_settings: None,
             pause: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -228,16 +224,13 @@ impl ConvertState {
         if self.is_paused() {
             return Effect::none();
         }
-        let Some(settings) = self.run_settings.as_ref() else {
-            return Effect::none();
-        };
         let running = self
             .jobs
             .iter()
             .filter(|j| j.state == JobState::Running)
             .count();
         let free = concurrency().saturating_sub(running);
-        let started = convert::start_next(&mut self.jobs, settings, free);
+        let started = convert::start_next(&mut self.jobs, free);
         Effect::batch(started.into_iter().map(|job| {
             Effect::future(async move { ConvertEvent::JobFinished(run_job(job).await) })
         }))
@@ -248,14 +241,15 @@ impl ConvertState {
     /// time the Convert page is opened, since it's a no-op once the result
     /// is cached, and where no `ffmpeg` can run (see
     /// [`convert::ffmpeg::SUPPORTED`]).
-    pub fn detect_ffmpeg() -> Effect<ConvertEvent> {
-        if !convert::ffmpeg::SUPPORTED || convert::ffmpeg::cached(None).is_some() {
+    pub fn detect_ffmpeg(configured: Option<std::path::PathBuf>) -> Effect<ConvertEvent> {
+        if !convert::ffmpeg::SUPPORTED || convert::ffmpeg::cached(configured.as_deref()).is_some() {
             return Effect::none();
         }
-        Effect::future(async {
-            let available = crate::task::spawn_blocking(|| convert::ffmpeg::detect(None))
-                .await
-                .is_ok_and(|caps| caps.is_some());
+        Effect::future(async move {
+            let available =
+                crate::task::spawn_blocking(move || convert::ffmpeg::detect(configured.as_deref()))
+                    .await
+                    .is_ok_and(|caps| caps.is_some());
             ConvertEvent::FfmpegDetected(available)
         })
     }
@@ -264,12 +258,15 @@ impl ConvertState {
     pub fn apply_event(&mut self, event: ConvertEvent) -> ConvertUpdate {
         match event {
             ConvertEvent::ReadyToStart(Ok(settings)) => {
+                // Each job keeps the snapshot of the Start that scheduled it:
+                // a later Start, or edits to the settings, don't change what a
+                // job that is still waiting for a slot will run with.
                 for job in &mut self.jobs {
-                    if job.state == JobState::Queued {
+                    if job.state == JobState::Queued && !job.scheduled {
                         job.scheduled = true;
+                        job.planned = Some(settings.clone());
                     }
                 }
-                self.run_settings = Some(settings);
                 ConvertUpdate::effect(self.dispatch())
             }
             ConvertEvent::ReadyToStart(Err(reason)) => {
@@ -284,9 +281,7 @@ impl ConvertState {
             }
             ConvertEvent::JobFinished(report) => {
                 if let Some(job) = self.jobs.iter_mut().find(|j| j.id == report.id) {
-                    job.output_bytes =
-                        (report.state == JobState::Done).then_some(report.output_bytes);
-                    job.state = report.state;
+                    job.finish(report);
                 }
                 self.release_idle_pause();
                 // Queue just drained (no more queued/running jobs): summarize
@@ -308,12 +303,20 @@ mod tests {
     use super::*;
     use crate::convert::OutputFormat;
 
-    fn report(id: JobId, state: JobState) -> ConvertEvent {
-        ConvertEvent::JobFinished(JobReport {
+    fn finished(id: JobId, state: JobState, output_bytes: u64) -> JobReport {
+        JobReport {
             id,
             state,
-            output_bytes: 0,
-        })
+            output_bytes,
+            outputs: Vec::new(),
+            skipped: 0,
+            warnings: Vec::new(),
+            detail: None,
+        }
+    }
+
+    fn report(id: JobId, state: JobState) -> ConvertEvent {
+        ConvertEvent::JobFinished(finished(id, state, 0))
     }
 
     fn settings() -> JobSettings {
@@ -361,16 +364,16 @@ mod tests {
     #[test]
     fn finishing_records_the_output_size_only_for_done_jobs() {
         let mut state = started_state(2);
-        let _ = state.apply_event(ConvertEvent::JobFinished(JobReport {
-            id: 0,
-            state: JobState::Done,
-            output_bytes: 3_600_000,
-        }));
-        let _ = state.apply_event(ConvertEvent::JobFinished(JobReport {
-            id: 1,
-            state: JobState::Cancelled,
-            output_bytes: 7,
-        }));
+        let _ = state.apply_event(ConvertEvent::JobFinished(finished(
+            0,
+            JobState::Done,
+            3_600_000,
+        )));
+        let _ = state.apply_event(ConvertEvent::JobFinished(finished(
+            1,
+            JobState::Cancelled,
+            7,
+        )));
         assert_eq!(state.jobs[0].output_bytes, Some(3_600_000));
         assert_eq!(state.jobs[1].output_bytes, None);
     }
@@ -403,6 +406,34 @@ mod tests {
         assert!(update.effect.is_none(), "paused: nothing may start");
         assert!(state.jobs.iter().all(|j| j.state == JobState::Queued));
         assert!(state.jobs.iter().all(|j| j.scheduled));
+    }
+
+    #[test]
+    fn each_job_keeps_the_settings_of_the_start_that_scheduled_it() {
+        let mut state = started_state(2);
+        // Job 0 is scheduled by a first Start.
+        state.jobs[1].state = JobState::Done;
+        state.pause(); // nothing may start: only the snapshots matter here
+        let mut first = settings();
+        first.out_dir = PathBuf::from("/first");
+        let _ = state.apply_event(ConvertEvent::ReadyToStart(Ok(first)));
+        // A second Start with other settings schedules a job added since.
+        state.jobs.push(ConvertJob::new(
+            9,
+            PathBuf::from("late.flac"),
+            JobKind::Convert,
+        ));
+        let mut second = settings();
+        second.out_dir = PathBuf::from("/second");
+        let _ = state.apply_event(ConvertEvent::ReadyToStart(Ok(second)));
+
+        let planned = |i: usize| state.jobs[i].planned.as_ref().map(|s| s.out_dir.clone());
+        assert_eq!(
+            planned(0),
+            Some(PathBuf::from("/first")),
+            "not overwritten by the second Start"
+        );
+        assert_eq!(planned(2), Some(PathBuf::from("/second")));
     }
 
     #[test]

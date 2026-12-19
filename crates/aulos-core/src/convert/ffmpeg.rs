@@ -136,7 +136,11 @@ pub fn forget(configured: Option<&Path>) {
 }
 
 fn binary_name() -> &'static str {
-    if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" }
+    if cfg!(windows) {
+        "ffmpeg.exe"
+    } else {
+        "ffmpeg"
+    }
 }
 
 /// Where to look, best first. A configured path (a file, or the folder that
@@ -175,7 +179,14 @@ fn candidates(configured: Option<&Path>) -> Vec<PathBuf> {
             dirs.push(Path::new(&base).join("bin"));
         }
     } else {
-        dirs.extend(["/usr/local/bin", "/snap/bin", "/var/lib/flatpak/exports/bin"].map(PathBuf::from));
+        dirs.extend(
+            [
+                "/usr/local/bin",
+                "/snap/bin",
+                "/var/lib/flatpak/exports/bin",
+            ]
+            .map(PathBuf::from),
+        );
     }
     list.extend(dirs.into_iter().map(|dir| dir.join(binary_name())));
     list
@@ -183,6 +194,7 @@ fn candidates(configured: Option<&Path>) -> Vec<PathBuf> {
 
 /// A `Command` for `program` that does not flash a console window on
 /// Windows.
+#[cfg_attr(not(windows), allow(unused_mut))]
 fn command(program: &Path) -> Command {
     let mut cmd = Command::new(program);
     #[cfg(windows)]
@@ -248,11 +260,21 @@ pub fn encoder_args(p: &EncodeParams<'_>) -> Vec<OsString> {
             push(&["-f", "mp3"]);
         }
         OutputFormat::Aac => {
-            push(&["-c:a", "aac", "-b:a", &format!("{}k", p.lossy.aac_bitrate_kbps)]);
+            push(&[
+                "-c:a",
+                "aac",
+                "-b:a",
+                &format!("{}k", p.lossy.aac_bitrate_kbps),
+            ]);
             push(&["-movflags", "+faststart", "-f", "ipod"]);
         }
         OutputFormat::OggVorbis => {
-            push(&["-c:a", "libvorbis", "-q:a", &p.lossy.vorbis_quality.to_string()]);
+            push(&[
+                "-c:a",
+                "libvorbis",
+                "-q:a",
+                &p.lossy.vorbis_quality.to_string(),
+            ]);
             push(&["-f", "ogg"]);
         }
         OutputFormat::Alac => {
@@ -512,7 +534,10 @@ mod tests {
         assert!(has(&sixteen, ["-c:a", "alac"]));
         assert!(has(&sixteen, ["-sample_fmt", "s16p"]));
         assert!(!sixteen.iter().any(|a| a == "-b:a" || a == "-q:a"));
-        assert!(has(&args(OutputFormat::Alac, &lossy, 24), ["-sample_fmt", "s32p"]));
+        assert!(has(
+            &args(OutputFormat::Alac, &lossy, 24),
+            ["-sample_fmt", "s32p"]
+        ));
     }
 
     #[test]

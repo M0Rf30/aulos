@@ -9,9 +9,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::JobKind;
-use super::cue;
+use super::cue::CueSheet;
 use super::fs;
+use super::{ConvertError, JobKind};
 use crate::library::tech_info;
 
 /// Probed facts about a job's source audio.
@@ -31,46 +31,77 @@ pub struct SourceInfo {
     pub cue_tracks: Option<u32>,
 }
 
-/// The audio file a CUE sheet at `cue_path` refers to, and the sheet's text.
-pub(crate) fn cue_audio_path(cue_path: &Path, cue_text: &str) -> Option<PathBuf> {
-    let name = cue::parse_file_name(cue_text)?;
-    // Only the final component (either separator style) is honoured, so a
-    // sheet can't point outside its own directory.
-    let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    if name.is_empty() || name == "." || name == ".." {
-        return None;
+/// A CUE sheet with the audio file each of its `FILE` entries resolves to.
+#[derive(Debug, Clone)]
+pub(crate) struct CueSource {
+    pub sheet: CueSheet,
+    /// Parallel to `sheet.files`.
+    pub audio: Vec<PathBuf>,
+}
+
+impl CueSource {
+    /// Reads and parses the sheet at `cue_path`.
+    pub(crate) fn load(cue_path: &Path) -> Result<Self, ConvertError> {
+        let text = crate::library::m3u::decode_text(&fs::read(cue_path)?);
+        let sheet = CueSheet::parse(&text).map_err(|e| ConvertError::Cue(e.to_string()))?;
+        let single = sheet.files.len() == 1;
+        let audio = sheet
+            .files
+            .iter()
+            .map(|file| cue_audio_path(cue_path, &file.name, single))
+            .collect();
+        Ok(Self { sheet, audio })
     }
+}
+
+/// The audio file a CUE sheet at `cue_path` refers to as `name`.
+///
+/// Only the final component of `name` (either separator style) is honoured,
+/// so a sheet cannot point outside its own directory. A rip is often renamed
+/// or converted afterwards, so when the file is not there the same name in
+/// another case, the same stem with another audio extension, and (for a
+/// single-file sheet) a sibling sharing the sheet's own stem are tried. The
+/// named path itself is returned when nothing matches, for the error to name.
+pub(crate) fn cue_audio_path(cue_path: &Path, name: &str, single_file: bool) -> PathBuf {
+    let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let dir = cue_path.parent().unwrap_or_else(|| Path::new(""));
     let target = dir.join(name);
-    if target.exists() {
-        return Some(target);
+    if name.is_empty() || fs::exists(&target) {
+        return target;
     }
-    // Rips are often renamed (`.wav` in the sheet, `.flac` on disk): fall
-    // back to a sibling sharing the cue's stem with an audio extension.
-    let stem = cue_path.file_stem()?;
-    let sibling = std::fs::read_dir(if dir.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        dir
-    })
-    .ok()
-    .and_then(|entries| {
-        let mut found: Vec<PathBuf> = entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                p.file_stem() == Some(stem)
-                    && p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-                        playcore::format::SUPPORTED_EXTENSIONS
-                            .iter()
-                            .any(|s| s.eq_ignore_ascii_case(e))
-                    })
-            })
+    let files = fs::list_files(dir);
+    let name_of = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+    let wanted = name.to_lowercase();
+    if let Some(same) = files
+        .iter()
+        .find(|p| name_of(p).as_deref() == Some(&wanted))
+    {
+        return same.clone();
+    }
+    let is_audio = |p: &&PathBuf| {
+        p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+            playcore::format::SUPPORTED_EXTENSIONS
+                .iter()
+                .any(|s| s.eq_ignore_ascii_case(e))
+        })
+    };
+    let stem_of = |p: &Path| p.file_stem().map(|s| s.to_string_lossy().to_lowercase());
+    let mut stems = vec![stem_of(Path::new(name))];
+    if single_file {
+        stems.push(stem_of(cue_path));
+    }
+    for stem in stems.into_iter().flatten() {
+        let mut found: Vec<&PathBuf> = files
+            .iter()
+            .filter(is_audio)
+            .filter(|p| stem_of(p).as_deref() == Some(stem.as_str()))
             .collect();
         found.sort();
-        found.into_iter().next()
-    });
-    Some(sibling.unwrap_or(target))
+        if let Some(first) = found.first() {
+            return (*first).clone();
+        }
+    }
+    target
 }
 
 impl SourceInfo {
@@ -80,25 +111,32 @@ impl SourceInfo {
     #[must_use]
     pub fn probe(source: &Path, kind: JobKind) -> Option<Self> {
         let (audio, cue_tracks) = match kind {
-            JobKind::Convert => (source.to_path_buf(), None),
+            JobKind::Convert => (vec![source.to_path_buf()], None),
             JobKind::CueSplit => {
-                let text = crate::library::m3u::decode_text(&fs::read(source).ok()?);
-                let tracks = cue::parse(&text).ok()?.len();
-                (
-                    cue_audio_path(source, &text)?,
-                    Some(u32::try_from(tracks).unwrap_or(u32::MAX)),
-                )
+                let cue = CueSource::load(source).ok()?;
+                let tracks = cue.sheet.audio_track_count();
+                (cue.audio, Some(u32::try_from(tracks).unwrap_or(u32::MAX)))
             }
         };
-        let size = fs::len(&audio).ok()?;
-        let info = tech_info::probe_source(&audio, fs::open(&audio).ok()?, size).ok()?;
+        let mut infos = audio.iter().map(|path| {
+            let size = fs::len(path).ok()?;
+            tech_info::probe_source(path, fs::open(path).ok()?, size).ok()
+        });
+        let info = infos.next()??;
+        // A sheet over several files is one album: its length and size are the sum.
+        let (mut duration, mut bytes) = (info.duration, info.file_size.unwrap_or(0));
+        for rest in infos {
+            let rest = rest?;
+            duration = duration.zip(rest.duration).map(|(a, b)| a + b);
+            bytes += rest.file_size.unwrap_or(0);
+        }
         Some(Self {
             codec: codec_label(info.codec_short.as_deref()?),
             bit_depth: info.bits_per_sample,
             sample_rate: info.sample_rate,
             channels: info.channels,
-            duration: info.duration,
-            bytes: info.file_size.unwrap_or(0),
+            duration,
+            bytes,
             lossless: info.lossless.unwrap_or(false),
             cue_tracks,
         })
@@ -138,6 +176,69 @@ pub fn khz(hz: u32) -> String {
     }
 }
 
+/// Extensions (lower case) of what the converter takes besides the formats
+/// the player decodes: CUE sheets and the video containers whose audio track
+/// is converted.
+pub const EXTRA_EXTENSIONS: [&str; 4] = ["cue", "mkv", "mov", "avi"];
+
+#[cfg(not(target_arch = "wasm32"))]
+fn is_source_file(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    let ext = ext.to_ascii_lowercase();
+    playcore::format::SUPPORTED_EXTENSIONS.contains(&ext.as_str())
+        || EXTRA_EXTENSIONS.contains(&ext.as_str())
+}
+
+/// Expands the folders in `paths` into the convertible files below them
+/// (name order, hidden entries skipped); files pass through untouched. In a
+/// folder with a CUE sheet the audio the sheet names is left out: the sheet
+/// converts it, and adding both would write every track twice.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn collect_sources(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    fn visit(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut entries: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+            .map(|e| e.path())
+            .collect();
+        entries.sort();
+        let (dirs, files): (Vec<_>, Vec<_>) = entries.into_iter().partition(|p| p.is_dir());
+        let files: Vec<PathBuf> = files.into_iter().filter(|p| is_source_file(p)).collect();
+        let covered: Vec<PathBuf> = files
+            .iter()
+            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cue")))
+            .filter_map(|cue| CueSource::load(cue).ok())
+            .flat_map(|cue| cue.audio)
+            .collect();
+        out.extend(files.into_iter().filter(|p| !covered.contains(p)));
+        for sub in dirs {
+            visit(&sub, out);
+        }
+    }
+    let mut out = Vec::new();
+    for path in paths {
+        if path.is_dir() {
+            visit(&path, &mut out);
+        } else {
+            out.push(path);
+        }
+    }
+    out
+}
+
+/// The browser has no folders to walk.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub fn collect_sources(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    paths
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,10 +249,42 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let cue = dir.join("album.cue");
         std::fs::write(dir.join("album.flac"), b"x").unwrap();
-        let text = "FILE \"album.wav\" WAVE\n";
-        assert_eq!(cue_audio_path(&cue, text), Some(dir.join("album.flac")));
+        assert_eq!(
+            cue_audio_path(&cue, "album.wav", true),
+            dir.join("album.flac")
+        );
         std::fs::write(dir.join("album.wav"), b"x").unwrap();
-        assert_eq!(cue_audio_path(&cue, text), Some(dir.join("album.wav")));
+        assert_eq!(
+            cue_audio_path(&cue, "album.wav", true),
+            dir.join("album.wav")
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn cue_audio_matches_case_and_per_file_stems_and_stays_in_the_folder() {
+        let dir = std::env::temp_dir().join(format!("aulos-cue-multi-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cue = dir.join("disc.cue");
+        std::fs::write(dir.join("Track01.FLAC"), b"x").unwrap();
+        std::fs::write(dir.join("track02.flac"), b"x").unwrap();
+        // Another case, another extension; the sheet's own stem is no use for a multi-file sheet.
+        assert_eq!(
+            cue_audio_path(&cue, "track01.flac", false),
+            dir.join("Track01.FLAC")
+        );
+        assert_eq!(
+            cue_audio_path(&cue, "Track02.wav", false),
+            dir.join("track02.flac")
+        );
+        assert_eq!(
+            cue_audio_path(&cue, "..\\..\\etc\\Track02.wav", false),
+            dir.join("track02.flac")
+        );
+        assert_eq!(
+            cue_audio_path(&cue, "gone.wav", false),
+            dir.join("gone.wav")
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -239,6 +372,49 @@ mod tests {
         assert_eq!(sheet.bytes, plain.bytes);
 
         assert!(SourceInfo::probe(&dir.join("missing.wav"), JobKind::Convert).is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn folders_expand_to_their_audio_without_what_a_cue_sheet_covers() {
+        let dir = std::env::temp_dir().join(format!("aulos-collect-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(dir.join("album")).unwrap();
+        std::fs::create_dir_all(dir.join("loose")).unwrap();
+        for f in [
+            "album/album.flac",
+            "album/cover.jpg",
+            "loose/b.mp3",
+            "loose/a.flac",
+            "loose/.hidden.flac",
+        ] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        std::fs::write(
+            dir.join("album/album.cue"),
+            "FILE \"album.flac\" WAVE\n TRACK 01 AUDIO\n  INDEX 01 00:00:00\n",
+        )
+        .unwrap();
+        let single = dir.join("single.wav");
+        let got = collect_sources(vec![dir.clone(), single.clone()]);
+        let names: Vec<String> = got
+            .iter()
+            .map(|p| {
+                p.strip_prefix(&dir)
+                    .unwrap_or(p)
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "album/album.cue",
+                "loose/a.flac",
+                "loose/b.mp3",
+                "single.wav"
+            ]
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 }

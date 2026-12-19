@@ -3,23 +3,27 @@
 
 //! Local file conversion / transcoding / CUE-sheet ripping.
 //!
-//! Decoding goes through symphonia (already a dependency); encoding is
-//! pure Rust for FLAC (`flacenc`), WAV (`hound`), AIFF (hand-written) and
+//! Decoding is the playback decoder (`source_audio`, over symphonia): any
+//! audio file, DSD decimated to PCM, and video containers such as mp4/mkv
+//! (the probe is content-based and picks the default audio track). Encoding
+//! is pure Rust for FLAC (`flacenc`), WAV (`hound`), AIFF (hand-written) and
 //! Opus (the Symphonia fork's encoder) — see `encoder`'s module docs — and
 //! falls back to shelling out to the system `ffmpeg` binary for the four
 //! formats with no usable pure-Rust encoder (MP3, AAC, Ogg Vorbis, ALAC),
 //! on platforms that can run it (see `ffmpeg::SUPPORTED`). CD-drive ripping
-//! needs C bindings and stays out of scope either way. `pipeline` decodes any
-//! symphonia-supported input (audio files *and* video containers such as
-//! mp4/mkv, since symphonia's probe is content-based and picks the
-//! default audio track regardless of container), `encoder`/`ffmpeg`
-//! together write the chosen output format, and `cue` splits a single
-//! ripped file into per-track outputs from a CUE sheet. All file access
-//! goes through `fs`, which is in memory in the browser (see `web`).
+//! needs C bindings and stays out of scope either way.
+//!
+//! `pipeline` runs a job: `transcode` moves the audio through the chain
+//! (mix, resample, gain, limiter, `dsp` dithering) into an `encoder` sink,
+//! `cue`/`cue_split` split a ripped album into tracks from its CUE sheet,
+//! `tagging` carries the tags over, and `output` names the files and keeps
+//! them from ever being seen half-written. All file access goes through
+//! `fs`, which is in memory in the browser (see `web`).
 
 mod aiff;
 pub mod channels;
 pub mod cue;
+mod cue_split;
 mod dsp;
 pub mod encoder;
 pub mod estimate;
@@ -28,8 +32,14 @@ mod flac;
 mod fs;
 pub mod naming;
 pub mod options;
+mod output;
 pub mod pipeline;
+pub mod report;
+pub mod settings;
 pub mod source;
+mod source_audio;
+pub mod tagging;
+mod transcode;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 
@@ -41,6 +51,11 @@ use web_time::Instant;
 
 pub use channels::ChannelMode;
 pub use encoder::OutputFormat;
+pub use report::{JobWarning, WarningKind};
+pub use settings::{
+    ConvertOptions, ConvertPreset, CoverMode, DitherMode, ExistingPolicy, GainMode, PregapMode,
+    ResamplerSetting,
+};
 pub use source::SourceInfo;
 
 /// Unique id for a queued/running/finished conversion job.
@@ -110,10 +125,9 @@ pub struct JobSettings {
     /// Carry the source's tags and front cover over to the output. The
     /// title/artist/number a CUE sheet itself provides are always written.
     pub copy_tags: bool,
-    /// Trim the encoder delay/padding the source flags (MP3/AAC priming), as in
-    /// playback, so the output carries only the real audio. Taken from
-    /// `Config::gapless`.
-    pub gapless: bool,
+    /// Quality, safety and CUE options (resampler, dither, loudness, what to
+    /// do with existing files, …).
+    pub options: ConvertOptions,
 }
 
 /// A single conversion/rip job tracked by the UI and run by [`run_job`].
@@ -126,8 +140,13 @@ pub struct ConvertJob {
     pub id: JobId,
     pub source: PathBuf,
     pub kind: JobKind,
-    /// `None` while `Queued` — see [`JobSettings`]'s docs.
+    /// What the job runs with; `None` until it starts — see [`JobSettings`]'s
+    /// docs.
     pub settings: Option<JobSettings>,
+    /// The settings snapshot taken when this job was scheduled (Start was
+    /// pressed): what it will run with, whenever it gets a slot, whatever
+    /// the settings or later batches say.
+    pub planned: Option<JobSettings>,
     pub progress: Arc<AtomicU32>,
     pub cancel: Arc<AtomicBool>,
     /// While set, the running pipeline holds between packets (and a queued
@@ -152,6 +171,14 @@ pub struct ConvertJob {
     paused_since: Option<Instant>,
     /// Total size of the produced file(s), once `Done`.
     pub output_bytes: Option<u64>,
+    /// The files the job wrote, once `Done`.
+    pub outputs: Vec<PathBuf>,
+    /// Outputs left alone because the file existed (policy: skip).
+    pub skipped: u32,
+    /// Things worth knowing about what was written.
+    pub warnings: Vec<JobWarning>,
+    /// For a failed job, everything needed to understand (and report) why.
+    pub error_detail: Option<String>,
 }
 
 impl ConvertJob {
@@ -161,6 +188,7 @@ impl ConvertJob {
             source,
             kind,
             settings: None,
+            planned: None,
             progress: Arc::new(AtomicU32::new(0)),
             cancel: Arc::new(AtomicBool::new(false)),
             pause: Arc::new(AtomicBool::new(false)),
@@ -173,6 +201,10 @@ impl ConvertJob {
             paused_for: Duration::ZERO,
             paused_since: None,
             output_bytes: None,
+            outputs: Vec::new(),
+            skipped: 0,
+            warnings: Vec::new(),
+            error_detail: None,
         }
     }
 
@@ -278,6 +310,7 @@ impl ConvertJob {
             return;
         }
         self.settings = None;
+        self.planned = None;
         self.progress.store(0, Ordering::Relaxed);
         self.cancel.store(false, Ordering::Relaxed);
         self.cue_track.store(0, Ordering::Relaxed);
@@ -287,6 +320,21 @@ impl ConvertJob {
         self.paused_for = Duration::ZERO;
         self.paused_since = None;
         self.output_bytes = None;
+        self.outputs.clear();
+        self.skipped = 0;
+        self.warnings.clear();
+        self.error_detail = None;
+    }
+
+    /// Records how the job ended.
+    pub fn finish(&mut self, report: JobReport) {
+        let done = report.state == JobState::Done;
+        self.output_bytes = done.then_some(report.output_bytes);
+        self.outputs = report.outputs;
+        self.skipped = report.skipped;
+        self.warnings = report.warnings;
+        self.error_detail = report.detail;
+        self.state = report.state;
     }
 }
 
@@ -316,24 +364,93 @@ impl JobCounts {
     }
 }
 
-/// Overall queue progress (0.0-1.0): each queued job counts as 0, each
-/// finished (done/failed/cancelled) job as 1, and a running job as its own
-/// live fraction — so the bar climbs smoothly instead of jumping in
-/// per-job steps.
+/// How much of the queue's work a job is: its audio's length in seconds,
+/// or, while that is unknown, the average of the others' (a minute when none
+/// is known), so a ten-minute track counts for more than a ten-second one.
+fn job_weight(job: &ConvertJob, fallback: f64) -> f64 {
+    job.source_info
+        .as_ref()
+        .and_then(|i| i.duration)
+        .map_or(fallback, |d| d.as_secs_f64().max(1.0))
+}
+
+fn fallback_weight(jobs: &[ConvertJob]) -> f64 {
+    let known: Vec<f64> = jobs
+        .iter()
+        .filter_map(|j| j.source_info.as_ref().and_then(|i| i.duration))
+        .map(|d| d.as_secs_f64().max(1.0))
+        .collect();
+    if known.is_empty() {
+        60.0
+    } else {
+        known.iter().sum::<f64>() / known.len() as f64
+    }
+}
+
+/// Overall queue progress (0.0-1.0), weighted by the length of each job's
+/// audio: each queued job counts as 0, each finished (done/failed/cancelled)
+/// job as its whole weight, and a running job as its own live fraction — so
+/// the bar climbs smoothly and one long album does not count as much as one
+/// short track.
 #[must_use]
 pub fn overall_progress(jobs: &[ConvertJob]) -> f32 {
     if jobs.is_empty() {
         return 0.0;
     }
-    let sum: f32 = jobs
-        .iter()
-        .map(|job| match job.state {
-            JobState::Queued => 0.0,
-            JobState::Running => job.progress_permille() as f32 / 1000.0,
-            JobState::Done | JobState::Failed(_) | JobState::Cancelled => 1.0,
-        })
-        .sum();
-    sum / jobs.len() as f32
+    let fallback = fallback_weight(jobs);
+    let (mut done, mut total) = (0.0, 0.0);
+    for job in jobs {
+        let weight = job_weight(job, fallback);
+        total += weight;
+        done += weight
+            * match job.state {
+                JobState::Queued => 0.0,
+                JobState::Running => f64::from(job.progress_permille()) / 1000.0,
+                JobState::Done | JobState::Failed(_) | JobState::Cancelled => 1.0,
+            };
+    }
+    (done / total) as f32
+}
+
+/// Estimated time until the queue is done at `now`: the audio left, at the
+/// rate the running jobs convert it, spread over the jobs that can run at
+/// once. `None` until a running job has progressed enough to measure.
+#[must_use]
+pub fn overall_eta_at(jobs: &[ConvertJob], now: Instant, slots: usize) -> Option<Duration> {
+    let fallback = fallback_weight(jobs);
+    // Audio seconds converted per second of running time, per running job.
+    let mut converted = 0.0;
+    let mut elapsed = 0.0;
+    let mut remaining = 0.0;
+    let mut running = 0usize;
+    let mut queued = 0usize;
+    for job in jobs {
+        let weight = job_weight(job, fallback);
+        match job.state {
+            JobState::Queued => {
+                remaining += weight;
+                queued += 1;
+            }
+            JobState::Running => {
+                let fraction = f64::from(job.progress_permille()) / 1000.0;
+                remaining += weight * (1.0 - fraction);
+                if let Some(spent) = job.elapsed_at(now) {
+                    converted += weight * fraction;
+                    elapsed += spent.as_secs_f64();
+                }
+                running += 1;
+            }
+            _ => {}
+        }
+    }
+    if running == 0 || converted <= 0.0 || elapsed <= 0.0 {
+        return None;
+    }
+    // The average job converts `converted / elapsed` seconds of audio per
+    // second; as many run at once as there are slots and work.
+    let parallel = slots.max(1).min(running + queued) as f64;
+    let speed = converted / elapsed * parallel;
+    Some(Duration::from_secs_f64(remaining / speed))
 }
 
 impl JobState {
@@ -403,7 +520,7 @@ impl JobSettings {
             name_pattern: config.convert_name_pattern.clone(),
             split_cue: config.convert_split_cue,
             copy_tags: config.convert_copy_tags,
-            gapless: config.gapless,
+            options: config.convert_options.clone(),
         }
     }
 }
@@ -428,7 +545,7 @@ impl JobSettings {
             name_pattern: "{filename}".to_owned(),
             split_cue: true,
             copy_tags: true,
-            gapless: true,
+            options: ConvertOptions::default(),
         }
     }
 }
@@ -445,13 +562,10 @@ pub fn ensure_out_dir(dir: &Path) -> Result<(), String> {
 }
 
 /// Starts up to `limit` jobs that are queued *and* scheduled (their start
-/// was requested) with `settings`, oldest first, and returns a copy of each
-/// started job, ready to be handed to [`run_job`].
-pub fn start_next(
-    jobs: &mut [ConvertJob],
-    settings: &JobSettings,
-    limit: usize,
-) -> Vec<ConvertJob> {
+/// was requested), oldest first, each with the settings snapshot taken when
+/// it was scheduled, and returns a copy of each started job, ready to be
+/// handed to [`run_job`].
+pub fn start_next(jobs: &mut [ConvertJob], limit: usize) -> Vec<ConvertJob> {
     let mut started = Vec::new();
     for job in jobs {
         if started.len() >= limit {
@@ -460,7 +574,10 @@ pub fn start_next(
         if job.state != JobState::Queued || !job.scheduled {
             continue;
         }
-        job.start(settings.clone());
+        let Some(settings) = job.planned.take() else {
+            continue;
+        };
+        job.start(settings);
         started.push(job.clone());
     }
     started
@@ -536,6 +653,39 @@ pub struct JobReport {
     pub state: JobState,
     /// Total size of the produced file(s); 0 unless the job is `Done`.
     pub output_bytes: u64,
+    /// The files written (a `Done` job).
+    pub outputs: Vec<PathBuf>,
+    /// Outputs left alone because the file existed (policy: skip).
+    pub skipped: u32,
+    pub warnings: Vec<JobWarning>,
+    /// For a failure: the error, the source and the settings, to copy into a
+    /// bug report.
+    pub detail: Option<String>,
+}
+
+/// The text a failed job offers for copying.
+fn failure_detail(job: &ConvertJob, error: &ConvertError) -> String {
+    let mut detail = format!(
+        "{error}\n\nsource: {}\nkind: {:?}",
+        job.source.display(),
+        job.kind
+    );
+    if let Some(info) = &job.source_info {
+        detail.push_str(&format!("\nsource format: {}", info.label()));
+    }
+    if let Some(s) = &job.settings {
+        detail.push_str(&format!(
+            "\nformat: {:?}\nsample rate: {:?}\nchannels: {:?}\nname pattern: {}\noutput folder: {}\noptions: {:?}",
+            s.format,
+            s.target_rate,
+            s.channels,
+            s.name_pattern,
+            s.out_dir.display(),
+            s.options,
+        ));
+    }
+    detail.push_str(&format!("\naulos {}", env!("CARGO_PKG_VERSION")));
+    detail
 }
 
 /// Runs a single job to completion on a blocking thread and reports how it
@@ -549,7 +699,7 @@ pub async fn run_job(job: ConvertJob) -> JobReport {
     #[cfg(target_arch = "wasm32")]
     let out_dir = job.settings.as_ref().map(|s| s.out_dir.clone());
     #[cfg_attr(not(target_arch = "wasm32"), allow(unused_mut))]
-    let (mut state, output_bytes) = crate::task::spawn_blocking(move || {
+    let (mut state, output, detail) = crate::task::spawn_blocking(move || {
         let mut job = job;
         if let (Some(staging), Some(settings)) = (STAGING.get(), job.settings.as_mut())
             && let Some(staged) = staging.stage(&settings.out_dir)
@@ -557,13 +707,28 @@ pub async fn run_job(job: ConvertJob) -> JobReport {
             settings.out_dir = staged;
         }
         match pipeline::run(&job) {
-            Ok(bytes) => (JobState::Done, bytes),
-            Err(ConvertError::Cancelled) => (JobState::Cancelled, 0),
-            Err(e) => (JobState::Failed(e.to_string()), 0),
+            Ok(output) => (JobState::Done, output, None),
+            Err(ConvertError::Cancelled) => {
+                (JobState::Cancelled, pipeline::Output::default(), None)
+            }
+            Err(e) => {
+                let detail = failure_detail(&job, &e);
+                (
+                    JobState::Failed(e.to_string()),
+                    pipeline::Output::default(),
+                    Some(detail),
+                )
+            }
         }
     })
     .await
-    .unwrap_or_else(|e| (JobState::Failed(format!("job panicked: {e}")), 0));
+    .unwrap_or_else(|e| {
+        (
+            JobState::Failed(format!("job panicked: {e}")),
+            pipeline::Output::default(),
+            Some(format!("job panicked: {e}")),
+        )
+    });
 
     // In the browser the job ran to its end inside the poll above, so what
     // lies in its output folder now is exactly what it produced (finished
@@ -579,7 +744,11 @@ pub async fn run_job(job: ConvertJob) -> JobReport {
     JobReport {
         id,
         state,
-        output_bytes,
+        output_bytes: output.bytes,
+        outputs: output.outputs,
+        skipped: output.skipped,
+        warnings: output.warnings,
+        detail,
     }
 }
 
@@ -873,8 +1042,11 @@ mod queue_tests {
         jobs[2].scheduled = true;
         jobs[3].scheduled = true;
         let settings = JobSettings::from_config(&crate::config::Config::default());
+        for job in &mut jobs {
+            job.planned = Some(settings.clone());
+        }
 
-        let started = start_next(&mut jobs, &settings, 1);
+        let started = start_next(&mut jobs, 1);
         assert_eq!(started.iter().map(|j| j.id).collect::<Vec<_>>(), [1]);
         assert_eq!(jobs[0].state, JobState::Running);
         assert!(jobs[0].started_at.is_some());
@@ -883,7 +1055,7 @@ mod queue_tests {
         assert_eq!(jobs[2].state, JobState::Queued, "over the limit");
         assert_eq!(jobs[3].state, JobState::Done);
 
-        let started = start_next(&mut jobs, &settings, 5);
+        let started = start_next(&mut jobs, 5);
         assert_eq!(started.iter().map(|j| j.id).collect::<Vec<_>>(), [3]);
     }
 
