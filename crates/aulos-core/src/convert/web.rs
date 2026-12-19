@@ -8,12 +8,14 @@
 //! under a folder of its own (`/picked/<n>/<name>`, so a CUE sheet finds the
 //! audio file picked with it). Jobs write into [`OUT_DIR`] there, and once a
 //! job ends its outputs are taken out and saved through
-//! [`crate::web_fs::save_output`]: into the folder the user chose, or as
-//! downloads.
+//! [`crate::web_fs::save_outputs`]: into the folder the user chose, or, when
+//! there is none, queued until the converter has gone idle and then downloaded
+//! as one file or one zip (see [`InFlight`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use super::{ConvertJob, fs};
 use crate::web_fs;
@@ -79,20 +81,63 @@ pub(super) fn release_unused_sources(jobs: &[ConvertJob]) {
     });
 }
 
-/// Takes every file out of `out_dir` and saves it (see
-/// [`web_fs::save_output`]), keeping its folders below `out_dir`. The files
+/// Takes every file out of `out_dir` and saves them (see
+/// [`web_fs::save_outputs`]), keeping their folders below `out_dir`. The files
 /// are taken before the first wait, so they are exactly those present when
 /// this is first polled.
 ///
 /// # Errors
 /// The first save that failed; the files after it are still saved.
 pub(super) async fn save_outputs(out_dir: &Path) -> Result<(), String> {
-    let mut first_error = None;
-    for (path, bytes) in fs::take_under(out_dir) {
-        let relative = path.strip_prefix(out_dir).unwrap_or(&path).to_path_buf();
-        if let Err(error) = web_fs::save_output(relative, bytes).await {
-            first_error.get_or_insert(error);
-        }
+    let files = fs::take_under(out_dir)
+        .into_iter()
+        .map(|(path, bytes)| {
+            (
+                path.strip_prefix(out_dir).unwrap_or(&path).to_path_buf(),
+                bytes,
+            )
+        })
+        .collect();
+    web_fs::save_outputs(files).await
+}
+
+/// Jobs between their start and their outputs being saved.
+static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
+/// Counts job starts, so a pending download can tell a new job began while it waited.
+static STARTS: AtomicU64 = AtomicU64::new(0);
+
+/// How long the converter must stay idle before the queued downloads are offered. A finished job's
+/// event reaches the session, which starts the next one, within one pass of the browser's event
+/// loop; this is far longer than that and short enough to feel immediate.
+const SETTLE: Duration = Duration::from_millis(1500);
+
+/// A job in progress. When the last one ends and no other starts within [`SETTLE`], the outputs
+/// queued for download are offered together: a batch of files becomes one zip rather than a
+/// download (and a browser prompt) per file.
+pub(super) struct InFlight;
+
+impl InFlight {
+    pub(super) fn enter() -> Self {
+        IN_FLIGHT.fetch_add(1, Ordering::Relaxed);
+        STARTS.fetch_add(1, Ordering::Relaxed);
+        Self
     }
-    first_error.map_or(Ok(()), Err)
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        if IN_FLIGHT.fetch_sub(1, Ordering::Relaxed) != 1 {
+            return;
+        }
+        let starts = STARTS.load(Ordering::Relaxed);
+        wasm_bindgen_futures::spawn_local(async move {
+            crate::task::sleep(SETTLE).await;
+            if IN_FLIGHT.load(Ordering::Relaxed) == 0
+                && STARTS.load(Ordering::Relaxed) == starts
+                && let Err(error) = web_fs::download_outputs()
+            {
+                tracing::warn!("Converted files could not be downloaded: {error}");
+            }
+        });
+    }
 }

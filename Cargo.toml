@@ -8,6 +8,9 @@ resolver = "3"
 version = "0.28.0"
 edition = "2024"
 license = "GPL-3.0-only"
+# The newest of the dependencies' own `rust-version`s (parlance 1.96, gpui-ce 1.95, orf-api 1.95);
+# the code itself needs 1.91 (`str::floor_char_boundary`). Clippy checks the code against it.
+rust-version = "1.96"
 repository = "https://github.com/M0Rf30/aulos"
 
 # Dependencies used by both the backend (`aulos-core`) and the app (`aulos`),
@@ -72,7 +75,10 @@ gpui_ce_mobile = { git = "https://github.com/M0Rf30/gpui-ce", rev = "95c4afa554e
 lto = "fat"
 codegen-units = 1
 opt-level = "s"
-strip = "symbols"
+# Keeps the symbol table: `crash.log` backtraces (`crash_log.rs`) name their functions, where
+# `strip = "symbols"` left raw addresses. Debug info (file and line) is what `release-with-debug`
+# is for.
+strip = "debuginfo"
 
 # The per-sample and per-frame hot paths keep full optimisation; the rest is built for size.
 [profile.release.package.symphonia-core]
@@ -82,6 +88,65 @@ opt-level = 3
 [profile.release.package.realfft]
 opt-level = 3
 [profile.release.package.rubato]
+opt-level = 3
+# Decode, encode and resample: the converter runs these loops over whole albums, and size-optimised
+# codegen made FLAC encoding 2.3x slower than opt-level 3 in the converter benchmark.
+[profile.release.package.aulos-core]
+opt-level = 3
+[profile.release.package.playcore]
+opt-level = 3
+[profile.release.package.flacenc]
+opt-level = 3
+[profile.release.package.symphonia-common]
+opt-level = 3
+[profile.release.package.symphonia-metadata]
+opt-level = 3
+[profile.release.package.symphonia-bundle-flac]
+opt-level = 3
+[profile.release.package.symphonia-bundle-mp3]
+opt-level = 3
+[profile.release.package.symphonia-bundle-ape]
+opt-level = 3
+[profile.release.package.symphonia-bundle-musepack]
+opt-level = 3
+[profile.release.package.symphonia-bundle-tak]
+opt-level = 3
+[profile.release.package.symphonia-bundle-tta]
+opt-level = 3
+[profile.release.package.symphonia-bundle-shorten]
+opt-level = 3
+[profile.release.package.symphonia-codec-aac]
+opt-level = 3
+[profile.release.package.symphonia-codec-alac]
+opt-level = 3
+[profile.release.package.symphonia-codec-vorbis]
+opt-level = 3
+[profile.release.package.symphonia-codec-opus]
+opt-level = 3
+[profile.release.package.symphonia-codec-pcm]
+opt-level = 3
+[profile.release.package.symphonia-codec-adpcm]
+opt-level = 3
+[profile.release.package.symphonia-codec-wavpack]
+opt-level = 3
+[profile.release.package.symphonia-codec-dsd]
+opt-level = 3
+[profile.release.package.symphonia-format-ogg]
+opt-level = 3
+[profile.release.package.symphonia-format-isomp4]
+opt-level = 3
+[profile.release.package.symphonia-format-riff]
+opt-level = 3
+[profile.release.package.symphonia-format-mkv]
+opt-level = 3
+[profile.release.package.symphonia-format-dsd]
+opt-level = 3
+# Fingerprinting (AcoustID) is an FFT over every file the tag editor scans.
+[profile.release.package.chromaprint-next]
+opt-level = 3
+[profile.release.package.audioadapter-buffers]
+opt-level = 3
+[profile.release.package.hound]
 opt-level = 3
 [profile.release.package.lactea-audio]
 opt-level = 3
@@ -208,3 +273,23 @@ opt-level = 3
 inherits = "release"
 debug = true
 strip = false
+
+# Debug builds: line tables are enough for backtraces and keep ~1000 crates' objects small, and
+# dependencies are optimised a little so the library scan and cover decoding are usable. Tests
+# that decode or encode audio run the codecs at full speed.
+[profile.dev]
+debug = "line-tables-only"
+[profile.dev.package."*"]
+opt-level = 1
+[profile.test.package.flacenc]
+opt-level = 3
+[profile.test.package.symphonia-core]
+opt-level = 3
+[profile.test.package.symphonia-bundle-flac]
+opt-level = 3
+[profile.test.package.symphonia-codec-opus]
+opt-level = 3
+[profile.test.package.symphonia-codec-pcm]
+opt-level = 3
+[profile.test.package.playcore]
+opt-level = 3

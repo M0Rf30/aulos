@@ -2,6 +2,7 @@
 name = "aulos-core"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Aulos backend: library, playback, providers, online services, tagging and config, independent of any UI toolkit"
 repository.workspace = true
@@ -263,15 +264,25 @@ notify-rust = { version = "4", default-features = false }
 
 [features]
 default = []
-# PCM capture for the visualizer (the MPD PipeWire tap, Linux only: on other
-# platforms the feature builds but MPD capture reports unavailable). The
-# rendering side is UI-specific and lives in the UI crate's own `visualizer`
-# feature.
+# The visualizer's backend half: PCM capture (the MPD PipeWire tap, Linux only: on other
+# platforms the feature builds but MPD capture reports unavailable), the engine's tap on the
+# played samples, and the preset sources and packs. The app always enables it (it draws the
+# visualizer in every build, the browser's included); it is a feature so the backend alone builds
+# without PipeWire (the Android clippy and the `-p aulos-core` checks).
 visualizer = ["dep:pipewire", "dep:lactea-host"]
 
 [dev-dependencies]
-criterion = { version = "0.8", features = ["html_reports"] }
 fluent-syntax = "0.12"
+
+# Benchmarks and the browser's tests: criterion has no wasm32 build.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { version = "0.8", features = ["html_reports"] }
+
+# The in-browser smoke tests (`tests/web.rs`), run by ci.yml through `wasm-pack test`, which
+# installs the runner.
+# The version must match the `wasm-bindgen` in Cargo.lock (the runner is installed with it).
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "0.3"
 
 [[bench]]
 name = "db_grouping"

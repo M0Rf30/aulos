@@ -407,6 +407,7 @@ notify-track-change = Meldingen bij nummerwissel
 notify-track-change-description = Toon de albumhoes en nummergegevens wanneer het venster op de achtergrond staat.
 inhibit-suspend = Slaapstand voorkomen tijdens afspelen
 inhibit-suspend-description = Houd de computer wakker en het scherm actief zolang er muziek speelt.
+inhibit-reason = Muziek afspelen
 background-playback = Blijven afspelen wanneer het venster wordt gesloten
 background-playback-description = Het venster sluiten minimaliseert Aulos terwijl er muziek speelt, in plaats van af te sluiten.
 
@@ -1134,7 +1135,7 @@ converter-filter-name = Audio-, video- en CUE-bestanden
 converter-pick-files-title = Selecteer audio- of videobestanden, of een CUE-bestand
 converter-pick-folder-title = Selecteer de uitvoermap
 converter-web-downloads = Browserdownloads
-converter-web-output-hint = Zonder gekozen map downloadt de browser elk geconverteerd bestand. Tags en covers worden in de browser niet gekopieerd.
+converter-web-output-hint = Zonder gekozen map downloadt de browser de geconverteerde bestanden: één bestand zoals het is, meerdere als één zip. Tags en covers worden in de browser niet gekopieerd.
 converter-web-too-large = { $count ->
     [one] Eén bestand is te groot om in de browser te openen en is overgeslagen.
    *[other] { $count } bestanden zijn te groot om in de browser te openen en zijn overgeslagen.
@@ -1163,6 +1164,9 @@ settings-loved-synced = Favoriete nummers gesynchroniseerd: { $added } hier toeg
 settings-pick-folder-title = Muziekmap selecteren
 settings-add-folder-failed = De map kon niet worden toegevoegd: { $reason }
 settings-folder-access-denied = Toegang tot de map is niet verleend
+android-no-activity = De app heeft geen activiteit
+android-edit-no-grant = Aulos mag bestanden in deze map niet wijzigen. Voeg de map opnieuw toe in Instellingen › Bibliotheek en sta toegang toe.
+android-edit-no-source = Dit bestand is geopend zonder toestemming om het te wijzigen, dus de tags zijn niet opgeslagen. Voeg in plaats daarvan de map toe in Instellingen › Bibliotheek.
 settings-folders-need-access-subject = Muziekmappen
 settings-folders-need-access-suffix = hebben je toestemming nodig om opnieuw te worden gelezen
 settings-folders-repick-notice = Kies je muziekmap opnieuw in Instellingen › Bibliotheek om je bestanden af te spelen
@@ -1453,6 +1457,10 @@ app-toast-station-save-failed = De zender kon niet worden opgeslagen: { $reason 
 app-toast-station-play-failed = De zender kon niet worden afgespeeld: { $reason }
 app-toast-visualizer-needs-gpu = De visualisatie vereist de GPU-renderer
 app-web-start-failed = Aulos kon niet starten: deze browser heeft WebGL2 of WebGPU nodig.
+open-browser-failed = De browser kon niet worden geopend: { $reason }
+open-browser-tab-blocked = De browser kon niet worden geopend: het nieuwe tabblad is geblokkeerd
+open-path-failed = { $path } kon niet worden geopend: { $reason }
+open-path-unsupported = Lokale bestanden en mappen kunnen niet vanuit de browser worden geopend
 
 # now bar
 nowbar-nothing-playing = Er wordt niets afgespeeld

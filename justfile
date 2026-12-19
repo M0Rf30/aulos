@@ -21,7 +21,9 @@ desktop := appid + '.desktop'
 
 # Install destinations
 base-dir := absolute_path(clean(rootdir / prefix))
-appdata-dst := base-dir / 'share' / 'appdata' / appdata
+appdata-dst := base-dir / 'share' / 'metainfo' / appdata
+# Where releases before this one installed it (`appdata` is the deprecated location).
+legacy-appdata-dst := base-dir / 'share' / 'appdata' / appdata
 bin-dst := base-dir / 'bin' / name
 desktop-dst := base-dir / 'share' / 'applications' / desktop
 icons-dst := base-dir / 'share' / 'icons' / 'hicolor'
@@ -73,7 +75,7 @@ install:
 
 # Uninstalls installed files
 uninstall:
-    rm -f {{bin-dst}} {{desktop-dst}} {{icon-svg-dst}}/{{appid}}.svg {{icon-sym-dst}}/{{appid}}-symbolic.svg
+    rm -f {{bin-dst}} {{desktop-dst}} {{appdata-dst}} {{legacy-appdata-dst}} {{icon-svg-dst}}/{{appid}}.svg {{icon-sym-dst}}/{{appid}}-symbolic.svg
 
 # Vendor dependencies locally
 vendor:

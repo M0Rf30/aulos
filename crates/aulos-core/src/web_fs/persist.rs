@@ -4,11 +4,14 @@
 //! Keeps the library database across page loads.
 //!
 //! In the browser SQLite runs on its in-memory file system. This module
-//! saves a snapshot of that database file into IndexedDB shortly after it
-//! changes (and when the page is hidden or closed), and puts the snapshot
-//! back before the first connection opens at the next visit.
+//! saves a snapshot of that database file into IndexedDB once it has been
+//! quiet for a few seconds (a scan changes it every moment, so it is also
+//! saved at least once in [`MAX_DELAY`] while it keeps changing), and when
+//! the page is hidden or closed, and puts the snapshot back before the first
+//! connection opens at the next visit. A save copies the whole file, so
+//! saving less often is what keeps a long scan smooth.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use sqlite_wasm_rs::vfs::VfsFilesManager;
@@ -20,11 +23,19 @@ use super::idb;
 
 const KEY: &str = "library.db";
 
-/// How long after a change the snapshot is saved (changes within it share one
-/// save).
-const DEBOUNCE: Duration = Duration::from_secs(3);
+/// How often the page checks whether a save is due.
+const TICK: Duration = Duration::from_secs(1);
+
+/// How long the database must stay unchanged before the snapshot is saved.
+const QUIET: Duration = Duration::from_secs(4);
+
+/// The longest a change waits for its save while the database keeps changing.
+const MAX_DELAY: Duration = Duration::from_secs(30);
 
 static DIRTY: AtomicBool = AtomicBool::new(false);
+/// `Date.now()` of the first change since the last save, and of the latest.
+static FIRST_CHANGE_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_CHANGE_MS: AtomicU64 = AtomicU64::new(0);
 static SAVING: AtomicBool = AtomicBool::new(false);
 
 fn db_name() -> String {
@@ -44,9 +55,29 @@ fn memvfs() -> MemVfsUtil {
     }
 }
 
+fn now_ms() -> u64 {
+    js_sys::Date::now() as u64
+}
+
 /// The database changed: save it soon.
 pub fn mark_dirty() {
-    DIRTY.store(true, Ordering::Relaxed);
+    let now = now_ms();
+    if !DIRTY.swap(true, Ordering::Relaxed) {
+        FIRST_CHANGE_MS.store(now, Ordering::Relaxed);
+    }
+    LAST_CHANGE_MS.store(now, Ordering::Relaxed);
+}
+
+/// Whether the snapshot is due: changed, and either quiet for [`QUIET`] or waiting for
+/// [`MAX_DELAY`].
+fn save_due() -> bool {
+    if !DIRTY.load(Ordering::Relaxed) {
+        return false;
+    }
+    let now = now_ms();
+    let since =
+        |then: &AtomicU64| Duration::from_millis(now.saturating_sub(then.load(Ordering::Relaxed)));
+    since(&LAST_CHANGE_MS) >= QUIET || since(&FIRST_CHANGE_MS) >= MAX_DELAY
 }
 
 /// Puts the saved snapshot (if any) into the in-memory file system. Runs
@@ -80,7 +111,7 @@ pub async fn flush() {
     // closing does not lose it.
     while DIRTY.swap(false, Ordering::Relaxed) {
         let saved = match memvfs().export_db(&db_name()) {
-            Ok(bytes) => idb::put(KEY, &js_sys::Uint8Array::from(bytes.as_slice())).await,
+            Ok(bytes) => idb::put_bytes(KEY, &bytes).await,
             Err(error) => Err(error.to_string()),
         };
         if let Err(error) = saved {
@@ -92,12 +123,14 @@ pub async fn flush() {
     SAVING.store(false, Ordering::Relaxed);
 }
 
-/// Starts the periodic save and the saves on page hide.
+/// Starts the saves when due and the saves on page hide.
 pub(super) fn start() {
     wasm_bindgen_futures::spawn_local(async {
         loop {
-            crate::task::sleep(DEBOUNCE).await;
-            flush().await;
+            crate::task::sleep(TICK).await;
+            if save_due() {
+                flush().await;
+            }
         }
     });
 

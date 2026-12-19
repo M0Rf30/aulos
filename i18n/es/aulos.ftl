@@ -407,6 +407,7 @@ notify-track-change = Notificaciones de cambio de canción
 notify-track-change-description = Muestra la carátula y los detalles de la canción cuando la ventana está en segundo plano.
 inhibit-suspend = Evitar la suspensión durante la reproducción
 inhibit-suspend-description = Mantiene el equipo activo y evita que la pantalla se apague mientras suena música.
+inhibit-reason = Reproduciendo música
 background-playback = Seguir reproduciendo al cerrar la ventana
 background-playback-description = Al cerrar la ventana, Aulos se minimiza mientras suena música en lugar de salir.
 
@@ -1134,7 +1135,7 @@ converter-filter-name = Archivos de audio, vídeo y CUE
 converter-pick-files-title = Selecciona archivos de audio o vídeo, o una hoja CUE
 converter-pick-folder-title = Selecciona la carpeta de salida
 converter-web-downloads = Descargas del navegador
-converter-web-output-hint = Sin una carpeta elegida, el navegador descarga cada archivo convertido. Las etiquetas y las carátulas no se copian en el navegador.
+converter-web-output-hint = Sin una carpeta elegida, el navegador descarga los archivos convertidos: uno tal cual, varios en un solo zip. Las etiquetas y las carátulas no se copian en el navegador.
 converter-web-too-large = { $count ->
     [one] Un archivo es demasiado grande para abrirlo en el navegador y se omitió.
    *[other] { $count } archivos son demasiado grandes para abrirlos en el navegador y se omitieron.
@@ -1163,6 +1164,9 @@ settings-loved-synced = Canciones favoritas sincronizadas: { $added } añadidas 
 settings-pick-folder-title = Seleccionar directorio de música
 settings-add-folder-failed = No se pudo añadir la carpeta: { $reason }
 settings-folder-access-denied = No se concedió el acceso a la carpeta
+android-no-activity = La aplicación no tiene ninguna actividad
+android-edit-no-grant = Aulos no puede modificar archivos de esta carpeta. Vuelve a añadir la carpeta en Ajustes › Biblioteca y permite el acceso.
+android-edit-no-source = Este archivo se abrió sin permiso para modificarlo, por lo que sus etiquetas no se guardaron. Añade su carpeta en Ajustes › Biblioteca en su lugar.
 settings-folders-need-access-subject = Las carpetas de música
 settings-folders-need-access-suffix = necesitan tu permiso para volver a leerse
 settings-folders-repick-notice = Elige de nuevo tu carpeta de música en Ajustes › Biblioteca para reproducir tus archivos
@@ -1453,6 +1457,10 @@ app-toast-station-save-failed = No se pudo guardar la emisora: { $reason }
 app-toast-station-play-failed = No se pudo reproducir la emisora: { $reason }
 app-toast-visualizer-needs-gpu = El visualizador necesita el renderizador por GPU
 app-web-start-failed = Aulos no pudo iniciarse: este navegador necesita WebGL2 o WebGPU.
+open-browser-failed = No se pudo abrir el navegador: { $reason }
+open-browser-tab-blocked = No se pudo abrir el navegador: se bloqueó la pestaña nueva
+open-path-failed = No se pudo abrir { $path }: { $reason }
+open-path-unsupported = Los archivos y carpetas locales no se pueden abrir desde el navegador
 
 # now bar
 nowbar-nothing-playing = Nada en reproducción

@@ -475,6 +475,7 @@ notify-track-change = Сповіщення про зміну композиці�
 notify-track-change-description = Показувати обкладинку та відомості про композицію, коли вікно у фоні.
 inhibit-suspend = Не засинати під час відтворення
 inhibit-suspend-description = Не давати комп’ютеру засинати, а екрану гаснути, поки грає музика.
+inhibit-reason = Відтворення музики
 background-playback = Продовжувати відтворення після закриття вікна
 background-playback-description = Закриття вікна згортає Aulos, поки грає музика, замість виходу.
 
@@ -1256,7 +1257,7 @@ converter-filter-name = Аудіо, відео та CUE-файли
 converter-pick-files-title = Виберіть аудіо- чи відеофайли або CUE-образ
 converter-pick-folder-title = Виберіть теку виводу
 converter-web-downloads = Завантаження браузера
-converter-web-output-hint = Якщо теку не вибрано, браузер завантажує кожен перетворений файл. Теги й обкладинки в браузері не копіюються.
+converter-web-output-hint = Якщо теку не вибрано, браузер завантажує перетворені файли: один файл як є, кілька — одним zip-архівом. Теги й обкладинки в браузері не копіюються.
 converter-web-too-large = { $count ->
     [one] Один файл завеликий для відкриття в браузері й був пропущений.
     [few] { $count } файли завеликі для відкриття в браузері й були пропущені.
@@ -1289,6 +1290,9 @@ settings-loved-synced = Улюблені композиції синхроніз
 settings-pick-folder-title = Виберіть теку з музикою
 settings-add-folder-failed = Не вдалося додати теку: { $reason }
 settings-folder-access-denied = Доступ до теки не надано
+android-no-activity = У застосунку немає активності
+android-edit-no-grant = Aulos не може змінювати файли в цій теці. Додайте теку знову в Налаштування › Бібліотека та дозвольте доступ.
+android-edit-no-source = Цей файл відкрито без дозволу на зміну, тому його теги не збережено. Натомість додайте його теку в Налаштування › Бібліотека.
 settings-folders-need-access-subject = Теки з музикою
 settings-folders-need-access-suffix = потребують вашого дозволу на повторне читання
 settings-folders-repick-notice = Виберіть теку з музикою знову в Налаштування › Бібліотека, щоб відтворювати файли
@@ -1595,6 +1599,10 @@ app-toast-station-save-failed = Не вдалося зберегти станц�
 app-toast-station-play-failed = Не вдалося відтворити станцію: { $reason }
 app-toast-visualizer-needs-gpu = Візуалізатору потрібен GPU-рендерер
 app-web-start-failed = Не вдалося запустити Aulos: цьому браузеру потрібен WebGL2 або WebGPU.
+open-browser-failed = Не вдалося відкрити браузер: { $reason }
+open-browser-tab-blocked = Не вдалося відкрити браузер: нову вкладку заблоковано
+open-path-failed = Не вдалося відкрити { $path }: { $reason }
+open-path-unsupported = Локальні файли й теки не можна відкрити з браузера
 
 # now bar
 nowbar-nothing-playing = Нічого не грає

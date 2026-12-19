@@ -407,6 +407,7 @@ notify-track-change = Notificações de troca de faixa
 notify-track-change-description = Mostra a capa e os detalhes da faixa quando a janela está em segundo plano.
 inhibit-suspend = Impedir suspensão durante a reprodução
 inhibit-suspend-description = Mantém o computador ativo e a tela acesa enquanto a música toca.
+inhibit-reason = Tocando música
 background-playback = Continuar reproduzindo ao fechar a janela
 background-playback-description = Fechar a janela minimiza o Aulos enquanto a música toca, em vez de sair.
 
@@ -1135,7 +1136,7 @@ converter-filter-name = Arquivos de áudio, vídeo e CUE
 converter-pick-files-title = Selecione arquivos de áudio ou vídeo, ou uma CUE sheet
 converter-pick-folder-title = Selecione a pasta de saída
 converter-web-downloads = Downloads do navegador
-converter-web-output-hint = Sem uma pasta escolhida, o navegador baixa cada arquivo convertido. Tags e capas não são copiadas no navegador.
+converter-web-output-hint = Sem uma pasta escolhida, o navegador baixa os arquivos convertidos: um arquivo como está, vários em um único zip. Tags e capas não são copiadas no navegador.
 converter-web-too-large = { $count ->
     [one] Um arquivo é grande demais para abrir no navegador e foi ignorado.
    *[other] { $count } arquivos são grandes demais para abrir no navegador e foram ignorados.
@@ -1164,6 +1165,9 @@ settings-loved-synced = Faixas curtidas sincronizadas: { $added } adicionadas aq
 settings-pick-folder-title = Selecionar diretório de música
 settings-add-folder-failed = Não foi possível adicionar a pasta: { $reason }
 settings-folder-access-denied = O acesso à pasta não foi concedido
+android-no-activity = O aplicativo não tem nenhuma atividade
+android-edit-no-grant = O Aulos não pode alterar arquivos desta pasta. Adicione a pasta novamente em Configurações › Biblioteca e permita o acesso.
+android-edit-no-source = Este arquivo foi aberto sem permissão para alterá-lo, por isso suas tags não foram salvas. Adicione a pasta dele em Configurações › Biblioteca.
 settings-folders-need-access-subject = Pastas de música
 settings-folders-need-access-suffix = precisam da sua permissão para serem lidas novamente
 settings-folders-repick-notice = Escolha sua pasta de música novamente em Configurações › Biblioteca para tocar seus arquivos
@@ -1455,6 +1459,10 @@ app-toast-station-save-failed = Não foi possível salvar a estação: { $reason
 app-toast-station-play-failed = Não foi possível tocar a estação: { $reason }
 app-toast-visualizer-needs-gpu = O visualizador precisa do renderizador por GPU
 app-web-start-failed = Não foi possível iniciar o Aulos: este navegador precisa de WebGL2 ou WebGPU.
+open-browser-failed = Não foi possível abrir o navegador: { $reason }
+open-browser-tab-blocked = Não foi possível abrir o navegador: a nova guia foi bloqueada
+open-path-failed = Não foi possível abrir { $path }: { $reason }
+open-path-unsupported = Arquivos e pastas locais não podem ser abertos pelo navegador
 
 # now bar
 nowbar-nothing-playing = Nada tocando

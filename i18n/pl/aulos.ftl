@@ -468,6 +468,7 @@ notify-track-change = Powiadomienia o zmianie utworu
 notify-track-change-description = Pokazuj okładkę i szczegóły utworu, gdy okno działa w tle.
 inhibit-suspend = Zapobiegaj usypianiu podczas odtwarzania
 inhibit-suspend-description = Nie pozwalaj komputerowi zasnąć ani wygasić ekranu, gdy gra muzyka.
+inhibit-reason = Odtwarzanie muzyki
 background-playback = Graj dalej po zamknięciu okna
 background-playback-description = Zamknięcie okna minimalizuje Aulos podczas odtwarzania zamiast kończyć program.
 
@@ -1249,7 +1250,7 @@ converter-filter-name = Pliki audio, wideo i CUE
 converter-pick-files-title = Wybierz pliki audio lub wideo albo listę CUE
 converter-pick-folder-title = Wybierz folder wyjściowy
 converter-web-downloads = Pobrane w przeglądarce
-converter-web-output-hint = Bez wybranego folderu przeglądarka pobiera każdy przekonwertowany plik. Tagi i okładki nie są kopiowane w przeglądarce.
+converter-web-output-hint = Bez wybranego folderu przeglądarka pobiera przekonwertowane pliki: jeden plik bez zmian, kilka jako jeden plik zip. Tagi i okładki nie są kopiowane w przeglądarce.
 converter-web-too-large = { $count ->
     [one] Jeden plik jest zbyt duży, aby otworzyć go w przeglądarce, i został pominięty.
     [few] { $count } pliki są zbyt duże, aby otworzyć je w przeglądarce, i zostały pominięte.
@@ -1282,6 +1283,9 @@ settings-loved-synced = Zsynchronizowano ulubione utwory: { $added } dodano tuta
 settings-pick-folder-title = Wybierz katalog z muzyką
 settings-add-folder-failed = Nie udało się dodać folderu: { $reason }
 settings-folder-access-denied = Nie przyznano dostępu do folderu
+android-no-activity = Aplikacja nie ma aktywności
+android-edit-no-grant = Aulos nie może zmieniać plików w tym folderze. Dodaj folder ponownie w Ustawienia › Biblioteka i zezwól na dostęp.
+android-edit-no-source = Ten plik otwarto bez uprawnień do jego zmiany, więc jego tagi nie zostały zapisane. Dodaj zamiast tego jego folder w Ustawienia › Biblioteka.
 settings-folders-need-access-subject = Foldery z muzyką
 settings-folders-need-access-suffix = wymagają ponownego udzielenia zgody na odczyt
 settings-folders-repick-notice = Wybierz ponownie folder z muzyką w Ustawienia › Biblioteka, aby odtwarzać swoje pliki
@@ -1588,6 +1592,10 @@ app-toast-station-save-failed = Nie udało się zapisać stacji: { $reason }
 app-toast-station-play-failed = Nie udało się odtworzyć stacji: { $reason }
 app-toast-visualizer-needs-gpu = Wizualizacja wymaga renderera GPU
 app-web-start-failed = Nie udało się uruchomić Aulos: ta przeglądarka wymaga WebGL2 lub WebGPU.
+open-browser-failed = Nie udało się otworzyć przeglądarki: { $reason }
+open-browser-tab-blocked = Nie udało się otworzyć przeglądarki: nowa karta została zablokowana
+open-path-failed = Nie udało się otworzyć { $path }: { $reason }
+open-path-unsupported = Lokalnych plików i folderów nie można otwierać z przeglądarki
 
 # now bar
 nowbar-nothing-playing = Nic nie jest odtwarzane

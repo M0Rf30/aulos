@@ -230,8 +230,12 @@ pub async fn save(job: SaveJob) -> TaggerEvent {
     let SaveJob { file, path, tags } = job;
     let permit = SAVE_PERMITS.acquire().await;
     let result = blocking(move || {
-        tagcore::file::save(&path, &tags, &WriteOptions::default(), false)
-            .map_err(|e| e.to_string())
+        // Where the platform does not allow rewriting `path` (Android's scoped storage), this
+        // edits a scratch copy and hands it to the platform, or fails with its reason.
+        crate::edit_staging::edit_file(&path, |file| {
+            tagcore::file::save(file, &tags, &WriteOptions::default(), false)
+                .map_err(|e| e.to_string())
+        })
     })
     .await;
     drop(permit);

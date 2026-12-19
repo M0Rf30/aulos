@@ -8,8 +8,18 @@
 
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use aulos_core::paths::config_dir;
+
+/// A report is a few KiB (backtrace included); past this size the log is moved to `crash.log.old`
+/// (replacing the previous one) and a fresh one is started, so it cannot grow without bound over
+/// years of use.
+const MAX_LOG_BYTES: u64 = 256 * 1024;
+/// Reports written per run. A worker that panics in a loop would otherwise capture a backtrace
+/// (slow) and write it to disk on every iteration; the first few say everything.
+const MAX_REPORTS_PER_RUN: u32 = 16;
+static REPORTS: AtomicU32 = AtomicU32::new(0);
 
 /// The panic report file, next to the settings.
 fn crash_path() -> PathBuf {
@@ -32,6 +42,10 @@ pub fn install() {
     std::panic::set_hook(Box::new(move |info| {
         let path = crash_path();
         let thread = std::thread::current();
+        if REPORTS.fetch_add(1, Ordering::Relaxed) >= MAX_REPORTS_PER_RUN {
+            previous(info);
+            return;
+        }
         let report = format!(
             "Aulos {} panicked on thread '{}' ({}):\n{info}\n\n{}\n\n",
             env!("CARGO_PKG_VERSION"),
@@ -39,6 +53,7 @@ pub fn install() {
             std::env::consts::OS,
             std::backtrace::Backtrace::force_capture(),
         );
+        rotate(&path);
         let written = path
             .parent()
             .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
@@ -58,6 +73,14 @@ pub fn install() {
         let _ = written;
         previous(info);
     }));
+}
+
+/// Starts a new log when the current one is past [`MAX_LOG_BYTES`], keeping it as `crash.log.old`.
+/// A file that cannot be inspected or moved is no reason to lose the report: the append goes on.
+fn rotate(path: &std::path::Path) {
+    if std::fs::metadata(path).is_ok_and(|meta| meta.len() > MAX_LOG_BYTES) {
+        let _ = std::fs::rename(path, path.with_extension("log.old"));
+    }
 }
 
 /// Shows the panic message and the report's location. Blocks until dismissed, which is what

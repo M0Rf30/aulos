@@ -8,19 +8,25 @@ name: Release
 # does not publish, since there is no tag to attach a Release to; the tarballs
 # are kept as workflow artifacts.
 #
-# Targets: Linux x86_64/aarch64 (.tar.gz and a .flatpak bundle each), Windows x86_64 MSVC (.zip) and macOS
-# aarch64/x86_64 (.tar.gz) and Android (one universal .apk, when the signing
-# secrets are set). Linux is glibc only (a GUI app that dlopen()s
-# wayland/GPU libraries cannot be statically linked with musl). All builds are
-# native, there is no cross-compilation.
+# Targets: Linux x86_64/aarch64 (.tar.gz and a .flatpak bundle each), Windows x86_64 MSVC (.zip and
+# an installer .exe), macOS aarch64/x86_64 (a .dmg and .zip holding Aulos.app, plus a bare
+# .tar.gz) and Android (one universal .apk, when the signing secrets are set). Linux is glibc
+# only (a GUI app that dlopen()s wayland/GPU libraries cannot be statically linked with musl).
+# All builds are native, there is no cross-compilation.
 #
-# Features: release binaries are built with `--features visualizer`, so the
-# lactea visualizer ships enabled. lactea is pure Rust on wgpu (needs a Vulkan
-# or GL driver at runtime on Linux, Direct3D 12/Vulkan on Windows, Metal on
-# macOS). MPD audio capture goes through PipeWire and exists on Linux only, so
-# only the Linux binary links libpipewire-0.3.
-# `tokio-console` is deliberately left out: it replaces normal logging with a
-# debug server on port 6669 and is only meant for local debugging.
+# Publishing: the GitHub Release is created as soon as the desktop archives are built. The
+# Flatpak bundles and the APK are slower and more fragile, so a failure in them does not hold the
+# release back: the `attach` job adds whichever of them were built.
+#
+# Signing: the macOS app is signed ad hoc (no Apple Developer ID: Gatekeeper still asks on the
+# first launch). The Windows binary and installer are Authenticode-signed only when the
+# WINDOWS_CERT_BASE64 / WINDOWS_CERT_PASSWORD secrets are set. The APK needs its keystore secrets
+# and is signed in a step of its own, after everything was compiled.
+#
+# The visualizer: the desktop binaries ship it enabled (the app crate turns it on for
+# aulos-core). lactea is pure Rust on wgpu (needs a Vulkan or GL driver at runtime on Linux,
+# Direct3D 12/Vulkan on Windows, Metal on macOS). MPD audio capture goes through PipeWire and
+# exists on Linux only, so only the Linux binary links libpipewire-0.3.
 on:
   push:
     tags:
@@ -29,11 +35,12 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  FEATURES: visualizer
+  CARGO_APK_VERSION: 0.10.0
+  CARGO_BUNDLE_VERSION: 0.12.0
   # Native libraries needed by gpui-ce (xkbcommon incl. the X11 flavour, Wayland, XCB,
   # fontconfig, EGL/GLES headers; Vulkan itself is dlopen()ed at runtime), cpal (ALSA)
-  # and the `visualizer` feature (MPD capture: PipeWire/SPA; the lactea engine is pure
-  # Rust on wgpu and needs no extra dev packages). Per gpui-ce's SETUP.md, Ubuntu 24.04.
+  # and the visualizer (MPD capture: PipeWire/SPA; the lactea engine is pure Rust on wgpu and
+  # needs no extra dev packages). Per gpui-ce's SETUP.md, Ubuntu 24.04.
   APT_DEPS: >-
     pkg-config
     libxkbcommon-dev
@@ -57,7 +64,7 @@ concurrency:
   group: release
   cancel-in-progress: false
 
-# Least privilege by default; only the `release` job widens to `contents:
+# Least privilege by default; only `release` and `attach` widen to `contents:
 # write`.
 permissions:
   contents: read
@@ -72,21 +79,23 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install system dependencies
         run: |
           sudo apt-get update
+          # ffmpeg: the converter's MP3/Vorbis/AAC/ALAC encode tests run only when it is installed.
           # shellcheck disable=SC2086
-          sudo apt-get install -y $APT_DEPS
+          sudo apt-get install -y $APT_DEPS ffmpeg
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           components: rustfmt, clippy
 
       - name: Setup Rust cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           cache-on-failure: true
 
@@ -116,10 +125,10 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Run clippy
-        run: cargo clippy --all-targets --locked --features "$FEATURES" -- -D warnings
+        run: cargo clippy --all-targets --locked -- -D warnings
 
       - name: Run tests
-        run: cargo test --locked --features "$FEATURES"
+        run: cargo test --locked
 
   build:
     name: Build (${{ matrix.target }})
@@ -146,7 +155,7 @@ jobs:
     env:
       VERSION: ${{ needs.test.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install system dependencies
         if: runner.os == 'Linux'
@@ -156,16 +165,18 @@ jobs:
           sudo apt-get install -y $APT_DEPS
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
 
       - name: Setup Rust cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: release-${{ matrix.target }}
 
       - name: Build release
         shell: bash
-        run: cargo build --release --locked --features "$FEATURES"
+        run: cargo build --release --locked
 
       # The tarball unpacks to aulos-<version>-<target>/ with the binary next to
       # the justfile, so `sudo just install` works from inside the extracted
@@ -181,9 +192,25 @@ jobs:
           cp target/release/aulos LICENSE README.md justfile "dist/${name}/"
           cp -R resources "dist/${name}/resources"
           tar -C dist -czf "dist/${name}.tar.gz" "${name}"
+          rm -rf "dist/${name}"
           (cd dist && sha256sum "${name}.tar.gz" > "${name}.tar.gz.sha256")
           ls -l dist
-          echo "TARBALL=dist/${name}.tar.gz" >> "$GITHUB_ENV"
+
+      # Aulos.app: the binary, the icon and an Info.plist that lists the audio types for Finder's
+      # "Open With" (cargo-bundle, configured in crates/aulos/Cargo.toml). Signed ad hoc: that is
+      # what lets an app of this kind start on Apple silicon; there is no Developer ID, so
+      # Gatekeeper asks once on the first launch.
+      - name: Cache cargo-bundle
+        if: runner.os == 'macOS'
+        id: cargo-bundle
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cargo/bin/cargo-bundle
+          key: cargo-bundle-${{ matrix.target }}-${{ env.CARGO_BUNDLE_VERSION }}
+
+      - name: Install cargo-bundle
+        if: runner.os == 'macOS' && steps.cargo-bundle.outputs.cache-hit != 'true'
+        run: cargo install cargo-bundle --version "$CARGO_BUNDLE_VERSION" --locked
 
       - name: Package (macOS)
         if: runner.os == 'macOS'
@@ -192,12 +219,55 @@ jobs:
         run: |
           set -euo pipefail
           name="aulos-${VERSION}-${TARGET}"
+          (cd crates/aulos && cargo bundle --release)
+          app="target/release/bundle/osx/Aulos.app"
+          test -d "$app"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          mkdir -p dist "stage/dmg"
+          # The .zip keeps the bundle's permissions and symlinks (`ditto`, not `zip`).
+          ditto -c -k --keepParent "$app" "dist/${name}.zip"
+          cp -R "$app" stage/dmg/
+          ln -s /Applications stage/dmg/Applications
+          hdiutil create -volname "Aulos ${VERSION}" -srcfolder stage/dmg -ov -format UDZO "dist/${name}.dmg"
+          # The bare binary, for people who want to put it somewhere themselves.
           mkdir -p "dist/${name}"
           cp target/release/aulos LICENSE README.md "dist/${name}/"
           tar -C dist -czf "dist/${name}.tar.gz" "${name}"
-          (cd dist && shasum -a 256 "${name}.tar.gz" > "${name}.tar.gz.sha256")
+          rm -rf "dist/${name}"
+          (cd dist && shasum -a 256 "${name}.zip" "${name}.dmg" "${name}.tar.gz" | while read -r sum file; do echo "$sum  $file" > "$file.sha256"; done)
           ls -l dist
-          echo "TARBALL=dist/${name}.tar.gz" >> "$GITHUB_ENV"
+
+      - name: Check Windows signing certificate
+        if: runner.os == 'Windows'
+        id: wincert
+        shell: bash
+        env:
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if [ -n "$WINDOWS_CERT_BASE64" ] && [ -n "$WINDOWS_CERT_PASSWORD" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::WINDOWS_CERT_BASE64 / WINDOWS_CERT_PASSWORD not set: the Windows files are not signed"
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Compiled already: this step only signs finished files (after the build, so the build
+      # never sees the certificate).
+      - name: Sign aulos.exe
+        if: runner.os == 'Windows' && steps.wincert.outputs.present == 'true'
+        shell: bash
+        env:
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          echo "$WINDOWS_CERT_BASE64" | base64 -d > "$RUNNER_TEMP/aulos-cert.pfx"
+          signtool=$(find "/c/Program Files (x86)/Windows Kits/10/bin" -path '*/x64/signtool.exe' | sort -V | tail -1)
+          "$signtool" sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 \
+            /f "$RUNNER_TEMP/aulos-cert.pfx" /p "$WINDOWS_CERT_PASSWORD" target/release/aulos.exe
+          rm -f "$RUNNER_TEMP/aulos-cert.pfx"
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
@@ -210,17 +280,44 @@ jobs:
           mkdir -p "dist/${name}"
           cp target/release/aulos.exe LICENSE README.md "dist/${name}/"
           (cd dist && 7z a -tzip "${name}.zip" "${name}")
-          (cd dist && sha256sum "${name}.zip" > "${name}.zip.sha256")
+          rm -rf "dist/${name}"
+          # The installer: per-user by default, Start menu entry, uninstaller (Inno Setup).
+          choco install innosetup --no-progress -y
+          iscc=$(ls -1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe")
+          "$iscc" "-DAppVersion=${VERSION}" "-DSourceDir=$(pwd -W)" "-DOutputDir=$(pwd -W)\\dist" \
+            "-DOutputName=${name}-setup" packaging/windows/aulos.iss
           ls -l dist
-          echo "TARBALL=dist/${name}.zip" >> "$GITHUB_ENV"
+
+      - name: Sign the installer
+        if: runner.os == 'Windows' && steps.wincert.outputs.present == 'true'
+        shell: bash
+        env:
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          echo "$WINDOWS_CERT_BASE64" | base64 -d > "$RUNNER_TEMP/aulos-cert.pfx"
+          signtool=$(find "/c/Program Files (x86)/Windows Kits/10/bin" -path '*/x64/signtool.exe' | sort -V | tail -1)
+          "$signtool" sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 \
+            /f "$RUNNER_TEMP/aulos-cert.pfx" /p "$WINDOWS_CERT_PASSWORD" \
+            "dist/aulos-${VERSION}-${TARGET}-setup.exe"
+          rm -f "$RUNNER_TEMP/aulos-cert.pfx"
+
+      - name: Checksums (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          for f in *.zip *-setup.exe; do sha256sum "$f" > "$f.sha256"; done
+          ls -l
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: aulos-${{ matrix.target }}
-          path: |
-            ${{ env.TARBALL }}
-            ${{ env.TARBALL }}.sha256
+          path: dist/*
           if-no-files-found: error
 
   # One universal, release-signed APK (arm64-v8a + x86_64) so Obtainium and
@@ -228,6 +325,10 @@ jobs:
   # must never change between releases, or Android refuses the update: it comes
   # from the ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD secrets, and
   # the job is skipped (never debug-signed) while they are not set.
+  #
+  # Everything is compiled with a throwaway key (cargo-apk insists on one) and the APK is signed
+  # afterwards in a step of its own: the build scripts and proc macros of the whole dependency
+  # tree never run next to the release key.
   android:
     name: Build (Android)
     needs: test
@@ -236,15 +337,15 @@ jobs:
     env:
       VERSION: ${{ needs.test.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Check signing key
         id: key
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          CARGO_APK_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$CARGO_APK_RELEASE_KEYSTORE_PASSWORD" ]; then
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
             echo "::warning::ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD not set: no Android APK in this release"
             echo "present=false" >> "$GITHUB_OUTPUT"
           else
@@ -253,26 +354,32 @@ jobs:
 
       - name: Setup Rust toolchain
         if: steps.key.outputs.present == 'true'
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           targets: aarch64-linux-android,x86_64-linux-android
 
       - name: Setup Rust cache
         if: steps.key.outputs.present == 'true'
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: release-android
 
-      - name: Install cargo-apk
+      - name: Cache cargo-apk
         if: steps.key.outputs.present == 'true'
-        run: cargo install cargo-apk --locked
+        id: cargo-apk
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cargo/bin/cargo-apk
+          key: cargo-apk-${{ runner.os }}-${{ env.CARGO_APK_VERSION }}
 
-      # The only step that sees the signing secrets (cargo-apk and package.sh sign here).
-      - name: Build APK
+      - name: Install cargo-apk
+        if: steps.key.outputs.present == 'true' && steps.cargo-apk.outputs.cache-hit != 'true'
+        run: cargo install cargo-apk --version "$CARGO_APK_VERSION" --locked
+
+      # No secrets in this step: the key below is generated here and signs nothing that ships.
+      - name: Build APK (unsigned)
         if: steps.key.outputs.present == 'true'
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          CARGO_APK_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           set -euo pipefail
           export ANDROID_HOME=/usr/local/lib/android/sdk
@@ -280,23 +387,37 @@ jobs:
           export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" >/dev/null || true
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/aulos.keystore"
-          export CARGO_APK_RELEASE_KEYSTORE="$RUNNER_TEMP/aulos.keystore"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/throwaway.keystore" -storepass throwaway \
+            -keypass throwaway -alias throwaway -keyalg RSA -keysize 2048 -validity 1 -dname CN=throwaway
+          export CARGO_APK_RELEASE_KEYSTORE="$RUNNER_TEMP/throwaway.keystore"
+          export CARGO_APK_RELEASE_KEYSTORE_PASSWORD=throwaway
           cargo apk build --release -p aulos --lib
           # Adds the playback service (classes.dex + manifest <service>) and the
-          # activity (classes2.dex), and signs again with the same release key.
+          # activity (classes2.dex), then aligns; the result is left unsigned.
           crates/aulos/android/package.sh release
           crates/aulos/android/verify_apk.sh target/release/apk/aulos.apk
-          mkdir -p dist
+          rm -f "$RUNNER_TEMP/throwaway.keystore"
+
+      # The only step that sees the signing secrets. Nothing is compiled in it.
+      - name: Sign APK
+        if: steps.key.outputs.present == 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          export ANDROID_HOME=/usr/local/lib/android/sdk
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/aulos.keystore"
+          export ANDROID_KEYSTORE="$RUNNER_TEMP/aulos.keystore"
           # Named after the tag so Obtainium's version detection and the other
           # assets line up.
-          cp target/release/apk/aulos.apk "dist/aulos-${VERSION}-android.apk"
+          crates/aulos/android/sign.sh target/release/apk/aulos.apk "dist/aulos-${VERSION}-android.apk"
           (cd dist && sha256sum "aulos-${VERSION}-android.apk" > "aulos-${VERSION}-android.apk.sha256")
-          rm "$RUNNER_TEMP/aulos.keystore"
+          rm -f "$RUNNER_TEMP/aulos.keystore"
 
       - name: Upload artifact
         if: steps.key.outputs.present == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: aulos-android
           path: dist/aulos-${{ needs.test.outputs.version }}-android.apk*
@@ -318,10 +439,10 @@ jobs:
     env:
       VERSION: ${{ needs.test.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Cache Flatpak runtimes and build state
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.local/share/flatpak
@@ -352,7 +473,7 @@ jobs:
           ls -l dist
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: aulos-flatpak-${{ matrix.arch }}
           path: |
@@ -360,26 +481,29 @@ jobs:
             dist/*.flatpak.sha256
           if-no-files-found: error
 
+  # Publishes the desktop archives. It does not wait for the Flatpak bundles or the APK: those are
+  # the slowest and most fragile jobs, and the `attach` job adds them when they are done.
   release:
     name: Create Release
     # `workflow_dispatch` has no tag to attach a Release to; tarballs stay as
     # artifacts.
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [test, build, flatpak, android]
+    needs: [test, build]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     env:
       VERSION: ${{ needs.test.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: artifacts
+          pattern: aulos-*-*-*
           merge-multiple: true
 
       - name: Generate release notes
@@ -410,24 +534,13 @@ jobs:
             echo "|----------|--------------|------|"
             echo "| Linux | x86_64 | \`${x86}.tar.gz\` |"
             echo "| Linux | aarch64 | \`${arm}.tar.gz\` |"
-            echo "| Windows | x86_64 | \`${win}.zip\` |"
-            echo "| macOS | aarch64 (Apple silicon) | \`${macarm}.tar.gz\` |"
-            echo "| macOS | x86_64 (Intel) | \`${macx86}.tar.gz\` |"
-            echo "| Flatpak bundle | x86_64 | \`${base}-x86_64.flatpak\` |"
-            echo "| Flatpak bundle | aarch64 | \`${base}-aarch64.flatpak\` |"
-            if ls artifacts/*.apk >/dev/null 2>&1; then
-              echo "| Android | arm64-v8a, x86_64 | \`${base}-android.apk\` |"
-            fi
+            echo "| Windows | x86_64 | \`${win}-setup.exe\` (installer), \`${win}.zip\` |"
+            echo "| macOS | aarch64 (Apple silicon) | \`${macarm}.dmg\`, \`${macarm}.zip\` |"
+            echo "| macOS | x86_64 (Intel) | \`${macx86}.dmg\`, \`${macx86}.zip\` |"
             echo
-            echo "A \`.sha256\` file is published next to each archive."
+            echo "A \`.sha256\` file is published next to each file."
             echo
             echo "## Install"
-            echo
-            echo "### Flatpak (recommended on Linux, updates through \`flatpak update\`)"
-            echo
-            echo '```sh'
-            echo "flatpak install --user https://m0rf30.github.io/flatpak/io.github.m0rf30.aulos.flatpakref"
-            echo '```'
             echo
             echo "### Linux"
             echo
@@ -442,31 +555,19 @@ jobs:
             echo
             echo "### Windows"
             echo
-            echo "Unzip \`${win}.zip\` and run \`aulos.exe\`."
+            echo "Run \`${win}-setup.exe\` (installs for your user, no administrator needed),"
+            echo "or unzip \`${win}.zip\` and run \`aulos.exe\`."
             echo
             echo "### macOS"
             echo
-            echo '```sh'
-            echo "tar xzf ${macarm}.tar.gz"
-            echo "./${macarm}/aulos"
-            echo '```'
-            echo
-            echo "The binary is not code-signed; if Gatekeeper blocks it, run"
-            echo "\`xattr -d com.apple.quarantine aulos\` once."
-            if ls artifacts/*.apk >/dev/null 2>&1; then
-              echo
-              echo "### Android"
-              echo
-              echo "Install \`${base}-android.apk\` (Android 8.0+). Updates through"
-              echo "[Obtainium](https://github.com/ImranR98/Obtainium): add this repository"
-              echo "and it picks the single APK of each release. The package id is"
-              echo "\`io.github.m0rf30.aulos\`; the signing certificate is listed in the README."
-            fi
+            echo "Open \`${macarm}.dmg\` and drag Aulos to Applications. The app is signed ad hoc,"
+            echo "not notarized: on the first launch, right-click it and choose Open, or run"
+            echo "\`xattr -dr com.apple.quarantine /Applications/Aulos.app\` once."
           } > release-notes.md
           cat release-notes.md
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         with:
           name: aulos ${{ github.ref_name }}
           body_path: release-notes.md
@@ -475,15 +576,80 @@ jobs:
             artifacts/*.tar.gz.sha256
             artifacts/*.zip
             artifacts/*.zip.sha256
-            artifacts/*.apk
-            artifacts/*.apk.sha256
-            artifacts/*.flatpak
-            artifacts/*.flatpak.sha256
+            artifacts/*.dmg
+            artifacts/*.dmg.sha256
+            artifacts/*.exe
+            artifacts/*.exe.sha256
           generate_release_notes: false
+
+  # Adds the Flatpak bundles and the APK to the release once they exist, whatever happened to the
+  # other of the two. Skipped jobs (the APK without a signing key) and failed ones just add nothing.
+  attach:
+    name: Attach bundles
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/') && needs.release.result == 'success' }}
+    needs: [test, release, flatpak, android]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.test.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download Flatpak bundles
+        if: needs.flatpak.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: artifacts
+          pattern: aulos-flatpak-*
+          merge-multiple: true
+
+      - name: Download APK
+        if: needs.android.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: artifacts
+          name: aulos-android
+
+      - name: Upload to the release
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(artifacts/*)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::warning::no Flatpak bundle or APK was built for this release"
+            exit 0
+          fi
+          gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+          base="aulos-${VERSION}"
+          {
+            gh release view "$GITHUB_REF_NAME" --json body --jq .body --repo "$GITHUB_REPOSITORY"
+            echo
+            if ls artifacts/*.flatpak >/dev/null 2>&1; then
+              echo "### Flatpak (recommended on Linux, updates through \`flatpak update\`)"
+              echo
+              echo '```sh'
+              echo "flatpak install --user https://m0rf30.github.io/flatpak/io.github.m0rf30.aulos.flatpakref"
+              echo '```'
+              echo
+              echo "Offline bundles: \`${base}-x86_64.flatpak\`, \`${base}-aarch64.flatpak\`."
+              echo
+            fi
+            if ls artifacts/*.apk >/dev/null 2>&1; then
+              echo "### Android"
+              echo
+              echo "Install \`${base}-android.apk\` (Android 8.0+, arm64-v8a and x86_64). Updates through"
+              echo "[Obtainium](https://github.com/ImranR98/Obtainium): add this repository"
+              echo "and it picks the single APK of each release. The package id is"
+              echo "\`io.github.m0rf30.aulos\`; the signing certificate is listed in the README."
+            fi
+          } > release-body.md
+          gh release edit "$GITHUB_REF_NAME" --notes-file release-body.md --repo "$GITHUB_REPOSITORY"
 
       # Publishes the new bundles to the Flatpak repository right away. Without
       # the token the repository's own 30-minute check picks the release up.
       - name: Trigger Flatpak repository rebuild
+        if: needs.flatpak.result == 'success'
         env:
           GH_TOKEN: ${{ secrets.FLATPAK_DISPATCH_TOKEN }}
         run: |

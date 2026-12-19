@@ -367,6 +367,7 @@ notify-track-change = トラック変更の通知
 notify-track-change-description = ウィンドウがバックグラウンドにあるとき、カバーアートとトラックの詳細を表示します。
 inhibit-suspend = 再生中はスリープを防止
 inhibit-suspend-description = 音楽の再生中はコンピューターを起動したままにし、画面が暗くならないようにします。
+inhibit-reason = 音楽を再生中
 background-playback = ウィンドウを閉じても再生を続ける
 background-playback-description = 音楽の再生中にウィンドウを閉じると、終了せず Aulos を最小化します。
 
@@ -998,7 +999,7 @@ converter-filter-name = オーディオ、動画、CUE ファイル
 converter-pick-files-title = オーディオ／動画ファイルまたは CUE シートを選択
 converter-pick-folder-title = 出力フォルダーを選択
 converter-web-downloads = ブラウザーのダウンロード
-converter-web-output-hint = フォルダーを選択しない場合、ブラウザーが変換した各ファイルをダウンロードします。タグとカバーはブラウザーではコピーされません。
+converter-web-output-hint = フォルダーを選択しない場合、ブラウザーは変換したファイルをダウンロードします。1 ファイルはそのまま、複数ファイルは 1 つの zip になります。タグとカバーはブラウザーではコピーされません。
 converter-web-too-large = { $count ->
    *[other] { $count } 個のファイルはサイズが大きすぎてブラウザーで開けないため、スキップされました。
 }
@@ -1022,6 +1023,9 @@ settings-loved-synced = 「お気に入り」トラックを同期しました: 
 settings-pick-folder-title = ミュージックディレクトリを選択
 settings-add-folder-failed = フォルダーを追加できませんでした: { $reason }
 settings-folder-access-denied = フォルダへのアクセスが許可されませんでした
+android-no-activity = アプリにアクティビティがありません
+android-edit-no-grant = Aulos はこのフォルダー内のファイルを変更できません。設定 › ライブラリでフォルダーをもう一度追加し、アクセスを許可してください。
+android-edit-no-source = このファイルは変更の許可なしで開かれたため、タグは保存されませんでした。代わりに、設定 › ライブラリでそのフォルダーを追加してください。
 settings-folders-need-access-subject = ミュージックフォルダー
 settings-folders-need-access-suffix = は、再度読み取るために許可が必要です
 settings-folders-repick-notice = ファイルを再生するには、設定 › ライブラリでミュージックフォルダーをもう一度選択してください
@@ -1280,6 +1284,10 @@ app-toast-station-save-failed = 放送局を保存できませんでした: { $r
 app-toast-station-play-failed = 放送局を再生できませんでした: { $reason }
 app-toast-visualizer-needs-gpu = ビジュアライザーには GPU レンダラーが必要です
 app-web-start-failed = Aulos を起動できませんでした: このブラウザーには WebGL2 または WebGPU が必要です。
+open-browser-failed = ブラウザーを開けませんでした: { $reason }
+open-browser-tab-blocked = ブラウザーを開けませんでした: 新しいタブがブロックされました
+open-path-failed = { $path } を開けませんでした: { $reason }
+open-path-unsupported = ローカルのファイルやフォルダーはブラウザーから開けません
 
 # now bar
 nowbar-nothing-playing = 再生中の曲はありません

@@ -407,6 +407,7 @@ notify-track-change = Notifiche di cambio brano
 notify-track-change-description = Mostra copertina e dettagli del brano quando la finestra è in secondo piano.
 inhibit-suspend = Impedisci la sospensione durante la riproduzione
 inhibit-suspend-description = Mantiene il computer attivo e lo schermo acceso mentre la musica è in riproduzione.
+inhibit-reason = Riproduzione musicale
 background-playback = Continua la riproduzione a finestra chiusa
 background-playback-description = Chiudendo la finestra, Aulos viene ridotto a icona durante la riproduzione invece di uscire.
 
@@ -1134,7 +1135,7 @@ converter-filter-name = File audio, video e CUE
 converter-pick-files-title = Seleziona file audio o video, o un file CUE
 converter-pick-folder-title = Seleziona la cartella di output
 converter-web-downloads = Download del browser
-converter-web-output-hint = Senza una cartella scelta, il browser scarica ogni file convertito. Tag e copertine non vengono copiati nel browser.
+converter-web-output-hint = Senza una cartella scelta, il browser scarica i file convertiti: un file così com'è, più file in un unico zip. Tag e copertine non vengono copiati nel browser.
 converter-web-too-large = { $count ->
     [one] Un file è troppo grande per essere aperto nel browser ed è stato saltato.
    *[other] { $count } file sono troppo grandi per essere aperti nel browser e sono stati saltati.
@@ -1163,6 +1164,9 @@ settings-loved-synced = Brani preferiti sincronizzati: { $added } aggiunti qui, 
 settings-pick-folder-title = Seleziona la cartella musicale
 settings-add-folder-failed = Impossibile aggiungere la cartella: { $reason }
 settings-folder-access-denied = L'accesso alla cartella non è stato concesso
+android-no-activity = L'app non ha alcuna attività
+android-edit-no-grant = Aulos non può modificare i file di questa cartella. Aggiungi di nuovo la cartella in Impostazioni › Libreria e consenti l'accesso.
+android-edit-no-source = Questo file è stato aperto senza il permesso di modificarlo, quindi i suoi tag non sono stati salvati. Aggiungi invece la sua cartella in Impostazioni › Libreria.
 settings-folders-need-access-subject = Le cartelle musicali
 settings-folders-need-access-suffix = richiedono il tuo permesso per essere lette di nuovo
 settings-folders-repick-notice = Scegli di nuovo la cartella musicale in Impostazioni › Libreria per riprodurre i tuoi file
@@ -1454,6 +1458,10 @@ app-toast-station-save-failed = Impossibile salvare la stazione: { $reason }
 app-toast-station-play-failed = Impossibile riprodurre la stazione: { $reason }
 app-toast-visualizer-needs-gpu = Il visualizzatore richiede il renderer GPU
 app-web-start-failed = Impossibile avviare Aulos: questo browser richiede WebGL2 o WebGPU.
+open-browser-failed = Impossibile aprire il browser: { $reason }
+open-browser-tab-blocked = Impossibile aprire il browser: la nuova scheda è stata bloccata
+open-path-failed = Impossibile aprire { $path }: { $reason }
+open-path-unsupported = I file e le cartelle locali non possono essere aperti dal browser
 
 # now bar
 nowbar-nothing-playing = Nessuna riproduzione

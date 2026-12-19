@@ -17,8 +17,12 @@
 use crate::player::PlaybackState;
 use std::sync::Arc;
 
-/// Human-readable reason shown by the desktop in its "inhibited by" lists.
-pub const REASON: &str = "Playing music";
+/// Human-readable reason shown by the desktop in its "inhibited by" lists, in the user's
+/// language.
+#[must_use]
+pub fn reason() -> String {
+    crate::fl!("inhibit-reason")
+}
 
 /// Whether an inhibition should be held right now: the user enabled it, and
 /// audio is audibly playing through the local engine. (Paused/stopped

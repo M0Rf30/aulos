@@ -75,7 +75,8 @@ pub fn run() {
         // SAFETY: first statement of `run`, before this process starts any thread.
         unsafe { std::env::set_var("TOKIO_WORKER_THREADS", "2") };
     }
-    aulos_core::desktop::stream_identity::apply();
+    // SAFETY: still before this process starts any thread (see above).
+    unsafe { aulos_core::desktop::stream_identity::apply() };
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     heap::limit_arenas();
     let log = tracing_subscriber::fmt().with_env_filter(
@@ -139,7 +140,9 @@ pub fn run() {
             // Small enough for the mini player (360 x 176 dp); saved geometry is still clamped to
             // `host::MIN_WINDOW_SIZE` so a restart never reopens at mini size.
             window_min_size: Some(size(px(360.0), px(176.0))),
-            app_id: Some("aulos".into()),
+            // The desktop entry's id: the compositor matches windows to the launcher, icon and
+            // pinned entry by it (Wayland `app_id`, X11 `WM_CLASS`).
+            app_id: Some(aulos_core::config::APP_ID.into()),
             ..Default::default()
         };
         let window = cx
@@ -211,7 +214,6 @@ pub fn run_web() {
         // The saved library and music folders come back before the session opens its database.
         aulos_core::web_fs::init().await;
         // So do the presets the user imported for the visualizer.
-        #[cfg(feature = "visualizer")]
         aulos_core::visualizer::source::restore().await;
 
         gpui_platform::application().run(move |cx: &mut App| {

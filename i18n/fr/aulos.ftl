@@ -407,6 +407,7 @@ notify-track-change = Notifications de changement de titre
 notify-track-change-description = Affiche la pochette et les détails du titre lorsque la fenêtre est en arrière-plan.
 inhibit-suspend = Empêcher la veille pendant la lecture
 inhibit-suspend-description = Maintient l'ordinateur éveillé et l'écran allumé pendant la lecture de musique.
+inhibit-reason = Lecture de musique
 background-playback = Continuer la lecture à la fermeture de la fenêtre
 background-playback-description = Fermer la fenêtre réduit Aulos au lieu de quitter tant que de la musique est en lecture.
 
@@ -1134,7 +1135,7 @@ converter-filter-name = Fichiers audio, vidéo et CUE
 converter-pick-files-title = Sélectionner des fichiers audio ou vidéo, ou une feuille CUE
 converter-pick-folder-title = Sélectionner le dossier de sortie
 converter-web-downloads = Téléchargements du navigateur
-converter-web-output-hint = Sans dossier choisi, le navigateur télécharge chaque fichier converti. Les tags et les pochettes ne sont pas copiés dans le navigateur.
+converter-web-output-hint = Sans dossier choisi, le navigateur télécharge les fichiers convertis : un fichier tel quel, plusieurs dans un seul zip. Les tags et les pochettes ne sont pas copiés dans le navigateur.
 converter-web-too-large = { $count ->
     [one] Un fichier est trop volumineux pour être ouvert dans le navigateur et a été ignoré.
    *[other] { $count } fichiers sont trop volumineux pour être ouverts dans le navigateur et ont été ignorés.
@@ -1163,6 +1164,9 @@ settings-loved-synced = Titres aimés synchronisés : { $added } ajoutés ici, {
 settings-pick-folder-title = Sélectionner le dossier de musique
 settings-add-folder-failed = Impossible d’ajouter le dossier : { $reason }
 settings-folder-access-denied = L’accès au dossier n’a pas été accordé
+android-no-activity = L’application n’a aucune activité
+android-edit-no-grant = Aulos n’a pas le droit de modifier les fichiers de ce dossier. Ajoutez de nouveau le dossier dans Réglages › Bibliothèque et autorisez l’accès.
+android-edit-no-source = Ce fichier a été ouvert sans autorisation de modification, ses tags n’ont donc pas été enregistrés. Ajoutez plutôt son dossier dans Réglages › Bibliothèque.
 settings-folders-need-access-subject = Les dossiers de musique
 settings-folders-need-access-suffix = nécessitent votre autorisation pour être lus à nouveau
 settings-folders-repick-notice = Sélectionnez à nouveau votre dossier de musique dans Réglages › Bibliothèque pour lire vos fichiers
@@ -1455,6 +1459,10 @@ app-toast-station-play-failed = Impossible de lire la station : { $reason }
 
 app-toast-visualizer-needs-gpu = Le visualiseur nécessite le moteur de rendu GPU
 app-web-start-failed = Aulos n’a pas pu démarrer : ce navigateur nécessite WebGL2 ou WebGPU.
+open-browser-failed = Impossible d’ouvrir le navigateur : { $reason }
+open-browser-tab-blocked = Impossible d’ouvrir le navigateur : le nouvel onglet a été bloqué
+open-path-failed = Impossible d’ouvrir { $path } : { $reason }
+open-path-unsupported = Les fichiers et dossiers locaux ne peuvent pas être ouverts depuis le navigateur
 
 # now bar
 nowbar-nothing-playing = Aucune lecture

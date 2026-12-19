@@ -407,6 +407,7 @@ notify-track-change = Parça değişikliği bildirimleri
 notify-track-change-description = Pencere arka plandayken kapak resmini ve parça ayrıntılarını gösterir.
 inhibit-suspend = Oynatırken uykuya geçmeyi engelle
 inhibit-suspend-description = Müzik çalarken bilgisayarı uyanık tutar ve ekranın boşa çıkmasını engeller.
+inhibit-reason = Müzik çalınıyor
 background-playback = Pencere kapatıldığında çalmaya devam et
 background-playback-description = Müzik çalarken pencereyi kapatmak Aulos'tan çıkmak yerine küçültür.
 
@@ -1134,7 +1135,7 @@ converter-filter-name = Ses, video ve CUE dosyaları
 converter-pick-files-title = Ses veya video dosyalarını ya da bir CUE dosyasını seçin
 converter-pick-folder-title = Çıktı klasörünü seçin
 converter-web-downloads = Tarayıcı indirmeleri
-converter-web-output-hint = Klasör seçilmezse tarayıcı dönüştürülen her dosyayı indirir. Etiketler ve kapaklar tarayıcıda kopyalanmaz.
+converter-web-output-hint = Klasör seçilmezse tarayıcı dönüştürülen dosyaları indirir: tek dosya olduğu gibi, birden çok dosya tek bir zip olarak. Etiketler ve kapaklar tarayıcıda kopyalanmaz.
 converter-web-too-large = { $count ->
     [one] Bir dosya tarayıcıda açılamayacak kadar büyük olduğu için atlandı.
    *[other] { $count } dosya tarayıcıda açılamayacak kadar büyük olduğu için atlandı.
@@ -1163,6 +1164,9 @@ settings-loved-synced = Sevilen parçalar eşitlendi: buraya { $added } eklendi,
 settings-pick-folder-title = Müzik Dizinini Seçin
 settings-add-folder-failed = Klasör eklenemedi: { $reason }
 settings-folder-access-denied = Klasör erişimi verilmedi
+android-no-activity = Uygulamanın etkinliği yok
+android-edit-no-grant = Aulos bu klasördeki dosyaları değiştiremez. Klasörü Ayarlar › Kitaplık'tan yeniden ekleyin ve erişime izin verin.
+android-edit-no-source = Bu dosya değiştirme izni olmadan açıldığı için etiketleri kaydedilmedi. Bunun yerine klasörünü Ayarlar › Kitaplık'tan ekleyin.
 settings-folders-need-access-subject = Müzik klasörleri
 settings-folders-need-access-suffix = yeniden okunmak için izninize ihtiyaç duyuyor
 settings-folders-repick-notice = Dosyalarınızı oynatmak için Ayarlar › Kitaplık'tan müzik klasörünüzü yeniden seçin
@@ -1453,6 +1457,10 @@ app-toast-station-save-failed = İstasyon kaydedilemedi: { $reason }
 app-toast-station-play-failed = İstasyon oynatılamadı: { $reason }
 app-toast-visualizer-needs-gpu = Görselleştirici için GPU oluşturucusu gerekir
 app-web-start-failed = Aulos başlatılamadı: bu tarayıcı WebGL2 veya WebGPU gerektirir.
+open-browser-failed = Tarayıcı açılamadı: { $reason }
+open-browser-tab-blocked = Tarayıcı açılamadı: yeni sekme engellendi
+open-path-failed = { $path } açılamadı: { $reason }
+open-path-unsupported = Yerel dosya ve klasörler tarayıcıdan açılamaz
 
 # now bar
 nowbar-nothing-playing = Çalan bir şey yok

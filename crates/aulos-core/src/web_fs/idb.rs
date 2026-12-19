@@ -179,12 +179,34 @@ pub(super) async fn get(key: &str) -> Result<Option<JsValue>, String> {
 /// # Errors
 /// A message when IndexedDB is unavailable, full, or refused the value.
 pub(super) async fn put(key: &str, value: &JsValue) -> Result<(), String> {
+    put_with(key, || value.clone()).await
+}
+
+/// Stores `bytes` under `key` as a `Uint8Array`, resolving once the write is committed. The
+/// array is a view of `bytes` in wasm memory, not a copy: `put` clones the value before it
+/// returns, and nothing runs in between.
+///
+/// # Errors
+/// A message when IndexedDB is unavailable, full, or refused the value.
+pub(super) async fn put_bytes(key: &str, bytes: &[u8]) -> Result<(), String> {
+    put_with(key, || {
+        // SAFETY: the view is made, handed to `IDBObjectStore.put` (which structured-clones it
+        // synchronously) and dropped without any wasm allocation or call in between, so the
+        // memory it points into cannot move or be freed while it is alive.
+        unsafe { js_sys::Uint8Array::view(bytes) }.into()
+    })
+    .await
+}
+
+/// [`put`] with the value made at the last moment, after the connection is open, so it is only
+/// alive for the synchronous `put` call.
+async fn put_with(key: &str, value: impl FnOnce() -> JsValue) -> Result<(), String> {
     let db = open().await?;
     let tx = store_tx(&db, IdbTransactionMode::Readwrite)?;
     let (done, _handlers) = transaction_promise(&tx);
     if let Err(e) = tx
         .object_store(STORE)
-        .and_then(|store| store.put_with_key(value, &JsValue::from_str(key)))
+        .and_then(|store| store.put_with_key(&value(), &JsValue::from_str(key)))
     {
         // The handlers drop with this frame; the transaction may still fire.
         tx.set_oncomplete(None);

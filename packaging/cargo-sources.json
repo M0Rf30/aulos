@@ -5753,6 +5753,19 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/minicov/minicov-0.3.8.crate",
+        "sha256": "4869b6a491569605d66d3952bcdf03df789e5b536e5f0cf7758a7f08a55ae24d",
+        "dest": "cargo/vendor/minicov-0.3.8"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"4869b6a491569605d66d3952bcdf03df789e5b536e5f0cf7758a7f08a55ae24d\", \"files\": {}}",
+        "dest": "cargo/vendor/minicov-0.3.8",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/minimal-lexical/minimal-lexical-0.2.1.crate",
         "sha256": "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a",
         "dest": "cargo/vendor/minimal-lexical-0.2.1"
@@ -12219,6 +12232,45 @@
         "type": "inline",
         "contents": "{\"package\": \"3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e\", \"files\": {}}",
         "dest": "cargo/vendor/wasm-bindgen-shared-0.2.130",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/wasm-bindgen-test/wasm-bindgen-test-0.3.80.crate",
+        "sha256": "5b4913c0ade07e01ab574b20d2741538f070efa12cb7a1a1e2d5df6ea41cf522",
+        "dest": "cargo/vendor/wasm-bindgen-test-0.3.80"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"5b4913c0ade07e01ab574b20d2741538f070efa12cb7a1a1e2d5df6ea41cf522\", \"files\": {}}",
+        "dest": "cargo/vendor/wasm-bindgen-test-0.3.80",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/wasm-bindgen-test-macro/wasm-bindgen-test-macro-0.3.80.crate",
+        "sha256": "238071aa4c5b268e57d21018621a2e2403c29dd11c55dbdf790ed47fdb9241c0",
+        "dest": "cargo/vendor/wasm-bindgen-test-macro-0.3.80"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"238071aa4c5b268e57d21018621a2e2403c29dd11c55dbdf790ed47fdb9241c0\", \"files\": {}}",
+        "dest": "cargo/vendor/wasm-bindgen-test-macro-0.3.80",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/wasm-bindgen-test-shared/wasm-bindgen-test-shared-0.2.130.crate",
+        "sha256": "9ab365ce29ba0232367502b2894556ae77a9c214d33dbf453fdba7f586905918",
+        "dest": "cargo/vendor/wasm-bindgen-test-shared-0.2.130"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"9ab365ce29ba0232367502b2894556ae77a9c214d33dbf453fdba7f586905918\", \"files\": {}}",
+        "dest": "cargo/vendor/wasm-bindgen-test-shared-0.2.130",
         "dest-filename": ".cargo-checksum.json"
     },
     {

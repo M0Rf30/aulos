@@ -407,6 +407,7 @@ notify-track-change = Notifiche 'e cagno 'e traccia
 notify-track-change-description = Mmosta 'a copertina e 'e nfurmazione d' 'a traccia quanno 'a fenesta sta 'n sottofunno.
 inhibit-suspend = Nun fa durmì 'o cumputer mentre sona
 inhibit-suspend-description = Tène sbiglio 'o cumputer e nun fa stutà 'o schermo mentre sona 'a museca.
+inhibit-reason = Sunanno museca
 background-playback = Cuntinua a sunà quanno se chiude 'a fenesta
 background-playback-description = Chiudenno 'a fenesta, Aulos se rriduce a icona mentre sona 'a museca, nvece 'e asci.
 
@@ -424,7 +425,7 @@ props-source-radio = Radio 'n Internet
 props-source-podcast = Podcast
 props-codec = Codec
 props-bitrate = Bitrate
-props-sample-rate = Sample rate
+props-sample-rate = Frequenza 'e campionamento
 props-bit-depth = Profunnità 'e bit
 props-channels = Canale
 props-duration = Dorata
@@ -916,8 +917,8 @@ playlists-empty-body = Crea na playlist, custruisce na smart playlist cu 'e regu
 playlists-pick-title = Scegli na playlist
 playlists-pick-body = Seleziona na playlist a sinistra pe vedé 'e canzone soje.
 playlists-kind-playlist = Playlist
-playlists-kind-smart = Smart playlist
-playlists-kind-smart-label = Smart playlist
+playlists-kind-smart = Playlist ntelligente
+playlists-kind-smart-label = Playlist ntelligente
 playlists-edit-rules = Cagna 'e regule
 playlists-export = Esporta
 playlists-no-songs = Ancora nisciuna canzone. Aggiungi canzone d' 'o menu 'e quaisiasi traccia.
@@ -1134,7 +1135,7 @@ converter-filter-name = File audio, video e CUE
 converter-pick-files-title = Seleziona file audio o video, o nu file CUE
 converter-pick-folder-title = Seleziona 'a cartella 'e output
 converter-web-downloads = Download d' 'o browser
-converter-web-output-hint = Senza 'na cartella scelta, 'o browser scarreca ogni file cunvertuto. Tag e copertine nun se coppiano into 'o browser.
+converter-web-output-hint = Senza 'na cartella scelta, 'o browser scarreca 'e file cunvertute: nu file accussì comm'è, cchiù file dint'a nu zip sulo. Tag e copertine nun se coppiano into 'o browser.
 converter-web-too-large = { $count ->
     [one] 'Nu file è troppo gruosso pe se arapì into 'o browser e s'è saltato.
    *[other] { $count } file songo troppo gruossi pe se arapì into 'o browser e se songo saltate.
@@ -1163,6 +1164,9 @@ settings-loved-synced = Tracce 'mpiettate sincronizzate: { $added } aggiunte cc�
 settings-pick-folder-title = Seleziona 'a cartella d' â museca
 settings-add-folder-failed = Nun s'è pututa aggiungere 'a cartella: { $reason }
 settings-folder-access-denied = L'accesso â cartella nun è stato cuncesso
+android-no-activity = L'app nun tene nisciuna attività
+android-edit-no-grant = Aulos nun pò cagnà 'e file dint' a chesta cartella. Aggiungi n'ata vota 'a cartella dint' a Mpostazione › Libbreria e cunzente l'accesso.
+android-edit-no-source = Stu file s'è apierto senza 'o permesso 'e 'o cagnà, accussì 'e tag suoje nun s'hanno sarvato. Aggiungi invece 'a cartella soja dint' a Mpostazione › Libbreria.
 settings-folders-need-access-subject = 'E cartelle 'e museca
 settings-folders-need-access-suffix = hanno bisogno d' 'o permesso tujo pe se leggere n'ata vota
 settings-folders-repick-notice = Scegli n'ata vota 'a cartella 'e museca dint' a Mpostazione › Libbreria pe sunà 'e file tuoje
@@ -1453,6 +1457,10 @@ app-toast-station-save-failed = Nun s'è pututa sarvà 'a stazione: { $reason }
 app-toast-station-play-failed = Nun s'è pututa sunà 'a stazione: { $reason }
 app-toast-visualizer-needs-gpu = 'O visualizzatore ha bisogno d' ô renderer GPU
 app-web-start-failed = Aulos nun s'è pututo avvià: stu browser ha bisogno 'e WebGL2 o WebGPU.
+open-browser-failed = Nun s'è pututo arapì 'o browser: { $reason }
+open-browser-tab-blocked = Nun s'è pututo arapì 'o browser: 'a nova scheda è stata bluccata
+open-path-failed = Nun s'è pututo arapì { $path }: { $reason }
+open-path-unsupported = 'E file e 'e cartelle locali nun se ponno arapì d''o browser
 
 # now bar
 nowbar-nothing-playing = Nun sona niente
