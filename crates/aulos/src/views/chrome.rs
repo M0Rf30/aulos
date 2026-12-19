@@ -110,6 +110,14 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
         .flex_col()
         .size_full()
         .child(crate::widgets::gesture::hover_guard());
+    // Files dropped anywhere that has no drop zone of its own (the tag editor and the converter
+    // take theirs first) open in the player.
+    #[cfg(desktop)]
+    {
+        root = root.on_drop(cx.listener(|app, paths: &gpui::ExternalPaths, _, cx| {
+            app.open_dropped(paths.paths(), cx);
+        }));
+    }
     if !covered {
         root = root.child(app.frame.body.clone().cached(Body::style()));
         // The soft keyboard takes the lower part of the screen: the mini player and the tab bar

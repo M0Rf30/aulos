@@ -36,6 +36,26 @@ pub struct RowDrag {
     pub label: SharedString,
 }
 
+/// What travels while library rows are dragged out of a list: the rows themselves, for the
+/// queue (to append them) and a playlist (to add them).
+#[derive(Clone)]
+pub struct TrackDrag {
+    pub tracks: std::sync::Arc<Vec<std::sync::Arc<aulos_core::library::Track>>>,
+    pub label: SharedString,
+}
+
+/// Makes `row` start a [`TrackDrag`] when dragged.
+pub fn drag_tracks<E>(row: E, drag: TrackDrag) -> AnyElement
+where
+    E: StatefulInteractiveElement + IntoElement + 'static,
+{
+    row.on_drag(drag, |drag, _offset, _window, cx: &mut App| {
+        let label = drag.label.clone();
+        cx.new(|_| DragPreview { label })
+    })
+    .into_any_element()
+}
+
 /// The floating chip that follows the pointer during a [`RowDrag`].
 pub struct DragPreview {
     label: SharedString,

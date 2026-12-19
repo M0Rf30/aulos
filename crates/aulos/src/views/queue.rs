@@ -218,9 +218,14 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
 
     let hairline = || div().flex_none().h(dp(1.0)).bg(pal.stroke);
     let mut sheet = div()
+        .id("queue-sheet")
         .flex()
         .flex_col()
         .size_full()
+        .drag_over::<crate::widgets::TrackDrag>(move |s, _, _, _| s.bg(pal.surface_sel))
+        .on_drop(cx.listener(|app, drag: &crate::widgets::TrackDrag, _, cx| {
+            menus::drop_on_queue(app, drag, cx);
+        }))
         .child(header)
         .child(hairline());
 

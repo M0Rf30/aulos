@@ -48,6 +48,7 @@ pub mod properties;
 pub mod queue;
 pub mod radio;
 pub mod search;
+pub mod selection;
 pub mod settings;
 pub mod sidebar;
 pub mod songs;
@@ -83,6 +84,8 @@ pub struct State {
     pub albums: albums::State,
     pub artists: artists::State,
     pub songs: songs::State,
+    /// The rows picked in the current library list (cleared when the page changes).
+    pub selection: selection::Selection,
     pub genres: genres::State,
     pub folders: folders::State,
     pub playlists: playlists::State,
@@ -118,6 +121,7 @@ pub fn sheet_extent(app: &AulosApp, sheet: Sheet) -> (f32, f32, f32) {
 
 /// Starts whatever loading the page of `route` needs.
 pub fn enter(app: &mut AulosApp, route: &Route, cx: &mut Context<AulosApp>) {
+    app.views.selection.clear();
     match route {
         Route::Home => home::enter(app, cx),
         Route::Albums | Route::Album(_) => albums::enter(app, cx),
@@ -152,6 +156,27 @@ pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {
         Route::Converter => converter::on_key(app, key, cx),
         Route::Settings => settings::on_key(app, key, cx),
     }
+}
+
+/// Ctrl+A: picks every row of the library list on screen (songs, album and genre detail).
+pub fn select_all(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
+    let tracks: Vec<std::sync::Arc<aulos_core::library::Track>> = match &app.route {
+        Route::Songs => app.session.library.visible_tracks().to_vec(),
+        Route::Album(key) => app
+            .session
+            .library
+            .albums
+            .iter()
+            .find(|a| &a.cover_key == key)
+            .map(|a| a.tracks.clone())
+            .unwrap_or_default(),
+        Route::Genre(_) => genres::picked_rows(app),
+        _ => return,
+    };
+    app.views
+        .selection
+        .select_all(tracks.len(), |i| tracks.get(i).cloned());
+    cx.notify();
 }
 
 /// A library page of an unreachable source has nothing to show: the source's card replaces it.

@@ -50,6 +50,9 @@ favorite-add = Toevoegen aan favorieten
 favorite-remove = Verwijderen uit favorieten
 track-rate = Beoordeel met { $stars } van 5
 track-more = Meer acties
+selection-count = Geselecteerd: { $count }
+selection-clear = Selectie wissen
+rating-current = Beoordeling: { $stars } van 5
 rate-track = Beoordelen
 
 equalizer-section-preset = Voorinstelling
@@ -187,6 +190,7 @@ menu-edit-tags = Tags bewerken…
 menu-edit-album-tags = Albumtags bewerken…
 menu-lookup-musicbrainz = Opzoeken op MusicBrainz
 menu-scan-acoustid = Scannen met AcoustID
+menu-convert = Converteren…
 
 ## Radio
 radio = Radio
@@ -1424,6 +1428,9 @@ settings-kw-about = versie | licentie | GPL
 app-toast-undo = Ongedaan maken
 app-toast-allow = Toestaan
 toast-dismiss = Sluiten
+crash-stopped = Aulos is gestopt door een fout:
+crash-report-saved = De details zijn opgeslagen in:
+crash-attach = Voeg dat bestand toe aan je bugmelding.
 app-toast-queued =
     { $count ->
         [one] 1 nummer toegevoegd aan de wachtrij

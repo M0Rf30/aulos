@@ -50,6 +50,9 @@ favorite-add = Προσθήκη στα αγαπημένα
 favorite-remove = Αφαίρεση από τα αγαπημένα
 track-rate = Βαθμολογία { $stars } από 5
 track-more = Περισσότερες ενέργειες
+selection-count = Επιλεγμένα: { $count }
+selection-clear = Εκκαθάριση επιλογής
+rating-current = Βαθμολογία: { $stars } από 5
 rate-track = Βαθμολόγηση
 
 equalizer-section-preset = Προεπιλογή
@@ -187,6 +190,7 @@ menu-edit-tags = Επεξεργασία ετικετών…
 menu-edit-album-tags = Επεξεργασία ετικετών άλμπουμ…
 menu-lookup-musicbrainz = Αναζήτηση στο MusicBrainz
 menu-scan-acoustid = Σάρωση με AcoustID
+menu-convert = Μετατροπή…
 
 ## Radio
 radio = Ραδιόφωνο
@@ -1424,6 +1428,9 @@ settings-kw-about = έκδοση | άδεια χρήσης | GPL
 app-toast-undo = Αναίρεση
 app-toast-allow = Να επιτραπεί
 toast-dismiss = Απόρριψη
+crash-stopped = Το Aulos σταμάτησε λόγω σφάλματος:
+crash-report-saved = Οι λεπτομέρειες αποθηκεύτηκαν στο:
+crash-attach = Επισυνάψτε αυτό το αρχείο στην αναφορά σφάλματός σας.
 app-toast-queued =
     { $count ->
         [one] Προστέθηκε 1 κομμάτι στην ουρά

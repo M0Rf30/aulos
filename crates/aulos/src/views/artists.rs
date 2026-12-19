@@ -1,6 +1,7 @@
 //! The artists page: a grid / list of artists, and the artist detail route.
 
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use aulos_core::config::ViewMode;
@@ -10,7 +11,7 @@ use aulos_core::library::{Artist, Track};
 use aulos_core::provider::ProviderType;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    ScrollHandle, StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div, point,
+    Role, ScrollHandle, StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div, point,
     px, relative, uniform_list,
 };
 
@@ -20,9 +21,10 @@ use crate::overlay::MenuAnchor;
 use crate::route::Route;
 use crate::theme::{dp, font_mono, lerp_color, radius};
 use crate::widgets::{
-    Chip, Columns, ContextMenuExt, EmptyState, Icon, IconButton, Pill, PillKind, avatar, cover,
+    Chip, Columns, ContextMenuExt, ControlExt, EmptyState, Icon, IconButton, Pill, PillKind, avatar, cover,
     cover_scrim, cover_track_row, current_key, hero_gradient, icon, more_trigger, phone_more,
-    play_disc, scanning_banner, section_title, seed_colors, skeleton, title_count,
+    TrackAt, picked, play_disc, row_click, scanning_banner, section_title, seed_colors, selection_bar,
+    skeleton, title_count,
 };
 
 /// Height of the tinted hero gradient on detail pages.
@@ -49,8 +51,6 @@ pub struct State {
     detail: String,
     /// Derived data of the artist shown in the detail route.
     top: Option<TopTracks>,
-    /// Selected top-track row (`Track::key`).
-    selected: Option<String>,
     grid_scroll: UniformListScrollHandle,
     list_scroll: UniformListScrollHandle,
     detail_scroll: ScrollHandle,
@@ -445,6 +445,8 @@ fn artist_cell(
         }));
     div()
         .id(("artist", i))
+        .control(&pal, Role::Link)
+        .aria_label(name.clone())
         .group("acell")
         .flex()
         .flex_col()
@@ -560,6 +562,8 @@ pub(crate) fn artist_row_phone(
     );
     div()
         .id(("artist-row", i))
+        .control(&pal, Role::Link)
+        .aria_label(artist.name.clone())
         .flex()
         .flex_row()
         .items_center()
@@ -631,6 +635,8 @@ fn artist_row(
     };
     div()
         .id(("artist-row", i))
+        .control(&pal, Role::Link)
+        .aria_label(artist.name.clone())
         .flex()
         .flex_row()
         .items_center()
@@ -742,7 +748,6 @@ fn detail(app: &mut AulosApp, name: &str, cx: &mut Context<AulosApp>) -> AnyElem
         let state = &mut app.views.artists;
         state.detail = name.to_owned();
         state.bio_expanded = false;
-        state.selected = None;
         state.top = None;
     }
     let Some(idx) = app.session.library.find_artist(name) else {
@@ -954,13 +959,20 @@ fn top_tracks(app: &mut AulosApp, idx: usize, cx: &mut Context<AulosApp>) -> Any
         return div().into_any_element();
     }
     let current = current_key(app);
-    let selected = app.views.artists.selected.clone();
+    let at: TrackAt = {
+        let name = top_name.clone();
+        Rc::new(move |app, i| match &app.session.library.artist_top {
+            Some(t) if t.artist == name => t.tracks.get(i).cloned().map(Arc::new),
+            _ => None,
+        })
+    };
     let mut column = div()
         .flex()
         .flex_col()
         .gap(dp(6.0))
         .child(section_title(aulos_core::fl!("artists-top-tracks"), pal))
-        .child(div().h(dp(4.0)));
+        .child(div().h(dp(4.0)))
+        .children(selection_bar(app, cx));
     for (i, track) in ranked.iter().enumerate() {
         let key = track.key();
         column = column.child(cover_track_row(
@@ -972,11 +984,10 @@ fn top_tracks(app: &mut AulosApp, idx: usize, cx: &mut Context<AulosApp>) -> Any
             track.album.clone(),
             Columns::media(false, false),
             current.as_deref().is_some_and(|k| track.has_key(k)),
-            selected.as_deref().is_some_and(|k| track.has_key(k)),
-            move |app, _, _, cx| {
-                app.views.artists.selected = Some(key.clone());
+            picked(app, track),
+            row_click(i, track.clone(), at.clone(), move |app, cx| {
                 play_artist(app, idx, Some(&key), cx);
-            },
+            }),
         ));
     }
     column.into_any_element()
@@ -1119,6 +1130,8 @@ fn discography(app: &mut AulosApp, idx: usize, cx: &mut Context<AulosApp>) -> An
         grid = grid.child(
             div()
                 .id(("disc", i))
+                .control(&pal, Role::Link)
+                .aria_label(super::albums::card_label(album))
                 .group("dcard")
                 .flex()
                 .flex_col()
@@ -1177,18 +1190,16 @@ pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {
     }
     let at = app
         .views
-        .artists
-        .selected
-        .as_deref()
-        .and_then(|k| ranked.iter().position(|t| t.has_key(k)));
+        .selection
+        .cursor_in(&ranked, |t, k| t.has_key(k));
     match key {
         PageKey::Down => {
             let i = at.map_or(0, |i| (i + 1).min(ranked.len() - 1));
-            app.views.artists.selected = Some(ranked[i].key());
+            app.views.selection.move_to(i, Arc::new(ranked[i].clone()));
         }
         PageKey::Up => {
             let i = at.map_or(0, |i| i.saturating_sub(1));
-            app.views.artists.selected = Some(ranked[i].key());
+            app.views.selection.move_to(i, Arc::new(ranked[i].clone()));
         }
         PageKey::Confirm => {
             if let Some(i) = at {

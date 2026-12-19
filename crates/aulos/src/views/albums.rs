@@ -12,8 +12,8 @@ use aulos_core::library::queue_source::QueueSource;
 use aulos_core::library::release_kind::ReleaseKind;
 use gpui::{
     AnyElement, ClickEvent, Context, ElementId, FontWeight, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, ScrollHandle, Stateful, StatefulInteractiveElement, Styled,
-    UniformListScrollHandle, Window, div, point, px, relative, uniform_list,
+    ListAlignment, ListState, MouseButton, ParentElement, Role, Stateful,
+    StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div, px, relative, uniform_list,
 };
 
 use super::{PageKey, menus};
@@ -22,9 +22,10 @@ use crate::overlay::{CustomDialog, Menu, MenuAnchor};
 use crate::route::Route;
 use crate::theme::{Palette, dp, font_mono, radius};
 use crate::widgets::{
-    AnchorProbe, Chip, Columns, ContextMenuExt, EmptyState, Icon, Pill, PillKind, TrackHeader,
-    brand_mark, cover, cover_scrim, current_key, icon, keycap, more_trigger, play_disc,
-    quality_badge, quality_of, scanning_banner, skeleton, title_count, track_row,
+    AnchorProbe, ControlExt, Chip, Columns, ContextMenuExt, EmptyState, Icon, Pill, PillKind, TrackHeader,
+    brand_mark, cover, cover_scrim, current_key, icon, keycap, more_trigger, picked, play_disc,
+    quality_badge, quality_of, row_click, scanning_banner, selection_bar, skeleton, title_count,
+    track_row,
 };
 
 pub const MIN_CARD: f32 = 148.0;
@@ -35,25 +36,33 @@ pub const CARD_TEXT_H: f32 = 9.0 + 18.0 + 17.0;
 const LIST_ROW_H: f32 = 52.0;
 const LIST_HEADER_H: f32 = 32.0;
 
-#[derive(Default)]
 pub struct State {
     filter: AlbumFilter,
     cache: AlbumFilterCache,
     /// Cached `(cover_key, index in library.albums)` of the open album.
     detail: Option<(String, usize)>,
-    /// `Track::key` of the selected track in the album detail.
-    selected: Option<String>,
     grid_scroll: UniformListScrollHandle,
     list_scroll: UniformListScrollHandle,
-    detail_scroll: ScrollHandle,
+    /// The album detail's rows, virtualised (the hero is the first item).
+    detail_list: ListState,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            filter: AlbumFilter::default(),
+            cache: AlbumFilterCache::default(),
+            detail: None,
+            grid_scroll: UniformListScrollHandle::default(),
+            list_scroll: UniformListScrollHandle::default(),
+            detail_list: ListState::new(0, ListAlignment::Top, px(600.0)),
+        }
+    }
 }
 
 pub fn enter(app: &mut AulosApp, _cx: &mut Context<AulosApp>) {
-    app.views.albums.selected = None;
-    app.views
-        .albums
-        .detail_scroll
-        .set_offset(point(px(0.0), px(0.0)));
+    // A fresh list: a newly opened album starts at its top.
+    app.views.albums.detail_list = ListState::new(0, ListAlignment::Top, px(600.0));
 }
 
 /// The name shown for an album; untagged files have none.
@@ -184,6 +193,8 @@ pub fn album_card(
     let menu_album = album.clone();
     div()
         .id(id)
+        .control(&pal, Role::Link)
+        .aria_label(card_label(album))
         .group("card")
         .flex()
         .flex_col()
@@ -224,6 +235,16 @@ pub fn album_card(
                 )
                 .children(quality.map(|q| quality_badge(q, pal))),
         )
+}
+
+/// What a screen reader says for an album card: "Album, Artist".
+pub fn card_label(album: &Album) -> String {
+    let name = album_title(&album.name);
+    if album.artist.is_empty() {
+        name
+    } else {
+        format!("{name}, {}", album.artist)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -944,6 +965,8 @@ fn album_row(
     };
     let mut row = div()
         .id(("album-row", slot))
+        .control(&pal, Role::Link)
+        .aria_label(card_label(&album))
         .group("arow")
         .flex()
         .flex_row()
@@ -1077,26 +1100,47 @@ fn detail(app: &mut AulosApp, key: &str, cx: &mut Context<AulosApp>) -> AnyEleme
             )
             .into_any_element();
     };
-    let pal = app.pal;
     let Some(album) = app.session.library.albums.get(idx).cloned() else {
         return div().into_any_element();
     };
-    let current = current_key(app);
-    let selected = app.views.albums.selected.clone();
-    let cols = Columns::album_detail(app.class);
-    let height = crate::widgets::row_height(app.compact());
-
-    let mut table = div()
-        .flex()
-        .flex_col()
-        .children((!app.compact()).then(|| TrackHeader::new(cols, "#", pal)));
-    let multi_disc = album.tracks.iter().any(|t| t.disc_number > 1);
-    let mut last_disc = None;
-    for (i, track) in album.tracks.iter().enumerate() {
-        if multi_disc && last_disc != Some(track.disc_number) {
-            last_disc = Some(track.disc_number);
-            table = table.child(
-                div()
+    let rows = Rc::new(detail_rows(&album));
+    // Items: the hero and a gap, the disc headers and tracks, a bottom gap.
+    let count = 2 + rows.len() + 1;
+    if app.views.albums.detail_list.item_count() != count {
+        app.views.albums.detail_list.reset(count);
+    }
+    let rendered = album.clone();
+    gpui::list(
+        app.views.albums.detail_list.clone(),
+        cx.processor(move |app, ix: usize, _window, cx| {
+            let pad = app.page_pad();
+            let pal = app.pal;
+            let padded = |el: AnyElement| div().px(dp(pad)).child(el).into_any_element();
+            match ix {
+                0 => {
+                    let hero = hero(app, &rendered, idx, cx);
+                    return padded(div().pt(dp(4.0)).child(hero).into_any_element());
+                }
+                1 => {
+                    return div()
+                        .flex()
+                        .flex_col()
+                        .pt(dp(24.0))
+                        .children(selection_bar(app, cx).map(|bar| div().px(dp(pad)).child(bar)))
+                        .into_any_element();
+                }
+                i if i == count - 1 => return div().h(dp(32.0)).into_any_element(),
+                _ => {}
+            }
+            let cols = Columns::album_detail(app.class);
+            let height = crate::widgets::row_height(app.compact());
+            let multi = &rows[ix - 2];
+            let element = match *multi {
+                DetailRow::Header => {
+                    let header = (!app.compact()).then(|| TrackHeader::new(cols, "#", pal));
+                    div().children(header).into_any_element()
+                }
+                DetailRow::Disc(number) => div()
                     .flex()
                     .flex_row()
                     .items_center()
@@ -1108,54 +1152,72 @@ fn detail(app: &mut AulosApp, key: &str, cx: &mut Context<AulosApp>) -> AnyEleme
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(pal.text_2)
                     .child(icon(Icon::VinylRecord, 14.0, false, pal.text_3))
-                    .child(aulos_core::fl!(
-                        "albums-disc",
-                        number = track.disc_number.max(1)
-                    )),
-            );
-        }
-        let number = if track.track_number > 0 {
-            track.track_number.to_string()
-        } else {
-            (i + 1).to_string()
-        };
-        let track = Arc::new(track.clone());
-        let tkey = track.key();
-        let play_key = album.cover_key.clone();
-        table = table.child(track_row(
-            app,
-            cx,
-            ("album-track", i),
-            &track,
-            number,
-            cols,
-            height,
-            current.as_deref().is_some_and(|k| track.has_key(k)),
-            selected.as_deref().is_some_and(|k| track.has_key(k)),
-            move |app, _, _, cx| {
-                app.views.albums.selected = Some(tkey.clone());
-                app.play_album(&play_key, i, cx);
-            },
-        ));
-    }
+                    .child(aulos_core::fl!("albums-disc", number = number.max(1)))
+                    .into_any_element(),
+                DetailRow::Track(i) => {
+                    let Some(track) = rendered.tracks.get(i).cloned() else {
+                        return div().into_any_element();
+                    };
+                    let current = current_key(app);
+                    let number = if track.track_number > 0 {
+                        track.track_number.to_string()
+                    } else {
+                        (i + 1).to_string()
+                    };
+                    let play_key = rendered.cover_key.clone();
+                    let at = Rc::new({
+                        let rendered = rendered.clone();
+                        move |_: &AulosApp, i: usize| rendered.tracks.get(i).cloned()
+                    });
+                    track_row(
+                        app,
+                        cx,
+                        ("album-track", i),
+                        &track,
+                        number,
+                        cols,
+                        height,
+                        current.as_deref().is_some_and(|k| track.has_key(k)),
+                        picked(app, &track),
+                        row_click(i, track.clone(), at, move |app, cx| {
+                            app.play_album(&play_key, i, cx);
+                        }),
+                    )
+                    .into_any_element()
+                }
+            };
+            padded(element)
+        }),
+    )
+    .size_full()
+    .into_any_element()
+}
 
-    div()
-        .id("album-detail")
-        .size_full()
-        .overflow_y_scroll()
-        .track_scroll(&app.views.albums.detail_scroll)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .px(dp(pad))
-                .pt(dp(4.0))
-                .pb(dp(32.0))
-                .child(hero(app, &album, idx, cx))
-                .child(div().h(dp(24.0)))
-                .child(table),
-        )
-        .into_any_element()
+/// One item of the album detail's list below the hero.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DetailRow {
+    /// The column header row.
+    Header,
+    /// A disc heading (multi-disc albums).
+    Disc(u32),
+    /// The track at this index of the album.
+    Track(usize),
+}
+
+/// The rows of an album's track table: the column header, a heading per disc of a multi-disc
+/// album, then the tracks.
+fn detail_rows(album: &Album) -> Vec<DetailRow> {
+    let multi_disc = album.tracks.iter().any(|t| t.disc_number > 1);
+    let mut rows = vec![DetailRow::Header];
+    let mut last_disc = None;
+    for (i, track) in album.tracks.iter().enumerate() {
+        if multi_disc && last_disc != Some(track.disc_number) {
+            last_disc = Some(track.disc_number);
+            rows.push(DetailRow::Disc(track.disc_number));
+        }
+        rows.push(DetailRow::Track(i));
+    }
+    rows
 }
 
 fn hero(
@@ -1375,26 +1437,31 @@ pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {
     if tracks.is_empty() {
         return;
     }
+    let rows = detail_rows(album);
     let at = app
         .views
-        .albums
-        .selected
-        .as_deref()
-        .and_then(|k| tracks.iter().position(|t| t.has_key(k)));
+        .selection
+        .cursor_in(tracks, |t, k| t.has_key(k));
     match key {
         PageKey::Down => {
             let i = at.map_or(0, |i| (i + 1).min(tracks.len() - 1));
-            app.views.albums.selected = Some(tracks[i].key());
+            app.views.selection.move_to(i, tracks[i].clone());
         }
         PageKey::Up => {
             let i = at.map_or(0, |i| i.saturating_sub(1));
-            app.views.albums.selected = Some(tracks[i].key());
+            app.views.selection.move_to(i, tracks[i].clone());
         }
         PageKey::Confirm => {
             if let Some(i) = at {
                 app.play_album(&cover_key, i, cx);
             }
         }
+    }
+    // Keep the cursor row on screen (items 0 and 1 are the hero and its gap).
+    if let Some((i, _)) = app.views.selection.cursor()
+        && let Some(at) = rows.iter().position(|r| *r == DetailRow::Track(i))
+    {
+        app.views.albums.detail_list.scroll_to_reveal_item(2 + at);
     }
     cx.notify();
 }

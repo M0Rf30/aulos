@@ -50,6 +50,9 @@ favorite-add = Add to favorites
 favorite-remove = Remove from favorites
 track-rate = Rate { $stars } of 5
 track-more = More actions
+selection-count = Selected: { $count }
+selection-clear = Clear selection
+rating-current = Rating: { $stars } of 5
 rate-track = Rate
 
 equalizer-section-preset = Preset
@@ -187,6 +190,7 @@ menu-edit-tags = Edit tags…
 menu-edit-album-tags = Edit album tags…
 menu-lookup-musicbrainz = Look up on MusicBrainz
 menu-scan-acoustid = Scan with AcoustID
+menu-convert = Convert…
 
 ## Radio
 radio = Radio
@@ -1424,6 +1428,9 @@ settings-kw-about = version | license | GPL
 app-toast-undo = Undo
 app-toast-allow = Allow
 toast-dismiss = Dismiss
+crash-stopped = Aulos stopped because of an error:
+crash-report-saved = The details were saved to:
+crash-attach = Please attach that file to your bug report.
 app-toast-queued =
     { $count ->
         [one] Added 1 track to the queue

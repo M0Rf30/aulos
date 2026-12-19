@@ -50,6 +50,9 @@ favorite-add = Přidat do oblíbených
 favorite-remove = Odebrat z oblíbených
 track-rate = Hodnocení { $stars } z 5
 track-more = Další akce
+selection-count = Vybráno: { $count }
+selection-clear = Zrušit výběr
+rating-current = Hodnocení: { $stars } z 5
 rate-track = Ohodnotit
 
 equalizer-section-preset = Předvolba
@@ -235,6 +238,7 @@ menu-edit-tags = Upravit značky…
 menu-edit-album-tags = Upravit značky alba…
 menu-lookup-musicbrainz = Vyhledat na MusicBrainz
 menu-scan-acoustid = Prohledat pomocí AcoustID
+menu-convert = Převést…
 
 ## Radio
 radio = Rádio
@@ -1558,6 +1562,9 @@ settings-kw-about = verze | licence | GPL
 app-toast-undo = Zpět
 app-toast-allow = Povolit
 toast-dismiss = Zavřít
+crash-stopped = Aulos se zastavil kvůli chybě:
+crash-report-saved = Podrobnosti byly uloženy do:
+crash-attach = Přiložte prosím tento soubor ke svému hlášení o chybě.
 app-toast-queued =
     { $count ->
         [one] Do fronty přidána 1 skladba

@@ -1,6 +1,7 @@
 //! The songs page: every track of the library (or the search results) in one virtualised list.
 
 use std::ops::Range;
+use std::rc::Rc;
 
 use aulos_core::format::format_thousands;
 use aulos_core::library::state::SortField;
@@ -13,14 +14,12 @@ use super::{PageKey, home};
 use crate::app::AulosApp;
 use crate::theme::dp;
 use crate::widgets::{
-    Columns, EmptyState, HEADER_HEIGHT, Icon, Pill, PillKind, TrackHeader, current_key, row_height,
-    skeleton, title_count, track_row,
+    Columns, EmptyState, HEADER_HEIGHT, Icon, Pill, PillKind, TrackAt, TrackHeader, current_key,
+    picked, row_click, row_height, selection_bar, skeleton, title_count, track_row,
 };
 
 #[derive(Default)]
 pub struct State {
-    /// `Track::key` of the selected (clicked) track.
-    selected: Option<String>,
     /// `(visible_epoch, total seconds)` of the list the title row shows.
     totals: Option<(u64, u64)>,
     /// Active sort column (`None` = the library's initial title order).
@@ -148,18 +147,17 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
             .on_sort(move |field, _, cx| {
                 this.update(cx, |app, cx| set_sort(app, field, cx));
             });
+        let at: TrackAt = Rc::new(|app, i| app.session.library.visible_tracks().get(i).cloned());
         let list = uniform_list(
             "songs-list",
             count,
             cx.processor(move |app, range: Range<usize>, _window, cx| {
                 let current = current_key(app);
-                let selected = app.views.songs.selected.clone();
                 range
                     .filter_map(|i| {
                         let track = app.session.library.visible_tracks().get(i)?.clone();
                         let is_current = current.as_deref().is_some_and(|k| track.has_key(k));
-                        let is_selected = selected.as_deref().is_some_and(|k| track.has_key(k));
-                        let key = track.key();
+                        let is_selected = picked(app, &track);
                         Some(track_row(
                             app,
                             cx,
@@ -170,10 +168,9 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
                             height,
                             is_current,
                             is_selected,
-                            move |app, _, _, cx| {
-                                app.views.songs.selected = Some(key.clone());
+                            row_click(i, track.clone(), at.clone(), move |app, cx| {
                                 play_at(app, i, cx);
-                            },
+                            }),
                         ))
                     })
                     .collect::<Vec<_>>()
@@ -186,6 +183,7 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
             .size_full()
             .flex()
             .flex_col()
+            .children(selection_bar(app, cx).map(|bar| div().px(dp(pad)).child(bar)))
             .children((!app.compact()).then(|| div().px(dp(pad)).flex_none().child(header)))
             .child(list)
             .into_any_element()
@@ -249,10 +247,8 @@ pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {
     }
     let at = app
         .views
-        .songs
-        .selected
-        .as_deref()
-        .and_then(|k| tracks.iter().position(|t| t.has_key(k)));
+        .selection
+        .cursor_in(tracks, |t, k| t.has_key(k));
     let target = match key {
         PageKey::Down => at.map_or(0, |i| (i + 1).min(tracks.len() - 1)),
         PageKey::Up => at.map_or(0, |i| i.saturating_sub(1)),
@@ -263,8 +259,7 @@ pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {
             return;
         }
     };
-    let selected = tracks[target].key();
-    app.views.songs.selected = Some(selected);
+    app.views.selection.move_to(target, tracks[target].clone());
     app.views
         .songs
         .scroll

@@ -50,6 +50,9 @@ favorite-add = Añadir a favoritos
 favorite-remove = Quitar de favoritos
 track-rate = Valorar con { $stars } de 5
 track-more = Más acciones
+selection-count = Seleccionadas: { $count }
+selection-clear = Quitar selección
+rating-current = Valoración: { $stars } de 5
 rate-track = Valorar
 
 equalizer-section-preset = Preajuste
@@ -187,6 +190,7 @@ menu-edit-tags = Editar etiquetas…
 menu-edit-album-tags = Editar etiquetas del álbum…
 menu-lookup-musicbrainz = Buscar en MusicBrainz
 menu-scan-acoustid = Analizar con AcoustID
+menu-convert = Convertir…
 
 ## Radio
 radio = Radio
@@ -1424,6 +1428,9 @@ settings-kw-about = versión | licencia | GPL
 app-toast-undo = Deshacer
 app-toast-allow = Permitir
 toast-dismiss = Descartar
+crash-stopped = Aulos se detuvo por un error:
+crash-report-saved = Los detalles se guardaron en:
+crash-attach = Adjunta ese archivo a tu informe de error.
 app-toast-queued =
     { $count ->
         [one] Se añadió 1 canción a la cola

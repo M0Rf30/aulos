@@ -50,6 +50,9 @@ favorite-add = Dodaj do ulubionych
 favorite-remove = Usuń z ulubionych
 track-rate = Oceń na { $stars } z 5
 track-more = Więcej działań
+selection-count = Zaznaczono: { $count }
+selection-clear = Wyczyść zaznaczenie
+rating-current = Ocena: { $stars } z 5
 rate-track = Oceń
 
 equalizer-section-preset = Ustawienie
@@ -227,6 +230,7 @@ menu-edit-tags = Edytuj tagi…
 menu-edit-album-tags = Edytuj tagi albumu…
 menu-lookup-musicbrainz = Wyszukaj w MusicBrainz
 menu-scan-acoustid = Skanuj za pomocą AcoustID
+menu-convert = Konwertuj…
 
 ## Radio
 radio = Radio
@@ -1551,6 +1555,9 @@ settings-kw-about = wersja | licencja | GPL
 app-toast-undo = Cofnij
 app-toast-allow = Zezwól
 toast-dismiss = Zamknij
+crash-stopped = Aulos zatrzymał się z powodu błędu:
+crash-report-saved = Szczegóły zapisano w:
+crash-attach = Dołącz ten plik do zgłoszenia błędu.
 app-toast-queued =
     { $count ->
         [one] Dodano { $count } utwór do kolejki

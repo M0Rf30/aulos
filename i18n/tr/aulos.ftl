@@ -50,6 +50,9 @@ favorite-add = Favorilere ekle
 favorite-remove = Favorilerden kaldır
 track-rate = 5 üzerinden { $stars } ver
 track-more = Diğer eylemler
+selection-count = Seçili: { $count }
+selection-clear = Seçimi temizle
+rating-current = Puan: 5 üzerinden { $stars }
 rate-track = Puanla
 
 equalizer-section-preset = Ön ayar
@@ -187,6 +190,7 @@ menu-edit-tags = Etiketleri düzenle…
 menu-edit-album-tags = Albüm etiketlerini düzenle…
 menu-lookup-musicbrainz = MusicBrainz'de ara
 menu-scan-acoustid = AcoustID ile tara
+menu-convert = Dönüştür…
 
 ## Radio
 radio = Radyo
@@ -1424,6 +1428,9 @@ settings-kw-about = sürüm | lisans | GPL
 app-toast-undo = Geri al
 app-toast-allow = İzin ver
 toast-dismiss = Kapat
+crash-stopped = Aulos bir hata nedeniyle durdu:
+crash-report-saved = Ayrıntılar şuraya kaydedildi:
+crash-attach = Lütfen bu dosyayı hata raporunuza ekleyin.
 app-toast-queued =
     { $count ->
         [one] Sıraya 1 parça eklendi

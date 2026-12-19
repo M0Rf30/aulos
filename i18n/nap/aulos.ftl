@@ -50,6 +50,9 @@ favorite-add = Mett' ê preferite
 favorite-remove = Lleva d' ê preferite
 track-rate = Vota { $stars } ncopp' a 5
 track-more = Cchiù azzioni
+selection-count = Sceglliute: { $count }
+selection-clear = Leva â selezione
+rating-current = Voto: { $stars } ncopp’ a 5
 rate-track = Vota
 
 equalizer-section-preset = Preset
@@ -187,6 +190,7 @@ menu-edit-tags = Cagna 'e tag…
 menu-edit-album-tags = Cagna 'e tag d' 'album…
 menu-lookup-musicbrainz = Cerca ncopp'a MusicBrainz
 menu-scan-acoustid = Scansiona cu AcoustID
+menu-convert = Cunvertere…
 
 ## Radio
 radio = Radio
@@ -1424,6 +1428,9 @@ settings-kw-about = versione | licenza | GPL
 app-toast-undo = Annulla
 app-toast-allow = Cunzente
 toast-dismiss = Chiudi
+crash-stopped = Aulos s’è fermato pe n’errore:
+crash-report-saved = Ê dettaglie só state sarvate dint’a:
+crash-attach = Miette ‘o file attaccato â segnalazione d’errore.
 app-toast-queued =
     { $count ->
         [one] Aggiunta 1 traccia â coda

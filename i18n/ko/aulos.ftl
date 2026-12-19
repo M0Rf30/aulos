@@ -50,6 +50,9 @@ favorite-add = 즐겨찾기에 추가
 favorite-remove = 즐겨찾기에서 제거
 track-rate = 5점 만점에 { $stars }점 주기
 track-more = 더 많은 작업
+selection-count = 선택됨: { $count }
+selection-clear = 선택 해제
+rating-current = 평점: 5점 중 { $stars }점
 rate-track = 평점
 
 equalizer-section-preset = 프리셋
@@ -187,6 +190,7 @@ menu-edit-tags = 태그 편집…
 menu-edit-album-tags = 앨범 태그 편집…
 menu-lookup-musicbrainz = MusicBrainz에서 찾기
 menu-scan-acoustid = AcoustID로 스캔
+menu-convert = 변환…
 
 ## Radio
 radio = 라디오
@@ -1357,6 +1361,9 @@ settings-kw-about = 버전 | 라이선스 | GPL
 app-toast-undo = 실행 취소
 app-toast-allow = 허용
 toast-dismiss = 닫기
+crash-stopped = 오류로 인해 Aulos가 중지되었습니다:
+crash-report-saved = 자세한 내용이 다음 위치에 저장되었습니다:
+crash-attach = 이 파일을 버그 보고서에 첨부해 주세요.
 app-toast-queued =
     { $count ->
        *[other] 트랙 { $count }개를 대기열에 추가했습니다

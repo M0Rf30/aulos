@@ -32,10 +32,10 @@ pub use badge::{keycap, quality_badge, tag_badge};
 pub use bar::progress_bar;
 pub use button::{BackRow, Chip, IconButton, Pill, PillKind};
 pub use cover::{
-    CoverCache, avatar_tile, bgra_image, cover, placeholder, render_image, seed_colors, tilt,
+    CoverCache, avatar_tile, bgra_image, cover, placeholder, render_image, seed_colors, tilt, to_bgra,
     tilt_box_scale,
 };
-pub use drag::{TouchReorder, auto_scroll, drop_target, reorderable};
+pub use drag::{TouchReorder, TrackDrag, auto_scroll, drop_target, reorderable};
 pub use icon::{Icon, icon};
 pub use input::{
     EditMenuRequest, InputCancel, InputField, OpenEditMenu, TextField,
@@ -43,8 +43,8 @@ pub use input::{
 };
 pub use libkit::{
     avatar, brand_mark, cover_scrim, cover_track_row, current_key, diagonal, hero_gradient,
-    more_trigger, phone_more, play_disc, quality_of, scanning_banner, section_title, title_count,
-    track_row,
+    TrackAt, more_trigger, phone_more, picked, play_disc, quality_of, row_click, scanning_banner,
+    section_title, selection_bar, title_count, track_row,
 };
 pub use list::uniform_rows;
 pub use marquee::{Marquee, text_width};

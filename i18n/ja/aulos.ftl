@@ -50,6 +50,9 @@ favorite-add = お気に入りに追加
 favorite-remove = お気に入りから削除
 track-rate = 5段階中 { $stars } で評価
 track-more = その他の操作
+selection-count = 選択中: { $count }
+selection-clear = 選択を解除
+rating-current = 評価: 5段階中 { $stars }
 rate-track = 評価
 
 equalizer-section-preset = プリセット
@@ -187,6 +190,7 @@ menu-edit-tags = タグを編集…
 menu-edit-album-tags = アルバムのタグを編集…
 menu-lookup-musicbrainz = MusicBrainz で検索
 menu-scan-acoustid = AcoustID でスキャン
+menu-convert = 変換…
 
 ## Radio
 radio = ラジオ
@@ -1267,6 +1271,9 @@ settings-kw-about = バージョン | ライセンス | GPL | version | license
 app-toast-undo = 元に戻す
 app-toast-allow = 許可
 toast-dismiss = 閉じる
+crash-stopped = エラーのため Aulos が停止しました:
+crash-report-saved = 詳細は次の場所に保存されました:
+crash-attach = このファイルをバグ報告に添付してください。
 app-toast-queued = { $count } トラックをキューに追加しました
 app-toast-open-files-failed = それらのファイルを開けませんでした
 app-toast-playback-failed = 再生に失敗しました: { $reason }

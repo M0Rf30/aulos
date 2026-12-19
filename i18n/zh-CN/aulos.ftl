@@ -50,6 +50,9 @@ favorite-add = 添加到收藏
 favorite-remove = 取消收藏
 track-rate = 评 { $stars } 星（满分 5 星）
 track-more = 更多操作
+selection-count = 已选择：{ $count }
+selection-clear = 清除选择
+rating-current = 评分：{ $stars } 星（满分 5 星）
 rate-track = 评分
 
 equalizer-section-preset = 预设
@@ -187,6 +190,7 @@ menu-edit-tags = 编辑标签…
 menu-edit-album-tags = 编辑专辑标签…
 menu-lookup-musicbrainz = 在 MusicBrainz 上查找
 menu-scan-acoustid = 使用 AcoustID 扫描
+menu-convert = 转换…
 
 ## Radio
 radio = 电台
@@ -1381,6 +1385,9 @@ settings-kw-about = 版本 | 许可证 | GPL
 app-toast-undo = 撤销
 app-toast-allow = 允许
 toast-dismiss = 关闭
+crash-stopped = Aulos 因错误而停止：
+crash-report-saved = 详细信息已保存到：
+crash-attach = 请将该文件附加到您的错误报告中。
 app-toast-queued =
     { $count ->
        *[other] 已将 { $count } 首曲目添加到队列

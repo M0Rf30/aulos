@@ -9,6 +9,10 @@
 //! Every row maps to a [`MenuAction`], carried out by [`apply`]; pages can also call [`apply`]
 //! directly (a "…" button, a double click).
 
+use std::sync::Arc;
+
+use crate::widgets::TrackDrag;
+
 use aulos_core::library::queue_source::QueueSource;
 use aulos_core::library::{Album, Track, owned_tracks};
 use aulos_core::session::{QueuePlacement, playlist_track_id};
@@ -84,6 +88,8 @@ pub enum MenuAction {
         action: TagAction,
     },
     ToggleStopAfter,
+    /// Sends the local files of `tracks` to the converter's input list.
+    Convert(Vec<Track>),
 }
 
 #[derive(Clone, Copy)]
@@ -117,13 +123,19 @@ fn play_rows(menu: Menu, play: impl Fn(Play) -> MenuAction) -> Menu {
     ))
 }
 
-/// "Add to playlist" with its submenu: a new playlist, then the existing ones.
+/// "Add to playlist" with its submenu: a new playlist, then the existing ones. The URIs are
+/// cloned when a row is picked, not once per row, so a menu over thousands of tracks opens at
+/// once.
 fn playlist_item(app: &AulosApp, uris: Vec<String>) -> MenuItem {
-    let mut entries = vec![MenuEntry::Item(row(
-        Icon::Plus,
-        aulos_core::fl!("menus-new-playlist"),
-        MenuAction::NewPlaylist(uris.clone()),
-    ))];
+    let uris = std::rc::Rc::new(uris);
+    let mut entries = vec![MenuEntry::Item(
+        MenuItem::new(Some(Icon::Plus), aulos_core::fl!("menus-new-playlist")).on_select({
+            let uris = uris.clone();
+            move |app, window, cx| {
+                apply(app, MenuAction::NewPlaylist((*uris).clone()), window, cx);
+            }
+        }),
+    )];
     entries.push(MenuEntry::Separator);
     let playlists = &app.session.playlists.playlists;
     if playlists.is_empty() {
@@ -134,6 +146,7 @@ fn playlist_item(app: &AulosApp, uris: Vec<String>) -> MenuItem {
             MenuItem::new(None, playlist.name.clone()).on_select({
                 let (playlist, uris) = (playlist.id.clone(), uris.clone());
                 move |app, window, cx| {
+                    let uris = (*uris).clone();
                     apply(
                         app,
                         MenuAction::AddToPlaylist { playlist, uris },
@@ -269,6 +282,87 @@ pub fn track_menu(app: &AulosApp, track: &Track, stop_after: Option<bool>) -> Me
     track_tag_rows(menu, &one())
 }
 
+/// The menu of a track row: the track's own, or the selection's when the row is part of a
+/// selection of several.
+pub fn row_menu(app: &AulosApp, track: &Arc<Track>) -> Menu {
+    let selection = &app.views.selection;
+    if selection.len() > 1 && selection.contains(&track.key()) {
+        tracks_menu(app, selection.items())
+    } else {
+        track_menu(app, track, None)
+    }
+}
+
+/// The menu of several picked tracks: play, queue, playlists, tags, convert. What a row does is
+/// built from the tracks when it is picked.
+pub fn tracks_menu(app: &AulosApp, tracks: Arc<Vec<Arc<Track>>>) -> Menu {
+    let item = |icon, label: String, make: fn(Vec<Track>) -> MenuAction| {
+        let tracks = tracks.clone();
+        MenuItem::new(Some(icon), label).on_select(move |app, window, cx| {
+            let owned = tracks.iter().map(|t| Track::clone(t)).collect();
+            apply(app, make(owned), window, cx);
+        })
+    };
+    let uris = tracks.iter().map(|t| playlist_track_id(t)).collect();
+    let mut menu = Menu::new()
+        .item(
+            item(Icon::Play, aulos_core::fl!("play"), MenuAction::PlayTracks)
+                .key(aulos_core::fl!("menus-key-enter")),
+        )
+        .item(item(
+            Icon::ArrowBendDownRight,
+            aulos_core::fl!("queue-play-next"),
+            |tracks| MenuAction::QueueTracks { tracks, next: true },
+        ))
+        .item(item(
+            Icon::ListPlus,
+            aulos_core::fl!("queue-add"),
+            |tracks| MenuAction::QueueTracks {
+                tracks,
+                next: false,
+            },
+        ))
+        .item(playlist_item(app, uris));
+    let taggable = tracks.iter().any(|t| is_taggable(t));
+    if taggable {
+        menu = menu
+            .separator()
+            .item(item(
+                Icon::Tag,
+                aulos_core::fl!("menu-edit-tags"),
+                |tracks| MenuAction::Tag {
+                    tracks,
+                    action: TagAction::Edit,
+                },
+            ))
+            .item(item(
+                Icon::Fingerprint,
+                aulos_core::fl!("menu-scan-acoustid"),
+                |tracks| MenuAction::Tag {
+                    tracks,
+                    action: TagAction::AcoustId,
+                },
+            ));
+    }
+    if converter_accepts(app, &tracks) {
+        if !taggable {
+            menu = menu.separator();
+        }
+        menu = menu.item(item(
+            Icon::ArrowsLeftRight,
+            aulos_core::fl!("menu-convert"),
+            MenuAction::Convert,
+        ));
+    }
+    menu
+}
+
+/// Whether the converter is on and any of `tracks` is a local file it can take.
+fn converter_accepts(app: &AulosApp, tracks: &[Arc<Track>]) -> bool {
+    app.session.config.config.experimental_converter
+        && tracks.iter().any(|t| &*t.provider_id == "local")
+}
+
 /// The menu of an artist: play, queue, go to artist, tags (all its local tracks).
 pub fn artist_menu(app: &AulosApp, name: &str) -> Menu {
     let n = || name.to_owned();
@@ -330,6 +424,28 @@ pub fn genre_menu(name: &str) -> Menu {
         aulos_core::fl!("menus-go-to-genre"),
         MenuAction::Open(Route::Genre(n())),
     ))
+}
+
+/// Tracks dragged onto the queue: appended at its end.
+pub fn drop_on_queue(app: &mut AulosApp, drag: &TrackDrag, cx: &mut Context<AulosApp>) {
+    let tracks = drag.tracks.iter().map(|t| (**t).clone()).collect();
+    let update = app.session.queue_tracks(tracks, QueuePlacement::End);
+    app.run(update, cx);
+}
+
+/// Tracks dragged onto a playlist: added at its end.
+pub fn drop_on_playlist(
+    app: &mut AulosApp,
+    playlist: &str,
+    drag: &TrackDrag,
+    cx: &mut Context<AulosApp>,
+) {
+    for track in drag.tracks.iter() {
+        let effect = app
+            .session
+            .add_to_playlist(playlist.to_owned(), playlist_track_id(track));
+        app.run(effect, cx);
+    }
 }
 
 fn placement(next: bool) -> QueuePlacement {
@@ -467,6 +583,7 @@ pub fn apply(
             app.open_sheet(Sheet::Properties, cx);
         }
         MenuAction::Tag { tracks, action } => super::tagger::open_tracks(app, &tracks, action, cx),
+        MenuAction::Convert(tracks) => super::converter::enqueue_tracks(app, &tracks, cx),
         MenuAction::TagArtist { name, action } => {
             let tracks = artist_tracks(app, &name);
             super::tagger::open_tracks(app, &tracks, action, cx);

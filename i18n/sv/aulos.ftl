@@ -50,6 +50,9 @@ favorite-add = Lägg till i favoriter
 favorite-remove = Ta bort från favoriter
 track-rate = Betygsätt { $stars } av 5
 track-more = Fler åtgärder
+selection-count = Markerade: { $count }
+selection-clear = Rensa markering
+rating-current = Betyg: { $stars } av 5
 rate-track = Betygsätt
 
 equalizer-section-preset = Förval
@@ -187,6 +190,7 @@ menu-edit-tags = Redigera taggar…
 menu-edit-album-tags = Redigera albumtaggar…
 menu-lookup-musicbrainz = Slå upp på MusicBrainz
 menu-scan-acoustid = Skanna med AcoustID
+menu-convert = Konvertera…
 
 ## Radio
 radio = Radio
@@ -1424,6 +1428,9 @@ settings-kw-about = version | licens | GPL
 app-toast-undo = Ångra
 app-toast-allow = Tillåt
 toast-dismiss = Stäng
+crash-stopped = Aulos stoppades på grund av ett fel:
+crash-report-saved = Detaljerna sparades i:
+crash-attach = Bifoga den filen till din felrapport.
 app-toast-queued =
     { $count ->
         [one] 1 spår lades till i kön
