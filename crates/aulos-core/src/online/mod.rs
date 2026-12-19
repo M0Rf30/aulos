@@ -1,11 +1,28 @@
 // SPDX-FileCopyrightText: 2026 Gianluca Boiano
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Online audio hub: podcast subscriptions (via `feed-rs`), internet
-//! radio directory search/playback (Shoutcast/Icecast), and the tag
-//! editor's MusicBrainz / AcoustID clients.
+//! The services Aulos talks to over the network, apart from the music
+//! servers in [`crate::provider`]:
+//!
+//! - [`podcast`]: subscriptions (`feed-rs`), conditional feed refresh,
+//!   resumable episode downloads, stored by [`store`] next to the library.
+//! - [`radio`]: the radio-browser directory (with server failover and click
+//!   registration) and playlist (`.pls` / `.m3u`) resolution for streams.
+//! - [`scrobble`]: Last.fm / Libre.fm / ListenBrainz scrobbling, loves, the
+//!   offline queue and history import; [`similar`]: the Home page's
+//!   similar-artist shelves.
+//! - [`musicbrainz`], [`acoustid`]: the tag editor's metadata and
+//!   fingerprint lookups.
+//! - `transport`: the tagcore HTTP transport (native only); `icons`:
+//!   the disk-cached podcast artwork / station favicon fetch.
+//!
+//! Every request goes through [`crate::http`], whose named client profiles
+//! set the User-Agent and the timeouts; bodies are read through
+//! [`read_capped_response`] so a hostile server cannot make one grow
+//! without bound.
 
 pub mod acoustid;
+mod icons;
 pub mod musicbrainz;
 pub mod podcast;
 pub mod radio;
@@ -15,6 +32,7 @@ pub mod store;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod transport;
 
+pub use icons::fetch_icon;
 use std::time::Duration;
 
 /// Blocks the calling thread for `d`, for rate limiting before a blocking
@@ -38,27 +56,6 @@ pub(crate) fn request_error(what: &str, url: &str, error: reqwest::Error) -> Str
     } else {
         format!("{what}: {}", error.without_url())
     }
-}
-
-/// Largest icon / artwork body [`fetch_icon`] accepts.
-const ICON_MAX_BYTES: u64 = 8 * 1024 * 1024;
-
-/// Fetches a podcast artwork / station favicon URL and decodes it into BGRA
-/// pixels at most [`ONLINE_ICON_MAX_DIM`](crate::library::CoverArt::ONLINE_ICON_MAX_DIM)
-/// on a side. The fetch is async; the decode is CPU work and runs on the
-/// blocking pool, off the async reactor.
-pub async fn fetch_icon(url: String) -> Option<(u32, u32, Vec<u8>)> {
-    let response = crate::http::api().get(&url).send().await.ok()?;
-    let bytes = read_capped_response(response, ICON_MAX_BYTES).await.ok()?;
-    crate::task::spawn_blocking(move || {
-        crate::library::CoverArt::decode_thumbnail_bgra(
-            &bytes,
-            crate::library::CoverArt::ONLINE_ICON_MAX_DIM,
-        )
-    })
-    .await
-    .ok()
-    .flatten()
 }
 
 /// Why a typed-in feed or stream URL was rejected before any network use.
