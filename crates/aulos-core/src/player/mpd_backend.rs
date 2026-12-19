@@ -31,6 +31,14 @@ mod web {
             match self.0 {}
         }
 
+        pub fn request_stop(&mut self) {
+            match self.0 {}
+        }
+
+        pub fn take_stop_pending(&mut self) -> bool {
+            match self.0 {}
+        }
+
         pub fn update_status(
             &mut self,
             _position: Duration,
@@ -119,6 +127,9 @@ mod native {
         /// The last URI passed to `play()` — used by the caller to dispatch the
         /// async MPD command after optimistic state is set.
         last_play_uri: Option<String>,
+        /// The server still plays what the user left for another source:
+        /// the caller dispatches a stop (see [`Self::take_stop_pending`]).
+        stop_pending: bool,
     }
 
     impl MpdBackend {
@@ -132,6 +143,7 @@ mod native {
                 volume: 1.0,
                 was_playing: false,
                 last_play_uri: None,
+                stop_pending: false,
             }
         }
 
@@ -152,6 +164,24 @@ mod native {
         /// Returns `None` if no play has been requested or if it was already taken.
         pub fn take_play_uri(&mut self) -> Option<String> {
             self.last_play_uri.take()
+        }
+
+        /// The player went on to a track of another source: this backend
+        /// drops what it believed it was playing, and the server has to be
+        /// told to stop.
+        pub fn request_stop(&mut self) {
+            self.was_playing = false;
+            self.state = PlaybackState::Stopped;
+            self.position = Duration::ZERO;
+            self.duration = Duration::ZERO;
+            self.last_play_uri = None;
+            self.stop_pending = true;
+        }
+
+        /// Whether the server has to be stopped (see [`Self::request_stop`]);
+        /// the request is consumed.
+        pub fn take_stop_pending(&mut self) -> bool {
+            std::mem::take(&mut self.stop_pending)
         }
 
         /// Update cached status from a polled `MpdStatusUpdate` message.

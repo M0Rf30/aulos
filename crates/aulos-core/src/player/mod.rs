@@ -157,6 +157,9 @@ pub enum QueueEditOutcome {
     /// The currently-playing entry changed; the backend is now playing
     /// this track.
     NowPlaying(Track),
+    /// The current entry was removed while nothing played: this track took
+    /// its place as the current one and nothing was started.
+    Selected(Track),
     /// The queue emptied out entirely; the backend is stopped.
     Stopped,
 }
@@ -276,7 +279,9 @@ impl Player {
     pub fn play_track(&mut self, track: &Track, source: TrackSource) -> Result<(), String> {
         // Any explicit start of a track supersedes a pending "stop after".
         self.set_stop_after_flag(false);
-        self.parked = None;
+        // A failed start leaves the queue waiting where it was.
+        let parked = self.parked.take();
+        let previous = self.active_backend;
         // Select the appropriate backend based on the track source.
         match &source {
             TrackSource::LocalFile(_)
@@ -289,13 +294,34 @@ impl Player {
             }
             TrackSource::MpdFile(_) => {
                 if self.mpd_backend.is_none() {
+                    self.parked = parked;
                     return Err("MPD backend not available for MpdFile source".into());
                 }
                 self.active_backend = ActiveBackend::Mpd;
             }
         }
 
-        self.active_mut().play(source).map_err(|e| e.to_string())?;
+        if let Err(e) = self.active_mut().play(source) {
+            self.active_backend = previous;
+            self.parked = parked;
+            return Err(e.to_string());
+        }
+        if previous != self.active_backend {
+            // Two sources must not play at once: the one left behind stops
+            // (the MPD server by a command the session sends).
+            match previous {
+                ActiveBackend::Local => {
+                    if let Err(e) = self.local_backend.stop() {
+                        tracing::warn!("Stopping the local output failed: {e}");
+                    }
+                }
+                ActiveBackend::Mpd => {
+                    if let Some(mpd) = self.mpd_backend.as_mut() {
+                        mpd.request_stop();
+                    }
+                }
+            }
+        }
         if self.stop_after_each && self.active_backend == ActiveBackend::Local {
             self.set_stop_after_flag(true);
         }
@@ -311,6 +337,7 @@ impl Player {
             ReplayGainMode::Auto => {
                 // Use album gain when playing tracks sequentially from the same album
                 // (i.e. the queue appears to be an album playback), track gain otherwise.
+                // A shuffled queue never plays an album as recorded.
                 if self.is_playing_album_sequentially(track) {
                     track.rg_album_gain.or(track.rg_track_gain)
                 } else {
@@ -322,7 +349,7 @@ impl Player {
 
     /// Heuristic: check if we're playing tracks from the same album in order.
     fn is_playing_album_sequentially(&self, current: &Track) -> bool {
-        if self.queue.len() < 2 {
+        if self.queue.len() < 2 || self.queue.shuffle_enabled() {
             return false;
         }
         // Check if a majority of the queue is from the same album.
@@ -552,6 +579,14 @@ impl Player {
             return Ok(QueueEditOutcome::Unchanged);
         }
         match outcome.new_current {
+            // Removing the current entry of a stopped (or parked) queue only
+            // moves the current track; playing is the user's call.
+            Some(track) if self.active().state() == PlaybackState::Stopped => {
+                if self.parked.is_some() {
+                    self.parked = Some(Duration::ZERO);
+                }
+                Ok(QueueEditOutcome::Selected(track))
+            }
             Some(track) => {
                 let source = resolve_track_source(&track);
                 self.play_track(&track, source)?;
@@ -614,6 +649,12 @@ impl Player {
         f: impl FnMut(&mut Track),
     ) {
         self.queue.update_tracks(provider_id, track_id, f);
+    }
+
+    /// Replaces queued tracks by the fresh copy `lookup` finds for them
+    /// (`None`: keep); see [`queue::PlayQueue::refresh_tracks`].
+    pub fn refresh_queue(&mut self, lookup: impl FnMut(&Track) -> Option<Arc<Track>>) {
+        self.queue.refresh_tracks(lookup);
     }
 
     /// Current position in PLAY order.
@@ -1076,5 +1117,42 @@ mod stop_after_tests {
         assert!(p.restore_queue(parts, Duration::ZERO).is_none());
         assert!(!p.is_parked());
         assert!(p.queue_is_empty());
+    }
+
+    #[test]
+    fn removing_the_current_entry_of_a_stopped_queue_does_not_start_it() {
+        let mut p = Player::new(None).expect("player");
+        p.queue.set(vec![track(1), track(2), track(3)], 1);
+        p.parked = Some(Duration::from_secs(40));
+        let outcome = p.queue_remove(1).expect("remove");
+        assert!(matches!(outcome, QueueEditOutcome::Selected(ref t) if t.id == 3));
+        assert_eq!(p.state(), PlaybackState::Stopped);
+        assert_eq!(p.position(), Duration::ZERO, "the old position is moot");
+        assert!(p.is_parked(), "still waiting, now on the next track");
+    }
+
+    #[test]
+    fn a_failed_start_keeps_the_parked_queue_and_the_backend() {
+        let mut p = Player::new(None).expect("player");
+        p.queue.set(vec![track(1), track(2)], 0);
+        p.parked = Some(Duration::from_secs(12));
+        let missing = track(9);
+        let result = p.play_track(&missing, TrackSource::MpdFile("nowhere/9.flac".into()));
+        assert!(result.is_err());
+        assert!(p.is_parked());
+        assert_eq!(p.position(), Duration::from_secs(12));
+    }
+
+    #[test]
+    fn auto_replay_gain_does_not_treat_a_shuffled_queue_as_an_album() {
+        let mut p = Player::new(None).expect("player");
+        p.queue.set(vec![track(1), track(2), track(3)], 0);
+        let mut t = track(1);
+        t.rg_track_gain = Some(-3.0);
+        t.rg_album_gain = Some(-6.0);
+        p.set_replay_gain_mode(ReplayGainMode::Auto);
+        assert_eq!(p.compute_replay_gain(&t), Some(-6.0), "an album in order");
+        p.queue.set_shuffle(true);
+        assert_eq!(p.compute_replay_gain(&t), Some(-3.0), "shuffled: per track");
     }
 }

@@ -353,11 +353,42 @@ impl PlayQueue {
         track_id: &str,
         mut f: impl FnMut(&mut Track),
     ) {
-        self.unshuffled
-            .iter_mut()
-            .chain(self.order.iter_mut())
-            .filter(|t| &*t.provider_id == provider_id && t.has_key(track_id))
-            .for_each(|t| f(Arc::make_mut(t)));
+        let mut touched = false;
+        for track in &mut self.unshuffled {
+            if &*track.provider_id == provider_id && track.has_key(track_id) {
+                f(Arc::make_mut(track));
+                touched = true;
+            }
+        }
+        if touched {
+            self.share_canonical_entries();
+        }
+    }
+
+    /// Replaces entries by the track `lookup` returns for them (`None`:
+    /// keep). The library's rescan or a tag edit hands the queue the fresh
+    /// copy, so Previous/Next do not bring back stale tags.
+    pub fn refresh_tracks(&mut self, mut lookup: impl FnMut(&Track) -> Option<Arc<Track>>) {
+        let mut touched = false;
+        for track in &mut self.unshuffled {
+            if let Some(fresh) = lookup(track)
+                && !Arc::ptr_eq(&fresh, track)
+            {
+                *track = fresh;
+                touched = true;
+            }
+        }
+        if touched {
+            self.share_canonical_entries();
+        }
+    }
+
+    /// Points every play-order entry at its canonical track again, so the
+    /// two lists share one allocation per track after an edit of either.
+    fn share_canonical_entries(&mut self) {
+        for (slot, &canonical) in self.order.iter_mut().zip(&self.origin) {
+            *slot = Arc::clone(&self.unshuffled[canonical]);
+        }
     }
 
     /// Replace the queue with `tracks`, positioned at `start` (clamped to
@@ -1484,5 +1515,39 @@ mod tests {
         q.remove(0);
         assert!(changed(&q));
         assert!(!changed(&q), "reading changes nothing");
+    }
+
+    #[test]
+    fn an_edit_of_a_queued_track_keeps_one_allocation_per_entry() {
+        let mut q = PlayQueue::new();
+        q.set(tracks(&[1, 2, 3]), 0);
+        q.set_shuffle(true);
+        q.update_tracks("local", "2", |t| t.rating = Some(5));
+        let edited: Vec<_> = q.order().iter().filter(|t| t.id == 2).collect();
+        assert_eq!(edited.len(), 1);
+        assert_eq!(edited[0].rating, Some(5));
+        q.set_shuffle(false);
+        let canonical = q.order().iter().find(|t| t.id == 2).unwrap();
+        assert_eq!(canonical.rating, Some(5), "both orders saw the edit");
+        assert_eq!(Arc::strong_count(canonical), 2, "queue lists share it");
+    }
+
+    #[test]
+    fn refresh_swaps_in_the_libraries_copies_in_both_orders() {
+        let mut q = PlayQueue::new();
+        q.set(tracks(&[1, 2, 3]), 0);
+        q.set_shuffle(true);
+        let mut fresh = track(2);
+        fresh.title = "Retagged".into();
+        let fresh = Arc::new(fresh);
+        q.refresh_tracks(|t| (t.id == 2).then(|| Arc::clone(&fresh)));
+        assert!(q.order().iter().any(|t| Arc::ptr_eq(t, &fresh)));
+        q.set_shuffle(false);
+        assert_eq!(play_titles(&q), ["Track 1", "Retagged", "Track 3"]);
+        // A lookup that finds nothing changes nothing.
+        let before = q.revision();
+        q.refresh_tracks(|_| None);
+        assert_eq!(play_titles(&q), ["Track 1", "Retagged", "Track 3"]);
+        assert_eq!(q.revision(), before);
     }
 }

@@ -322,9 +322,15 @@ impl PlaybackState {
     pub(super) fn mpd_after_play(&mut self) -> Effect<PlaybackEvent> {
         if let Some(player) = &mut self.player
             && let Some(mpd) = player.mpd_backend_mut()
-            && let Some(uri) = mpd.take_play_uri()
         {
-            return self.mpd_play(uri);
+            // The player went on to another source: the server keeps playing
+            // until told otherwise (the active client is not MPD's then).
+            if mpd.take_stop_pending() {
+                return super::mpd::stop(mpd.client());
+            }
+            if let Some(uri) = mpd.take_play_uri() {
+                return self.mpd_play(uri);
+            }
         }
         Effect::none()
     }

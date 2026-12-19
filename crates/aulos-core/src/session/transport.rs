@@ -27,7 +27,8 @@ use crate::player::{
 use crate::provider::MusicProvider;
 use crate::provider::mpd_events::MpdStatusUpdate;
 use crate::task::Effect;
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use web_time::Instant;
@@ -579,6 +580,14 @@ impl Session {
                 self.playback.current_track = None;
                 self.playback.position = Duration::ZERO;
                 PlaybackUpdate::effect(podcast_save).also(self.publish_mpris())
+            }
+            Ok(QueueEditOutcome::Selected(track)) => {
+                // Nothing played: the next entry is the current one, waiting.
+                self.playback.begin_track(track);
+                self.playback.reset_for_new_track();
+                let mut update = PlaybackUpdate::effect(self.publish_mpris());
+                update.track_changed = true;
+                update
             }
             Ok(QueueEditOutcome::Unchanged) => PlaybackUpdate::none(),
             Err(e) => {
@@ -1173,6 +1182,33 @@ impl Session {
         match self.active_mpd_provider() {
             Some(provider) => mpd::set_replay_gain_mode(provider, mode),
             None => Effect::none(),
+        }
+    }
+
+    /// Gives the queue (and the current track) the library's present copy of
+    /// every track in it, after a rescan or a tag edit changed them; the
+    /// queue would otherwise bring back the stale tags with Previous/Next.
+    pub(super) fn refresh_queue_from_library(&mut self) {
+        let active = self.providers.registry.active_id().to_owned();
+        let by_path: HashMap<&Path, &Arc<Track>> = self
+            .library
+            .tracks
+            .iter()
+            .map(|t| (t.path.as_path(), t))
+            .collect();
+        let fresh = |track: &Track| {
+            if *track.provider_id != *active {
+                return None;
+            }
+            by_path.get(track.path.as_path()).map(|&t| Arc::clone(t))
+        };
+        if let Some(player) = &mut self.playback.player {
+            player.refresh_queue(&fresh);
+        }
+        if let Some(current) = &mut self.playback.current_track
+            && let Some(track) = fresh(current)
+        {
+            *current = Track::clone(&track);
         }
     }
 

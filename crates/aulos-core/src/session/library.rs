@@ -667,6 +667,7 @@ impl Session {
                     .patch_tracks(&updated, &removed, &self.config.config)
                 {
                     self.refresh_search();
+                    self.refresh_queue_from_library();
                     return LibraryApplied::ScanComplete {
                         reload: Reload::none(),
                     };
@@ -778,6 +779,7 @@ impl Session {
                     self.cover_bytes.clear();
                 }
                 self.refresh_search();
+                self.refresh_queue_from_library();
                 LibraryApplied::Completed { covers }
             }
             LibraryEvent::LoadFailed {
