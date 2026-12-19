@@ -161,7 +161,9 @@ jobs:
           tool: wasm-pack
 
       - name: Run browser tests
-        run: wasm-pack test --headless --chrome crates/aulos-core -- --locked --test web
+        # Cargo flags follow the path directly: wasm-pack 0.15 forwards anything after
+        # `--` to the test runner, not to `cargo test`.
+        run: wasm-pack test --headless --chrome crates/aulos-core --locked --test web
 
   # The app is also meant to build as an Android APK (NativeActivity, `cargo apk`).
   # Ubuntu runners ship the SDK and NDK; cargo-apk signs with the debug key.
