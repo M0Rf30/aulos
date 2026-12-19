@@ -20,7 +20,8 @@ use super::lookahead::*;
 use super::pcm_loop::*;
 use super::playback_engine::*;
 use super::source::*;
-use crate::player::backend::PlayerError;
+use crate::player::backend::{PlaybackEvent, PlayerError};
+use crate::player::gain::MAX_REPLAY_GAIN_DB;
 
 use crate::player::eq_source::new_shared_coeffs;
 
@@ -124,15 +125,19 @@ fn a_claimed_look_ahead_can_be_handed_back_without_deadlock() {
     *ctx.next_track.lock() = Some(PendingTrack {
         source: PendingSource::Lazy(PlaySource::LocalFile(path.clone())),
         replay_gain_db: Some(-6.0),
+        token: 7,
+        retry: None,
     });
 
     let pending = claim_next(&ctx).expect("slot holds the track");
     assert!(ctx.next_track.try_lock().is_some_and(|slot| slot.is_none()));
-    let (decoder, gain) = open_pending(pending, &ctx.stop_flag, true).expect("opens");
-    requeue_next(decoder, gain, &ctx);
+    let claimed = open_pending(pending, &ctx.stop_flag, true).expect("opens");
+    assert_eq!(claimed.token, 7);
+    requeue_next(claimed, true, &ctx);
 
     let slot = ctx.next_track.lock();
     let requeued = slot.as_ref().expect("handed back");
+    assert_eq!(requeued.token, 7, "the track keeps its identity");
     assert!(matches!(requeued.source, PendingSource::Opened(_)));
     let db = requeued.replay_gain_db.expect("gain kept");
     assert!((db + 6.0).abs() < 0.01, "{db}");
@@ -161,6 +166,8 @@ fn a_failed_look_ahead_open_is_left_for_the_track_end_to_report() {
     *ctx.next_track.lock() = Some(PendingTrack {
         source: PendingSource::Lazy(PlaySource::LocalFile(queued.clone())),
         replay_gain_db: None,
+        token: 1,
+        retry: None,
     });
     requeue_failure(&error, &ctx);
     let slot = ctx.next_track.lock();
@@ -181,6 +188,8 @@ fn opening_a_missing_look_ahead_file_fails() {
             std::env::temp_dir().join("aulos-engine-does-not-exist.wav"),
         )),
         replay_gain_db: None,
+        token: 1,
+        retry: None,
     };
     assert!(open_pending(pending, &ctx.stop_flag, true).is_err());
 }
@@ -254,7 +263,7 @@ fn a_streamed_look_ahead_opens_when_the_current_track_nears_its_end() {
     let engine = idle_engine();
     let ctx = engine.context();
 
-    engine.queue_next(reader_source(serve_bytes(body)), Some(-3.0));
+    engine.queue_next(reader_source(serve_bytes(body)), Some(-3.0), 1);
     assert_eq!(slot_source(&engine), Some("lazy"), "no idle connection yet");
     assert!(ctx.status.preopen_waiting.load(Ordering::Acquire));
 
@@ -268,9 +277,14 @@ fn a_streamed_look_ahead_opens_when_the_current_track_nears_its_end() {
 
     // The claim hands over the decoder the helper opened, whole.
     let pending = claim_next(&ctx).expect("still queued");
-    let (decoder, gain) = open_pending(pending, &ctx.stop_flag, true).expect("opens");
-    assert_eq!(decoder.duration(), Some(1.0));
-    assert!((gain - replay_gain_linear(Some(-3.0))).abs() < 1e-6);
+    let claimed = open_pending(pending, &ctx.stop_flag, true).expect("opens");
+    assert_eq!(claimed.decoder.duration(), Some(1.0));
+    assert!((claimed.gain - replay_gain_linear(Some(-3.0))).abs() < 1e-6);
+    assert_eq!(claimed.token, 1);
+    assert!(
+        claimed.retry.is_some(),
+        "a stream can be reopened if it drops"
+    );
 }
 
 #[test]
@@ -278,7 +292,11 @@ fn a_failed_early_open_is_reported_at_the_claim() {
     let engine = idle_engine();
     let ctx = engine.context();
     // Nothing listens on port 1: the connect is refused at once.
-    engine.queue_next(reader_source("http://127.0.0.1:1/rest/stream".into()), None);
+    engine.queue_next(
+        reader_source("http://127.0.0.1:1/rest/stream".into()),
+        None,
+        1,
+    );
     start_pending_open(&ctx, None);
     assert_eq!(slot_source(&engine), Some("opening"));
 
@@ -295,7 +313,7 @@ fn a_local_look_ahead_is_never_opened_early() {
     let path = test_wav("local-lazy", 800);
     let engine = idle_engine();
     let ctx = engine.context();
-    engine.queue_next(PlaySource::LocalFile(path.clone()), None);
+    engine.queue_next(PlaySource::LocalFile(path.clone()), None, 1);
     assert!(!ctx.status.preopen_waiting.load(Ordering::Acquire));
     start_pending_open(&ctx, None);
     assert_eq!(slot_source(&engine), Some("lazy"));
@@ -306,12 +324,12 @@ fn a_local_look_ahead_is_never_opened_early() {
 fn requeueing_or_clearing_discards_a_pending_early_open() {
     let engine = idle_engine();
     let ctx = engine.context();
-    engine.queue_next(reader_source("http://127.0.0.1:1/a".into()), None);
+    engine.queue_next(reader_source("http://127.0.0.1:1/a".into()), None, 1);
     start_pending_open(&ctx, None);
     assert_eq!(slot_source(&engine), Some("opening"));
 
     // A new prediction replaces it, and the waiting flag follows it.
-    engine.queue_next(reader_source("http://127.0.0.1:1/b".into()), None);
+    engine.queue_next(reader_source("http://127.0.0.1:1/b".into()), None, 2);
     assert_eq!(slot_source(&engine), Some("lazy"));
     assert!(ctx.status.preopen_waiting.load(Ordering::Acquire));
 
@@ -429,20 +447,18 @@ fn output_failure_is_reported_and_is_not_a_finished_track() {
     engine.status.probing.store(true, Ordering::Release);
     engine.context().report_failure("device lost");
 
-    assert!(!engine.is_finished(), "a failure must not auto-advance");
-    assert!(!engine.status.queue_exhausted.load(Ordering::Acquire));
     assert!(
         !engine.status.probing.load(Ordering::Acquire),
         "a failed open must not read as still opening"
     );
-    assert_eq!(engine.take_failure().as_deref(), Some("device lost"));
     assert_eq!(
-        engine.take_failure(),
-        None,
-        "the message is handed out once"
+        engine.poll_event(),
+        Some(PlaybackEvent::Failed("device lost".into())),
+        "a failure is its own event, never an end that advances the queue"
     );
+    assert_eq!(engine.poll_event(), None, "the message is handed out once");
     assert!(
-        engine.status.failed.load(Ordering::Acquire),
+        engine.context().events.is_terminal(),
         "the thread end still sees the failure after it was taken"
     );
 }
@@ -462,25 +478,57 @@ fn a_thread_told_to_stop_reports_no_failure() {
     let ctx = engine.context();
     ctx.stop_flag.store(true, Ordering::Release);
     ctx.report_failure("write failed during teardown");
+    ctx.events.ended();
 
-    assert_eq!(engine.take_failure(), None);
-    assert!(!engine.status.failed.load(Ordering::Acquire));
+    assert_eq!(engine.poll_event(), None);
+    assert!(!ctx.events.is_terminal());
 }
 
 #[test]
-fn stop_and_play_reset_clear_a_failure() {
+fn events_come_out_in_order_and_only_for_the_current_play() {
     let mut engine = idle_engine();
-    engine.context().report_failure("device lost");
-    assert!(engine.status.failed.load(Ordering::Acquire));
-    engine.stop();
-    assert_eq!(engine.take_failure(), None);
-    assert!(!engine.status.failed.load(Ordering::Acquire));
+    let ctx = engine.context();
+    ctx.events.advanced(4);
+    ctx.events.advanced(5);
+    ctx.events.ended();
+    assert_eq!(
+        engine.poll_event(),
+        Some(PlaybackEvent::Advanced { token: 4 })
+    );
+    assert_eq!(
+        engine.poll_event(),
+        Some(PlaybackEvent::Advanced { token: 5 })
+    );
+    assert_eq!(engine.poll_event(), Some(PlaybackEvent::Ended));
+    assert_eq!(engine.poll_event(), None);
 
-    // `stop` raised this thread's stop flag; `play` hands out a fresh one.
-    engine.stop_flag = Arc::new(AtomicBool::new(false));
-    engine.context().report_failure("device lost");
-    assert!(engine.status.failed.load(Ordering::Acquire));
-    engine.status.reset_for_play();
-    assert_eq!(engine.take_failure(), None);
-    assert!(!engine.status.failed.load(Ordering::Acquire));
+    // What a thread of an earlier play sends after a new play started is
+    // stale: its boundary is not this track's.
+    let stale = engine.context();
+    engine.generation += 1; // what a new `play` does
+    stale.events.advanced(9);
+    stale.events.ended();
+    assert_eq!(engine.poll_event(), None);
+    engine.context().events.advanced(10);
+    assert_eq!(
+        engine.poll_event(),
+        Some(PlaybackEvent::Advanced { token: 10 })
+    );
+}
+
+#[test]
+fn stopping_discards_events_nobody_collected() {
+    let mut engine = idle_engine();
+    engine.context().events.advanced(1);
+    engine.stop();
+    assert_eq!(engine.poll_event(), None);
+}
+
+#[test]
+fn a_chunk_is_a_whole_number_of_frames() {
+    for channels in [1usize, 2, 3, 6, 8] {
+        let len = chunk_len(channels);
+        assert_eq!(len % channels, 0, "{channels} channels");
+        assert!(len > BUFFER_SIZE - channels);
+    }
 }

@@ -39,6 +39,7 @@ pub(super) const STREAM_PREBUFFER_WAIT: Duration = Duration::from_secs(3);
 /// assignment: a pre-built `reader` field would have reintroduced the exact
 /// blocking-the-caller problem the old background-thread dance existed to
 /// avoid.
+#[derive(Clone)]
 pub enum PlaySource {
     LocalFile(PathBuf),
     Reader {
@@ -61,6 +62,15 @@ pub enum PlaySource {
 }
 
 impl PlaySource {
+    /// What to reopen after a network drop: a copy of a streamed source, or
+    /// `None` for a local file (nothing to reconnect).
+    pub(super) fn reopenable(&self) -> Option<Self> {
+        match self {
+            Self::LocalFile(_) => None,
+            Self::Reader { .. } | Self::LiveStream { .. } => Some(self.clone()),
+        }
+    }
+
     /// Open the decoder for this source. For `Reader`/`LiveStream`, this is
     /// where the (potentially slow) HTTP connect + probe actually happens.
     pub(super) fn open_decoder(

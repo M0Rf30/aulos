@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::thread;
+use std::time::Duration;
 
 use playcore::decoder::SymphoniaDecoder;
 use playcore::dsd::{dsd_output_target_rate, select_dsd_pcm_rate};
@@ -14,13 +15,21 @@ use playcore::dsd::{dsd_output_target_rate, select_dsd_pcm_rate};
 use super::context::*;
 use super::cpal_utils;
 use super::dsd_loop::*;
-use super::live::*;
+use super::lookahead::*;
 use super::output::CpalOutput;
 use super::pcm_loop::*;
+use super::playback_engine::*;
+use super::source::*;
 
 // ---------------------------------------------------------------------------
 // Playback thread
 // ---------------------------------------------------------------------------
+
+/// How long a new playback thread waits for the threads it replaces to let
+/// go of the audio device. A predecessor stuck in a network read cannot
+/// react to its stop flag; it is left behind rather than holding the new
+/// track up (the device is shared on every common sound server).
+pub(super) const PREDECESSOR_JOIN_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Entry point run on the dedicated playback thread. Owns the decoder(s) for
 /// the whole remaining lifetime of the queue: `'song` loops once per track,
@@ -33,27 +42,21 @@ pub(super) fn playback_thread_main(
     prev: Vec<thread::JoinHandle<()>>,
 ) {
     // Captured before `resolve_start` consumes `start`: lets a network
-    // hiccup on a live radio stream reconnect instead of the track being
-    // treated as finished. Cleared the moment playback moves to a
-    // genuinely different decoder (`Advance`, from either path below) —
-    // see `run_pcm`'s own (finer-grained, in-place) handling for hiccups
-    // that don't require leaving this function at all.
-    let mut live_retry = live_retry_from_start(&start);
+    // hiccup reconnect (a live stream) or resume (a streamed track) instead
+    // of the track being treated as finished. Replaced whenever playback
+    // moves on to another decoder, with that track's own ingredients.
+    let mut retry = start_retry(&start);
 
     let opened = resolve_start(start, &ctx.stop_flag, ctx.gapless.load(Ordering::Acquire));
 
-    // Wait for the predecessor(s) that are fading out; only after they have
-    // closed their stream is it safe to open ours and to reset the shared
-    // status they may have touched while winding down.
+    // Give the predecessor(s) that are fading out a moment to close their
+    // stream before ours opens, and reset the shared status they may have
+    // touched while winding down.
     if !prev.is_empty() {
-        for handle in prev {
-            let _ = handle.join();
-        }
+        join_bounded(prev, PREDECESSOR_JOIN_TIMEOUT);
         // A predecessor that was stopped without waiting may have reached
         // any of these (even `probing`) while winding down.
         ctx.status.probing.store(true, Ordering::Release);
-        ctx.status.track_finished.store(false, Ordering::Release);
-        ctx.status.queue_exhausted.store(false, Ordering::Release);
         ctx.status.position_nanos.store(0, Ordering::Release);
     }
 
@@ -83,16 +86,23 @@ pub(super) fn playback_thread_main(
         let mut dsd_target_rate = None;
         if decoder.is_dsd() {
             match try_dop(&decoder) {
-                Ok((encoder, output)) => match run_dsd(decoder, encoder, output, &command_rx, &ctx)
-                {
-                    DsdOutcome::Advance(next_decoder, next_gain) => {
-                        decoder = *next_decoder;
-                        gain = next_gain;
-                        live_retry = None;
-                        continue 'song;
+                Ok((encoder, output)) => {
+                    match run_dsd(decoder, encoder, output, retry.as_ref(), &command_rx, &ctx) {
+                        DsdOutcome::Advance(next) => {
+                            let Claimed {
+                                decoder: d,
+                                gain: g,
+                                retry: r,
+                                ..
+                            } = *next;
+                            decoder = d;
+                            gain = g;
+                            retry = r;
+                            continue 'song;
+                        }
+                        DsdOutcome::Done => break 'song,
                     }
-                    DsdOutcome::Done => break 'song,
-                },
+                }
                 Err(e) => {
                     tracing::warn!("DoP unavailable ({e}); falling back to DSD-to-PCM conversion");
                     let device_rate = CpalOutput::default_output_rate().unwrap_or(48_000);
@@ -116,27 +126,41 @@ pub(super) fn playback_thread_main(
             decoder,
             gain,
             dsd_target_rate,
-            live_retry.as_ref(),
+            retry.as_ref(),
             &command_rx,
             &ctx,
         ) {
-            PcmOutcome::Advance(next_decoder, next_gain) => {
-                decoder = *next_decoder;
-                gain = next_gain;
-                live_retry = None;
+            PcmOutcome::Advance(next) => {
+                let Claimed {
+                    decoder: d,
+                    gain: g,
+                    retry: r,
+                    ..
+                } = *next;
+                decoder = d;
+                gain = g;
+                retry = r;
                 continue 'song;
             }
             PcmOutcome::Done => break 'song,
         }
     }
 
-    // A thread that was told to stop must not flag "queue exhausted" for
-    // whatever `play()`/`stop()` set the shared status up for since. One
-    // that died on an output failure did not run out of queue either: it
-    // reports the failure (see `ThreadContext::report_failure`) instead of
-    // letting the player skip on to the next track.
-    if !ctx.stop_flag.load(Ordering::Acquire) && !ctx.status.failed.load(Ordering::Acquire) {
-        ctx.status.queue_exhausted.store(true, Ordering::Release);
+    // A thread that was told to stop reports nothing. One that ended
+    // without saying why simply ran out of tracks; one that died on a
+    // failure already reported it (see `ThreadContext::report_failure`), so
+    // the player does not skip on to a track that would hit the same fault.
+    if !ctx.events.is_terminal() {
+        ctx.events.ended();
+    }
+}
+
+/// The reconnect ingredients of the source a thread starts with.
+fn start_retry(start: &ThreadStart) -> Option<PlaySource> {
+    match start {
+        ThreadStart::Pending(source) => source.reopenable(),
+        // A local file never needs reconnect ingredients.
+        ThreadStart::Ready(_) => None,
     }
 }
 

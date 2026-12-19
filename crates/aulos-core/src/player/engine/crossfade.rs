@@ -17,8 +17,7 @@ pub(super) enum CrossfadeOutcome {
     /// The blend completed (window exhausted, or the outgoing track ended
     /// inside it) — caller should switch to `decoder`.
     Transitioned {
-        decoder: Box<SymphoniaDecoder>,
-        gain: f32,
+        next: Box<Claimed>,
         samples_played: u64,
     },
     /// A seek (or the incoming track being shorter than the window)
@@ -43,9 +42,8 @@ pub(super) enum CrossfadeOutcome {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_crossfade(
     decoder: &mut SymphoniaDecoder,
-    mut next_decoder: SymphoniaDecoder,
+    mut next: Claimed,
     gain: f32,
-    next_gain: f32,
     window: u64,
     cur_buf: &mut [f32],
     sink: &mut PcmSink,
@@ -54,6 +52,7 @@ pub(super) fn run_crossfade(
     samples_per_second: u64,
     ctx: &ThreadContext,
 ) -> CrossfadeOutcome {
+    let next_gain = next.gain;
     let mut next_buf = vec![0f32; cur_buf.len()];
     let mut overlap_done: u64 = 0;
     let mut next_played: u64 = 0;
@@ -70,7 +69,7 @@ pub(super) fn run_crossfade(
                 sink.flush();
             }
             sink.eq.reset_states();
-            requeue_next(next_decoder, next_gain, ctx);
+            requeue_next(next, true, ctx);
             return CrossfadeOutcome::Abandoned {
                 next_too_short: false,
             };
@@ -82,8 +81,7 @@ pub(super) fn run_crossfade(
 
         if overlap_done >= window {
             return CrossfadeOutcome::Transitioned {
-                decoder: Box::new(next_decoder),
-                gain: next_gain,
+                next: Box::new(next),
                 samples_played: next_played,
             };
         }
@@ -98,13 +96,12 @@ pub(super) fn run_crossfade(
         if n_cur == 0 {
             // Outgoing ended inside the window — switch fully now.
             return CrossfadeOutcome::Transitioned {
-                decoder: Box::new(next_decoder),
-                gain: next_gain,
+                next: Box::new(next),
                 samples_played: next_played,
             };
         }
 
-        let n_next = match next_decoder.read(&mut next_buf[..n_cur]) {
+        let n_next = match next.decoder.read(&mut next_buf[..n_cur]) {
             Ok(n) => n,
             Err(e) => {
                 tracing::error!("decode error on incoming crossfade track: {e}");
@@ -118,8 +115,9 @@ pub(super) fn run_crossfade(
             if sink.process(tail, gain, ctx).is_err() {
                 return CrossfadeOutcome::Stopped;
             }
-            advance_position(total_samples, n_cur, samples_per_second, ctx);
-            requeue_next(next_decoder, next_gain, ctx);
+            *total_samples += n_cur as u64;
+            sink.publish_position(*total_samples, samples_per_second, ctx);
+            requeue_next(next, true, ctx);
             return CrossfadeOutcome::Abandoned {
                 next_too_short: true,
             };
@@ -146,9 +144,10 @@ pub(super) fn run_crossfade(
         next_played += n_next as u64;
         // Position keeps tracking the OUTGOING track's sample count during
         // the blend — the UI's "current track" identity only switches once
-        // `Transitioned` is returned, matching where `track_finished` flips.
+        // `Transitioned` is returned, matching where the `Advanced` event is sent.
         // The outgoing decoder consumed `n_cur` samples this pass.
-        advance_position(total_samples, n_cur, samples_per_second, ctx);
+        *total_samples += n_cur as u64;
+        sink.publish_position(*total_samples, samples_per_second, ctx);
     }
 }
 

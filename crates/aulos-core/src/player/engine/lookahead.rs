@@ -19,6 +19,21 @@ use crate::player::backend::PlayerError;
 pub(super) struct PendingTrack {
     pub(super) source: PendingSource,
     pub(super) replay_gain_db: Option<f32>,
+    /// The caller's identity for this track, echoed in
+    /// [`PlaybackEvent::Advanced`] when the thread moves on to it, so the
+    /// controlling side can tell the track it queued from one it has
+    /// replaced since.
+    pub(super) token: u64,
+    /// What to reopen if the stream drops while this track plays.
+    pub(super) retry: Option<PlaySource>,
+}
+
+/// A claimed look-ahead track, opened.
+pub(super) struct Claimed {
+    pub(super) decoder: SymphoniaDecoder,
+    pub(super) gain: f32,
+    pub(super) token: u64,
+    pub(super) retry: Option<PlaySource>,
 }
 
 /// How a queued track becomes a decoder at the track boundary.
@@ -174,15 +189,10 @@ pub(super) fn start_pending_open(ctx: &ThreadContext, remaining_secs: Option<f64
     // Under the slot's lock, like the flag's other writer (`queue_next`).
     ctx.status.preopen_waiting.store(false, Ordering::Release);
     if let Some(pending) = slot.take() {
-        let PendingTrack {
-            source,
-            replay_gain_db,
-        } = pending;
-        let source = source.start_opening(&ctx.stop_flag, ctx.gapless.load(Ordering::Acquire));
-        *slot = Some(PendingTrack {
-            source,
-            replay_gain_db,
-        });
+        let source = pending
+            .source
+            .start_opening(&ctx.stop_flag, ctx.gapless.load(Ordering::Acquire));
+        *slot = Some(PendingTrack { source, ..pending });
     }
 }
 
@@ -204,10 +214,15 @@ pub(super) fn open_pending(
     pending: PendingTrack,
     stop: &Arc<AtomicBool>,
     gapless: bool,
-) -> Result<(SymphoniaDecoder, f32)> {
+) -> Result<Claimed> {
     let gain = replay_gain_linear(pending.replay_gain_db);
     match pending.source.open(stop, gapless) {
-        Ok(decoder) => Ok((decoder, gain)),
+        Ok(decoder) => Ok(Claimed {
+            decoder,
+            gain,
+            token: pending.token,
+            retry: pending.retry,
+        }),
         Err(e) => {
             tracing::warn!("failed to open pre-queued next track: {e}");
             Err(e)
@@ -228,28 +243,30 @@ pub(super) fn requeue_failure(error: &PlayerError, ctx: &ThreadContext) {
         *slot = Some(PendingTrack {
             source: PendingSource::Failed(error.0.clone()),
             replay_gain_db: None,
+            token: 0,
+            retry: None,
         });
     }
 }
 
-/// Hand an incoming crossfade decoder back to the look-ahead slot after the
-/// blend was abandoned, rewound to its start, so the gapless advance at
-/// end-of-stream still finds it. Skipped when the decoder cannot be rewound
-/// or the controlling side already queued something else.
-pub(super) fn requeue_next(
-    mut next_decoder: SymphoniaDecoder,
-    next_gain: f32,
-    ctx: &ThreadContext,
-) {
-    if let Err(e) = next_decoder.seek(0.0) {
+/// Hand a claimed decoder back to the look-ahead slot, so the advance at
+/// end-of-stream still finds it: after an abandoned crossfade (`rewind`: the
+/// decoder was read from, so it goes back to its start; dropped when it
+/// cannot be rewound), or when the blend never started (a decoder in
+/// another format, which is not read). Skipped when the controlling side
+/// already queued something else.
+pub(super) fn requeue_next(mut claimed: Claimed, rewind: bool, ctx: &ThreadContext) {
+    if rewind && let Err(e) = claimed.decoder.seek(0.0) {
         tracing::warn!("cannot rewind abandoned crossfade track; dropping it: {e}");
         return;
     }
     let mut slot = ctx.next_track.lock();
     if slot.is_none() {
         *slot = Some(PendingTrack {
-            source: PendingSource::Opened(Box::new(next_decoder)),
-            replay_gain_db: Some(20.0 * next_gain.max(f32::MIN_POSITIVE).log10()),
+            source: PendingSource::Opened(Box::new(claimed.decoder)),
+            replay_gain_db: Some(20.0 * claimed.gain.max(f32::MIN_POSITIVE).log10()),
+            token: claimed.token,
+            retry: claimed.retry,
         });
     }
 }

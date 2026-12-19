@@ -24,6 +24,7 @@ use super::lookahead::*;
 use super::output::{
     AudioFormat as OutputFormat, CpalOutput, DEVICE_LOST_MESSAGE, sleep_unless_stopped,
 };
+use super::source::PlaySource;
 use crate::player::eq_source::EqFilter;
 
 // ---------------------------------------------------------------------------
@@ -33,7 +34,7 @@ use crate::player::eq_source::EqFilter;
 pub(super) enum PcmOutcome {
     /// Advance to a freshly-opened decoder that needs a rebuilt output
     /// (format changed, or it turned out to be DSD).
-    Advance(Box<SymphoniaDecoder>, f32),
+    Advance(Box<Claimed>),
     Done,
 }
 
@@ -143,6 +144,22 @@ impl PcmSink {
         tracing::error!("{DEVICE_LOST_MESSAGE}; stopping playback");
         ctx.report_failure(DEVICE_LOST_MESSAGE);
         true
+    }
+
+    /// Publish what is being heard of the track: `total_samples` decoded
+    /// (at `samples_per_second` interleaved samples per second) minus the
+    /// audio still queued for the device and the device's own delay.
+    pub(super) fn publish_position(
+        &self,
+        total_samples: u64,
+        samples_per_second: u64,
+        ctx: &ThreadContext,
+    ) {
+        let decoded = units_to_nanos(total_samples, samples_per_second);
+        let delay = self.output.delay().as_nanos().min(u64::MAX as u128) as u64;
+        ctx.status
+            .position_nanos
+            .store(decoded.saturating_sub(delay), Ordering::Release);
     }
 
     /// Discard the buffered output audio so a seek is audible at once.
@@ -315,15 +332,20 @@ pub(super) fn rebuild_sink(
 /// can rebuild appropriately; returns internally via `continue 'buf` for
 /// same-format gapless/crossfade transitions, which is what keeps the
 /// device open (no click) across an ordinary track change.
+///
+/// Whatever ends the playback is told with an event only after the output
+/// has played out what it holds, so the controlling side never cuts the
+/// last half second of a track by reacting to the news (see
+/// [`PlaybackEvent`]).
 pub(super) fn run_pcm(
     mut decoder: SymphoniaDecoder,
     mut gain: f32,
     dsd_target_rate: Option<u32>,
-    live_retry: Option<&LiveRetry>,
+    retry: Option<&PlaySource>,
     command_rx: &Receiver<EngineCommand>,
     ctx: &ThreadContext,
 ) -> PcmOutcome {
-    let format = decoder.format();
+    let mut format = decoder.format();
     let mut sink = match PcmSink::new(format, dsd_target_rate, ctx) {
         Ok(s) => s,
         Err(e) => {
@@ -340,16 +362,18 @@ pub(super) fn run_pcm(
         .duration_nanos
         .store(secs_to_nanos(decoder.duration()), Ordering::Release);
 
-    let mut buffer = vec![0f32; BUFFER_SIZE];
+    let mut buffer = vec![0f32; chunk_len(usize::from(format.channels))];
     let mut total_samples: u64 = 0;
-    let samples_per_second = format.sample_rate as u64 * format.channels.max(1) as u64;
+    let mut samples_per_second = format.sample_rate as u64 * format.channels.max(1) as u64;
     // Owned, reassignable copy of the caller's reconnect ingredients:
-    // cleared the moment playback moves on to a different (pre-queued)
-    // track within this same call, so a later hiccup on THAT track never
-    // mistakenly retries the original live stream's URL instead.
-    let mut live_retry: Option<LiveRetry> = live_retry.cloned();
+    // replaced whenever playback moves on to a different (pre-queued) track
+    // within this same call, so a later hiccup on THAT track never retries
+    // the original stream's URL instead.
+    let mut retry: Option<PlaySource> = retry.cloned();
+    let mut resumes = ResumeGuard::default();
     // Set once a crossfade was abandoned because the look-ahead is shorter
-    // than the blend window; cleared when the current track changes.
+    // than the blend window or cannot be blended; cleared when the current
+    // track changes.
     let mut crossfade_suppressed = false;
     let mut rebuilds = RebuildBudget::new();
     'buf: loop {
@@ -406,9 +430,7 @@ pub(super) fn run_pcm(
                 && let Some(pending) = claim_next(ctx)
             {
                 match open_pending(pending, &ctx.stop_flag, ctx.gapless.load(Ordering::Acquire)) {
-                    Ok((next_decoder, next_gain))
-                        if !next_decoder.is_dsd() && next_decoder.format() == format =>
-                    {
+                    Ok(next) if !next.decoder.is_dsd() && next.decoder.format() == format => {
                         let window = crossfade::window_samples_secs(
                             format.sample_rate,
                             format.channels,
@@ -416,9 +438,8 @@ pub(super) fn run_pcm(
                         ) as u64;
                         match run_crossfade(
                             &mut decoder,
-                            next_decoder,
+                            next,
                             gain,
-                            next_gain,
                             window,
                             &mut buffer,
                             &mut sink,
@@ -428,24 +449,26 @@ pub(super) fn run_pcm(
                             ctx,
                         ) {
                             CrossfadeOutcome::Transitioned {
-                                decoder: nd,
-                                gain: ng,
+                                next,
                                 samples_played,
                             } => {
-                                ctx.status.track_finished.store(true, Ordering::Release);
-                                live_retry = None;
+                                let Claimed {
+                                    decoder: nd,
+                                    gain: ng,
+                                    token,
+                                    retry: nr,
+                                } = *next;
+                                ctx.events.advanced(token);
+                                retry = nr;
                                 crossfade_suppressed = false;
-                                decoder = *nd;
+                                decoder = nd;
                                 gain = ng;
                                 total_samples = samples_played;
                                 sink.eq.reset_states();
                                 ctx.status
                                     .duration_nanos
                                     .store(secs_to_nanos(decoder.duration()), Ordering::Release);
-                                ctx.status.position_nanos.store(
-                                    units_to_nanos(total_samples, samples_per_second),
-                                    Ordering::Release,
-                                );
+                                sink.publish_position(total_samples, samples_per_second, ctx);
                                 continue 'buf;
                             }
                             CrossfadeOutcome::Abandoned { next_too_short } => {
@@ -464,15 +487,15 @@ pub(super) fn run_pcm(
                             }
                         }
                     }
-                    Ok((next_decoder, next_gain)) => {
+                    Ok(next) => {
                         // Either side is DSD, or the format differs: never
-                        // blend — hard-cut now instead of discarding an
-                        // already-opened decoder and waiting for a literal
-                        // EOS that would just hard-cut a few seconds later
-                        // anyway.
-                        ctx.status.track_finished.store(true, Ordering::Release);
-                        sink.stop();
-                        return PcmOutcome::Advance(Box::new(next_decoder), next_gain);
+                        // blend. The current track plays on to its end and
+                        // the next one is handed to the end-of-stream
+                        // advance, which rebuilds the output around it —
+                        // the previous track is heard to its end instead
+                        // of being cut seconds short.
+                        requeue_next(next, false, ctx);
+                        crossfade_suppressed = true;
                     }
                     Err(e) => {
                         // The current track plays on. Leave the failure in
@@ -486,38 +509,81 @@ pub(super) fn run_pcm(
             }
         }
 
+        let generation = decoder.format_generation();
         let samples_read = match decoder.read(&mut buffer) {
             Ok(n) => n,
             Err(e) => {
                 tracing::error!("decode error: {e}");
-                // A read error on an ordinary source is fatal. On a live
-                // radio stream it's almost always a transient network
-                // hiccup — reconnect (same URL, fresh connection) instead
-                // of treating the whole track as finished.
-                if let Some(outcome) = try_reconnect(live_retry.as_ref(), format, gain, ctx) {
+                // A read error on a local file is fatal. On a stream it is
+                // usually a network hiccup — reconnect (a live stream) or
+                // resume where it broke (a streamed track) instead of
+                // giving up on the track.
+                let played = total_samples as f64 / samples_per_second as f64;
+                if resumes.allow(total_samples)
+                    && let Some(outcome) = try_reconnect(retry.as_ref(), played, format, gain, ctx)
+                {
                     match outcome {
-                        ReconnectOutcome::SameFormat(nd) => {
+                        Reconnected::SameFormat {
+                            decoder: nd,
+                            restarted,
+                        } => {
                             decoder = nd;
-                            total_samples = 0;
+                            if restarted {
+                                total_samples = 0;
+                                ctx.status.position_nanos.store(0, Ordering::Release);
+                            }
                             sink.eq.reset_states();
-                            ctx.status.position_nanos.store(0, Ordering::Release);
                             ctx.status
                                 .duration_nanos
                                 .store(secs_to_nanos(decoder.duration()), Ordering::Release);
                             continue 'buf;
                         }
-                        ReconnectOutcome::FormatChanged(nd, ng) => {
+                        Reconnected::FormatChanged(nd, ng) => {
                             sink.stop();
-                            return PcmOutcome::Advance(Box::new(nd), ng);
+                            return PcmOutcome::Advance(Box::new(Claimed {
+                                decoder: nd,
+                                gain: ng,
+                                token: 0,
+                                retry: retry.clone(),
+                            }));
                         }
                     }
                 }
                 sink.stop();
+                // Not a finished track: tell the user instead of skipping
+                // to the next one as if nothing had happened.
+                ctx.report_failure(format!("Playback error: {e}"));
                 return PcmOutcome::Done;
             }
         };
 
         if samples_read == 0 {
+            let played = total_samples as f64 / samples_per_second as f64;
+            if cut_off(&decoder, retry.as_ref(), played) {
+                // A streamed track that stopped short of its length: the
+                // connection broke without an error. Resume it.
+                tracing::warn!("stream ended at {played:.1} s, short of the track's length");
+                let resumed = resumes
+                    .allow(total_samples)
+                    .then(|| try_reconnect(retry.as_ref(), played, format, gain, ctx))
+                    .flatten();
+                match resumed {
+                    Some(Reconnected::SameFormat { decoder: nd, .. }) => {
+                        decoder = nd;
+                        sink.eq.reset_states();
+                        continue 'buf;
+                    }
+                    _ => {
+                        sink.stop();
+                        ctx.report_failure(STREAM_CUT_OFF_MESSAGE);
+                        return PcmOutcome::Done;
+                    }
+                }
+            }
+            if decoder.truncated() {
+                tracing::warn!("the track ends in an incomplete frame ({played:.1} s)");
+            }
+
             // EOS: claim a pre-fetched next track regardless of format/DSD
             // -ness — unlike rmpd, aulos rebuilds the output on a format
             // change instead of refusing the gapless advance outright.
@@ -525,32 +591,38 @@ pub(super) fn run_pcm(
                 .map(|p| open_pending(p, &ctx.stop_flag, ctx.gapless.load(Ordering::Acquire)));
 
             match gapless_next {
-                Some(Ok((next_decoder, next_gain)))
-                    if !next_decoder.is_dsd() && next_decoder.format() == format =>
-                {
-                    ctx.status.track_finished.store(true, Ordering::Release);
-                    live_retry = None;
+                Some(Ok(next)) if !next.decoder.is_dsd() && next.decoder.format() == format => {
+                    let Claimed {
+                        decoder: nd,
+                        gain: ng,
+                        token,
+                        retry: nr,
+                    } = next;
+                    ctx.events.advanced(token);
+                    retry = nr;
                     crossfade_suppressed = false;
-                    decoder = next_decoder;
-                    gain = next_gain;
+                    decoder = nd;
+                    gain = ng;
                     total_samples = 0;
                     sink.eq.reset_states();
-                    ctx.status.position_nanos.store(0, Ordering::Release);
                     ctx.status
                         .duration_nanos
                         .store(secs_to_nanos(decoder.duration()), Ordering::Release);
+                    sink.publish_position(0, samples_per_second, ctx);
                     continue 'buf;
                 }
-                Some(Ok((next_decoder, next_gain))) => {
-                    ctx.status.track_finished.store(true, Ordering::Release);
+                Some(Ok(next)) => {
+                    // Closing the output plays out what it still holds; the
+                    // controlling side hears of the next track after that.
                     sink.stop();
-                    return PcmOutcome::Advance(Box::new(next_decoder), next_gain);
+                    ctx.events.advanced(next.token);
+                    return PcmOutcome::Advance(Box::new(next));
                 }
                 Some(Err(e)) => {
                     // Not a finished track: the controlling side would step
                     // to the next queue entry without any audio starting.
-                    ctx.report_failure(next_track_failure(&e));
                     sink.stop();
+                    ctx.report_failure(next_track_failure(&e));
                     return PcmOutcome::Done;
                 }
                 None => {
@@ -559,17 +631,17 @@ pub(super) fn run_pcm(
                     // radio, though, a bare EOS almost always means the
                     // connection dropped rather than the "track" having
                     // a natural end — internet radio has no such thing.
-                    // Try to reconnect BEFORE ever setting
-                    // `track_finished`: it's read by the UI thread's
-                    // ~500ms poll (`Player::is_finished`), and a
-                    // reconnect attempt (with backoff) can take longer
-                    // than that poll interval, so setting the flag first
-                    // — then clearing it again on success — would leave
-                    // a window where the UI could see a spurious
-                    // "finished" and advance/stop the queue anyway.
-                    if let Some(outcome) = try_reconnect(live_retry.as_ref(), format, gain, ctx) {
+                    // Try to reconnect BEFORE telling anyone the track
+                    // ended: a reconnect attempt (with backoff) can take
+                    // seconds, and the controlling side must not see a
+                    // spurious end meanwhile.
+                    if is_live(retry.as_ref())
+                        && resumes.allow(total_samples)
+                        && let Some(outcome) =
+                            try_reconnect(retry.as_ref(), played, format, gain, ctx)
+                    {
                         match outcome {
-                            ReconnectOutcome::SameFormat(nd) => {
+                            Reconnected::SameFormat { decoder: nd, .. } => {
                                 decoder = nd;
                                 total_samples = 0;
                                 sink.eq.reset_states();
@@ -579,18 +651,55 @@ pub(super) fn run_pcm(
                                     .store(secs_to_nanos(decoder.duration()), Ordering::Release);
                                 continue 'buf;
                             }
-                            ReconnectOutcome::FormatChanged(nd, ng) => {
-                                ctx.status.track_finished.store(true, Ordering::Release);
+                            Reconnected::FormatChanged(nd, ng) => {
                                 sink.stop();
-                                return PcmOutcome::Advance(Box::new(nd), ng);
+                                return PcmOutcome::Advance(Box::new(Claimed {
+                                    decoder: nd,
+                                    gain: ng,
+                                    token: 0,
+                                    retry: retry.clone(),
+                                }));
                             }
                         }
                     }
-                    ctx.status.track_finished.store(true, Ordering::Release);
                     sink.stop();
+                    ctx.events.ended();
                     return PcmOutcome::Done;
                 }
             }
+        }
+
+        // A stream that changed format mid-way (a chained Ogg, a radio
+        // station switching codec): the chunk just read is already in the
+        // new format, so the output is reopened for it — what is queued in
+        // the old one plays out first — and the position bookkeeping is
+        // restated in the new rate.
+        if decoder.format_generation() != generation {
+            let new_format = decoder.format();
+            tracing::info!(
+                "stream format changed ({} Hz x{} -> {} Hz x{}); reopening the output",
+                format.sample_rate,
+                format.channels,
+                new_format.sample_rate,
+                new_format.channels
+            );
+            sink.stop();
+            if ctx.stop_flag.load(Ordering::Acquire) {
+                return PcmOutcome::Done;
+            }
+            match PcmSink::new(new_format, dsd_target_rate, ctx) {
+                Ok(fresh) => sink = fresh,
+                Err(e) => {
+                    tracing::error!("failed to reopen the audio output: {e}");
+                    ctx.report_failure(format!("Cannot open the audio output: {e}"));
+                    return PcmOutcome::Done;
+                }
+            }
+            let new_per_second = new_format.sample_rate as u64 * new_format.channels.max(1) as u64;
+            total_samples = (u128::from(total_samples) * u128::from(new_per_second)
+                / u128::from(samples_per_second)) as u64;
+            samples_per_second = new_per_second;
+            format = new_format;
         }
 
         let chunk = &mut buffer[..samples_read];
@@ -604,11 +713,10 @@ pub(super) fn run_pcm(
             sink.stop();
             return PcmOutcome::Done;
         }
+        // The buffer keeps whole frames of the (possibly new) format.
+        buffer.truncate(chunk_len(usize::from(format.channels)));
 
         total_samples += samples_read as u64;
-        ctx.status.position_nanos.store(
-            units_to_nanos(total_samples, samples_per_second),
-            Ordering::Release,
-        );
+        sink.publish_position(total_samples, samples_per_second, ctx);
     }
 }

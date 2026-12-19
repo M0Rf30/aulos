@@ -5,25 +5,36 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc;
 use std::time::Duration;
 
 use parking_lot::Mutex;
 
-use playcore::convert::db_to_linear;
 use playcore::decoder::SymphoniaDecoder;
 use playcore::fade::FadeControl;
 
 use super::lookahead::*;
 use super::source::*;
-use crate::player::backend::PlayerError;
+use crate::player::backend::{PlaybackEvent, PlayerError};
 use crate::player::eq_source::SharedCoeffs;
+pub(super) use crate::player::gain::replay_gain_linear;
 #[cfg(feature = "visualizer")]
 use crate::player::pcm::PcmBuffer;
 
 pub type Result<T, E = PlayerError> = std::result::Result<T, E>;
 
+/// The failure message of a streamed track that ended before its length.
+pub(super) const STREAM_CUT_OFF_MESSAGE: &str = "The stream ended before the end of the track";
+
 /// Interleaved `f32` samples decoded per chunk (matches rmpd's `BUFFER_SIZE`).
 pub(super) const BUFFER_SIZE: usize = 4096;
+
+/// How many samples one decoded chunk holds for `channels`-channel audio:
+/// [`BUFFER_SIZE`], rounded down to whole frames.
+pub(super) fn chunk_len(channels: usize) -> usize {
+    let channels = channels.max(1);
+    (BUFFER_SIZE / channels).max(1) * channels
+}
 
 /// Default output ring-buffer depth in milliseconds (matches rmpd's default;
 /// see `CpalOutput::start`'s channel-depth sizing).
@@ -48,6 +59,68 @@ pub(super) enum ThreadStart {
     Pending(PlaySource),
 }
 
+/// A [`PlaybackEvent`] tagged with the play generation it belongs to.
+pub(super) type TaggedEvent = (u64, PlaybackEvent);
+
+/// The playback thread's end of the event channel.
+#[derive(Clone)]
+pub(super) struct EventSink {
+    tx: mpsc::Sender<TaggedEvent>,
+    /// The `play()` this sink was made for: events of an older one are
+    /// dropped by [`PlaybackEngine::poll_event`].
+    generation: u64,
+    /// This thread's stop flag: a thread told to stop reports nothing, so a
+    /// write that failed during a teardown is not a failure.
+    stop: Arc<AtomicBool>,
+    /// Whether this thread already sent an [`PlaybackEvent::Ended`] or
+    /// [`PlaybackEvent::Failed`] (shared by the clones of one `play()`).
+    terminal: Arc<AtomicBool>,
+}
+
+impl EventSink {
+    pub(super) fn new(
+        tx: mpsc::Sender<TaggedEvent>,
+        generation: u64,
+        stop: Arc<AtomicBool>,
+        terminal: Arc<AtomicBool>,
+    ) -> Self {
+        Self {
+            tx,
+            generation,
+            stop,
+            terminal,
+        }
+    }
+
+    fn send(&self, event: PlaybackEvent) {
+        if self.stop.load(Ordering::Acquire) {
+            return;
+        }
+        if matches!(event, PlaybackEvent::Ended | PlaybackEvent::Failed(_)) {
+            self.terminal.store(true, Ordering::Release);
+        }
+        // A closed channel means the engine is gone; nothing to tell.
+        let _ = self.tx.send((self.generation, event));
+    }
+
+    pub(super) fn advanced(&self, token: u64) {
+        self.send(PlaybackEvent::Advanced { token });
+    }
+
+    pub(super) fn ended(&self) {
+        self.send(PlaybackEvent::Ended);
+    }
+
+    pub(super) fn failed(&self, message: String) {
+        self.send(PlaybackEvent::Failed(message));
+    }
+
+    /// Whether the thread already ended the playback with an event.
+    pub(super) fn is_terminal(&self) -> bool {
+        self.terminal.load(Ordering::Acquire)
+    }
+}
+
 /// Lock-free playback status, readable by the controlling side
 /// (`LocalBackend`) without ever touching the hot loop.
 #[derive(Default)]
@@ -61,25 +134,6 @@ pub(super) struct SharedStatus {
     /// `loading` flag to both source kinds (for local files this window is
     /// a header-probe's worth of time; for HTTP it is a real network RTT).
     pub(super) probing: AtomicBool,
-    /// Set by the playback thread whenever it crosses a track boundary
-    /// (gapless/crossfade-advanced, or truly exhausted) — mirrors the old
-    /// `TrackBoundarySource`'s shared flag. A pulse: consumed by
-    /// `is_finished()`, and cleared by `play()`/`stop()`.
-    pub(super) track_finished: AtomicBool,
-    /// Set once the playback thread has permanently stopped because the
-    /// whole queue is exhausted (no pending track at the final EOS).
-    /// Fallback for `is_finished()`, analogous to the old backend's
-    /// `sink.empty()` check. An output failure does NOT set it: see
-    /// [`Self::failed`].
-    pub(super) queue_exhausted: AtomicBool,
-    /// Set when the playback thread stopped because the output failed (the
-    /// device was lost, or no output could be opened). Not end-of-queue:
-    /// `is_finished()` stays `false` so the player does not advance to a
-    /// track that would hit the same dead output. Sticky until
-    /// `play()`/`stop()`; the message is handed out once by
-    /// [`PlaybackEngine::take_failure`].
-    pub(super) failed: AtomicBool,
-    pub(super) failure: Mutex<Option<String>>,
     /// A network look-ahead is queued and not yet opening: the playback
     /// loops watch for the moment to start it (see [`start_pending_open`]).
     /// Written under the look-ahead slot's lock, by `queue_next` and by the
@@ -91,9 +145,6 @@ impl SharedStatus {
     pub(super) fn reset_for_play(&self) {
         self.probing.store(true, Ordering::Release);
         self.preopen_waiting.store(false, Ordering::Release);
-        self.track_finished.store(false, Ordering::Release);
-        self.queue_exhausted.store(false, Ordering::Release);
-        self.clear_failure();
         self.position_nanos.store(0, Ordering::Release);
         self.duration_nanos.store(0, Ordering::Release);
     }
@@ -101,17 +152,8 @@ impl SharedStatus {
     pub(super) fn reset_for_stop(&self) {
         self.probing.store(false, Ordering::Release);
         self.preopen_waiting.store(false, Ordering::Release);
-        self.track_finished.store(false, Ordering::Release);
-        self.queue_exhausted.store(false, Ordering::Release);
-        self.clear_failure();
         self.position_nanos.store(0, Ordering::Release);
         self.duration_nanos.store(0, Ordering::Release);
-    }
-
-    pub(super) fn clear_failure(&self) {
-        let mut slot = self.failure.lock();
-        *slot = None;
-        self.failed.store(false, Ordering::Release);
     }
 }
 
@@ -138,42 +180,18 @@ pub(super) struct ThreadContext {
     /// Set (together with `stop_flag`) when this thread should fade out
     /// before closing its stream — see `PlaybackEngine::retire`.
     pub(super) graceful_stop: Arc<AtomicBool>,
+    pub(super) events: EventSink,
     #[cfg(feature = "visualizer")]
     pub(super) pcm_buffer: Arc<Mutex<Option<Arc<std::sync::Mutex<PcmBuffer>>>>>,
 }
 
 impl ThreadContext {
-    /// Record that this thread is stopping because the output failed. The
-    /// end of the thread then leaves `queue_exhausted` unset, so the player
-    /// reports `message` instead of advancing to the next track. Ignored
-    /// once this thread was told to stop: a write that failed during a
-    /// teardown is not a failure. The flag is checked under the status lock
-    /// that `play()`/`stop()` also take when clearing, so a thread being
-    /// replaced can never leave its failure behind for the next one.
+    /// Record that this thread is stopping because something failed (see
+    /// [`PlaybackEvent::Failed`]). Ignored once the thread was told to stop.
     pub(super) fn report_failure(&self, message: impl Into<String>) {
-        let mut slot = self.status.failure.lock();
-        if self.stop_flag.load(Ordering::Acquire) {
-            return;
-        }
-        *slot = Some(message.into());
-        self.status.failed.store(true, Ordering::Release);
         self.status.probing.store(false, Ordering::Release);
+        self.events.failed(message.into());
     }
-}
-
-/// Count `samples` more played samples of the current track and publish the
-/// position.
-pub(super) fn advance_position(
-    total_samples: &mut u64,
-    samples: usize,
-    samples_per_second: u64,
-    ctx: &ThreadContext,
-) {
-    *total_samples += samples as u64;
-    ctx.status.position_nanos.store(
-        units_to_nanos(*total_samples, samples_per_second),
-        Ordering::Release,
-    );
 }
 
 // ---------------------------------------------------------------------------
@@ -211,23 +229,6 @@ pub(super) fn units_to_nanos(units: u64, units_per_second: u64) -> u64 {
         return 0;
     }
     (u128::from(units) * 1_000_000_000u128 / u128::from(units_per_second)) as u64
-}
-
-/// The largest ReplayGain adjustment (either way, dB) the engine applies.
-/// Tags are untrusted input: without a bound a malformed value would be a
-/// full-scale blast.
-pub(super) const MAX_REPLAY_GAIN_DB: f32 = 30.0;
-
-/// The linear multiplier for a ReplayGain adjustment in dB: none or a
-/// non-finite value (a `nan`/`inf` tag) means 0 dB, anything else is clamped
-/// to ±[`MAX_REPLAY_GAIN_DB`].
-pub(super) fn replay_gain_linear(db: Option<f32>) -> f32 {
-    match db {
-        Some(db) if db.is_finite() => {
-            db_to_linear(db.clamp(-MAX_REPLAY_GAIN_DB, MAX_REPLAY_GAIN_DB))
-        }
-        _ => 1.0,
-    }
 }
 
 pub(super) fn secs_to_nanos(secs: Option<f64>) -> u64 {

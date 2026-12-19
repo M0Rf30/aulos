@@ -13,7 +13,7 @@
 //! own itself.
 
 use super::PlaybackState;
-use super::backend::{PlaybackBackend, PlayerError, extension_hint};
+use super::backend::{PlaybackBackend, PlaybackEvent, PlayerError, extension_hint};
 use super::engine::playback_engine::PlaybackEngine;
 use super::engine::source::PlaySource;
 use super::eq_source::{EqController, new_shared_coeffs};
@@ -291,33 +291,23 @@ impl PlaybackBackend for LocalBackend {
         self.engine.duration()
     }
 
-    fn is_finished(&self) -> Result<bool, PlayerError> {
-        // Only consider "finished" if we were actively playing — Stopped/
-        // Paused states are never "finished", they represent explicit user
-        // actions, not natural track completion (matches the old backend's
-        // exact semantics).
-        if self.state != PlaybackState::Playing {
-            return Ok(false);
+    /// What the engine's playback thread reported. A failure leaves the
+    /// engine stopped and the state `Stopped`, so the failed track is not
+    /// taken for a finished one and the queue does not advance.
+    fn poll_event(&mut self) -> Option<PlaybackEvent> {
+        let event = self.engine.poll_event()?;
+        if let PlaybackEvent::Failed(_) = event {
+            self.engine.stop();
+            self.state = PlaybackState::Stopped;
         }
-        Ok(self.engine.is_finished())
+        Some(event)
     }
 
-    /// An output failure that ended playback after `play` returned (the
-    /// device was unplugged, or no output could be opened). The engine is
-    /// stopped and the state reads `Stopped`, so the failed track is not
-    /// reported as finished and the queue does not advance.
-    fn take_error(&mut self) -> Option<String> {
-        let message = self.engine.take_failure()?;
-        self.engine.stop();
-        self.state = PlaybackState::Stopped;
-        Some(message)
-    }
-
-    fn queue_next(&mut self, source: TrackSource) -> Result<(), PlayerError> {
+    fn queue_next(&mut self, source: TrackSource, token: u64) -> Result<(), PlayerError> {
         match source {
             TrackSource::LocalFile(path) => {
                 self.engine
-                    .queue_next(PlaySource::LocalFile(path), self.replay_gain_db);
+                    .queue_next(PlaySource::LocalFile(path), self.replay_gain_db, token);
                 Ok(())
             }
             TrackSource::HttpStream {
@@ -343,6 +333,7 @@ impl PlaybackBackend for LocalBackend {
                         progressive,
                     },
                     self.replay_gain_db,
+                    token,
                 );
                 Ok(())
             }
@@ -356,6 +347,7 @@ impl PlaybackBackend for LocalBackend {
                         icy_title: Arc::clone(&self.icy_title),
                     },
                     self.replay_gain_db,
+                    token,
                 );
                 Ok(())
             }

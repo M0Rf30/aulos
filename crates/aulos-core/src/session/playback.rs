@@ -102,6 +102,17 @@ impl PlaybackUpdate {
         }
     }
 
+    /// Folds a later `other` into this update: the track changed if either
+    /// says so, the later notice wins, both effects run.
+    pub(super) fn merge(&mut self, other: PlaybackUpdate) {
+        self.track_changed |= other.track_changed;
+        if other.notice.is_some() {
+            self.notice = other.notice;
+        }
+        let first = std::mem::replace(&mut self.effect, Effect::none());
+        self.effect = Effect::batch([first, other.effect]);
+    }
+
     /// Also run `effect`.
     pub(super) fn also(mut self, effect: Effect<PlaybackEvent>) -> Self {
         self.effect = Effect::batch([self.effect, effect]);

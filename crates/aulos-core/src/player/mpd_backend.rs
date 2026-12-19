@@ -21,7 +21,7 @@ mod web {
     use std::time::Duration;
 
     use super::super::PlaybackState;
-    use super::super::backend::{PlaybackBackend, PlayerError};
+    use super::super::backend::{PlaybackBackend, PlaybackEvent, PlayerError};
     use crate::library::TrackSource;
 
     pub struct MpdBackend(Infallible);
@@ -87,7 +87,7 @@ mod web {
             match self.0 {}
         }
 
-        fn is_finished(&self) -> Result<bool, PlayerError> {
+        fn poll_event(&mut self) -> Option<PlaybackEvent> {
             match self.0 {}
         }
     }
@@ -96,7 +96,7 @@ mod web {
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use super::super::PlaybackState;
-    use super::super::backend::{PlaybackBackend, PlayerError};
+    use super::super::backend::{PlaybackBackend, PlaybackEvent, PlayerError};
     use crate::library::TrackSource;
     use mpd_client::Client;
     use std::time::Duration;
@@ -242,9 +242,10 @@ mod native {
             self.duration
         }
 
-        fn is_finished(&self) -> Result<bool, PlayerError> {
+        fn poll_event(&mut self) -> Option<PlaybackEvent> {
             // Track ended naturally: MPD reports Stopped, and we had been playing.
-            Ok(self.state == PlaybackState::Stopped && self.was_playing)
+            (self.state == PlaybackState::Stopped && self.was_playing)
+                .then_some(PlaybackEvent::Ended)
         }
     }
 }

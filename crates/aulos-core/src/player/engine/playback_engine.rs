@@ -11,12 +11,10 @@
 //! an `Arc<AtomicU8>` so the hot loop never takes a lock to check pause
 //! state.
 //!
-//! Mirrors the hot-loop *shape* of `~/M0Rf30/rmpd`'s
-//! `rmpd-player/src/engine.rs` — see `local://rmpd_player_report.md`
-//! (sections 2, 5, 6, 7) for the full architecture this is based on — with
-//! one deliberate simplification per that report's §9: rmpd's decode
-//! thread → `MultiOutput` worker → `CpalOutput`-internal-channel double hop
-//! collapses to a single hop here, since aulos only ever has one output.
+//! The hot loop has the shape of rmpd's player engine, with one deliberate
+//! simplification: rmpd's decode thread → `MultiOutput` worker →
+//! `CpalOutput`-internal-channel double hop collapses to a single hop here,
+//! since aulos only ever has one output.
 //! The decode thread applies ReplayGain and [`EqFilter`] directly, then
 //! hands samples straight to [`CpalOutput::write`] /
 //! [`DopOutput::write`] — no `MultiOutput`-equivalent fan-out type exists.
@@ -49,7 +47,7 @@ use super::context::*;
 use super::lookahead::*;
 use super::source::*;
 use super::thread::*;
-use crate::player::backend::PlayerError;
+use crate::player::backend::{PlaybackEvent, PlayerError};
 use crate::player::eq_source::SharedCoeffs;
 #[cfg(feature = "visualizer")]
 use crate::player::pcm::PcmBuffer;
@@ -78,6 +76,15 @@ pub struct PlaybackEngine {
     /// `stop()`/`play()` never block the UI thread for the duration of a
     /// fade or a stalled network read.
     pub(super) retiring: Vec<thread::JoinHandle<()>>,
+    /// Where playback threads report ([`PlaybackEvent`]); the receiving end
+    /// sits behind a lock only so the engine stays `Sync`.
+    pub(super) events_tx: mpsc::Sender<TaggedEvent>,
+    pub(super) events_rx: Mutex<mpsc::Receiver<TaggedEvent>>,
+    /// Counts the `play()`/`stop()` calls: events of an older generation
+    /// come from a thread that has since been replaced and are dropped.
+    pub(super) generation: u64,
+    /// Whether the current thread already ended the playback with an event.
+    pub(super) terminal: Arc<AtomicBool>,
     #[cfg(feature = "visualizer")]
     pub(super) pcm_buffer: Arc<Mutex<Option<Arc<std::sync::Mutex<PcmBuffer>>>>>,
 }
@@ -91,6 +98,7 @@ impl PlaybackEngine {
     /// builds a fresh [`EqFilter`] from them for each open output so UI-side
     /// EQ adjustments apply live, exactly as before.
     pub fn new(eq_coeffs: SharedCoeffs, eq_bypass: Arc<AtomicBool>) -> Self {
+        let (events_tx, events_rx) = mpsc::channel();
         Self {
             run_state: Arc::new(AtomicU8::new(RUN_STOPPED)),
             stop_flag: Arc::new(AtomicBool::new(false)),
@@ -106,6 +114,10 @@ impl PlaybackEngine {
             fade: FadeControl::new(),
             graceful_stop: Arc::new(AtomicBool::new(false)),
             retiring: Vec::new(),
+            events_tx,
+            events_rx: Mutex::new(events_rx),
+            generation: 0,
+            terminal: Arc::new(AtomicBool::new(false)),
             #[cfg(feature = "visualizer")]
             pcm_buffer: Arc::new(Mutex::new(None)),
         }
@@ -124,6 +136,12 @@ impl PlaybackEngine {
             status: self.status.clone(),
             fade: self.fade.clone(),
             graceful_stop: self.graceful_stop.clone(),
+            events: EventSink::new(
+                self.events_tx.clone(),
+                self.generation,
+                self.stop_flag.clone(),
+                self.terminal.clone(),
+            ),
             #[cfg(feature = "visualizer")]
             pcm_buffer: self.pcm_buffer.clone(),
         }
@@ -176,6 +194,8 @@ impl PlaybackEngine {
         // seeing `true` while the new one starts from `false`.
         self.stop_flag = Arc::new(AtomicBool::new(false));
         self.graceful_stop = Arc::new(AtomicBool::new(false));
+        self.terminal = Arc::new(AtomicBool::new(false));
+        self.generation += 1;
 
         *self.next_track.lock() = None;
         self.status.reset_for_play();
@@ -260,6 +280,8 @@ impl PlaybackEngine {
     /// source that is stalled.
     pub fn stop(&mut self) {
         self.retiring = self.retire(self.can_fade_out());
+        // Whatever the retired thread still reports is no longer news.
+        self.generation += 1;
         self.run_state.store(RUN_STOPPED, Ordering::Release);
         *self.next_track.lock() = None;
         self.status.reset_for_stop();
@@ -306,7 +328,13 @@ impl PlaybackEngine {
     /// transition. Mirrors rmpd's `next_song` look-ahead slot; which
     /// mechanism actually fires is decided by the playback thread based on
     /// the current crossfade setting, not by the caller.
-    pub fn queue_next(&self, source: PlaySource, replay_gain_db: Option<f32>) {
+    ///
+    /// `token` is the caller's name for this track: the thread echoes it in
+    /// [`PlaybackEvent::Advanced`] when it moves on to it, so a boundary the
+    /// caller has since stopped expecting (it queued another track, or
+    /// cleared the slot) is told apart from the one it is waiting for.
+    pub fn queue_next(&self, source: PlaySource, replay_gain_db: Option<f32>, token: u64) {
+        let retry = source.reopenable();
         let source = PendingSource::Lazy(source);
         let mut slot = self.next_track.lock();
         // A network source is opened ahead of the boundary by the playback
@@ -319,12 +347,9 @@ impl PlaybackEngine {
         *slot = Some(PendingTrack {
             source,
             replay_gain_db,
+            token,
+            retry,
         });
-        // `track_finished` is deliberately left alone: queuing a look-ahead
-        // does not invalidate a boundary the playback thread just crossed,
-        // and clearing it here would swallow that advance (the caller
-        // queues the next look-ahead precisely while handling it). The flag
-        // is consumed by [`Self::is_finished`] instead.
     }
 
     /// Clear the look-ahead slot without affecting current playback.
@@ -352,28 +377,21 @@ impl PlaybackEngine {
         Duration::from_nanos(self.status.duration_nanos.load(Ordering::Acquire))
     }
 
-    /// Whether the current track has finished — a boundary was crossed
-    /// (gapless/crossfade-advanced or truly ended) since the last `play()`.
-    /// Always `false` while still probing.
-    ///
-    /// A gapless/crossfade boundary is a pulse: reading it clears it, so the
-    /// caller advances once per boundary. A truly exhausted queue stays
-    /// reported until the next `play()`/`stop()`.
-    pub fn is_finished(&self) -> bool {
-        if self.status.probing.load(Ordering::Acquire) {
-            return false;
+    /// The next thing the playback thread reported, oldest first: a move
+    /// on to a queued track, the end of the queue, or a failure (an output
+    /// that was lost, a stream cut off, a file that cannot be decoded).
+    /// A failure is not an end: the queue did not run out, and advancing
+    /// would only hit the same fault on every track, so the caller reports
+    /// the message and stops the engine. Events of a thread replaced by
+    /// `play()`/`stop()` since are dropped.
+    pub fn poll_event(&self) -> Option<PlaybackEvent> {
+        let rx = self.events_rx.lock();
+        while let Ok((generation, event)) = rx.try_recv() {
+            if generation == self.generation {
+                return Some(event);
+            }
         }
-        self.status.track_finished.swap(false, Ordering::AcqRel)
-            || self.status.queue_exhausted.load(Ordering::Acquire)
-    }
-
-    /// Why the playback thread stopped on an output failure (device lost,
-    /// no output could be opened), once. Such a stop is deliberately not
-    /// reported by [`Self::is_finished`]: the queue did not run out, and
-    /// advancing would only hit the same dead output on every track. The
-    /// caller reports the message and stops the engine.
-    pub fn take_failure(&self) -> Option<String> {
-        self.status.failure.lock().take()
+        None
     }
 
     /// Set (or clear) the shared PCM buffer the visualizer reads from.

@@ -15,8 +15,10 @@ use playcore::dsd::DopEncoder;
 
 use super::context::*;
 use super::dop_output::DopOutput;
+use super::live::cut_off;
 use super::lookahead::*;
 use super::output::{DEVICE_LOST_MESSAGE, DEVICE_STALLED_MESSAGE};
+use super::source::PlaySource;
 
 /// Build the DoP encoder + output from the decoder's own reported DSD
 /// metadata. Building and starting the stream here means any failure (no
@@ -48,7 +50,7 @@ pub(super) fn try_dop(decoder: &SymphoniaDecoder) -> Result<(DopEncoder, DopOutp
 pub(super) enum DsdOutcome {
     /// Advance to a freshly-opened decoder (the outer loop re-decides
     /// DSD-vs-PCM for it from scratch).
-    Advance(Box<SymphoniaDecoder>, f32),
+    Advance(Box<Claimed>),
     Done,
 }
 
@@ -65,6 +67,7 @@ pub(super) fn run_dsd(
     mut decoder: SymphoniaDecoder,
     mut encoder: DopEncoder,
     mut output: DopOutput,
+    retry: Option<&PlaySource>,
     command_rx: &Receiver<EngineCommand>,
     ctx: &ThreadContext,
 ) -> DsdOutcome {
@@ -103,10 +106,16 @@ pub(super) fn run_dsd(
         if let Ok(EngineCommand::Seek(pos)) = command_rx.try_recv() {
             match decoder.seek(pos.as_secs_f64()) {
                 Ok(()) => {
-                    total_bytes = (pos.as_secs_f64() * bytes_per_second as f64) as u64;
-                    ctx.status
-                        .position_nanos
-                        .store(pos.as_nanos() as u64, Ordering::Release);
+                    // Raw DSD starts at the packet boundary the seek landed
+                    // on, not at the requested time.
+                    let landed = decoder
+                        .landed_position()
+                        .unwrap_or_else(|| pos.as_secs_f64());
+                    total_bytes = (landed * bytes_per_second as f64) as u64;
+                    ctx.status.position_nanos.store(
+                        units_to_nanos(total_bytes, bytes_per_second),
+                        Ordering::Release,
+                    );
                     // No flush here, unlike PCM: dropping queued DoP frames
                     // breaks the 0x05/0xFA marker alternation the DAC locks
                     // onto, which some DACs answer with a click or a burst
@@ -141,18 +150,28 @@ pub(super) fn run_dsd(
             Err(e) => {
                 tracing::error!("DSD read error: {e}");
                 let _ = output.stop();
+                ctx.report_failure(format!("Playback error: {e}"));
                 return DsdOutcome::Done;
             }
         };
 
         if bytes_read == 0 {
+            let played = total_bytes as f64 / bytes_per_second as f64;
+            if cut_off(&decoder, retry, played) {
+                tracing::warn!("DSD stream ended {played:.1} s in, short of its length");
+                let _ = output.stop();
+                ctx.report_failure(STREAM_CUT_OFF_MESSAGE);
+                return DsdOutcome::Done;
+            }
             let next = claim_next(ctx)
                 .map(|p| open_pending(p, &ctx.stop_flag, ctx.gapless.load(Ordering::Acquire)));
+            // Closing the output drains what is still buffered, so the
+            // event below is sent once the track has been heard to its end.
             let _ = output.stop();
             return match next {
-                Some(Ok((next_decoder, next_gain))) => {
-                    ctx.status.track_finished.store(true, Ordering::Release);
-                    DsdOutcome::Advance(Box::new(next_decoder), next_gain)
+                Some(Ok(next)) => {
+                    ctx.events.advanced(next.token);
+                    DsdOutcome::Advance(Box::new(next))
                 }
                 Some(Err(e)) => {
                     // Not a finished track: the controlling side would step
@@ -161,7 +180,7 @@ pub(super) fn run_dsd(
                     DsdOutcome::Done
                 }
                 None => {
-                    ctx.status.track_finished.store(true, Ordering::Release);
+                    ctx.events.ended();
                     DsdOutcome::Done
                 }
             };
