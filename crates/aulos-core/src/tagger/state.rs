@@ -3689,6 +3689,79 @@ mod tests {
         assert_eq!(state.lookup().unwrap().extra_covers.len(), 2);
     }
 
+    /// Three loose files of a compilation, each tagged with its own artist.
+    fn compilation_state() -> TaggerState {
+        let mut state = TaggerState::new();
+        let tracks = [
+            ("Open Windows", "Ana Lima"),
+            ("Slow Tide", "Bo Chen"),
+            ("Night Bus", "Cy Dalton"),
+        ];
+        let req = state
+            .begin_load(
+                (1..=3)
+                    .map(|i| PathBuf::from(format!("/va/{i}.flac")))
+                    .collect(),
+                true,
+                None,
+            )
+            .unwrap();
+        state.finish_load(
+            req.generation,
+            tracks
+                .iter()
+                .enumerate()
+                .map(|(i, (title, artist))| {
+                    loaded(
+                        &format!("/va/{}.flac", i + 1),
+                        &[
+                            (keys::ALBUM, "Summer Mix"),
+                            (keys::TITLE, title),
+                            (keys::ARTIST, artist),
+                            (keys::TRACKNUMBER, &(i + 1).to_string()),
+                        ],
+                    )
+                })
+                .collect(),
+        );
+        state
+    }
+
+    #[test]
+    fn a_various_artists_release_keeps_each_tracks_artists() {
+        let json: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/musicbrainz/release_various_artists.json"
+        ))
+        .unwrap();
+        let release = tagcore::mb::map_release(&json, &MetadataSettings::default()).unwrap();
+
+        let mut state = compilation_state();
+        state.select_all();
+        let lookup = state.begin_lookup().unwrap();
+        // The files disagree on the artist, so the search is by album alone.
+        assert_eq!(lookup.query.album, "Summer Mix");
+        assert!(lookup.query.artist.is_empty());
+        let req = state.choose_release(&release.id.id).unwrap();
+        state.finish_release(req.request, Ok(release), false);
+
+        let plan = state.lookup().unwrap().plan.as_ref().unwrap();
+        assert_eq!(plan.matched(), 3);
+        let files: Vec<_> = state.display_order().to_vec();
+        let artist =
+            |ix: usize, key: &str| state.file(files[ix]).unwrap().edited.get_all(key).to_vec();
+        for ix in 0..3 {
+            assert_eq!(artist(ix, keys::ALBUMARTIST), ["Various Artists"]);
+            assert_eq!(artist(ix, keys::COMPILATION), ["1"]);
+        }
+        // The credit's join phrases make the track artist; every credited
+        // artist is also listed on its own.
+        assert_eq!(artist(0, keys::ARTIST), ["Ana Lima"]);
+        assert_eq!(artist(1, keys::ARTIST), ["Bo Chen feat. Cy Dalton"]);
+        assert_eq!(artist(2, keys::ARTIST), ["Ana Lima & Bo Chen"]);
+        assert_eq!(artist(1, keys::ARTISTS), ["Bo Chen", "Cy Dalton"]);
+        assert_eq!(artist(2, keys::ARTISTS), ["Ana Lima", "Bo Chen"]);
+    }
+
     #[test]
     fn switching_catalogue_drops_the_candidates_and_searches_the_other_one() {
         let mut state = moderat_state();

@@ -624,3 +624,118 @@ pub async fn submit(start: SubmitStart, app_key: String) -> TaggerEvent {
         results,
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// A scratch directory removed when dropped.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("aulos-work-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_missing_acoustid_key_is_reported_before_any_audio_is_read() {
+        for key in ["", "   "] {
+            let result = scan_file(
+                PathBuf::from("/nonexistent/song.flac"),
+                key.to_owned(),
+                &CancelToken::new(),
+            )
+            .await;
+            assert_eq!(result.fingerprint.unwrap_err(), fl!("tagger-scan-no-key"));
+            assert!(result.lookup.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_scan_skips_the_file() {
+        let cancel = CancelToken::new();
+        cancel.cancel();
+        let result = scan_file(
+            PathBuf::from("/nonexistent/song.flac"),
+            "key".into(),
+            &cancel,
+        )
+        .await;
+        assert_eq!(result.fingerprint.unwrap_err(), fl!("tagger-cancelled"));
+        assert!(result.lookup.is_none());
+    }
+
+    #[tokio::test]
+    async fn cancelled_work_never_starts() {
+        let ran = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = std::sync::Arc::clone(&ran);
+        let cancel = CancelToken::new();
+        cancel.cancel();
+        let result = blocking_unless(&cancel, move || {
+            flag.store(true, Ordering::SeqCst);
+            Ok(())
+        })
+        .await;
+        assert_eq!(result.unwrap_err(), fl!("tagger-cancelled"));
+        assert!(!ran.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn a_folder_without_audio_is_an_error_not_an_empty_pick() {
+        let dir = Scratch::new("folder");
+        std::fs::write(dir.0.join("notes.txt"), "not audio").unwrap();
+        match folder_files(dir.0.clone()).await {
+            TaggerEvent::FilesPicked(Err(error)) => {
+                assert_eq!(error, fl!("tagger-notice-no-audio"));
+            }
+            other => panic!("expected an error, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_picture_that_cannot_be_read_names_its_file() {
+        let dir = Scratch::new("image");
+        let missing = dir.0.join("missing.png");
+        match read_image(missing.clone(), ImageType::Front).await {
+            TaggerEvent::ImagePicked(Err(error)) => {
+                assert!(error.contains("missing.png"), "{error}");
+            }
+            other => panic!("expected an error, got {other:?}"),
+        }
+
+        // Too large is refused from the file's size, without reading it.
+        let huge = dir.0.join("huge.png");
+        let file = std::fs::File::create(&huge).unwrap();
+        file.set_len(MAX_IMAGE_BYTES + 1).unwrap();
+        match read_image(huge, ImageType::Front).await {
+            TaggerEvent::ImagePicked(Err(error)) => {
+                assert!(error.contains("huge.png"), "{error}");
+            }
+            other => panic!("expected an error, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn only_web_addresses_are_downloaded_as_pictures() {
+        for url in ["", "ftp://host/a.png", "/home/me/a.png", "file:///a.png"] {
+            match fetch_image_url(url.to_owned(), ImageType::Front).await {
+                TaggerEvent::ImagePicked(Err(error)) => {
+                    assert_eq!(error, fl!("tagger-ui-image-url-invalid"), "{url:?}");
+                }
+                other => panic!("expected an error for {url:?}, got {other:?}"),
+            }
+        }
+    }
+}

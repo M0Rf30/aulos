@@ -585,6 +585,30 @@ mod tests {
     }
 
     #[test]
+    fn typed_values_ignore_stray_separators_and_whitespace() {
+        // Nothing but separators and blanks is no value at all.
+        for text in ["", " ", ";", " ; ;; ", "\t;\u{a0}"] {
+            assert!(
+                parse_values(keys::GENRE, text, false).is_empty(),
+                "{text:?}"
+            );
+            assert!(parse_values(keys::TITLE, text.trim_matches(';'), true).is_empty());
+        }
+        // A single-valued field that holds nothing but blanks is empty too.
+        assert!(parse_values(keys::TITLE, " \u{a0} ", false).is_empty());
+        // Commas and slashes are text; repeated values are kept as typed.
+        assert_eq!(
+            parse_values(keys::GENRE, "Drum & Bass, Jungle; AC/DC; Rock; Rock", false),
+            ["Drum & Bass, Jungle", "AC/DC", "Rock", "Rock"]
+        );
+        // Inner spacing and non-ASCII text are untouched.
+        assert_eq!(
+            parse_values(keys::GENRE, "Música  popular ;日本", false),
+            ["Música  popular", "日本"]
+        );
+    }
+
+    #[test]
     fn rows_are_the_union_of_keys_in_display_order() {
         let a = file(1, &[(keys::ARTIST, "X"), (keys::TITLE, "T")]);
         let mut b = file(2, &[(keys::ALBUM, "A")]);
