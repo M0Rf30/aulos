@@ -671,6 +671,8 @@ tagger-task-failed = En bakgrundsuppgift misslyckades: { $error }
 tagger-fingerprint-failed = Det gick inte att beräkna fingeravtrycket.
 tagger-scan-no-key = Ingen AcoustID-programnyckel är konfigurerad.
 tagger-lookup-bad-release-id = ”{ $id }” är inget MusicBrainz-utgivnings-id.
+tagger-cover-too-large = Omslaget är större än 20 MiB.
+tagger-cover-not-an-image = Cover Art Archive svarade med något som inte är en bild.
 
 language = Språk
 language-desc = Gränssnittets språk. Ändringar tillämpas direkt.

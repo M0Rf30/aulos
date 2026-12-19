@@ -753,6 +753,8 @@ tagger-task-failed = Фонове завдання завершилося пом
 tagger-fingerprint-failed = Не вдалося обчислити відбиток.
 tagger-scan-no-key = Ключ застосунку AcoustID не налаштовано.
 tagger-lookup-bad-release-id = «{ $id }» не є ідентифікатором випуску MusicBrainz.
+tagger-cover-too-large = Обкладинка більша за 20 МіБ.
+tagger-cover-not-an-image = Cover Art Archive відповів чимось, що не є зображенням.
 
 language = Мова
 language-desc = Мова інтерфейсу. Зміни застосовуються негайно.

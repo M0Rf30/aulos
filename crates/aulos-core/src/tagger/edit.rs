@@ -487,6 +487,16 @@ pub fn set_front_cover(tags: &mut Metadata, picture: &CoverImage) {
     tags.images.sort_by_key(|p| p.kind != ImageType::Front);
 }
 
+/// Puts a downloaded `picture` on the tags: the front cover replaces the
+/// front cover, any other type is added like [`add_picture`] does.
+pub fn set_cover(tags: &mut Metadata, picture: &CoverImage) {
+    if picture.kind == ImageType::Front {
+        set_front_cover(tags, picture);
+    } else {
+        add_picture(tags, picture.clone());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::file::testing::*;

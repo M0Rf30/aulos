@@ -671,6 +671,8 @@ tagger-task-failed = Un'attività in background non è riuscita: { $error }
 tagger-fingerprint-failed = Il calcolo dell'impronta non è riuscito.
 tagger-scan-no-key = Non è configurata nessuna chiave applicazione AcoustID.
 tagger-lookup-bad-release-id = «{ $id }» non è un id di release di MusicBrainz.
+tagger-cover-too-large = La copertina supera i 20 MiB.
+tagger-cover-not-an-image = Cover Art Archive ha risposto con qualcosa che non è un'immagine.
 
 language = Lingua
 language-desc = Lingua dell'interfaccia. Le modifiche si applicano subito.

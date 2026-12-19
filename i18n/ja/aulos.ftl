@@ -603,6 +603,8 @@ tagger-task-failed = バックグラウンドタスクが失敗しました: { $
 tagger-fingerprint-failed = フィンガープリントの計算に失敗しました。
 tagger-scan-no-key = AcoustID のアプリケーションキーが設定されていません。
 tagger-lookup-bad-release-id = 「{ $id }」は MusicBrainz のリリース ID ではありません。
+tagger-cover-too-large = カバーアートが 20 MiB を超えています。
+tagger-cover-not-an-image = Cover Art Archive が画像ではないものを返しました。
 
 language = 言語
 language-desc = インターフェースの言語です。変更はすぐに反映されます。

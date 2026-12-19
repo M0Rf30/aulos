@@ -720,6 +720,8 @@ tagger-task-failed = O sarcină din fundal a eșuat: { $error }
 tagger-fingerprint-failed = Calcularea amprentei a eșuat.
 tagger-scan-no-key = Nu este configurată nicio cheie de aplicație AcoustID.
 tagger-lookup-bad-release-id = „{ $id }” nu este un id de ediție MusicBrainz.
+tagger-cover-too-large = Coperta este mai mare de 20 MiB.
+tagger-cover-not-an-image = Cover Art Archive a răspuns cu ceva ce nu este o imagine.
 
 language = Limbă
 language-desc = Limba interfeței. Modificările se aplică imediat.

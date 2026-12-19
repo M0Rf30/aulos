@@ -15,6 +15,7 @@
 
 pub mod cancel;
 pub mod cluster;
+pub mod cover;
 pub mod disk;
 pub mod edit;
 pub mod facts;

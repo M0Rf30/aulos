@@ -671,6 +671,8 @@ tagger-task-failed = Une tâche en arrière-plan a échoué : { $error }
 tagger-fingerprint-failed = Le calcul de l'empreinte a échoué.
 tagger-scan-no-key = Aucune clé d'application AcoustID n'est configurée.
 tagger-lookup-bad-release-id = « { $id } » n’est pas un identifiant de sortie MusicBrainz.
+tagger-cover-too-large = La pochette dépasse 20 Mio.
+tagger-cover-not-an-image = Cover Art Archive a répondu par autre chose qu’une image.
 
 language = Langue
 language-desc = Langue de l’interface. Les changements s’appliquent immédiatement.

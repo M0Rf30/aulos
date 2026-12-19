@@ -651,6 +651,8 @@ tagger-task-failed = 백그라운드 작업이 실패했습니다: { $error }
 tagger-fingerprint-failed = 핑거프린트 계산에 실패했습니다.
 tagger-scan-no-key = AcoustID 애플리케이션 키가 설정되어 있지 않습니다.
 tagger-lookup-bad-release-id = “{ $id }”은(는) MusicBrainz 릴리스 ID가 아닙니다.
+tagger-cover-too-large = 커버 아트가 20 MiB보다 큽니다.
+tagger-cover-not-an-image = Cover Art Archive가 이미지가 아닌 응답을 보냈습니다.
 
 language = 언어
 language-desc = 인터페이스 언어입니다. 변경 사항은 즉시 적용됩니다.

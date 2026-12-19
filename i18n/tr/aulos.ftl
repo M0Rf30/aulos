@@ -671,6 +671,8 @@ tagger-task-failed = Bir arka plan görevi başarısız oldu: { $error }
 tagger-fingerprint-failed = Parmak izi hesaplama görevi başarısız oldu.
 tagger-scan-no-key = Yapılandırılmış bir AcoustID uygulama anahtarı yok.
 tagger-lookup-bad-release-id = “{ $id }” bir MusicBrainz yayın kimliği değil.
+tagger-cover-too-large = Kapak 20 MiB'tan büyük.
+tagger-cover-not-an-image = Cover Art Archive bir görüntü olmayan bir yanıt verdi.
 
 language = Dil
 language-desc = Arayüz dili. Değişiklikler hemen uygulanır.

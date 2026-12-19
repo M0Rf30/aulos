@@ -753,6 +753,8 @@ tagger-task-failed = Úloha na pozadí selhala: { $error }
 tagger-fingerprint-failed = Úloha vytvoření otisku selhala.
 tagger-scan-no-key = Není nastaven aplikační klíč AcoustID.
 tagger-lookup-bad-release-id = „{ $id }“ není ID vydání MusicBrainz.
+tagger-cover-too-large = Obal je větší než 20 MiB.
+tagger-cover-not-an-image = Cover Art Archive odpověděl něčím, co není obrázek.
 
 language = Jazyk
 language-desc = Jazyk rozhraní. Změny se projeví okamžitě.

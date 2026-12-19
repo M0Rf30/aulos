@@ -671,6 +671,8 @@ tagger-task-failed = 'Na tarea 'e background è fallita: { $error }
 tagger-fingerprint-failed = 'O calcolo 'e l'impronta è fallito.
 tagger-scan-no-key = Nun c'è nisciuna chiave 'e l'applicazione AcoustID configurata.
 tagger-lookup-bad-release-id = «{ $id }» nun è n'id 'e release 'e MusicBrainz.
+tagger-cover-too-large = 'A copertina è cchiù gruossa 'e 20 MiB.
+tagger-cover-not-an-image = Cover Art Archive ha risposto cu quacche cosa ca nun è 'na mmagine.
 
 language = Lengua
 language-desc = Lengua d' 'a nterfaccia. 'E cagne se appiccano subbeto.

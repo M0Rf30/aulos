@@ -671,6 +671,8 @@ tagger-task-failed = Een achtergrondtaak is mislukt: { $error }
 tagger-fingerprint-failed = Het berekenen van de vingerafdruk is mislukt.
 tagger-scan-no-key = Er is geen AcoustID-toepassingssleutel ingesteld.
 tagger-lookup-bad-release-id = “{ $id }” is geen MusicBrainz-release-id.
+tagger-cover-too-large = De albumhoes is groter dan 20 MiB.
+tagger-cover-not-an-image = Het Cover Art Archive antwoordde met iets dat geen afbeelding is.
 
 language = Taal
 language-desc = Taal van de interface. Wijzigingen worden direct toegepast.

@@ -671,6 +671,8 @@ tagger-task-failed = Μια εργασία παρασκηνίου απέτυχε
 tagger-fingerprint-failed = Η εργασία δημιουργίας αποτυπώματος απέτυχε.
 tagger-scan-no-key = Δεν έχει ρυθμιστεί κλειδί εφαρμογής AcoustID.
 tagger-lookup-bad-release-id = Το «{ $id }» δεν είναι αναγνωριστικό έκδοσης του MusicBrainz.
+tagger-cover-too-large = Το εξώφυλλο είναι μεγαλύτερο από 20 MiB.
+tagger-cover-not-an-image = Το Cover Art Archive απάντησε με κάτι που δεν είναι εικόνα.
 
 language = Γλώσσα
 language-desc = Γλώσσα της διεπαφής. Οι αλλαγές εφαρμόζονται αμέσως.

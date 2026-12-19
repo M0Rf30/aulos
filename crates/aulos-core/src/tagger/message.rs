@@ -6,6 +6,7 @@
 //! user does, [`TaggerEvent`] for results of work the page started.
 
 use super::cluster::ClusterKey;
+use super::cover::Covers;
 use super::disk::{SaveError, SavedFile};
 use super::file::FileId;
 use super::state::{LoadedFile, ScanFileResult, SubmitResult};
@@ -166,7 +167,7 @@ pub enum TaggerEvent {
     },
     CoverFetched {
         request: u64,
-        result: Result<Option<CoverImage>, String>,
+        result: Result<Covers, String>,
     },
     /// One file of a scan was fingerprinted and looked up.
     FileScanned {

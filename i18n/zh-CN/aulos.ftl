@@ -654,6 +654,8 @@ tagger-task-failed = 后台任务失败：{ $error }
 tagger-fingerprint-failed = 指纹计算失败。
 tagger-scan-no-key = 未配置 AcoustID 应用密钥。
 tagger-lookup-bad-release-id = “{ $id }”不是 MusicBrainz 发行版 ID。
+tagger-cover-too-large = 封面超过 20 MiB。
+tagger-cover-not-an-image = Cover Art Archive 返回的内容不是图片。
 
 language = 语言
 language-desc = 界面语言。更改立即生效。

@@ -13,13 +13,14 @@
 use super::TagAction;
 use super::cancel::CancelToken;
 use super::cluster::{Cluster, ClusterIndex, ClusterKey};
+use super::cover::Covers;
 use super::disk::{DiskStamp, SaveError, SaveSpec, SavedFile};
 use super::edit::{self, FieldRow, PICTURE_KINDS, PictureHashes, PictureRow};
 use super::file::{AcoustIdHit, FileId, FileStatus, SubmissionState, TagFile};
 use super::lookup::{self, LookupQuery};
 use super::pick::{self, ReleaseChoice};
 use super::release::{self, ReleasePlan};
-use super::settings::TaggerSettings;
+use super::settings::{CoverSettings, TaggerSettings};
 use crate::library::CoverArt;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
@@ -28,7 +29,7 @@ use tagcore::acoustid::LookupResult;
 use tagcore::file::Container;
 use tagcore::fingerprint::Fingerprint;
 use tagcore::keys::{self, KNOWN_KEYS};
-use tagcore::release::{Artwork, CaaSummary};
+use tagcore::release::Artwork;
 use tagcore::settings::MetadataSettings;
 use tagcore::{CoverImage, ImageType, Metadata, Release, ReleaseCandidate};
 
@@ -108,11 +109,14 @@ pub struct ReleaseRequest {
     pub cancel: CancelToken,
 }
 
-/// A Cover Art Archive front cover to fetch.
+/// Cover Art Archive images to fetch.
 #[derive(Debug, Clone)]
 pub struct CoverRequest {
     pub request: u64,
     pub release_id: String,
+    /// The release group whose front cover stands in for a missing one.
+    pub release_group_id: Option<String>,
+    pub settings: CoverSettings,
     pub cancel: CancelToken,
 }
 
@@ -268,6 +272,9 @@ pub struct LookupState {
     /// The front cover from the Cover Art Archive; `Ready(None)` when the
     /// release has none.
     pub cover: Remote<Option<CoverImage>>,
+    /// The other image types the settings ask for (back, booklet…), fetched
+    /// with the front cover and applied to the matched files.
+    pub extra_covers: Vec<CoverImage>,
     /// The AcoustID scan's pick, for the summary line.
     pub acoustid_choice: Option<ReleaseChoice>,
     /// Whether the plan's cover is added to the matched files.
@@ -1629,6 +1636,7 @@ impl TaggerState {
             release: Remote::Idle,
             plan: None,
             cover: Remote::Idle,
+            extra_covers: Vec::new(),
             acoustid_choice: None,
             use_cover: true,
             search_request: request,
@@ -1874,26 +1882,34 @@ impl TaggerState {
             return None;
         }
         let release = lookup.release.ready()?;
-        let has_front = matches!(
-            release.artwork,
-            Artwork::CoverArtArchive {
-                archive: Some(CaaSummary { front: true, .. }),
-                ..
-            }
-        );
-        if !has_front {
+        let settings = &self.settings.cover;
+        let Artwork::CoverArtArchive {
+            release_group_id,
+            archive,
+            ..
+        } = &release.artwork
+        else {
+            lookup.cover = Remote::Ready(None);
+            return None;
+        };
+        let has_front = archive.is_some_and(|a| a.front);
+        let wants_more = !settings.extra_types.is_empty() && archive.is_some_and(|a| a.count > 0);
+        let group_front = settings.release_group_fallback && release_group_id.is_some();
+        if !has_front && !wants_more && !group_front {
             lookup.cover = Remote::Ready(None);
             return None;
         }
-        let release_id = release.id.id.clone();
+        let covers = CoverRequest {
+            request,
+            release_id: release.id.id.clone(),
+            release_group_id: release_group_id.clone(),
+            settings: settings.clone(),
+            cancel: renew(&mut lookup.cover_cancel),
+        };
         lookup.cover = Remote::Loading;
         lookup.cover_target = CoverTarget::Matched;
         lookup.cover_request = request;
-        Some(CoverRequest {
-            request,
-            release_id,
-            cancel: renew(&mut lookup.cover_cancel),
-        })
+        Some(covers)
     }
 
     /// "Fetch cover" for the selected files: applies the release's front
@@ -1914,20 +1930,29 @@ impl TaggerState {
             Remote::Ready(None) => return None,
             Remote::Idle | Remote::Failed(_) => {}
         }
-        let release_id = lookup.release.ready()?.id.id.clone();
+        let release = lookup.release.ready()?;
+        let release_id = release.id.id.clone();
+        let release_group_id = match &release.artwork {
+            Artwork::CoverArtArchive {
+                release_group_id, ..
+            } => release_group_id.clone(),
+            _ => None,
+        };
         lookup.cover = Remote::Loading;
         lookup.cover_target = CoverTarget::Selection;
         lookup.cover_request = request;
         Some(CoverRequest {
             request,
             release_id,
+            release_group_id,
+            settings: self.settings.cover.clone(),
             cancel: renew(&mut lookup.cover_cancel),
         })
     }
 
     /// A downloaded cover: it replaces the front cover of the files it was
     /// requested for.
-    pub fn finish_cover(&mut self, request: u64, result: Result<Option<CoverImage>, String>) {
+    pub fn finish_cover(&mut self, request: u64, result: Result<Covers, String>) {
         let Some(lookup) = &mut self.lookup else {
             return;
         };
@@ -1937,10 +1962,14 @@ impl TaggerState {
         }
         let target = lookup.cover_target;
         match result {
-            Ok(picture) => {
-                lookup.cover = Remote::Ready(picture.clone());
-                if let Some(picture) = picture {
-                    self.apply_cover(&picture, target);
+            Ok(covers) => {
+                lookup.cover = Remote::Ready(covers.front.clone());
+                lookup.extra_covers.clone_from(&covers.extras);
+                if let Some(picture) = &covers.front {
+                    self.apply_cover(picture, target);
+                }
+                for picture in &covers.extras {
+                    self.apply_cover(picture, target);
                 }
             }
             Err(error) => lookup.cover = Remote::Failed(error),
@@ -1950,7 +1979,7 @@ impl TaggerState {
     fn apply_cover(&mut self, picture: &CoverImage, target: CoverTarget) {
         match target {
             CoverTarget::Selection => {
-                self.edit_selection(|file| edit::set_front_cover(&mut file.edited, picture));
+                self.edit_selection(|file| edit::set_cover(&mut file.edited, picture));
             }
             CoverTarget::Matched => {
                 let Some(plan) = self.lookup.as_ref().and_then(|l| l.plan.as_ref()) else {
@@ -1969,7 +1998,7 @@ impl TaggerState {
                     .iter_mut()
                     .filter(|f| matched.contains(&f.id) && f.status != FileStatus::Saving)
                 {
-                    edit::set_front_cover(&mut file.edited, picture);
+                    edit::set_cover(&mut file.edited, picture);
                     if let Some(tags) = applied.as_mut().and_then(|a| a.get_mut(&file.id)) {
                         tags.images.clone_from(&file.edited.images);
                     }
@@ -2252,6 +2281,7 @@ impl TaggerState {
             release: Remote::Loading,
             plan: None,
             cover: Remote::Idle,
+            extra_covers: Vec::new(),
             acoustid_choice: Some(choice.clone()),
             use_cover: true,
             search_request: 0,
@@ -2422,6 +2452,7 @@ mod tests {
     use super::*;
     use std::time::Duration;
     use tagcore::acoustid::{Recording, ReleaseRef};
+    use tagcore::release::CaaSummary;
     use tagcore::release::{ReleaseId, Source};
     use tagcore::settings::MetadataSettings;
 
@@ -3264,10 +3295,93 @@ mod tests {
         let cover_req = state.take_cover_request(true).unwrap();
         assert!(state.take_cover_request(true).is_none(), "handed out once");
         let picture = CoverImage::new(vec![1u8, 2, 3], "image/png", ImageType::Front, "");
-        state.finish_cover(cover_req.request, Ok(Some(picture.clone())));
+        state.finish_cover(
+            cover_req.request,
+            Ok(Covers {
+                front: Some(picture.clone()),
+                extras: Vec::new(),
+            }),
+        );
         for file in state.files() {
             assert_eq!(file.edited.images, vec![picture.clone()]);
         }
+    }
+
+    fn release_with_artwork(archive: Option<CaaSummary>, group: Option<&str>) -> Release {
+        let mut release = fixture_release();
+        release.artwork = Artwork::CoverArtArchive {
+            release_group_id: group.map(str::to_owned),
+            archive,
+            links: Vec::new(),
+        };
+        release
+    }
+
+    #[test]
+    fn extra_image_types_are_fetched_and_added_next_to_the_front_cover() {
+        let mut state = moderat_state();
+        let mut settings = TaggerSettings::default();
+        settings.cover.extra_types = vec!["back".into(), "booklet".into()];
+        state.sync_settings(&settings);
+        state.begin_lookup().unwrap();
+        let req = state.choose_release("a").unwrap();
+        let archive = CaaSummary {
+            artwork: true,
+            front: true,
+            back: true,
+            count: 3,
+        };
+        state.finish_release(
+            req.request,
+            Ok(release_with_artwork(Some(archive), None)),
+            false,
+        );
+        let cover_req = state.take_cover_request(true).unwrap();
+        assert_eq!(cover_req.settings.extra_types, ["back", "booklet"]);
+        let png = |kind, byte| CoverImage::new(vec![byte], "image/png", kind, "");
+        state.finish_cover(
+            cover_req.request,
+            Ok(Covers {
+                front: Some(png(ImageType::Front, 1)),
+                extras: vec![png(ImageType::Back, 2), png(ImageType::Booklet, 3)],
+            }),
+        );
+        for file in state.files() {
+            let kinds: Vec<ImageType> = file.edited.images.iter().map(|p| p.kind).collect();
+            assert_eq!(
+                kinds,
+                [ImageType::Front, ImageType::Back, ImageType::Booklet]
+            );
+        }
+        assert_eq!(state.lookup().unwrap().extra_covers.len(), 2);
+    }
+
+    #[test]
+    fn a_release_without_a_front_cover_asks_for_its_release_groups() {
+        let mut state = moderat_state();
+        state.begin_lookup().unwrap();
+        let req = state.choose_release("a").unwrap();
+        let none = CaaSummary::default();
+        state.finish_release(
+            req.request,
+            Ok(release_with_artwork(Some(none), Some("group-1"))),
+            false,
+        );
+        let cover_req = state.take_cover_request(true).unwrap();
+        assert_eq!(cover_req.release_group_id.as_deref(), Some("group-1"));
+
+        let mut off = TaggerSettings::default();
+        off.cover.release_group_fallback = false;
+        let mut state = moderat_state();
+        state.sync_settings(&off);
+        state.begin_lookup().unwrap();
+        let req = state.choose_release("a").unwrap();
+        state.finish_release(
+            req.request,
+            Ok(release_with_artwork(Some(none), Some("group-1"))),
+            false,
+        );
+        assert!(state.take_cover_request(true).is_none());
     }
 
     #[test]

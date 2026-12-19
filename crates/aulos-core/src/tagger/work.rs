@@ -12,6 +12,7 @@
 //! state instead of landing on the wrong files.
 
 use super::cancel::CancelToken;
+use super::cover::{self, Covers};
 use super::disk::{self, SaveError};
 use super::jobs::{self, LOAD_CHUNK};
 use super::lookup;
@@ -24,9 +25,9 @@ use crate::fl;
 use crate::library::{LibraryDb, LibraryScanner};
 use crate::online::musicbrainz::{self, SeedInput};
 use std::path::PathBuf;
+use tagcore::ImageType;
 use tagcore::acoustid::submit::{Submission, SubmissionTags};
 use tagcore::fingerprint::{self, Fingerprint};
-use tagcore::{CoverImage, ImageType};
 use tokio::sync::Semaphore;
 
 /// Files being read at once (in chunks of [`LOAD_CHUNK`]).
@@ -202,15 +203,20 @@ pub async fn release(request: ReleaseRequest) -> TaggerEvent {
     }
 }
 
-/// Fetches a release's Cover Art Archive front cover.
+/// Fetches a release's Cover Art Archive cover art.
 pub async fn cover(request: CoverRequest) -> TaggerEvent {
     let CoverRequest {
         request,
         release_id,
+        release_group_id,
+        settings,
         cancel,
     } = request;
-    let result: Result<Option<CoverImage>, String> =
-        blocking_unless(&cancel, move || musicbrainz::fetch_front_cover(&release_id)).await;
+    let token = cancel.clone();
+    let result: Result<Covers, String> = blocking_unless(&cancel, move || {
+        cover::fetch(&release_id, release_group_id.as_deref(), &settings, &token)
+    })
+    .await;
     TaggerEvent::CoverFetched { request, result }
 }
 
