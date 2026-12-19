@@ -135,15 +135,7 @@ impl PlaySource {
                     .next()
                     .is_some_and(|p| p.to_ascii_lowercase().ends_with(".m3u8"))
                 {
-                    let (reader, hint) =
-                        crate::player::hls::HlsReader::open(client, &url, Arc::clone(stop))
-                            .map_err(PlayerError)?;
-                    return Ok(SymphoniaDecoder::open_stream(
-                        reader,
-                        hint.as_deref(),
-                        None,
-                        options,
-                    )?);
+                    return open_hls(client, &url, stop, options);
                 }
                 let response = client
                     .get(&url)
@@ -157,6 +149,16 @@ impl PlaySource {
                     .get(reqwest::header::CONTENT_TYPE)
                     .and_then(|v| v.to_str().ok())
                     .map(|v| v.split(';').next().unwrap_or(v).trim().to_owned());
+                // A playlist served without the `.m3u8` extension.
+                if response
+                    .headers()
+                    .get(reqwest::header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(crate::player::hls::is_hls_content_type)
+                {
+                    drop(response);
+                    return open_hls(client, &url, stop, options);
+                }
                 let metadata_interval =
                     icy_metadata::IcyHeaders::parse_from_headers(response.headers())
                         .metadata_interval();
@@ -191,6 +193,24 @@ impl PlaySource {
             }
         }
     }
+}
+
+/// Opens an HLS stream: the playlist is followed and its segments decoded as
+/// one continuous stream.
+fn open_hls(
+    client: crate::http::blocking::Client,
+    url: &str,
+    stop: &Arc<AtomicBool>,
+    options: DecoderOptions,
+) -> Result<SymphoniaDecoder> {
+    let (reader, hint) =
+        crate::player::hls::HlsReader::open(client, url, Arc::clone(stop)).map_err(PlayerError)?;
+    Ok(SymphoniaDecoder::open_stream(
+        reader,
+        hint.as_deref(),
+        None,
+        options,
+    )?)
 }
 
 /// Remember the `StreamTitle` of an ICY metadata block. A block without one
