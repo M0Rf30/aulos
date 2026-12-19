@@ -14,7 +14,8 @@
 
 use super::PlaybackState;
 use super::backend::{PlaybackBackend, PlayerError, extension_hint};
-use super::engine::engine::{PlaySource, PlaybackEngine};
+use super::engine::playback_engine::PlaybackEngine;
+use super::engine::source::PlaySource;
 use super::eq_source::{EqController, new_shared_coeffs};
 use crate::library::TrackSource;
 use parking_lot::Mutex;
