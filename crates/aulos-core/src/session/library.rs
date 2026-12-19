@@ -1472,11 +1472,12 @@ async fn load_incremental(
                 return;
             };
 
-            // Step 1: all album names (a single fast command).
-            let album_names = match mpd.list_album_names().await {
-                Ok(names) => names,
+            // One `listallinfo` pass yields every album; it is chunked here
+            // so the UI still fills in batch by batch.
+            let albums = match mpd.browse_albums_listing().await {
+                Ok(albums) => albums,
                 Err(e) => {
-                    tracing::error!("MPD list_album_names failed: {e}");
+                    tracing::error!("MPD library listing failed: {e}");
                     _ = tx
                         .send(LibraryEvent::LoadFailed {
                             generation,
@@ -1490,30 +1491,12 @@ async fn load_incremental(
             };
             tracing::info!(
                 "MPD incremental load: {} albums in batches of {BATCH_SIZE}",
-                album_names.len()
+                albums.len()
             );
 
-            // Step 2: process in batches. A failed chunk is logged and
-            // skipped rather than aborting the remaining batches, so one
-            // bad batch does not truncate the whole library.
-            let mut failed_chunks: usize = 0;
-            let mut failed_albums: usize = 0;
-            for (chunk_index, chunk) in album_names.chunks(BATCH_SIZE).enumerate() {
-                let albums = match mpd.browse_albums_batch(chunk).await {
-                    Ok(a) => a,
-                    Err(e) => {
-                        tracing::error!(
-                            "MPD browse_albums_batch failed for chunk {chunk_index} \
-                             ({} albums: {:?}): {e}",
-                            chunk.len(),
-                            chunk
-                        );
-                        failed_chunks += 1;
-                        failed_albums += chunk.len();
-                        continue;
-                    }
-                };
-                let albums: Vec<Arc<Album>> = albums.into_iter().map(Arc::new).collect();
+            let mut albums = albums.into_iter().map(Arc::new).peekable();
+            while albums.peek().is_some() {
+                let albums: Vec<Arc<Album>> = albums.by_ref().take(BATCH_SIZE).collect();
                 let covers = batch_covers(&provider, &albums).await;
                 _ = tx
                     .send(LibraryEvent::Batch {
@@ -1523,22 +1506,6 @@ async fn load_incremental(
                         covers,
                     })
                     .await;
-            }
-            if failed_chunks > 0 {
-                tracing::warn!(
-                    "MPD incremental load: skipped {failed_chunks} chunk(s) \
-                     ({failed_albums} album(s)) due to browse_albums_batch errors"
-                );
-                // A partial result must not replace a full library.
-                _ = tx
-                    .send(LibraryEvent::LoadFailed {
-                        generation,
-                        provider_id,
-                        reason: format!("{failed_albums} album(s) could not be loaded from MPD"),
-                        unauthorized: false,
-                    })
-                    .await;
-                return;
             }
         }
         ProviderType::Subsonic => {
@@ -1599,10 +1566,20 @@ async fn load_incremental(
             let mut failure: Option<ProviderError> = None;
             // Pipelined: the next page is fetched while the current one's
             // covers are downloaded and persisted.
-            let mut page = subsonic.browse_albums_page(offset, page_size).await;
+            // Albums the cached library already has, unchanged on the server,
+            // are reused instead of fetched again.
+            let known = match &cached {
+                Some((_, cached_albums)) => subsonic.known_albums(cached_albums).await,
+                None => crate::provider::subsonic::KnownAlbums::none(),
+            };
+            let mut skipped = 0usize;
+            let mut page = subsonic.browse_albums_page(offset, page_size, &known).await;
             loop {
                 let (albums, has_more) = match page {
-                    Ok(result) => result,
+                    Ok(page) => {
+                        skipped += page.skipped;
+                        (page.albums, page.has_more)
+                    }
                     Err(e) => {
                         tracing::error!("Subsonic browse_albums_page failed: {e}");
                         failure = Some(e);
@@ -1612,7 +1589,6 @@ async fn load_incremental(
                 if albums.is_empty() {
                     break;
                 }
-                let albums: Vec<Arc<Album>> = albums.into_iter().map(Arc::new).collect();
                 let batch_count = albums.len();
                 tracing::debug!("Subsonic batch: offset={offset}, albums={batch_count}");
                 for album in &albums {
@@ -1631,8 +1607,10 @@ async fn load_incremental(
                     covers
                 };
                 let (covers, next) = if has_more {
-                    let (covers, next) =
-                        futures::join!(process, subsonic.browse_albums_page(offset, page_size));
+                    let (covers, next) = futures::join!(
+                        process,
+                        subsonic.browse_albums_page(offset, page_size, &known)
+                    );
                     (covers, Some(next))
                 } else {
                     (process.await, None)
@@ -1665,8 +1643,17 @@ async fn load_incremental(
                     .await;
                 return;
             }
-            prune_provider_cache(&provider_id, &keep_paths, &keep_keys).await;
-            store_sync_marker(&provider_id, server_marker).await;
+            // Albums the server listed but could not deliver are not in the
+            // keep sets: pruning would delete them from the cache, and the
+            // marker would hide them from the next sync.
+            if skipped > 0 {
+                tracing::warn!(
+                    "Subsonic sync skipped {skipped} unreadable album(s); keeping the cache as is"
+                );
+            } else {
+                prune_provider_cache(&provider_id, &keep_paths, &keep_keys).await;
+                store_sync_marker(&provider_id, server_marker).await;
+            }
         }
         // A Soulseek library is the shares of a few peers: one batch.
         ProviderType::Soulseek => match provider.browse_albums().await {
