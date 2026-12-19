@@ -38,6 +38,8 @@ mod position;
 #[cfg(ui)]
 mod route;
 #[cfg(ui)]
+mod shell;
+#[cfg(ui)]
 mod shortcuts;
 #[cfg(ui)]
 mod system_look;
@@ -62,8 +64,9 @@ pub fn run() {
     use std::time::Duration;
 
     use aulos_core::task::Spawner;
-    use gpui::{App, AppContext, TitlebarOptions, WindowOptions, px, size};
+    use gpui::{App, TitlebarOptions, WindowOptions, px, size};
     use gpui_platform::application;
+    use shell::WindowAppExt as _;
     use tracing_subscriber::EnvFilter;
 
     // Before anything that can panic: a release build on Windows has no console to show it on.
@@ -143,18 +146,16 @@ pub fn run() {
             ..Default::default()
         };
         let window = cx
-            .open_window(options, |window, cx| {
-                cx.new(|cx| app::AulosApp::new(spawner, window, cx))
-            })
+            .open_window(options, |window, cx| shell::new_root(spawner, window, cx))
             .expect("open window");
         if !open_paths.is_empty() {
-            let _ = window.update(cx, |app, _, cx| app.open_files(open_paths, cx));
+            let _ = window.update_app(cx, |app, _, cx| app.open_files(open_paths, cx));
         }
         cx.spawn(async move |cx| {
             use futures::StreamExt as _;
             while let Some(urls) = urls_rx.next().await {
                 if window
-                    .update(cx, |app, _, cx| app.open_uris(&urls, cx))
+                    .update_app(cx, |app, _, cx| app.open_uris(&urls, cx))
                     .is_err()
                 {
                     break;
@@ -179,7 +180,7 @@ pub fn run() {
 #[cfg(target_arch = "wasm32")]
 pub fn run_web() {
     use aulos_core::task::Spawner;
-    use gpui::{App, AppContext, WindowOptions};
+    use gpui::{App, WindowOptions};
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
 
@@ -217,7 +218,7 @@ pub fn run_web() {
         gpui_platform::application().run(move |cx: &mut App| {
             app::setup(cx);
             cx.open_window(WindowOptions::default(), |window, cx| {
-                cx.new(|cx| app::AulosApp::new(Spawner::browser(), window, cx))
+                shell::new_root(Spawner::browser(), window, cx)
             })
             .expect("open the window");
             cx.activate(true);

@@ -11,7 +11,7 @@ use gpui::{
 use crate::app::AulosApp;
 use crate::overlay::{Menu, MenuAnchor, MenuItem};
 use crate::theme::{Accent, Palette, dp, font, font_mono};
-use crate::widgets::{AnchorProbe, AxisSlider, Icon, Seg, Segmented, Toggle, icon};
+use crate::widgets::{AnchorProbe, AxisSlider, ControlExt, Icon, Seg, Segmented, Toggle, icon};
 
 /// What the sections need to draw: the palette, the layout class and the app to act on.
 #[derive(Clone)]
@@ -187,14 +187,11 @@ pub fn toggle_row(
     value: bool,
     on_change: impl Fn(&mut AulosApp, bool, &mut Window, &mut Context<AulosApp>) + 'static,
 ) -> Div {
-    row(
-        env,
-        title,
-        desc,
-        net,
-        34.0,
-        Toggle::new(id, value).on_change(env.act(on_change)),
-    )
+    let title = title.into();
+    let toggle = Toggle::new(id, value)
+        .label(title.clone())
+        .on_change(env.act(on_change));
+    row(env, title, desc, net, 34.0, toggle)
 }
 
 pub fn seg_row(
@@ -331,6 +328,8 @@ impl RenderOnce for SelectBox {
         let shown = self.current;
         div()
             .id(self.id)
+            .control(&p, gpui::Role::Button)
+            .aria_label(current.clone())
             .relative()
             .flex()
             .flex_none()

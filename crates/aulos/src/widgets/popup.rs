@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, Bounds, Context, Edges, Entity, FontWeight, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Pixels, Point, StatefulInteractiveElement, Styled, Window,
-    anchored, canvas, deferred, div, point, px, relative,
+    MouseButton, ParentElement, Pixels, Point, Role, ScrollHandle, StatefulInteractiveElement,
+    Styled, Window, anchored, canvas, deferred, div, point, px, relative,
 };
 
 use super::gesture;
@@ -97,6 +97,13 @@ pub trait ContextMenuExt: InteractiveElement + ParentElement + Sized {
 
 impl<E: InteractiveElement + ParentElement + Sized> ContextMenuExt for E {}
 
+/// A number that tells the rows of a menu apart by their path (row, then submenu row). Each step
+/// takes 32 bits, so unlike a base-64 fold two paths never meet, however long the menu.
+fn path_id(path: &[usize]) -> u64 {
+    path.iter()
+        .fold(0u64, |id, &ix| (id << 32) | (ix as u64 + 1))
+}
+
 fn entry_height(entry: &MenuEntry) -> f32 {
     match entry {
         MenuEntry::Item(_) => ROW_H,
@@ -136,7 +143,12 @@ pub fn render(
         &open.menu.entries,
         open.menu.width,
         &[],
-        open.sub,
+        Cursors {
+            row: open.cursor,
+            sub: open.sub,
+            sub_row: open.sub_cursor,
+        },
+        Some(&open.scroll),
         flip_sub,
         cx,
     );
@@ -175,18 +187,30 @@ pub fn render(
     )
 }
 
-/// One panel of rows; `path` is the row path of its parent (empty for the main panel), `sub`
-/// the row whose submenu is open.
+/// Where the cursors are: the highlighted row of the panel being drawn, the row whose submenu
+/// is open, and the highlighted row of that submenu.
+#[derive(Clone, Copy)]
+struct Cursors {
+    row: Option<usize>,
+    sub: Option<usize>,
+    sub_row: Option<usize>,
+}
+
+/// One panel of rows; `path` is the row path of its parent (empty for the main panel).
 fn panel(
     entries: &[MenuEntry],
     width: f32,
     path: &[usize],
-    sub: Option<usize>,
+    cursors: Cursors,
+    scroll: Option<&ScrollHandle>,
     flip: bool,
     cx: &mut Context<AulosApp>,
 ) -> AnyElement {
     let pal = cx.pal();
+    let sub = cursors.sub;
     let mut column = div()
+        .id(("menu-panel", path_id(path)))
+        .role(Role::Menu)
         .relative()
         .flex()
         .flex_col()
@@ -204,11 +228,16 @@ fn panel(
             MenuEntry::Item(item) => {
                 let mut row_path = path.to_vec();
                 row_path.push(ix);
-                column = column.child(row(item, &row_path, cx));
+                column = column.child(row(item, &row_path, cursors.row == Some(ix), cx));
                 if let (Some(entries), true) =
                     (item.submenu_entries(), sub == Some(ix) && path.is_empty())
                 {
-                    let child = panel(entries, SUB_WIDTH, &row_path, None, flip, cx);
+                    let inner = Cursors {
+                        row: cursors.sub_row,
+                        sub: None,
+                        sub_row: None,
+                    };
+                    let child = panel(entries, SUB_WIDTH, &row_path, inner, None, flip, cx);
                     let mut holder = div().absolute().top(dp(top - PAD - 1.0));
                     holder = if flip {
                         holder.right(relative(1.0)).mr(dp(SUB_GAP))
@@ -242,16 +271,22 @@ fn panel(
         .iter()
         .all(|e| !matches!(e, MenuEntry::Item(i) if i.has_submenu()));
     if path.is_empty() && plain && top > MAX_PANEL_H {
-        return column
-            .id("menu-scroll")
-            .max_h(dp(MAX_PANEL_H))
-            .overflow_y_scroll()
-            .into_any_element();
+        let column = column.max_h(dp(MAX_PANEL_H)).overflow_y_scroll();
+        return match scroll {
+            Some(handle) => column.track_scroll(handle),
+            None => column,
+        }
+        .into_any_element();
     }
     column.into_any_element()
 }
 
-fn row(item: &MenuItem, path: &[usize], cx: &mut Context<AulosApp>) -> AnyElement {
+fn row(
+    item: &MenuItem,
+    path: &[usize],
+    highlighted: bool,
+    cx: &mut Context<AulosApp>,
+) -> AnyElement {
     let pal = cx.pal();
     let ix = path[path.len() - 1];
     let top_level = path.len() == 1;
@@ -259,7 +294,10 @@ fn row(item: &MenuItem, path: &[usize], cx: &mut Context<AulosApp>) -> AnyElemen
     let color = if item.danger { pal.danger } else { pal.text };
     let path_owned = path.to_vec();
     let mut el = div()
-        .id(("menu-row", path.iter().fold(0usize, |a, p| a * 64 + p + 1)))
+        .id(("menu-row", path_id(path)))
+        .role(Role::MenuItem)
+        .aria_label(item.label.clone())
+        .aria_disabled(!item.enabled)
         .flex()
         .flex_row()
         .items_center()
@@ -308,21 +346,30 @@ fn row(item: &MenuItem, path: &[usize], cx: &mut Context<AulosApp>) -> AnyElemen
         return el.opacity(0.45).into_any_element();
     }
     el = el.cursor_pointer().hover(move |s| s.bg(pal.hover));
-    if top_level {
-        // Hovering a row opens its submenu (or closes the one showing).
-        el = el.on_hover(cx.listener(move |app, hovered: &bool, _, cx| {
-            if !*hovered {
-                return;
-            }
-            if let Some(open) = app.overlays.menu.as_mut() {
+    if highlighted {
+        el = el.bg(pal.hover);
+    }
+    // The pointer takes the keyboard cursor along; hovering a top-level row also opens its
+    // submenu (or closes the one showing).
+    el = el.on_hover(cx.listener(move |app, hovered: &bool, _, cx| {
+        if !*hovered {
+            return;
+        }
+        if let Some(open) = app.overlays.menu.as_mut() {
+            if top_level {
                 let sub = has_sub.then_some(ix);
-                if open.sub != sub {
+                if open.sub != sub || open.cursor != Some(ix) || open.sub_cursor.is_some() {
                     open.sub = sub;
+                    open.cursor = Some(ix);
+                    open.sub_cursor = None;
                     cx.notify();
                 }
+            } else if open.sub_cursor != Some(ix) {
+                open.sub_cursor = Some(ix);
+                cx.notify();
             }
-        }));
-    }
+        }
+    }));
     if !has_sub {
         el = el.on_click(cx.listener(move |app, _, window, cx| {
             app.pick_menu_item(&path_owned, window, cx);
@@ -371,7 +418,20 @@ fn render_sheet(
             MenuEntry::Item(item) => {
                 let mut row_path = path.clone();
                 row_path.push(ix);
-                body.child(sheet_row(item, ix, &row_path, parent.is_none(), &pal, cx))
+                let highlighted = if parent.is_none() {
+                    open.cursor == Some(ix)
+                } else {
+                    open.sub_cursor == Some(ix)
+                };
+                body.child(sheet_row(
+                    item,
+                    ix,
+                    &row_path,
+                    parent.is_none(),
+                    highlighted,
+                    &pal,
+                    cx,
+                ))
             }
             MenuEntry::Separator => {
                 body.child(div().h(dp(1.0)).my(dp(4.0)).mx(dp(16.0)).bg(pal.line))
@@ -427,6 +487,7 @@ fn back_row(label: &str, pal: &Palette, cx: &mut Context<AulosApp>) -> AnyElemen
         .on_click(cx.listener(|app, _, _, cx| {
             if let Some(open) = app.overlays.menu.as_mut() {
                 open.sub = None;
+                open.sub_cursor = None;
                 cx.notify();
             }
         }))
@@ -438,6 +499,7 @@ fn sheet_row(
     ix: usize,
     path: &[usize],
     top_level: bool,
+    highlighted: bool,
     pal: &Palette,
     cx: &mut Context<AulosApp>,
 ) -> AnyElement {
@@ -446,10 +508,10 @@ fn sheet_row(
     let path_owned = path.to_vec();
     let has_sub = item.has_submenu();
     let mut el = div()
-        .id((
-            "menu-sheet-row",
-            path.iter().fold(0usize, |a, p| a * 64 + p + 1),
-        ))
+        .id(("menu-sheet-row", path_id(path)))
+        .role(Role::MenuItem)
+        .aria_label(item.label.clone())
+        .aria_disabled(!item.enabled)
         .flex()
         .flex_row()
         .items_center()
@@ -491,9 +553,13 @@ fn sheet_row(
         return el.opacity(0.45).into_any_element();
     }
     el = el.active(move |s| s.bg(pal.hover));
+    if highlighted {
+        el = el.bg(pal.hover);
+    }
     if has_sub && top_level {
         el.on_click(cx.listener(move |app, _, _, cx| {
             if let Some(open) = app.overlays.menu.as_mut() {
+                open.cursor = Some(ix);
                 open.sub = Some(ix);
                 cx.notify();
             }
@@ -504,5 +570,24 @@ fn sheet_row(
             app.pick_menu_item(&path_owned, window, cx);
         }))
         .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::path_id;
+
+    #[test]
+    fn row_ids_are_unique_across_rows_and_submenus() {
+        // The old base-64 fold made row 64 of a menu the same as row 0 of the submenu of row 0.
+        let mut seen = HashSet::new();
+        for row in 0..200 {
+            assert!(seen.insert(path_id(&[row])), "row {row}");
+            for sub in 0..200 {
+                assert!(seen.insert(path_id(&[row, sub])), "row {row} sub {sub}");
+            }
+        }
     }
 }

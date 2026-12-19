@@ -7,6 +7,7 @@
 pub mod media;
 pub mod storage;
 
+use crate::shell::WindowAppExt as _;
 use android_activity::AndroidApp;
 use jni::objects::{JObject, JString, JValue};
 use jni::{Env, jni_sig, jni_str};
@@ -95,19 +96,19 @@ fn request_audio_permission() -> bool {
 
 /// Scans the library once the audio permission is granted (the first scan found nothing to
 /// read): every second for a minute, then every 10 s for as long as the window lives.
-fn rescan_when_audio_granted(window: gpui::WindowHandle<crate::app::AulosApp>, cx: &mut gpui::App) {
+fn rescan_when_audio_granted(window: gpui::WindowHandle<crate::shell::Shell>, cx: &mut gpui::App) {
     cx.spawn(async move |cx| {
         for attempt in 0_u32.. {
             let wait = if attempt < 60 { 1 } else { 10 };
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(wait))
                 .await;
-            if window.update(cx, |_, _, _| {}).is_err() {
+            if window.update_app(cx, |_, _, _| {}).is_err() {
                 return;
             }
             if audio_permission_granted() {
                 window
-                    .update(cx, |app, _, cx| {
+                    .update_app(cx, |app, _, cx| {
                         let reload = app.session.scan_library();
                         app.run(reload, cx);
                     })
@@ -535,13 +536,13 @@ fn android_main(android: AndroidApp) {
             .detach();
             let window = cx
                 .open_window(gpui::WindowOptions::default(), |window, cx| {
-                    cx.new(|cx| crate::app::AulosApp::new(spawner, window, cx))
+                    crate::shell::new_root(spawner, window, cx)
                 })
                 .expect("open window");
             // The activity can go away without the app's own quit path: write the settings
             // (the debounced writer thread would not be waited for) before the process ends.
             cx.on_app_quit(move |cx| {
-                let flushed = window.update(cx, |app, _, _| {
+                let flushed = window.update_app(cx, |app, _, _| {
                     app.session.save_queue_now();
                     app.session.config.flush();
                 });

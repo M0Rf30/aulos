@@ -1,6 +1,7 @@
 //! Colours, spacing and fonts.
 
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{App, ColorExt, Global, Rems, Rgba, SharedString, rems, rgb};
 
@@ -203,10 +204,13 @@ impl Palette {
             text: pick(0xEDEAE4, 0x1A1917),
             text_1: pick(0xD6D2CA, 0x3B3833),
             text_15: pick(0xC2BDB4, 0x3B3833),
-            text_2: pick(0xA8A39A, 0x5E5A53),
-            text_3: pick(0x888378, 0x6B665E),
-            text_4: pick(0x6A665F, 0x8F8A81),
-            text_5: pick(0x4A4642, 0xBDB8AF),
+            // The tertiary text roles carry real content (artists, durations, hints), so they
+            // keep 4.5:1 against the page and the panels (WCAG AA); only `text_5`, which is for
+            // disabled glyphs, stays below it (3:1).
+            text_2: pick(0xB0ABA2, 0x57534C),
+            text_3: pick(0x9A958B, 0x625E57),
+            text_4: pick(0x86817A, 0x6E6A62),
+            text_5: pick(0x726E66, 0x857F76),
             reed: pick(0xE07A5F, 0xB4543C),
             danger: pick(0xE5675A, 0xB83A2E),
             warn: pick(0xE3B14F, 0x9A6B12),
@@ -237,7 +241,12 @@ impl Palette {
             .surface_raised
             .unwrap_or_else(|| toward_fg(surface, 0.08));
         let border = sys.border.unwrap_or_else(|| toward_fg(bg, 0.13));
-        let text = |t: f32| mix_oklab(fg, bg, t);
+        // A desktop's own colours decide the ramp, but text that carries content stays readable
+        // on every ground it is drawn on: the ramp stops short of the step where it would not,
+        // keeping its order (`rank` steps from the faintest content role).
+        let grounds = [bg, panel, sys.titlebar.unwrap_or(panel), surface];
+        let readable = readable_mix(fg, bg, &grounds, MIN_TEXT_CONTRAST);
+        let text = |t: f32, rank: f32| mix_oklab(fg, bg, t.min(readable - 0.03 * rank));
         Self {
             dark,
             bg,
@@ -261,12 +270,12 @@ impl Palette {
                 border
             },
             text: fg,
-            text_1: text(0.11),
-            text_15: text(0.21),
-            text_2: text(0.35),
-            text_3: text(0.45),
-            text_4: text(0.60),
-            text_5: text(0.78),
+            text_1: text(0.11, 4.0),
+            text_15: text(0.21, 3.0),
+            text_2: text(0.35, 2.0),
+            text_3: text(0.45, 1.0),
+            text_4: text(0.60, 0.0),
+            text_5: mix_oklab(fg, bg, 0.78_f32.min(readable_mix(fg, bg, &grounds, 3.0))),
             reed: pal.reed,
             danger: sys.error.unwrap_or(pal.danger),
             warn: sys.warning.unwrap_or(pal.warn),
@@ -302,12 +311,12 @@ impl Quality {
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Self::Lossy => "LOSSY",
-            Self::Cd => "CD",
-            Self::HiRes => "HI-RES",
-            Self::Dsd => "DSD",
+            Self::Lossy => aulos_core::fl!("quality-lossy"),
+            Self::Cd => aulos_core::fl!("quality-cd"),
+            Self::HiRes => aulos_core::fl!("quality-hires"),
+            Self::Dsd => aulos_core::fl!("quality-dsd"),
         }
     }
 
@@ -342,6 +351,20 @@ pub struct Theme {
 }
 
 impl Global for Theme {}
+
+static MOTION_REDUCED: AtomicBool = AtomicBool::new(false);
+
+/// Applies the reduce-motion setting: gpui's flag (read through `cx.reduce_motion()`) and the
+/// process-wide one [`motion_reduced`] reads, for helpers that have no `App` at hand.
+pub fn set_reduce_motion(cx: &mut App, on: bool) {
+    MOTION_REDUCED.store(on, Ordering::Relaxed);
+    cx.set_reduce_motion(on);
+}
+
+/// Whether looping and decorative animations are off.
+pub fn motion_reduced() -> bool {
+    MOTION_REDUCED.load(Ordering::Relaxed)
+}
 
 /// `cx.pal()` / `cx.accent()` anywhere an `App` (or a `Context`) is at hand.
 pub trait ThemeExt {
@@ -521,6 +544,22 @@ fn contrast(a: Rgba, b: Rgba) -> f32 {
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
+/// The contrast text needs against its ground (WCAG AA for normal text).
+const MIN_TEXT_CONTRAST: f32 = 4.5;
+
+/// The furthest `t` of the way from `fg` to `bg` ([`mix_oklab`]) at which the mix still reads at
+/// `min` contrast on every one of `grounds` (zero when not even `fg` does).
+fn readable_mix(fg: Rgba, bg: Rgba, grounds: &[Rgba], min: f32) -> f32 {
+    (0..=100)
+        .rev()
+        .map(|step| step as f32 / 100.0)
+        .find(|t| {
+            let color = mix_oklab(fg, bg, *t);
+            grounds.iter().all(|ground| contrast(color, *ground) >= min)
+        })
+        .unwrap_or(0.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -533,25 +572,81 @@ mod tests {
     }
 
     fn desktop(dark: bool) -> SystemLook {
-        let (bg, fg) = if dark {
-            (rgb(0x10141C), rgb(0xE4E8F0))
+        let (bg, fg, panel, surface, raised, border) = if dark {
+            (
+                rgb(0x10141C),
+                rgb(0xE4E8F0),
+                rgb(0x0C1016),
+                rgb(0x161B25),
+                rgb(0x1E2431),
+                rgb(0x2A3142),
+            )
         } else {
-            (rgb(0xF4F6FA), rgb(0x1B2030))
+            (
+                rgb(0xF4F6FA),
+                rgb(0x1B2030),
+                rgb(0xEAEDF3),
+                rgb(0xFFFFFF),
+                rgb(0xFFFFFF),
+                rgb(0xD5DAE5),
+            )
         };
         SystemLook {
             palette: Some(SystemPalette {
                 bg: Some(bg),
                 fg: Some(fg),
-                panel: Some(rgb(0x0C1016)),
-                surface: Some(rgb(0x161B25)),
-                surface_raised: Some(rgb(0x1E2431)),
-                border: Some(rgb(0x2A3142)),
+                panel: Some(panel),
+                surface: Some(surface),
+                surface_raised: Some(raised),
+                border: Some(border),
                 accent: Some(rgb(0x6C8CFF)),
                 accent_fg: Some(rgb(0x0A0F1F)),
                 error: Some(rgb(0xFF5577)),
                 ..SystemPalette::default()
             }),
             ..SystemLook::default()
+        }
+    }
+
+    /// Every text role that carries content reads on every ground it is drawn on.
+    fn assert_readable(pal: &Palette, label: &str) {
+        let grounds = [
+            ("bg", pal.bg),
+            ("sidebar", pal.bg_sidebar),
+            ("bar", pal.bg_bar),
+            ("surface_1", pal.surface_1),
+        ];
+        let roles = [
+            ("text", pal.text),
+            ("text_1", pal.text_1),
+            ("text_15", pal.text_15),
+            ("text_2", pal.text_2),
+            ("text_3", pal.text_3),
+            ("text_4", pal.text_4),
+        ];
+        for (role, color) in roles {
+            for (ground, back) in grounds {
+                let ratio = contrast(color, back);
+                assert!(
+                    ratio >= MIN_TEXT_CONTRAST,
+                    "{label}: {role} on {ground} is {ratio:.2}:1"
+                );
+            }
+        }
+        // Disabled glyphs are exempt from AA but must stay visible.
+        for (ground, back) in grounds {
+            let ratio = contrast(pal.text_5, back);
+            assert!(ratio >= 3.0, "{label}: text_5 on {ground} is {ratio:.2}:1");
+        }
+    }
+
+    #[test]
+    fn the_palettes_keep_text_readable() {
+        assert_readable(&Palette::new(true), "dark");
+        assert_readable(&Palette::new(false), "light");
+        for dark in [true, false] {
+            let pal = Palette::from_system(&desktop(dark), dark);
+            assert_readable(&pal, if dark { "system dark" } else { "system light" });
         }
     }
 

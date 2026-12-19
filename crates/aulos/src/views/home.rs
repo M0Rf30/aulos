@@ -29,8 +29,8 @@ use crate::overlay::Menu;
 use crate::route::Route;
 use crate::theme::{FiguresExt, dp, radius};
 use crate::widgets::{
-    ContextMenuExt, EmptyState, Icon, IconButton, Pill, PillKind, avatar, brand_mark, cover,
-    cover_scrim, diagonal, more_trigger, play_disc, seed_colors, skeleton, tip,
+    ContextMenuExt, ControlExt, EmptyState, Icon, IconButton, Pill, PillKind, avatar, brand_mark,
+    cover, cover_scrim, diagonal, more_trigger, play_disc, seed_colors, skeleton, tip,
 };
 
 const CARD: f32 = 148.0;
@@ -203,7 +203,8 @@ fn home_page(
             cards,
         ));
     }
-    let similar = app.session.home.similar.clone();
+    // Lent to the loop (the cards only need the app for covers) and handed back.
+    let similar = std::mem::take(&mut app.session.home.similar);
     for (s_i, s) in similar.iter().enumerate() {
         if s.is_empty() {
             continue;
@@ -245,6 +246,7 @@ fn home_page(
             cards,
         ));
     }
+    app.session.home.similar = similar;
     if !data.recently_added.is_empty() {
         let cards = album_cards(app, cx, "added", &data.recently_added);
         page = page.child(shelf(
@@ -792,6 +794,8 @@ fn album_card(
     let (m_artist, m_name) = (artist.clone(), name.clone());
     div()
         .id(id)
+        .control(&pal, gpui::Role::Link)
+        .aria_label(format!("{}, {}", super::albums::album_title(&name), artist))
         .group("card")
         .flex()
         .flex_col()
@@ -899,6 +903,8 @@ fn artist_card(
         );
     let card = div()
         .id(id)
+        .control(&pal, gpui::Role::Link)
+        .aria_label(name.to_owned())
         .group("card")
         .flex()
         .flex_col()

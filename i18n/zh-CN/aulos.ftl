@@ -15,6 +15,7 @@ previous = 上一首
 shuffle = 随机播放
 repeat = 循环播放
 volume = 音量
+seek = 进度
 search = 搜索
 settings = 设置
 save = 保存
@@ -47,6 +48,11 @@ startup-provider-description = Aulos 启动时选中的音乐来源
 # RowFoundation
 favorite-add = 添加到收藏
 favorite-remove = 取消收藏
+track-rate = 评 { $stars } 星（满分 5 星）
+track-more = 更多操作
+selection-count = 已选择：{ $count }
+selection-clear = 清除选择
+rating-current = 评分：{ $stars } 星（满分 5 星）
 rate-track = 评分
 
 equalizer-section-preset = 预设
@@ -185,6 +191,7 @@ menu-edit-tags = 编辑标签…
 menu-edit-album-tags = 编辑专辑标签…
 menu-lookup-musicbrainz = 在 MusicBrainz 上查找
 menu-scan-acoustid = 使用 AcoustID 扫描
+menu-convert = 转换…
 
 ## Radio
 radio = 电台
@@ -725,6 +732,7 @@ menus-prompt-name = 名称
 menus-prompt-name-hint = 播放列表名称
 menus-prompt-create = 创建
 menus-key-enter = Enter
+key-esc = Esc
 
 # artists (views/artists.rs)
 artists-filter-album-artists = 专辑艺术家
@@ -1409,6 +1417,10 @@ settings-kw-about = 版本 | 许可证 | GPL
 # app: toasts and notices
 app-toast-undo = 撤销
 app-toast-allow = 允许
+toast-dismiss = 关闭
+crash-stopped = Aulos 因错误而停止：
+crash-report-saved = 详细信息已保存到：
+crash-attach = 请将该文件附加到您的错误报告中。
 app-toast-queued =
     { $count ->
        *[other] 已将 { $count } 首曲目添加到队列
@@ -1570,6 +1582,10 @@ widgets-column-title = 标题
 widgets-column-artist = 艺术家
 widgets-column-album = 专辑
 widgets-column-quality = 音质
+quality-lossy = 有损
+quality-cd = CD
+quality-hires = HI-RES
+quality-dsd = DSD
 widgets-column-rating = 评分
 
 # --- tagger-.ftl ---

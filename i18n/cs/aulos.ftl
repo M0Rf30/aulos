@@ -15,6 +15,7 @@ previous = Předchozí
 shuffle = Náhodně
 repeat = Opakovat
 volume = Hlasitost
+seek = Posun
 search = Hledat
 settings = Nastavení
 save = Uložit
@@ -47,6 +48,11 @@ startup-provider-description = Zdroj hudby vybraný po otevření Aulos
 # RowFoundation
 favorite-add = Přidat do oblíbených
 favorite-remove = Odebrat z oblíbených
+track-rate = Hodnocení { $stars } z 5
+track-more = Další akce
+selection-count = Vybráno: { $count }
+selection-clear = Zrušit výběr
+rating-current = Hodnocení: { $stars } z 5
 rate-track = Ohodnotit
 
 equalizer-section-preset = Předvolba
@@ -233,6 +239,7 @@ menu-edit-tags = Upravit značky…
 menu-edit-album-tags = Upravit značky alba…
 menu-lookup-musicbrainz = Vyhledat na MusicBrainz
 menu-scan-acoustid = Prohledat pomocí AcoustID
+menu-convert = Převést…
 
 ## Radio
 radio = Rádio
@@ -836,6 +843,7 @@ menus-prompt-name = Název
 menus-prompt-name-hint = Název seznamu skladeb
 menus-prompt-create = Vytvořit
 menus-key-enter = Enter
+key-esc = Esc
 
 # artists (views/artists.rs)
 artists-filter-album-artists = Interpreti alb
@@ -1586,6 +1594,10 @@ settings-kw-about = verze | licence | GPL
 # app: toasts and notices
 app-toast-undo = Zpět
 app-toast-allow = Povolit
+toast-dismiss = Zavřít
+crash-stopped = Aulos se zastavil kvůli chybě:
+crash-report-saved = Podrobnosti byly uloženy do:
+crash-attach = Přiložte prosím tento soubor ke svému hlášení o chybě.
 app-toast-queued =
     { $count ->
         [one] Do fronty přidána 1 skladba
@@ -1765,6 +1777,10 @@ widgets-column-title = NÁZEV
 widgets-column-artist = INTERPRET
 widgets-column-album = ALBUM
 widgets-column-quality = KVALITA
+quality-lossy = LOSSY
+quality-cd = CD
+quality-hires = HI-RES
+quality-dsd = DSD
 widgets-column-rating = HODNOCENÍ
 
 # --- tagger-.ftl ---

@@ -15,6 +15,7 @@ previous = Anterior
 shuffle = Aleatorio
 repeat = Repetir
 volume = Volumen
+seek = Buscar posición
 search = Buscar
 settings = Ajustes
 save = Guardar
@@ -47,6 +48,11 @@ startup-provider-description = La fuente de música seleccionada al abrir Aulos
 # RowFoundation
 favorite-add = Añadir a favoritos
 favorite-remove = Quitar de favoritos
+track-rate = Valorar con { $stars } de 5
+track-more = Más acciones
+selection-count = Seleccionadas: { $count }
+selection-clear = Quitar selección
+rating-current = Valoración: { $stars } de 5
 rate-track = Valorar
 
 equalizer-section-preset = Preajuste
@@ -185,6 +191,7 @@ menu-edit-tags = Editar etiquetas…
 menu-edit-album-tags = Editar etiquetas del álbum…
 menu-lookup-musicbrainz = Buscar en MusicBrainz
 menu-scan-acoustid = Analizar con AcoustID
+menu-convert = Convertir…
 
 ## Radio
 radio = Radio
@@ -746,6 +753,7 @@ menus-prompt-name = Nombre
 menus-prompt-name-hint = Nombre de la lista de reproducción
 menus-prompt-create = Crear
 menus-key-enter = Intro
+key-esc = Esc
 
 # artists (views/artists.rs)
 artists-filter-album-artists = Artistas del álbum
@@ -1452,6 +1460,10 @@ settings-kw-about = versión | licencia | GPL
 # app: toasts and notices
 app-toast-undo = Deshacer
 app-toast-allow = Permitir
+toast-dismiss = Descartar
+crash-stopped = Aulos se detuvo por un error:
+crash-report-saved = Los detalles se guardaron en:
+crash-attach = Adjunta ese archivo a tu informe de error.
 app-toast-queued =
     { $count ->
         [one] Se añadió 1 canción a la cola
@@ -1619,6 +1631,10 @@ widgets-column-title = TÍTULO
 widgets-column-artist = ARTISTA
 widgets-column-album = ÁLBUM
 widgets-column-quality = CALIDAD
+quality-lossy = LOSSY
+quality-cd = CD
+quality-hires = HI-RES
+quality-dsd = DSD
 widgets-column-rating = VALORACIÓN
 
 # --- tagger-.ftl ---

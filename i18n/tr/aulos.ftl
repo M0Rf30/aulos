@@ -15,6 +15,7 @@ previous = Önceki
 shuffle = Karıştır
 repeat = Tekrarla
 volume = Ses
+seek = Konum
 search = Ara
 settings = Ayarlar
 save = Kaydet
@@ -47,6 +48,11 @@ startup-provider-description = Aulos açıldığında seçili olan müzik kayna�
 # RowFoundation
 favorite-add = Favorilere ekle
 favorite-remove = Favorilerden kaldır
+track-rate = 5 üzerinden { $stars } ver
+track-more = Diğer eylemler
+selection-count = Seçili: { $count }
+selection-clear = Seçimi temizle
+rating-current = Puan: 5 üzerinden { $stars }
 rate-track = Puanla
 
 equalizer-section-preset = Ön ayar
@@ -185,6 +191,7 @@ menu-edit-tags = Etiketleri düzenle…
 menu-edit-album-tags = Albüm etiketlerini düzenle…
 menu-lookup-musicbrainz = MusicBrainz'de ara
 menu-scan-acoustid = AcoustID ile tara
+menu-convert = Dönüştür…
 
 ## Radio
 radio = Radyo
@@ -746,6 +753,7 @@ menus-prompt-name = Ad
 menus-prompt-name-hint = Çalma listesi adı
 menus-prompt-create = Oluştur
 menus-key-enter = Enter
+key-esc = Esc
 
 # artists (views/artists.rs)
 artists-filter-album-artists = Albüm sanatçıları
@@ -1452,6 +1460,10 @@ settings-kw-about = sürüm | lisans | GPL
 # app: toasts and notices
 app-toast-undo = Geri al
 app-toast-allow = İzin ver
+toast-dismiss = Kapat
+crash-stopped = Aulos bir hata nedeniyle durdu:
+crash-report-saved = Ayrıntılar şuraya kaydedildi:
+crash-attach = Lütfen bu dosyayı hata raporunuza ekleyin.
 app-toast-queued =
     { $count ->
         [one] Sıraya 1 parça eklendi
@@ -1619,6 +1631,10 @@ widgets-column-title = BAŞLIK
 widgets-column-artist = SANATÇI
 widgets-column-album = ALBÜM
 widgets-column-quality = KALİTE
+quality-lossy = LOSSY
+quality-cd = CD
+quality-hires = HI-RES
+quality-dsd = DSD
 widgets-column-rating = PUAN
 
 # --- tagger-.ftl ---

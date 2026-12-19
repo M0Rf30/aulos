@@ -11,15 +11,15 @@ use aulos_core::library::Track;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window, div,
 };
 
 use crate::app::AulosApp;
-use crate::overlay::Sheet;
+use crate::overlay::{Menu, Sheet};
 use crate::theme::{Quality, dp, font_mono, radius, size};
 use crate::widgets::gesture::{self, PanPhase, Swipe};
 use crate::widgets::{
-    ContextMenuExt, Icon, IconButton, Marquee, RatingStars, cover, icon, quality_badge,
+    ContextMenuExt, Icon, IconButton, Marquee, RatingStars, TrackDrag, cover, icon, quality_badge,
 };
 
 use super::menus;
@@ -31,20 +31,14 @@ fn clock(d: Duration) -> String {
 /// Width of the elapsed / remaining labels: fits `−1:00:00`.
 const LABEL_W: f32 = 56.0;
 
-/// Syncs the shared seek and volume sliders with the player.
-fn sync_sliders(app: &mut AulosApp, duration: Duration, live: bool, cx: &mut Context<AulosApp>) {
-    let position = app.shown_position();
-    let fraction = if duration.is_zero() {
-        0.0
-    } else {
-        (position.as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0)
-    };
-    app.seek.update(cx, |s, cx| {
-        s.set_value(fraction, cx);
-        s.set_enabled(!duration.is_zero() && !live, cx);
-    });
-    let volume = app.current_volume();
-    app.volume.update(cx, |s, cx| s.set_value(volume, cx));
+/// What the seek row shows of the current track: its length (zero when it has none or is a live
+/// stream) and whether it is live.
+fn timeline(app: &AulosApp) -> (Duration, bool) {
+    match &app.session.playback.current_track {
+        Some(track) if track.is_live_stream() => (Duration::ZERO, true),
+        Some(track) => (track.duration, false),
+        None => (Duration::ZERO, false),
+    }
 }
 
 fn speaker_icon(volume: f32) -> Icon {
@@ -120,7 +114,6 @@ fn track_info(
         .unwrap_or(track.is_favorite);
     let current = track.rating.unwrap_or(0);
 
-    let heart_track = track.clone();
     let heart = IconButton::new(
         "nowbar-heart",
         Icon::Heart,
@@ -134,19 +127,24 @@ fn track_info(
         aulos_core::fl!("nowbar-favorite-add")
     })
     .when(fav, IconButton::filled)
-    .on_click(cx.listener(move |app, _, _, cx| app.toggle_favorite(&heart_track, cx)));
-    let rate_track = track.clone();
+    .on_click(cx.listener(move |app, _, _, cx| {
+        if let Some(track) = app.session.playback.current_track.clone() {
+            app.toggle_favorite(&track, cx);
+        }
+    }));
     let this = cx.entity();
     let stars = RatingStars::new("nowbar-rating", current, cx)
         .size(20.0)
         .colors(accent.fill, pal.text_3, pal.text)
         .backdrop(pal.bg_bar)
         .on_rate(move |stars, _, cx| {
-            let track = rate_track.clone();
-            this.update(cx, |app, cx| app.rate(&track, stars, cx));
+            this.update(cx, |app, cx| {
+                if let Some(track) = app.session.playback.current_track.clone() {
+                    app.rate(&track, stars, cx);
+                }
+            });
         });
 
-    let menu_track = track.clone();
     let mut text = div()
         .flex_1()
         .min_w_0()
@@ -187,8 +185,11 @@ fn track_info(
         .items_center()
         .gap(dp(12.0))
         .w(dp(width))
-        .on_context_menu(cx.entity(), move |app, _| {
-            menus::track_menu(app, &menu_track, Some(app.session.stop_after_armed()))
+        .on_context_menu(cx.entity(), |app, _| {
+            let Some(track) = app.session.playback.current_track.clone() else {
+                return Menu::new();
+            };
+            menus::track_menu(app, &track, Some(app.session.stop_after_armed()))
         })
         .child(
             div()
@@ -213,13 +214,7 @@ fn track_info(
 }
 
 /// Transport buttons, then the times around the seek slider.
-fn transport(
-    app: &mut AulosApp,
-    track_live: bool,
-    duration: Duration,
-    width: f32,
-    cx: &mut Context<AulosApp>,
-) -> AnyElement {
+fn transport(app: &mut AulosApp, width: f32, cx: &mut Context<AulosApp>) -> AnyElement {
     let pal = app.pal;
     let accent = app.accent;
     let narrow = app.narrow();
@@ -312,46 +307,11 @@ fn transport(
             .on_click(cx.listener(|app, _, _, cx| app.cycle_repeat(cx))),
         );
 
-    let (dragging, held) = {
-        let seek = app.seek.read(cx);
-        (seek.dragging(), seek.value())
-    };
-    let position = app.shown_position();
-    let shown = if dragging {
-        duration.mul_f32(held)
-    } else {
-        position
-    };
-    let elapsed = if track_live {
-        aulos_core::fl!("nowbar-live")
-    } else {
-        clock(shown)
-    };
-    let remaining = if track_live || duration < Duration::from_secs(1) {
-        String::new()
-    } else {
-        format!("\u{2212}{}", clock(duration.saturating_sub(shown)))
-    };
-    let mono = |text: String, right: bool| {
-        let d = div()
-            .w(dp(LABEL_W))
-            .flex_none()
-            .font_family(font_mono())
-            .text_size(dp(11.0))
-            .text_color(pal.text_2)
-            .child(text);
-        if right { d } else { d.text_right() }
-    };
-    let seek_row = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(dp(10.0))
-        .w(dp(width.min(520.0)))
-        .h(dp(16.0))
-        .child(mono(elapsed, false))
-        .child(div().flex_1().child(app.seek.clone()))
-        .child(mono(remaining, true));
+    let seek_row = app.frame.seek_row.clone().cached(
+        StyleRefinement::default()
+            .w(dp(width.min(520.0)))
+            .h(dp(16.0)),
+    );
 
     div()
         .flex()
@@ -383,10 +343,19 @@ fn side_controls(app: &mut AulosApp, width: f32, cx: &mut Context<AulosApp>) -> 
         .gap(dp(2.0))
         .w(dp(width))
         .child(
-            IconButton::toggle("queue", Icon::Queue, sheet == Some(Sheet::Queue), cx)
-                .size(30.0, 16.0)
-                .tip(aulos_core::fl!("nowbar-queue"))
-                .on_click(cx.listener(|app, _, _, cx| app.toggle_sheet(Sheet::Queue, cx))),
+            // Tracks dropped on the button join the queue.
+            div()
+                .id("queue-drop")
+                .drag_over::<TrackDrag>(move |s, _, _, _| s.bg(pal.surface_sel).rounded(dp(6.0)))
+                .on_drop(cx.listener(|app, drag: &TrackDrag, _, cx| {
+                    menus::drop_on_queue(app, drag, cx);
+                }))
+                .child(
+                    IconButton::toggle("queue", Icon::Queue, sheet == Some(Sheet::Queue), cx)
+                        .size(30.0, 16.0)
+                        .tip(aulos_core::fl!("nowbar-queue"))
+                        .on_click(cx.listener(|app, _, _, cx| app.toggle_sheet(Sheet::Queue, cx))),
+                ),
         )
         .child(
             IconButton::ghost("lyrics", Icon::MicrophoneStage, cx)
@@ -505,15 +474,103 @@ fn side_controls(app: &mut AulosApp, width: f32, cx: &mut Context<AulosApp>) -> 
     row.relative().into_any_element()
 }
 
+/// The seek row: elapsed time, the seek slider and the time left. Its own view (`Position`),
+/// the only part of the window the playback clock renders.
+pub fn seek_row(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pal = app.pal;
+    let (duration, live) = timeline(app);
+    let position = app.shown_position();
+    let fraction = if duration.is_zero() {
+        0.0
+    } else {
+        (position.as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0)
+    };
+    app.seek.update(cx, |s, cx| {
+        s.set_value(fraction, cx);
+        s.set_enabled(!duration.is_zero() && !live, cx);
+    });
+    let (dragging, held) = {
+        let seek = app.seek.read(cx);
+        (seek.dragging(), seek.value())
+    };
+    let position = app.shown_position();
+    let shown = if dragging {
+        duration.mul_f32(held)
+    } else {
+        position
+    };
+    let elapsed = if live {
+        aulos_core::fl!("nowbar-live")
+    } else {
+        clock(shown)
+    };
+    let remaining = if live || duration < Duration::from_secs(1) {
+        String::new()
+    } else {
+        format!("\u{2212}{}", clock(duration.saturating_sub(shown)))
+    };
+    let mono = |text: String, right: bool| {
+        let d = div()
+            .w(dp(LABEL_W))
+            .flex_none()
+            .font_family(font_mono())
+            .text_size(dp(11.0))
+            .text_color(pal.text_2)
+            .child(text);
+        if right { d } else { d.text_right() }
+    };
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(10.0))
+        .size_full()
+        .child(mono(elapsed, false))
+        .child(div().flex_1().child(app.seek.clone()))
+        .child(mono(remaining, true))
+        .into_any_element()
+}
+
+/// The phone strip's progress rail: a hairline along its top edge.
+pub fn rail(app: &AulosApp) -> AnyElement {
+    let (duration, _) = timeline(app);
+    let fraction = if duration.is_zero() {
+        0.0
+    } else {
+        (app.shown_position().as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0)
+    };
+    div()
+        .size_full()
+        .bg(app.pal.surface_2)
+        .child(
+            div()
+                .h_full()
+                .w(gpui::relative(fraction))
+                .bg(app.accent.fill),
+        )
+        .into_any_element()
+}
+
+/// The bar at the bottom: the now bar, or the phone's player strip over its tab bar.
+pub fn bars(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
+    let volume = app.current_volume();
+    app.volume.update(cx, |s, cx| s.set_value(volume, cx));
+    if app.compact() {
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(render_compact(app, cx))
+            .child(super::tabbar::render(app, cx))
+            .into_any_element()
+    } else {
+        render(app, window, cx)
+    }
+}
+
 pub fn render(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
     let pal = app.pal;
     let track = app.session.playback.current_track.clone();
-    let live = track.as_ref().is_some_and(Track::is_live_stream);
-    let duration = match &track {
-        Some(t) if !live => t.duration,
-        _ => Duration::ZERO,
-    };
-    sync_sliders(app, duration, live, cx);
 
     // Columns: gap 16; wide splits what is left 1 : 1.3 : 1, narrow gives the controls a fixed
     // width and the rest 2.2 : 1.2.
@@ -528,7 +585,7 @@ pub fn render(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosAp
         (flex / 3.3, flex * 1.3 / 3.3, flex / 3.3)
     };
     let left = track_info(app, track, left_w.max(0.0), cx);
-    let mid = transport(app, live, duration, mid_w.max(0.0), cx);
+    let mid = transport(app, mid_w.max(0.0), cx);
     let right = side_controls(app, right_w.max(0.0), cx);
 
     div()
@@ -558,13 +615,6 @@ pub fn render_compact(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElem
     let track = app.session.playback.current_track.clone();
     let has_track = track.is_some();
     let playing = app.session.playback.is_playing();
-    let live = track.as_ref().is_some_and(Track::is_live_stream);
-    let duration = track.as_ref().map_or(Duration::ZERO, |t| t.duration);
-    let fraction = if live || duration.is_zero() {
-        0.0
-    } else {
-        (app.shown_position().as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0)
-    };
 
     let info = match &track {
         Some(track) => {
@@ -630,34 +680,37 @@ pub fn render_compact(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElem
     };
     // A tap opens the expanded view; on touch a swipe up does too, a swipe sideways skips, and
     // a long press opens the track's menu.
-    let info =
-        info.id("mini-open")
-            .relative()
-            .cursor_pointer()
-            .when_some(track.clone(), |d, track| {
-                let this = cx.entity();
-                d.on_click(cx.listener(|app, _, _, cx| app.set_expanded(true, cx)))
-                    .on_context_menu(this.clone(), move |app, _| {
-                        menus::track_menu(app, &track, Some(app.session.stop_after_armed()))
-                    })
-                    .child(gesture::pan_zone(
-                        "bar-swipe",
-                        None,
-                        |_| true,
-                        move |update, _, cx| {
-                            if let PanPhase::Ended(release) = update.phase {
-                                let swipe = release.swipe();
-                                log::debug!(target: "aulos::touch", "now bar released: {swipe:?}");
-                                this.update(cx, |app, cx| match swipe {
-                                    Some(Swipe::Up) => app.set_expanded(true, cx),
-                                    Some(Swipe::Left) => app.next_track(cx),
-                                    Some(Swipe::Right) => app.previous_track(cx),
-                                    _ => {}
-                                });
-                            }
-                        },
-                    ))
-            });
+    let info = info
+        .id("mini-open")
+        .relative()
+        .cursor_pointer()
+        .when(has_track, |d| {
+            let this = cx.entity();
+            d.on_click(cx.listener(|app, _, _, cx| app.set_expanded(true, cx)))
+                .on_context_menu(this.clone(), |app, _| {
+                    let Some(track) = app.session.playback.current_track.clone() else {
+                        return Menu::new();
+                    };
+                    menus::track_menu(app, &track, Some(app.session.stop_after_armed()))
+                })
+                .child(gesture::pan_zone(
+                    "bar-swipe",
+                    None,
+                    |_| true,
+                    move |update, _, cx| {
+                        if let PanPhase::Ended(release) = update.phase {
+                            let swipe = release.swipe();
+                            log::debug!(target: "aulos::touch", "now bar released: {swipe:?}");
+                            this.update(cx, |app, cx| match swipe {
+                                Some(Swipe::Up) => app.set_expanded(true, cx),
+                                Some(Swipe::Left) => app.next_track(cx),
+                                Some(Swipe::Right) => app.previous_track(cx),
+                                _ => {}
+                            });
+                        }
+                    },
+                ))
+        });
 
     let play = IconButton::new(
         "mini-play",
@@ -703,14 +756,14 @@ pub fn render_compact(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElem
         .border_t_1()
         .border_color(pal.stroke)
         .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .w_full()
-                .h(dp(2.0))
-                .bg(pal.surface_2)
-                .child(div().h_full().w(gpui::relative(fraction)).bg(accent.fill)),
+            app.frame.rail.clone().cached(
+                StyleRefinement::default()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .h(dp(2.0)),
+            ),
         )
         .child(info)
         .child(play)

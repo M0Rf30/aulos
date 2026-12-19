@@ -9,18 +9,19 @@ use aulos_core::format::format_duration_coarse;
 use aulos_core::player::queue::{QueueGroup, QueueOrigin};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, ColorExt, Context, DragMoveEvent, FontWeight, InteractiveElement, IntoElement,
-    ListAlignment, ListState, MouseButton, ParentElement, StatefulInteractiveElement, Styled,
-    Window, div, list, px,
+    AnyElement, ColorExt, Context, FontWeight, InteractiveElement, IntoElement, ListAlignment,
+    ListState, MouseButton, ParentElement, Role, StatefulInteractiveElement, Styled, Window, div,
+    list, px,
 };
 
 use super::chrome::Tween;
 use super::menus;
 use crate::app::AulosApp;
-use crate::theme::{dp, font_mono, radius};
+use crate::theme::{dp, radius};
 use crate::widgets::gesture::{self, Axis, PanPhase, Swipe};
 use crate::widgets::{
-    EmptyState, Icon, Pill, PillKind, RowDrag, TouchReorder, cover, draggable, icon, tip,
+    Columns, EmptyState, Icon, Pill, PillKind, TouchReorder, TrackRow, auto_scroll, cover,
+    drop_target, icon, reorderable, tip,
 };
 
 const FOOTER_H: f32 = 52.0;
@@ -217,9 +218,14 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
 
     let hairline = || div().flex_none().h(dp(1.0)).bg(pal.stroke);
     let mut sheet = div()
+        .id("queue-sheet")
         .flex()
         .flex_col()
         .size_full()
+        .drag_over::<crate::widgets::TrackDrag>(move |s, _, _, _| s.bg(pal.surface_sel))
+        .on_drop(cx.listener(|app, drag: &crate::widgets::TrackDrag, _, cx| {
+            menus::drop_on_queue(app, drag, cx);
+        }))
         .child(header)
         .child(hairline());
 
@@ -261,31 +267,19 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
     reorder.tick(window, |distance| scroller.scroll_by(distance));
     let scroller = state.list.clone();
     sheet = sheet.child(
-        div()
-            .id("queue-rows")
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .pt(dp(8.0))
-            .child(reorder.viewport_probe())
-            .on_drag_move::<RowDrag>(cx.listener(
-                move |_app, event: &DragMoveEvent<RowDrag>, window, cx| {
-                    if event.drag(cx).list != DRAG_LIST {
-                        return;
-                    }
-                    // Edge auto-scroll while a row is dragged.
-                    let edge = dp(36.0).to_pixels(window.rem_size());
-                    let step = dp(12.0).to_pixels(window.rem_size());
-                    let y = event.event.position.y;
-                    if y < event.bounds.top() + edge {
-                        scroller.scroll_by(-step);
-                    } else if y > event.bounds.bottom() - edge {
-                        scroller.scroll_by(step);
-                    }
-                    cx.notify();
-                },
-            ))
-            .child(rows),
+        auto_scroll(
+            div()
+                .id("queue-rows")
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .pt(dp(8.0))
+                .child(reorder.viewport_probe()),
+            DRAG_LIST,
+            scroller,
+            cx,
+        )
+        .child(rows),
     );
 
     sheet
@@ -464,9 +458,8 @@ fn up_row(app: &mut AulosApp, abs: usize, cx: &mut Context<AulosApp>) -> AnyElem
     } else {
         0.0
     };
-    let lifted = reorder.from() == Some(abs);
-    let target = reorder.over().filter(|_| !lifted);
     let move_this = this.clone();
+    let remove_name = aulos_core::fl!("remove");
     let remove = div()
         .id(("queue-remove", abs))
         .flex()
@@ -476,7 +469,9 @@ fn up_row(app: &mut AulosApp, abs: usize, cx: &mut Context<AulosApp>) -> AnyElem
         .size(dp(if touch { 36.0 } else { 24.0 }))
         .rounded(dp(radius::SM))
         .cursor_pointer()
-        .tooltip(tip(aulos_core::fl!("remove")))
+        .tooltip(tip(remove_name.clone()))
+        .role(Role::Button)
+        .aria_label(remove_name)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |app, _, _, cx| {
             let update = app.session.queue_remove(abs);
@@ -485,7 +480,7 @@ fn up_row(app: &mut AulosApp, abs: usize, cx: &mut Context<AulosApp>) -> AnyElem
         .child(
             div()
                 .when(!touch, |d| {
-                    d.invisible().group_hover("queue-row", |s| s.visible())
+                    d.invisible().group_hover("trk", |s| s.visible())
                 })
                 .child(icon(Icon::X, 13.0, false, pal.text_3)),
         );
@@ -500,12 +495,12 @@ fn up_row(app: &mut AulosApp, abs: usize, cx: &mut Context<AulosApp>) -> AnyElem
         .child(
             div()
                 .when(!touch, |d| {
-                    d.invisible().group_hover("queue-row", |s| s.visible())
+                    d.invisible().group_hover("trk", |s| s.visible())
                 })
                 .child(icon(Icon::DotsSixVertical, 14.0, false, pal.text_3)),
         )
         .child(reorder.handle("queue-grip", abs, move |from, slot, _, cx| {
-            if let Some(to) = super::drop_target(from, slot) {
+            if let Some(to) = drop_target(from, slot) {
                 move_this.update(cx, |app, cx| {
                     let update = app.session.queue_move(from, to);
                     app.run(update, cx);
@@ -513,107 +508,56 @@ fn up_row(app: &mut AulosApp, abs: usize, cx: &mut Context<AulosApp>) -> AnyElem
             }
         }));
 
-    let row = div()
-        .id(("queue-row", abs))
-        .group("queue-row")
-        .relative()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(dp(10.0))
-        .h(dp(if touch { TOUCH_ROW_H } else { ROW_H }))
-        .relative()
-        .left(dp(swipe_dx))
-        .pl(dp(10.0))
-        .pr(dp(6.0))
-        .rounded(dp(radius::SM))
-        .cursor_pointer()
-        .hover(move |s| s.bg(pal.seg_sel))
-        .when(lifted, |d| d.opacity(0.45))
-        .when_some(target, |d, over| {
-            // The finger is over this row: a line on the side the lifted row would land.
-            let from = reorder.from().unwrap_or(over);
-            if over != abs {
-                return d;
-            }
-            let d = d.border_color(accent.fill);
-            if from > abs {
-                d.border_t_2()
-            } else {
-                d.border_b_2()
-            }
-        })
-        .drag_over::<RowDrag>(move |s, drag, _, _| {
-            if drag.list != DRAG_LIST || drag.from == abs {
-                return s;
-            }
-            // The row lands where this one is: a line on the side it goes to.
-            let s = s.border_color(accent.fill);
-            if drag.from > abs {
-                s.border_t_2()
-            } else {
-                s.border_b_2()
-            }
-        })
-        .on_drop::<RowDrag>(move |drag, _, cx| {
-            if drag.list != DRAG_LIST {
-                return;
-            }
-            let slot = if drag.from < abs { abs + 1 } else { abs };
-            if let Some(to) = super::drop_target(drag.from, slot) {
-                let from = drag.from;
-                drop_this.update(cx, |app, cx| {
-                    let update = app.session.queue_move(from, to);
-                    app.run(update, cx);
-                });
-            }
-        })
+    let cols = Columns {
+        quality: false,
+        ..Columns::media(false, false)
+    };
+    let swipe_zone = touch.then(|| {
+        gesture::pan_zone(
+            ("queue-swipe", abs),
+            Some(Axis::Horizontal),
+            |_| true,
+            move |update, _, cx| {
+                swipe_this.update(cx, |app, cx| app.swipe_queue_row(abs, update, cx));
+            },
+        )
+    });
+    let label = track.title.clone().into();
+    let row = TrackRow::new(("queue-row", abs), &track, String::new(), cols, pal, accent)
+        .media(
+            cover(image, 36.0, radius::XS, &key, pal).into_any_element(),
+            track.grouping_artist().to_owned(),
+        )
+        .numbered(false)
+        .height(if touch { TOUCH_ROW_H } else { ROW_H })
+        .hover_bg(pal.seg_sel)
+        .leading(grip)
+        .trailing(remove)
         .on_click(cx.listener(move |app, _, _, cx| {
             let update = app.session.queue_jump(abs);
             app.run(update, cx);
         }))
-        .child(grip)
-        .child(reorder.row_probe(abs))
-        .child(cover(image, 36.0, 4.0, &key, pal))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(dp(13.0))
-                        .text_color(pal.text)
-                        .child(track.title.clone()),
+        .decorate({
+            let reorder = reorder.clone();
+            move |row| {
+                reorderable(
+                    row.relative()
+                        .left(dp(swipe_dx))
+                        .child(reorder.row_probe(abs))
+                        .children(swipe_zone),
+                    DRAG_LIST,
+                    abs,
+                    label,
+                    &reorder,
+                    accent,
+                    move |from, to, cx| {
+                        drop_this.update(cx, |app, cx| {
+                            let update = app.session.queue_move(from, to);
+                            app.run(update, cx);
+                        });
+                    },
                 )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(dp(11.5))
-                        .text_color(pal.text_2)
-                        .child(track.grouping_artist().to_owned()),
-                ),
-        )
-        .child(
-            div()
-                .flex_none()
-                .font_family(font_mono())
-                .text_size(dp(11.0))
-                .text_color(pal.text_2)
-                .child(track.duration_string()),
-        )
-        .child(remove)
-        .when(touch, |d| {
-            d.child(gesture::pan_zone(
-                ("queue-swipe", abs),
-                Some(Axis::Horizontal),
-                |_| true,
-                move |update, _, cx| {
-                    swipe_this.update(cx, |app, cx| app.swipe_queue_row(abs, update, cx));
-                },
-            ))
+            }
         });
 
     // Under a row pulled sideways: what letting go does.
@@ -636,13 +580,87 @@ fn up_row(app: &mut AulosApp, abs: usize, cx: &mut Context<AulosApp>) -> AnyElem
         .relative()
         .px(dp(8.0))
         .when(swipe_dx != 0.0, |d| d.child(backdrop))
-        .child(draggable(
-            row,
-            RowDrag {
-                list: DRAG_LIST,
-                from: abs,
-                label: track.title.clone().into(),
-            },
-        ))
+        .child(row)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn group(origin: QueueOrigin, start: usize, len: usize) -> QueueGroup {
+        QueueGroup {
+            origin,
+            start,
+            len,
+            wrapped: false,
+        }
+    }
+
+    fn plan(has_now: bool, groups: Vec<QueueGroup>) -> Plan {
+        Plan {
+            has_now,
+            up_start: usize::from(has_now),
+            groups,
+            context_label: None,
+        }
+    }
+
+    /// The virtual list's item at each index: the playing label and row, then a heading and the
+    /// rows of each group, in play order.
+    #[test]
+    fn items_walk_the_now_playing_row_and_each_group() {
+        let p = plan(
+            true,
+            vec![
+                group(QueueOrigin::PlayNext, 1, 2),
+                group(QueueOrigin::Context, 3, 1),
+            ],
+        );
+        assert_eq!(p.items(), 2 + (1 + 2) + (1 + 1));
+        let kinds: Vec<_> = (0..p.items()).map(|ix| p.item(ix)).collect();
+        assert!(matches!(
+            kinds.as_slice(),
+            [
+                Item::NowLabel,
+                Item::Now,
+                Item::Heading(0),
+                Item::Up(1),
+                Item::Up(2),
+                Item::Heading(1),
+                Item::Up(3)
+            ]
+        ));
+    }
+
+    #[test]
+    fn an_empty_queue_shows_one_nothing_next_row() {
+        let p = plan(false, Vec::new());
+        assert_eq!(p.items(), 1);
+        assert!(matches!(p.item(0), Item::NothingNext));
+        let p = plan(true, Vec::new());
+        assert_eq!(p.items(), 3);
+        assert!(matches!(p.item(2), Item::NothingNext));
+    }
+
+    /// A change of shape must change the signature (the list is rebuilt on it); the same shape
+    /// must not.
+    #[test]
+    fn the_signature_follows_the_shape() {
+        let a = plan(true, vec![group(QueueOrigin::Added, 1, 3)]);
+        let same = plan(true, vec![group(QueueOrigin::Added, 1, 3)]);
+        assert_eq!(a.signature(), same.signature());
+        assert_ne!(
+            a.signature(),
+            plan(true, vec![group(QueueOrigin::Added, 1, 4)]).signature()
+        );
+        assert_ne!(
+            a.signature(),
+            plan(true, vec![group(QueueOrigin::PlayNext, 1, 3)]).signature()
+        );
+        assert_ne!(
+            a.signature(),
+            plan(false, vec![group(QueueOrigin::Added, 1, 3)]).signature()
+        );
+    }
 }

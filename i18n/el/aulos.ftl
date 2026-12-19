@@ -15,6 +15,7 @@ previous = Προηγούμενο
 shuffle = Τυχαία σειρά
 repeat = Επανάληψη
 volume = Ένταση
+seek = Αναζήτηση θέσης
 search = Αναζήτηση
 settings = Ρυθμίσεις
 save = Αποθήκευση
@@ -47,6 +48,11 @@ startup-provider-description = Η πηγή μουσικής που επιλέγ�
 # RowFoundation
 favorite-add = Προσθήκη στα αγαπημένα
 favorite-remove = Αφαίρεση από τα αγαπημένα
+track-rate = Βαθμολογία { $stars } από 5
+track-more = Περισσότερες ενέργειες
+selection-count = Επιλεγμένα: { $count }
+selection-clear = Εκκαθάριση επιλογής
+rating-current = Βαθμολογία: { $stars } από 5
 rate-track = Βαθμολόγηση
 
 equalizer-section-preset = Προεπιλογή
@@ -185,6 +191,7 @@ menu-edit-tags = Επεξεργασία ετικετών…
 menu-edit-album-tags = Επεξεργασία ετικετών άλμπουμ…
 menu-lookup-musicbrainz = Αναζήτηση στο MusicBrainz
 menu-scan-acoustid = Σάρωση με AcoustID
+menu-convert = Μετατροπή…
 
 ## Radio
 radio = Ραδιόφωνο
@@ -746,6 +753,7 @@ menus-prompt-name = Όνομα
 menus-prompt-name-hint = Όνομα λίστας αναπαραγωγής
 menus-prompt-create = Δημιουργία
 menus-key-enter = Enter
+key-esc = Esc
 
 # artists (views/artists.rs)
 artists-filter-album-artists = Καλλιτέχνες άλμπουμ
@@ -1452,6 +1460,10 @@ settings-kw-about = έκδοση | άδεια χρήσης | GPL
 # app: toasts and notices
 app-toast-undo = Αναίρεση
 app-toast-allow = Να επιτραπεί
+toast-dismiss = Απόρριψη
+crash-stopped = Το Aulos σταμάτησε λόγω σφάλματος:
+crash-report-saved = Οι λεπτομέρειες αποθηκεύτηκαν στο:
+crash-attach = Επισυνάψτε αυτό το αρχείο στην αναφορά σφάλματός σας.
 app-toast-queued =
     { $count ->
         [one] Προστέθηκε 1 κομμάτι στην ουρά
@@ -1619,6 +1631,10 @@ widgets-column-title = ΤΙΤΛΟΣ
 widgets-column-artist = ΚΑΛΛΙΤΕΧΝΗΣ
 widgets-column-album = ΑΛΜΠΟΥΜ
 widgets-column-quality = ΠΟΙΟΤΗΤΑ
+quality-lossy = LOSSY
+quality-cd = CD
+quality-hires = HI-RES
+quality-dsd = DSD
 widgets-column-rating = ΒΑΘΜΟΛΟΓΙΑ
 
 # --- tagger-.ftl ---

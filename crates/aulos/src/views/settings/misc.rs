@@ -221,8 +221,9 @@ pub fn appearance(app: &mut AulosApp, env: &Env, _cx: &mut Context<AulosApp>) ->
             aulos_core::fl!("settings-reduce-motion-desc"),
             false,
             reduce,
-            |app, on, _, _| {
+            |app, on, _, cx| {
                 app.session.config.config.reduce_motion = on;
+                crate::theme::set_reduce_motion(cx, on);
                 app.session.config.save();
             },
         ))

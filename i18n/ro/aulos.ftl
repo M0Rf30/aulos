@@ -15,6 +15,7 @@ previous = Anterioara
 shuffle = Amestecare
 repeat = Repetare
 volume = Volum
+seek = Poziție
 search = Caută
 settings = Setări
 save = Salvează
@@ -47,6 +48,11 @@ startup-provider-description = Sursa de muzică selectată la deschiderea Aulos
 # RowFoundation
 favorite-add = Adaugă la favorite
 favorite-remove = Elimină din favorite
+track-rate = Notează cu { $stars } din 5
+track-more = Mai multe acțiuni
+selection-count = Selectate: { $count }
+selection-clear = Anulează selecția
+rating-current = Notă: { $stars } din 5
 rate-track = Evaluează
 
 equalizer-section-preset = Presetare
@@ -217,6 +223,7 @@ menu-edit-tags = Editează etichetele…
 menu-edit-album-tags = Editează etichetele albumului…
 menu-lookup-musicbrainz = Caută pe MusicBrainz
 menu-scan-acoustid = Scanează cu AcoustID
+menu-convert = Convertește…
 
 ## Radio
 radio = Radio
@@ -799,6 +806,7 @@ menus-prompt-name = Nume
 menus-prompt-name-hint = Numele listei de redare
 menus-prompt-create = Creează
 menus-key-enter = Enter
+key-esc = Esc
 
 # artists (views/artists.rs)
 artists-filter-album-artists = Artiști de album
@@ -1527,6 +1535,10 @@ settings-kw-about = versiune | licență | GPL
 # app: toasts and notices
 app-toast-undo = Anulează
 app-toast-allow = Permite
+toast-dismiss = Închide
+crash-stopped = Aulos s-a oprit din cauza unei erori:
+crash-report-saved = Detaliile au fost salvate în:
+crash-attach = Atașează acel fișier la raportul tău de eroare.
 app-toast-queued =
     { $count ->
         [one] O piesă adăugată în coadă
@@ -1700,6 +1712,10 @@ widgets-column-title = TITLU
 widgets-column-artist = ARTIST
 widgets-column-album = ALBUM
 widgets-column-quality = CALITATE
+quality-lossy = LOSSY
+quality-cd = CD
+quality-hires = HI-RES
+quality-dsd = DSD
 widgets-column-rating = EVALUARE
 
 # --- tagger-.ftl ---

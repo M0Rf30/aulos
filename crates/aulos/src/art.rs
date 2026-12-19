@@ -12,7 +12,7 @@ use gpui::{App, Context, RenderImage, Window, WindowAppearance, px};
 use crate::app::{AppEvent, AulosApp, Incoming};
 use crate::system_look::SystemLook;
 use crate::theme::{Accent, Palette, REM, Theme, motion, size};
-use crate::widgets::render_image;
+use crate::widgets::{bgra_image, to_bgra};
 
 /// The interface zoom steps (Ctrl+= / Ctrl+-).
 pub const UI_SCALE_STEPS: [f32; 8] = [0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
@@ -34,10 +34,15 @@ pub fn is_dark(mode: ThemeMode, window: &Window) -> bool {
     }
 }
 
-/// Decoded RGBA pixels `(width, height, pixels)` as a gpui image.
+/// Decoded BGRA pixels `(width, height, pixels)` as a gpui image.
 fn to_image(pixels: Option<(u32, u32, Vec<u8>)>) -> Option<Arc<RenderImage>> {
-    let (w, h, rgba) = pixels?;
-    render_image(w, h, rgba)
+    let (w, h, bgra) = pixels?;
+    bgra_image(w, h, bgra)
+}
+
+/// The RGBA pixels of a decode as BGRA, so the UI thread only wraps them.
+fn swizzled(pixels: Option<(u32, u32, Vec<u8>)>) -> Option<(u32, u32, Vec<u8>)> {
+    pixels.map(|(w, h, rgba)| (w, h, to_bgra(rgba)))
 }
 
 impl AulosApp {
@@ -371,9 +376,9 @@ impl AulosApp {
             let (backdrop, accent, large) =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     (
-                        CoverArt::blurred_backdrop(&bytes),
+                        swizzled(CoverArt::blurred_backdrop(&bytes)),
                         palette::extract(&bytes),
-                        CoverArt::decode_thumbnail(&bytes, large_dim),
+                        swizzled(CoverArt::decode_thumbnail(&bytes, large_dim)),
                     )
                 }))
                 .unwrap_or((None, None, None));
@@ -395,7 +400,10 @@ impl AulosApp {
             backdrop,
             accent,
             large,
-        } = event;
+        } = event
+        else {
+            return;
+        };
         if generation != self.art_gen {
             // Decoded for a cover or density that no longer applies; the newer decode (started
             // by `invalidate_art`'s dirty pass) replaces it.

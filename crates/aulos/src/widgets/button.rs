@@ -7,8 +7,11 @@
 use gpui::ColorExt as _;
 use gpui::{
     App, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, RenderOnce, Rgba, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    ParentElement, RenderOnce, Rgba, Role, SharedString, StatefulInteractiveElement, Styled,
+    Toggled, Window, div,
 };
+
+use super::a11y::ControlExt as _;
 
 use super::icon::{Icon, icon};
 use super::tooltip::tip;
@@ -125,10 +128,13 @@ impl IconButton {
 }
 
 impl RenderOnce for IconButton {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let hover = self.hover;
+        let pal = cx.pal();
+        let name = self.tip.clone();
         let base = div()
             .id(self.id)
+            .role(Role::Button)
             .relative()
             .flex()
             .items_center()
@@ -158,10 +164,15 @@ impl RenderOnce for IconButton {
             Some(text) => base.tooltip(tip(text)),
             None => base,
         };
+        let base = match name {
+            Some(name) => base.aria_label(name),
+            None => base,
+        };
         if self.disabled {
-            return base.opacity(0.4).into_any_element();
+            return base.aria_disabled(true).opacity(0.4).into_any_element();
         }
         let base = base
+            .control(&pal, Role::Button)
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .hover(move |s| {
@@ -288,8 +299,11 @@ impl RenderOnce for Pill {
             (p.surface_hi.opacity(0.5), p.text_5)
         };
         let pad = (self.height * 0.5).clamp(10.0, 18.0);
+        let name = self.label.clone();
         let base = div()
             .id(self.id)
+            .role(Role::Button)
+            .aria_label(name)
             .flex()
             .flex_none()
             .items_center()
@@ -316,9 +330,12 @@ impl RenderOnce for Pill {
             None => base,
         };
         if !self.enabled {
-            return base.into_any_element();
+            return base.aria_disabled(true).into_any_element();
         }
-        let base = base.cursor_pointer().hover(move |s| s.bg(hover_bg));
+        let base = base
+            .control(&p, Role::Button)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover_bg));
         match self.on_click {
             Some(handler) => base.on_click(handler).into_any_element(),
             None => base.into_any_element(),
@@ -371,6 +388,12 @@ impl RenderOnce for Chip {
             (gpui::rgba(0x00000000), p.text_1, p.stroke)
         };
         let selected = self.selected;
+        let name = self.label.clone();
+        let toggled = if selected {
+            Toggled::True
+        } else {
+            Toggled::False
+        };
         let touch = cfg!(target_os = "android") || super::gesture::touch_ui();
         let visual = div()
             .flex()
@@ -394,6 +417,9 @@ impl RenderOnce for Chip {
             // The chip is 36 dp tall; the 48 dp row around it is what takes the finger.
             let base = div()
                 .id(self.id)
+                .control(&p, Role::Button)
+                .aria_label(name)
+                .aria_toggled(toggled)
                 .flex()
                 .flex_none()
                 .items_center()
@@ -405,15 +431,21 @@ impl RenderOnce for Chip {
                 None => base.into_any_element(),
             };
         }
-        let base = visual.id(self.id).cursor_pointer().hover(move |s| {
-            if selected {
-                s
-            } else {
-                s.bg(p.hover)
-                    .border_color(p.stroke_strong)
-                    .text_color(p.text)
-            }
-        });
+        let base = visual
+            .id(self.id)
+            .control(&p, Role::Button)
+            .aria_label(name)
+            .aria_toggled(toggled)
+            .cursor_pointer()
+            .hover(move |s| {
+                if selected {
+                    s
+                } else {
+                    s.bg(p.hover)
+                        .border_color(p.stroke_strong)
+                        .text_color(p.text)
+                }
+            });
         match self.on_click {
             Some(handler) => base.on_click(handler).into_any_element(),
             None => base.into_any_element(),
@@ -452,6 +484,8 @@ impl RenderOnce for BackRow {
         let p = cx.pal();
         let base = div()
             .id(self.id)
+            .control(&p, Role::Button)
+            .aria_label(self.label.clone())
             .flex()
             .items_center()
             .gap(dp(8.0))

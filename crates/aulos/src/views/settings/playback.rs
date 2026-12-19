@@ -318,7 +318,7 @@ fn party_genres(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Di
 
 // ----------------------------------------------------------------- equalizer
 
-const EQ_FREQS: [&str; 10] = [
+pub const EQ_FREQS: [&str; 10] = [
     "31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k",
 ];
 

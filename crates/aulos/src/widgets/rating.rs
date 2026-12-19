@@ -2,10 +2,11 @@
 //! folds it back. For places a full star column has no room (now bar, expanded view).
 
 use gpui::{
-    App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, Rgba,
+    App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, Rgba, Role,
     StatefulInteractiveElement, Styled, Window, div,
 };
 
+use super::a11y::ControlExt;
 use super::icon::{Icon, icon};
 use crate::theme::{ThemeExt, dp, radius};
 
@@ -84,6 +85,9 @@ impl RenderOnce for RatingStars {
         let step = self.size;
         let current = self.current;
         let cell_state = state.clone();
+        let pal = cx.pal();
+        let on_rate = std::rc::Rc::new(self.on_rate);
+        let cycle = on_rate.clone();
         let mut root = div()
             .id(self.id.clone())
             .relative()
@@ -92,6 +96,18 @@ impl RenderOnce for RatingStars {
             .flex()
             .items_center()
             .justify_center()
+            .control(&pal, Role::Button)
+            .aria_label({
+                let stars = i64::from(current);
+                aulos_core::fl!("rating-current", stars = stars)
+            })
+            // The keyboard's way in: activating the folded star raises the rating by one, and
+            // past five clears it. A pointer rates through the opened row instead.
+            .on_click(move |_, window, cx| {
+                if let Some(rate) = cycle.as_ref() {
+                    rate(if current >= 5 { 0 } else { current + 1 }, window, cx);
+                }
+            })
             .on_hover(move |h, _, cx| {
                 cell_state.update(cx, |s, cx| {
                     s.cell = *h;
@@ -106,7 +122,6 @@ impl RenderOnce for RatingStars {
             ));
         if open {
             let row_state = state.clone();
-            let on_rate = std::rc::Rc::new(self.on_rate);
             let mut row = div()
                 .id((self.id.clone(), "row"))
                 .absolute()
