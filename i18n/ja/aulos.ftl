@@ -15,6 +15,7 @@ previous = 前へ
 shuffle = シャッフル
 repeat = リピート
 volume = 音量
+seek = シーク
 search = 検索
 settings = 設定
 save = 保存
@@ -47,6 +48,11 @@ startup-provider-description = Aulos を開いたときに選択される音楽�
 # RowFoundation
 favorite-add = お気に入りに追加
 favorite-remove = お気に入りから削除
+track-rate = 5段階中 { $stars } で評価
+track-more = その他の操作
+selection-count = 選択中: { $count }
+selection-clear = 選択を解除
+rating-current = 評価: 5段階中 { $stars }
 rate-track = 評価
 
 equalizer-section-preset = プリセット
@@ -184,6 +190,7 @@ menu-edit-tags = タグを編集…
 menu-edit-album-tags = アルバムのタグを編集…
 menu-lookup-musicbrainz = MusicBrainz で検索
 menu-scan-acoustid = AcoustID でスキャン
+menu-convert = 変換…
 
 ## Radio
 radio = ラジオ
@@ -793,6 +800,7 @@ menus-prompt-name = 名前
 menus-prompt-name-hint = プレイリスト名
 menus-prompt-create = 作成
 menus-key-enter = Enter
+key-esc = Esc
 
 # artists (views/artists.rs)
 artists-filter-album-artists = アルバムアーティスト
@@ -1435,6 +1443,10 @@ settings-kw-about = バージョン | ライセンス | GPL | version | license
 # app: toasts and notices
 app-toast-undo = 元に戻す
 app-toast-allow = 許可
+toast-dismiss = 閉じる
+crash-stopped = エラーのため Aulos が停止しました:
+crash-report-saved = 詳細は次の場所に保存されました:
+crash-attach = このファイルをバグ報告に添付してください。
 app-toast-queued = { $count } トラックをキューに追加しました
 app-toast-open-files-failed = それらのファイルを開けませんでした
 app-toast-playback-failed = 再生に失敗しました: { $reason }
@@ -1585,6 +1597,10 @@ widgets-column-title = タイトル
 widgets-column-artist = アーティスト
 widgets-column-album = アルバム
 widgets-column-quality = 音質
+quality-lossy = 非可逆
+quality-cd = CD
+quality-hires = HI-RES
+quality-dsd = DSD
 widgets-column-rating = 評価
 
 # --- tagger-.ftl ---

@@ -145,7 +145,7 @@ impl AulosApp {
                         app.clock.driver = None;
                         return false;
                     }
-                    cx.notify();
+                    app.notify_position(cx);
                     true
                 });
                 if !alive.unwrap_or(false) {

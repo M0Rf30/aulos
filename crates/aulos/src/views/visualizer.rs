@@ -11,7 +11,7 @@ use aulos_core::visualizer::browser::{Row, build_rows, current_row};
 use aulos_core::visualizer::presets::PresetEntry;
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
-    FontWeight, Image, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, ParentElement,
+    FontWeight, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, ParentElement,
     Render, ScrollStrategy, SharedString, StatefulInteractiveElement, Styled,
     UniformListScrollHandle, Window, div, rgba,
 };
@@ -56,7 +56,7 @@ pub struct Now {
     title: SharedString,
     artist: SharedString,
     key: String,
-    cover: Option<Arc<Image>>,
+    cover: Option<Arc<gpui::RenderImage>>,
 }
 
 pub struct VisualizerView {

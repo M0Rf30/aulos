@@ -164,7 +164,11 @@ pub fn tone_hint(text: impl Into<SharedString>, tone: Tone, pal: &Palette) -> Di
 
 /// A pulsing spinner glyph.
 pub fn spinner(id: impl Into<ElementId>, size: f32, color: gpui::Rgba) -> AnyElement {
-    icon(Icon::CircleNotch, size, false, color)
+    let glyph = icon(Icon::CircleNotch, size, false, color);
+    if crate::theme::motion_reduced() {
+        return glyph.opacity(0.7).into_any_element();
+    }
+    glyph
         .with_animation(
             id,
             Animation::new(Duration::from_millis(1100))
@@ -189,6 +193,25 @@ pub fn busy_line(id: &'static str, text: impl Into<SharedString>, pal: &Palette)
 
 /// An indeterminate rail: a segment sliding across.
 pub fn busy_rail(id: &'static str, height: f32, fill: gpui::Rgba, track: gpui::Rgba) -> AnyElement {
+    let segment = div()
+        .absolute()
+        .top_0()
+        .h_full()
+        .w(relative(0.3))
+        .rounded(dp(height / 2.0))
+        .bg(fill);
+    // Reduced motion: the segment rests in the middle instead of sliding.
+    let segment = if crate::theme::motion_reduced() {
+        segment.left(relative(0.35)).into_any_element()
+    } else {
+        segment
+            .with_animation(
+                id,
+                Animation::new(Duration::from_millis(1100)).repeat(),
+                |el, t| el.left(relative(-0.3 + 1.3 * t)),
+            )
+            .into_any_element()
+    };
     div()
         .relative()
         .w_full()
@@ -196,20 +219,7 @@ pub fn busy_rail(id: &'static str, height: f32, fill: gpui::Rgba, track: gpui::R
         .rounded(dp(height / 2.0))
         .bg(track)
         .overflow_hidden()
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .h_full()
-                .w(relative(0.3))
-                .rounded(dp(height / 2.0))
-                .bg(fill)
-                .with_animation(
-                    id,
-                    Animation::new(Duration::from_millis(1100)).repeat(),
-                    |el, t| el.left(relative(-0.3 + 1.3 * t)),
-                ),
-        )
+        .child(segment)
         .into_any_element()
 }
 

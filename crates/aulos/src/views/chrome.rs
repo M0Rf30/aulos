@@ -9,6 +9,7 @@ use gpui::{
 
 use crate::app::AulosApp;
 use crate::overlay::Sheet;
+use crate::shell::{Bars, Body};
 use crate::theme::{Palette, dp, motion, radius};
 use crate::widgets::sheet::{BottomSheet, SheetHeight};
 use crate::widgets::{Icon, IconButton};
@@ -90,14 +91,13 @@ pub fn window_height(window: &Window) -> f32 {
     f32::from(window.viewport_size().height - covered) / f32::from(window.rem_size()) * 16.0
 }
 
-/// Lays out the window below the overlays.
+/// Lays out the window below the overlays: the body and the bars (views of their own, see
+/// `shell.rs`), then the expanded player and the sheet over them.
 pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
     app.views.expanded.retire_art(window);
     if app.views.mini.on {
         return super::mini::render(app, window, cx);
     }
-    super::sidebar::sync(app, window);
-    let pal = app.pal;
     let slide = app.views.expanded.slide();
     if app.views.expanded.sliding() {
         window.request_animation_frame();
@@ -110,40 +110,22 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
         .flex_col()
         .size_full()
         .child(crate::widgets::gesture::hover_guard());
+    // Files dropped anywhere that has no drop zone of its own (the tag editor and the converter
+    // take theirs first) open in the player.
+    #[cfg(desktop)]
+    {
+        root = root.on_drop(cx.listener(|app, paths: &gpui::ExternalPaths, _, cx| {
+            app.open_dropped(paths.paths(), cx);
+        }));
+    }
     if !covered {
-        let toolbar = super::toolbar::render(app, window, cx);
-        let page = super::render_page(app, window, cx);
-        let sidebar = (!app.compact()).then(|| super::sidebar::render(app, cx));
-        let content = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .bg(pal.bg)
-            .child(toolbar)
-            .child(div().flex().flex_col().flex_1().min_h_0().child(page));
-        let main = div()
-            .flex()
-            .flex_row()
-            .flex_1()
-            .min_h_0()
-            .children(sidebar)
-            .child(content);
-        root = root.child(main);
+        root = root.child(app.frame.body.clone().cached(Body::style()));
         // The soft keyboard takes the lower part of the screen: the mini player and the tab bar
         // step aside while it is up.
         let keyboard = window.insets().ime.bottom > gpui::px(0.0);
-        root = if app.compact() {
-            if keyboard {
-                root
-            } else {
-                root.child(super::now_bar::render_compact(app, cx))
-                    .child(super::tabbar::render(app, cx))
-            }
-        } else {
-            root.child(super::now_bar::render(app, window, cx))
-        };
+        if !(app.compact() && keyboard) {
+            root = root.child(app.frame.bars.clone().cached(Bars::style(app.compact())));
+        }
     }
     if slide > 0.0 {
         let height = window_height(window);
@@ -160,6 +142,31 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
     }
     let sheet = sheet(app, window, cx);
     root.children(sheet).into_any_element()
+}
+
+/// Sidebar, toolbar and page: what the `Body` view renders.
+pub fn body(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
+    super::sidebar::sync(app, window);
+    let pal = app.pal;
+    let toolbar = super::toolbar::render(app, window, cx);
+    let page = super::render_page(app, window, cx);
+    let sidebar = (!app.compact()).then(|| super::sidebar::render(app, cx));
+    let content = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .bg(pal.bg)
+        .child(toolbar)
+        .child(div().flex().flex_col().flex_1().min_h_0().child(page));
+    div()
+        .flex()
+        .flex_row()
+        .size_full()
+        .children(sidebar)
+        .child(content)
+        .into_any_element()
 }
 
 /// The open side sheet: an absolute panel at the right edge between the toolbar and the now bar,

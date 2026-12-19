@@ -2,12 +2,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 use web_time::{Duration, Instant};
 
 use aulos_core::config::ViewMode;
 use aulos_core::format::format_duration_coarse;
-use aulos_core::library::genre;
+use aulos_core::library::{Track, genre};
 use gpui::AppContext as _;
 use gpui::ColorExt as _;
 use gpui::{
@@ -17,12 +18,13 @@ use gpui::{
 };
 
 use super::{PageKey, menus};
-use crate::app::AulosApp;
+use crate::app::{AppEvent, AulosApp, Incoming};
 use crate::route::Route;
 use crate::theme::{dp, font_mono, lerp_color, radius};
 use crate::widgets::{
-    ContextMenuExt, EmptyState, Icon, Pill, PillKind, avatar, cover_track_row, current_key,
-    diagonal, hero_gradient, icon, more_trigger, scanning_banner, skeleton, title_count,
+    Columns, ContextMenuExt, EmptyState, Icon, Pill, PillKind, TrackAt, avatar, cover_track_row,
+    current_key, diagonal, hero_gradient, icon, more_trigger, picked, row_click, scanning_banner,
+    selection_bar, skeleton, title_count,
 };
 
 /// How long an in-flight load shows the loading state before the page concludes there is
@@ -45,12 +47,14 @@ pub struct State {
     tracks_requested: Option<Instant>,
     /// Counts and cover keys per genre, for the cards.
     meta: Option<GenreMeta>,
+    /// The library generation a count is running for.
+    meta_pending: Option<u64>,
     /// Summary of the open genre.
     stats: Option<GenreStats>,
     /// Genre the detail state belongs to.
     detail: String,
-    /// Selected track row (`Track::key`).
-    selected: Option<String>,
+    /// The open genre's tracks as shared rows, built once per load rather than per frame.
+    rows: Option<Rows>,
     grid_scroll: UniformListScrollHandle,
     list_scroll: UniformListScrollHandle,
     /// The detail page: hero, then one item per track.
@@ -63,9 +67,10 @@ impl Default for State {
             requested: None,
             tracks_requested: None,
             meta: None,
+            meta_pending: None,
             stats: None,
             detail: String::new(),
-            selected: None,
+            rows: None,
             grid_scroll: UniformListScrollHandle::default(),
             list_scroll: UniformListScrollHandle::default(),
             detail_list: ListState::new(0, ListAlignment::Top, px(600.0)),
@@ -73,8 +78,45 @@ impl Default for State {
     }
 }
 
+/// The tracks of the open genre, shared so a row does not copy its track.
+struct Rows {
+    /// Which load they were built from: genre, track count and the list's address.
+    from: (Option<usize>, usize, usize),
+    tracks: Arc<Vec<Arc<Track>>>,
+}
+
+/// The tracks of the open genre, for Ctrl+A.
+pub fn picked_rows(app: &AulosApp) -> Vec<Arc<Track>> {
+    app.views
+        .genres
+        .rows
+        .as_ref()
+        .map_or_else(Vec::new, |r| r.tracks.to_vec())
+}
+
+/// Rebuilds the shared rows when the library's list of the open genre changed.
+fn refresh_rows(app: &mut AulosApp) {
+    let lib = &app.session.library;
+    let tracks = &lib.genre_tracks;
+    let from = (lib.selected_genre, tracks.len(), tracks.as_ptr() as usize);
+    if app
+        .views
+        .genres
+        .rows
+        .as_ref()
+        .is_some_and(|r| r.from == from)
+    {
+        return;
+    }
+    let shared = tracks.iter().cloned().map(Arc::new).collect();
+    app.views.genres.rows = Some(Rows {
+        from,
+        tracks: Arc::new(shared),
+    });
+}
+
 /// Per-genre song counts and a few album covers, built from the library.
-struct GenreMeta {
+pub struct GenreMeta {
     generation: u64,
     /// Lower-cased genre -> song count.
     counts: HashMap<String, u32>,
@@ -142,42 +184,61 @@ fn content_width(app: &AulosApp) -> f32 {
 
 // -- browse -----------------------------------------------------------------------------
 
+/// Starts counting songs and picking covers per genre when the library changed. The count
+/// walks every track, so it runs on the blocking pool; the cards show no numbers until it
+/// reports ([`apply_meta`]).
 fn refresh_meta(app: &mut AulosApp) {
     let lib = &app.session.library;
     let generation = lib.generation();
-    if app
-        .views
-        .genres
+    let state = &mut app.views.genres;
+    if state
         .meta
         .as_ref()
         .is_some_and(|m| m.generation == generation)
+        || state.meta_pending == Some(generation)
     {
         return;
     }
-    let mut counts: HashMap<String, u32> = HashMap::new();
-    for track in &lib.tracks {
-        if !track.genre.is_empty() {
-            *counts.entry(track.genre.to_lowercase()).or_default() += 1;
+    state.meta_pending = Some(generation);
+    let (tracks, albums) = (lib.tracks.clone(), lib.albums.clone());
+    let tx = app.tx.clone();
+    app.spawner.spawn_blocking(move || {
+        let mut counts: HashMap<String, u32> = HashMap::new();
+        for track in &tracks {
+            if !track.genre.is_empty() {
+                *counts.entry(track.genre.to_lowercase()).or_default() += 1;
+            }
         }
-    }
-    let mut covers: HashMap<String, Vec<String>> = HashMap::new();
-    for album in &lib.albums {
-        let Some(track) = album.tracks.first() else {
-            continue;
+        let mut covers: HashMap<String, Vec<String>> = HashMap::new();
+        for album in &albums {
+            let Some(track) = album.tracks.first() else {
+                continue;
+            };
+            if track.genre.is_empty() {
+                continue;
+            }
+            let keys = covers.entry(track.genre.to_lowercase()).or_default();
+            if keys.len() < 4 {
+                keys.push(album.cover_key.clone());
+            }
+        }
+        let meta = GenreMeta {
+            generation,
+            counts,
+            covers,
         };
-        if track.genre.is_empty() {
-            continue;
-        }
-        let keys = covers.entry(track.genre.to_lowercase()).or_default();
-        if keys.len() < 4 {
-            keys.push(album.cover_key.clone());
-        }
-    }
-    app.views.genres.meta = Some(GenreMeta {
-        generation,
-        counts,
-        covers,
+        let _ = tx.unbounded_send(Incoming::App(AppEvent::GenreMeta(meta)));
     });
+}
+
+/// The counts for the cards arrived.
+pub fn apply_meta(app: &mut AulosApp, meta: GenreMeta, cx: &mut Context<AulosApp>) {
+    let state = &mut app.views.genres;
+    if state.meta_pending == Some(meta.generation) {
+        state.meta_pending = None;
+    }
+    state.meta = Some(meta);
+    cx.notify();
 }
 
 fn browse(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
@@ -568,7 +629,7 @@ fn detail(app: &mut AulosApp, name: &str, cx: &mut Context<AulosApp>) -> AnyElem
     if app.views.genres.detail != name {
         let state = &mut app.views.genres;
         state.detail = name.to_owned();
-        state.selected = None;
+        state.rows = None;
         state.stats = None;
         state.tracks_requested = None;
         state.detail_list = ListState::new(0, ListAlignment::Top, px(600.0));
@@ -605,6 +666,8 @@ fn detail(app: &mut AulosApp, name: &str, cx: &mut Context<AulosApp>) -> AnyElem
         wake_after_grace(cx);
     }
     refresh_stats(app, idx);
+    refresh_rows(app);
+    let at: TrackAt = Rc::new(|app, i| app.views.genres.rows.as_ref()?.tracks.get(i).cloned());
 
     let lib = &app.session.library;
     let n = lib.genre_tracks.len();
@@ -620,7 +683,16 @@ fn detail(app: &mut AulosApp, name: &str, cx: &mut Context<AulosApp>) -> AnyElem
             let pad = app.page_pad();
             let n = app.session.library.genre_tracks.len();
             if ix == 0 {
-                return genre_hero(app, idx, cx);
+                let hero = genre_hero(app, idx, cx);
+                return match selection_bar(app, cx) {
+                    Some(bar) => div()
+                        .flex()
+                        .flex_col()
+                        .child(hero)
+                        .child(div().px(dp(pad)).child(bar))
+                        .into_any_element(),
+                    None => hero,
+                };
             }
             if ix == count - 1 {
                 return div().h(dp(24.0)).into_any_element();
@@ -641,13 +713,17 @@ fn detail(app: &mut AulosApp, name: &str, cx: &mut Context<AulosApp>) -> AnyElem
                     .into_any_element();
             }
             let i = ix - 1;
-            let Some(track) = app.session.library.genre_tracks.get(i) else {
+            let Some(track) = app
+                .views
+                .genres
+                .rows
+                .as_ref()
+                .and_then(|r| r.tracks.get(i))
+                .cloned()
+            else {
                 return div().into_any_element();
             };
-            let track = std::sync::Arc::new(track.clone());
             let current = current_key(app);
-            let selected = app.views.genres.selected.clone();
-            let key = track.key();
             div()
                 .px(dp(pad))
                 .child(cover_track_row(
@@ -657,14 +733,13 @@ fn detail(app: &mut AulosApp, name: &str, cx: &mut Context<AulosApp>) -> AnyElem
                     &track,
                     (i + 1).to_string(),
                     track.artist.clone(),
-                    true,
+                    Columns::media(true, false),
                     current.as_deref().is_some_and(|k| track.has_key(k)),
-                    selected.as_deref().is_some_and(|k| track.has_key(k)),
-                    move |app, _, _, cx| {
-                        app.views.genres.selected = Some(key.clone());
+                    picked(app, &track),
+                    row_click(i, track.clone(), at.clone(), move |app, cx| {
                         let update = app.session.play_genre_track(i);
                         app.run(update, cx);
-                    },
+                    }),
                 ))
                 .into_any_element()
         }),
@@ -872,16 +947,14 @@ pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {
     if !matches!(app.route, Route::Genre(_)) {
         return;
     }
-    let tracks = &app.session.library.genre_tracks;
+    let Some(rows) = app.views.genres.rows.as_ref().map(|r| r.tracks.clone()) else {
+        return;
+    };
+    let tracks = &rows;
     if tracks.is_empty() {
         return;
     }
-    let at = app
-        .views
-        .genres
-        .selected
-        .as_deref()
-        .and_then(|k| tracks.iter().position(|t| t.has_key(k)));
+    let at = app.views.selection.cursor_in(tracks, |t, k| t.has_key(k));
     let target = match key {
         PageKey::Down => at.map_or(0, |i| (i + 1).min(tracks.len() - 1)),
         PageKey::Up => at.map_or(0, |i| i.saturating_sub(1)),
@@ -893,7 +966,7 @@ pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {
             return;
         }
     };
-    app.views.genres.selected = Some(tracks[target].key());
+    app.views.selection.move_to(target, tracks[target].clone());
     app.views
         .genres
         .detail_list

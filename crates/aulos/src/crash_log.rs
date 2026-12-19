@@ -89,11 +89,13 @@ fn rotate(path: &std::path::Path) {
 fn message_box(message: &str, report: Option<&PathBuf>) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
 
-    let mut text = format!("Aulos stopped because of an error:\n\n{message}");
+    let mut text = format!("{}\n\n{message}", aulos_core::fl!("crash-stopped"));
     if let Some(path) = report {
         text.push_str(&format!(
-            "\n\nThe details were saved to:\n{}\n\nPlease attach that file to your bug report.",
-            path.display()
+            "\n\n{}\n{}\n\n{}",
+            aulos_core::fl!("crash-report-saved"),
+            path.display(),
+            aulos_core::fl!("crash-attach")
         ));
     }
     let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(Some(0)).collect() };

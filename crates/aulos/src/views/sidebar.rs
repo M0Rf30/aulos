@@ -12,7 +12,7 @@ use super::chrome::Tween;
 use crate::app::AulosApp;
 use crate::route::{LIBRARY, LISTEN, Route};
 use crate::theme::{Palette, dp, font_mono, motion, radius, size};
-use crate::widgets::{Icon, icon, tip};
+use crate::widgets::{ControlExt, Icon, TrackDrag, icon, tip};
 
 /// Whether the sidebar is drawn as the icon rail.
 pub fn is_rail(app: &AulosApp) -> bool {
@@ -139,6 +139,9 @@ fn wide_row(
     let fg = if selected { pal.text } else { rest };
     let mut row = div()
         .id(id("nav", route.key()))
+        .control(&pal, gpui::Role::Link)
+        .aria_label(route.label())
+        .aria_selected(selected)
         .flex()
         .items_center()
         .gap(dp(10.0))
@@ -178,6 +181,9 @@ fn rail_row(app: &AulosApp, route: Route, cx: &mut Context<AulosApp>) -> gpui::S
     let fg = if selected { pal.text } else { pal.text_2 };
     let row = div()
         .id(id("rail", route.key()))
+        .control(&pal, gpui::Role::Link)
+        .aria_label(route.label())
+        .aria_selected(selected)
         .flex()
         .flex_none()
         .items_center()
@@ -402,9 +408,13 @@ fn playlist_rows(app: &AulosApp, pal: &Palette, cx: &mut Context<AulosApp>) -> V
         .chain(smart)
         .map(|(is_smart, playlist, name)| {
             let selected = on_page && super::playlists::is_open(app, is_smart, &playlist);
+            let open = playlist.clone();
             let fg = if selected { pal.text } else { pal.text_2 };
             let row = div()
                 .id(id("playlist", &format!("{is_smart}-{playlist}")))
+                .control(&pal, gpui::Role::Link)
+                .aria_label(name.clone())
+                .aria_selected(selected)
                 .flex()
                 .items_center()
                 .gap(dp(10.0))
@@ -416,7 +426,7 @@ fn playlist_rows(app: &AulosApp, pal: &Palette, cx: &mut Context<AulosApp>) -> V
                 .text_color(fg)
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.navigate(Route::Playlists, cx);
-                    super::playlists::open(app, is_smart, &playlist, cx);
+                    super::playlists::open(app, is_smart, &open, cx);
                 }))
                 .child(icon(
                     if is_smart {
@@ -429,6 +439,15 @@ fn playlist_rows(app: &AulosApp, pal: &Palette, cx: &mut Context<AulosApp>) -> V
                     fg,
                 ))
                 .child(div().flex_1().min_w_0().truncate().child(name));
+            // Tracks dragged out of a list land in a plain playlist.
+            let row = if is_smart {
+                row
+            } else {
+                row.drag_over::<TrackDrag>(move |s, _, _, _| s.bg(pal.surface_sel))
+                    .on_drop(cx.listener(move |app, drag: &TrackDrag, _, cx| {
+                        super::menus::drop_on_playlist(app, &playlist, drag, cx);
+                    }))
+            };
             if selected {
                 row.bg(pal.surface_sel)
             } else {

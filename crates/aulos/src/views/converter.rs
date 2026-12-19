@@ -151,6 +151,26 @@ pub fn enter(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
 /// Up / Down / Enter: the page has no keyboard selection.
 pub fn on_key(_app: &mut AulosApp, _key: PageKey, _cx: &mut Context<AulosApp>) {}
 
+/// Adds the local files of `tracks` to the input list and opens the converter (the library's
+/// "Convert" row).
+pub fn enqueue_tracks(
+    app: &mut AulosApp,
+    tracks: &[aulos_core::library::Track],
+    cx: &mut Context<AulosApp>,
+) {
+    let files: Vec<PathBuf> = tracks
+        .iter()
+        .filter(|t| &*t.provider_id == "local")
+        .map(|t| t.path.clone())
+        .collect();
+    if files.is_empty() {
+        return;
+    }
+    let probes = app.session.convert.enqueue(files);
+    app.run(probes, cx);
+    app.navigate(Route::Converter, cx);
+}
+
 fn pattern_field(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> InputField {
     if let Some(field) = &app.views.converter.pattern {
         return field.clone();

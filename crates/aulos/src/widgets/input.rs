@@ -325,7 +325,14 @@ impl RenderOnce for TextField {
             && (focused || empty)
             && !(cfg!(target_os = "android") || super::gesture::touch_ui())
         {
-            root = root.child(keycap(if focused { "Esc" } else { "/" }, pal));
+            root = root.child(keycap(
+                if focused {
+                    aulos_core::fl!("key-esc")
+                } else {
+                    "/".to_owned()
+                },
+                pal,
+            ));
         }
         if let Some(trailing) = self.trailing {
             root = root.child(trailing);

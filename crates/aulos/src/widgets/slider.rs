@@ -6,12 +6,47 @@ use std::rc::Rc;
 
 use gpui::{
     Bounds, Context, DispatchPhase, ElementId, EventEmitter, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, ParentElement, Pixels, Render, Rgba, Styled, TouchPhase, Window,
-    canvas, div, relative,
+    MouseButton, MouseDownEvent, Orientation, ParentElement, Pixels, Render, Rgba, Role,
+    SharedString, StatefulInteractiveElement, Styled, TouchPhase, Window, actions, canvas, div,
+    relative,
 };
 
+use super::a11y::ControlExt as _;
 use super::gesture;
-use crate::theme::dp;
+use crate::theme::{ThemeExt, dp};
+
+actions!(
+    slider,
+    [
+        /// Left / Down: one step down.
+        StepDown,
+        /// Right / Up: one step up.
+        StepUp,
+        /// Home: to the start.
+        ToStart,
+        /// End: to the end.
+        ToEnd,
+    ]
+);
+
+/// Binds the keys of a focused slider (context `Slider`, deeper than the app's own).
+pub fn bind_keys(cx: &mut gpui::App) {
+    use gpui::KeyBinding;
+    let slider = Some("Slider");
+    cx.bind_keys([
+        KeyBinding::new("left", StepDown, slider),
+        KeyBinding::new("down", StepDown, slider),
+        KeyBinding::new("right", StepUp, slider),
+        KeyBinding::new("up", StepUp, slider),
+        KeyBinding::new("home", ToStart, slider),
+        KeyBinding::new("end", ToEnd, slider),
+    ]);
+}
+
+/// The fraction after `steps` arrow presses of `step` from `value`, kept in `0.0..=1.0`.
+fn stepped(value: f32, step: f32, steps: i32) -> f32 {
+    (value + step * steps as f32).clamp(0.0, 1.0)
+}
 
 /// Height of the hit area, in px; the rail is thinner.
 const HIT_HEIGHT: f32 = 16.0;
@@ -36,6 +71,10 @@ pub struct Slider {
     rail: f32,
     fill: Rgba,
     track: Rgba,
+    /// What it sets, for screen readers.
+    label: SharedString,
+    /// How far an arrow key moves it (a fraction of the whole).
+    step: f32,
     /// The element's bounds, recorded by a canvas at prepaint.
     bounds: Rc<Cell<Bounds<Pixels>>>,
 }
@@ -53,8 +92,22 @@ impl Slider {
             rail,
             fill,
             track,
+            label: SharedString::default(),
+            step: 0.05,
             bounds: Rc::default(),
         }
+    }
+
+    /// The accessible name ("Volume").
+    pub fn label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = label.into();
+        self
+    }
+
+    /// How far one arrow key press moves the thumb, as a fraction of the rail.
+    pub fn step(mut self, step: f32) -> Self {
+        self.step = step;
+        self
     }
 
     pub fn value(&self) -> f32 {
@@ -91,6 +144,17 @@ impl Slider {
         }
     }
 
+    /// A key moved the thumb: report it like a press that ended at once.
+    fn jump(&mut self, value: f32, cx: &mut Context<Self>) {
+        if (value - self.value).abs() <= f32::EPSILON {
+            return;
+        }
+        self.value = value;
+        cx.emit(SliderEvent::Change(value));
+        cx.emit(SliderEvent::Commit(value));
+        cx.notify();
+    }
+
     /// Follows the pointer at window x `x`.
     fn follow(&mut self, x: Pixels, cx: &mut Context<Self>) {
         let bounds = self.bounds.get();
@@ -107,6 +171,7 @@ impl Slider {
 
 impl Render for Slider {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pal = cx.pal();
         let bounds = Rc::clone(&self.bounds);
         let this = cx.entity();
         let (moved, released, touched) = (this.clone(), this.clone(), this);
@@ -139,7 +204,24 @@ impl Render for Slider {
         if !self.enabled {
             return root.opacity(0.4);
         }
+        let step = self.step;
         root = root
+            .control(&pal, Role::Slider)
+            .key_context("Control Slider")
+            .aria_label(self.label.clone())
+            .aria_orientation(Orientation::Horizontal)
+            .aria_min_numeric_value(0.0)
+            .aria_max_numeric_value(100.0)
+            .aria_numeric_value(f64::from(self.value) * 100.0)
+            .aria_numeric_value_step(f64::from(step) * 100.0)
+            .on_action(cx.listener(move |this, _: &StepDown, _, cx| {
+                this.jump(stepped(this.value, step, -1), cx);
+            }))
+            .on_action(cx.listener(move |this, _: &StepUp, _, cx| {
+                this.jump(stepped(this.value, step, 1), cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToStart, _, cx| this.jump(0.0, cx)))
+            .on_action(cx.listener(|this, _: &ToEnd, _, cx| this.jump(1.0, cx)))
             .cursor_pointer()
             .child(
                 div()
@@ -215,5 +297,17 @@ impl Render for Slider {
                 }
             });
         root
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stepped;
+
+    #[test]
+    fn arrow_steps_stay_on_the_rail() {
+        assert!((stepped(0.5, 0.05, 1) - 0.55).abs() < 1e-6);
+        assert_eq!(stepped(0.98, 0.05, 1), 1.0);
+        assert_eq!(stepped(0.02, 0.05, -1), 0.0);
     }
 }

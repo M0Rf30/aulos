@@ -15,6 +15,7 @@ previous = Предыдущий
 shuffle = Перемешать
 repeat = Повтор
 volume = Громкость
+seek = Перемотка
 search = Поиск
 settings = Настройки
 save = Сохранить
@@ -47,6 +48,11 @@ startup-provider-description = Источник музыки, выбранный
 # RowFoundation
 favorite-add = Добавить в избранное
 favorite-remove = Удалить из избранного
+track-rate = Оценить на { $stars } из 5
+track-more = Другие действия
+selection-count = Выбрано: { $count }
+selection-clear = Снять выделение
+rating-current = Оценка: { $stars } из 5
 rate-track = Оценить
 
 equalizer-section-preset = Пресет
@@ -232,6 +238,7 @@ menu-edit-tags = Изменить теги…
 menu-edit-album-tags = Изменить теги альбома…
 menu-lookup-musicbrainz = Найти в MusicBrainz
 menu-scan-acoustid = Сканировать через AcoustID
+menu-convert = Конвертировать…
 
 ## Radio
 radio = Радио
@@ -967,6 +974,7 @@ menus-prompt-name = Название
 menus-prompt-name-hint = Название плейлиста
 menus-prompt-create = Создать
 menus-key-enter = Enter
+key-esc = Esc
 
 # artists (views/artists.rs)
 artists-filter-album-artists = Исполнители альбомов
@@ -1726,6 +1734,10 @@ settings-kw-about = версия | лицензия | GPL
 # app: toasts and notices
 app-toast-undo = Отменить
 app-toast-allow = Разрешить
+toast-dismiss = Закрыть
+crash-stopped = Aulos остановился из-за ошибки:
+crash-report-saved = Подробности сохранены в:
+crash-attach = Приложите этот файл к сообщению об ошибке.
 app-toast-queued =
     { $count ->
         [one] В очередь добавлен 1 трек
@@ -1912,6 +1924,10 @@ widgets-column-title = НАЗВАНИЕ
 widgets-column-artist = ИСПОЛНИТЕЛЬ
 widgets-column-album = АЛЬБОМ
 widgets-column-quality = КАЧЕСТВО
+quality-lossy = LOSSY
+quality-cd = CD
+quality-hires = HI-RES
+quality-dsd = DSD
 widgets-column-rating = РЕЙТИНГ
 
 # --- tagger-.ftl ---

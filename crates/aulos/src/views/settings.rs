@@ -29,7 +29,7 @@ use crate::app::AulosApp;
 use crate::route::Route;
 use crate::theme::{FiguresExt, dp};
 use crate::widgets::{
-    AxisEvent, AxisSlider, EmptyState, Icon, InputField, SecretField, TextField, icon,
+    AxisEvent, AxisSlider, ControlExt, EmptyState, Icon, InputField, SecretField, TextField, icon,
 };
 use controls::Env;
 
@@ -296,9 +296,9 @@ fn ensure_fields(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
         return;
     }
     let pal = app.pal;
-    let slider = |id: &str, cx: &mut Context<AulosApp>| {
+    let slider = |id: &str, label: String, cx: &mut Context<AulosApp>| {
         let id = id.to_owned();
-        cx.new(move |_| AxisSlider::horizontal(id, pal.text_1, pal.text, pal.track))
+        cx.new(move |_| AxisSlider::horizontal(id, pal.text_1, pal.text, pal.track).label(label))
     };
     let f = Fields {
         search: InputField::new(cx),
@@ -317,9 +317,9 @@ fn ensure_fields(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
         lb_token: SecretField::new(cx),
         lastfm_secret: SecretField::new(cx),
         ed_password: SecretField::new(cx),
-        crossfade: slider("crossfade", cx),
-        fade: slider("fade", cx),
-        preamp: slider("preamp", cx),
+        crossfade: slider("crossfade", aulos_core::fl!("settings-crossfade-title"), cx),
+        fade: slider("fade", aulos_core::fl!("settings-fade-title"), cx),
+        preamp: slider("preamp", aulos_core::fl!("equalizer-section-preamp"), cx),
         bands: (0..10usize)
             .map(|i| {
                 cx.new(move |_| {
@@ -330,6 +330,7 @@ fn ensure_fields(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
                         pal.track,
                         pal.stroke_strong,
                     )
+                    .label(format!("{} Hz", playback::EQ_FREQS[i]))
                 })
             })
             .collect(),
@@ -795,6 +796,9 @@ fn nav(app: &mut AulosApp, f: &Fields, cx: &mut Context<AulosApp>) -> impl IntoE
         }
         let mut item = div()
             .id(("settings-nav-item", i))
+            .control(&pal, gpui::Role::Link)
+            .aria_label(sec.label())
+            .aria_selected(on)
             .flex()
             .flex_row()
             .flex_none()
