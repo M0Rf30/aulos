@@ -670,6 +670,7 @@ tagger-notice-keyring-failed = Δεν ήταν δυνατή η ανάγνωση 
 tagger-task-failed = Μια εργασία παρασκηνίου απέτυχε: { $error }
 tagger-fingerprint-failed = Η εργασία δημιουργίας αποτυπώματος απέτυχε.
 tagger-scan-no-key = Δεν έχει ρυθμιστεί κλειδί εφαρμογής AcoustID.
+tagger-lookup-bad-release-id = Το «{ $id }» δεν είναι αναγνωριστικό έκδοσης του MusicBrainz.
 
 language = Γλώσσα
 language-desc = Γλώσσα της διεπαφής. Οι αλλαγές εφαρμόζονται αμέσως.

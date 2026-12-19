@@ -745,6 +745,7 @@ tagger-notice-keyring-failed = Nie udało się odczytać klucza AcoustID z bazy 
 tagger-task-failed = Zadanie w tle nie powiodło się: { $error }
 tagger-fingerprint-failed = Obliczanie odcisku nie powiodło się.
 tagger-scan-no-key = Nie skonfigurowano klucza aplikacji AcoustID.
+tagger-lookup-bad-release-id = „{ $id }” nie jest identyfikatorem wydania MusicBrainz.
 
 language = Język
 language-desc = Język interfejsu. Zmiany są stosowane natychmiast.

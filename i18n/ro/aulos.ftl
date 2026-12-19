@@ -719,6 +719,7 @@ tagger-notice-keyring-failed = Nu s-a putut citi cheia AcoustID din keyring: { $
 tagger-task-failed = O sarcină din fundal a eșuat: { $error }
 tagger-fingerprint-failed = Calcularea amprentei a eșuat.
 tagger-scan-no-key = Nu este configurată nicio cheie de aplicație AcoustID.
+tagger-lookup-bad-release-id = „{ $id }” nu este un id de ediție MusicBrainz.
 
 language = Limbă
 language-desc = Limba interfeței. Modificările se aplică imediat.

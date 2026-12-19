@@ -670,6 +670,7 @@ tagger-notice-keyring-failed = Couldn't read your AcoustID key from the keyring:
 tagger-task-failed = A background task failed: { $error }
 tagger-fingerprint-failed = The fingerprinting task failed.
 tagger-scan-no-key = No AcoustID application key is configured.
+tagger-lookup-bad-release-id = “{ $id }” is not a MusicBrainz release id.
 
 language = Language
 language-desc = Language of the interface. Changes apply immediately.

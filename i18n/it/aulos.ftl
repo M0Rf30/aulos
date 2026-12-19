@@ -670,6 +670,7 @@ tagger-notice-keyring-failed = Impossibile leggere la chiave AcoustID dal portac
 tagger-task-failed = Un'attività in background non è riuscita: { $error }
 tagger-fingerprint-failed = Il calcolo dell'impronta non è riuscito.
 tagger-scan-no-key = Non è configurata nessuna chiave applicazione AcoustID.
+tagger-lookup-bad-release-id = «{ $id }» non è un id di release di MusicBrainz.
 
 language = Lingua
 language-desc = Lingua dell'interfaccia. Le modifiche si applicano subito.

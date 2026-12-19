@@ -752,6 +752,7 @@ tagger-notice-keyring-failed = Nepodařilo se přečíst váš klíč AcoustID z
 tagger-task-failed = Úloha na pozadí selhala: { $error }
 tagger-fingerprint-failed = Úloha vytvoření otisku selhala.
 tagger-scan-no-key = Není nastaven aplikační klíč AcoustID.
+tagger-lookup-bad-release-id = „{ $id }“ není ID vydání MusicBrainz.
 
 language = Jazyk
 language-desc = Jazyk rozhraní. Změny se projeví okamžitě.

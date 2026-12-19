@@ -16,6 +16,7 @@ use super::cluster::{Cluster, ClusterIndex, ClusterKey};
 use super::disk::{DiskStamp, SaveError, SaveSpec, SavedFile};
 use super::edit::{self, FieldRow, PICTURE_KINDS, PictureHashes, PictureRow};
 use super::file::{AcoustIdHit, FileId, FileStatus, SubmissionState, TagFile};
+use super::lookup::{self, LookupQuery};
 use super::pick::{self, ReleaseChoice};
 use super::release::{self, ReleasePlan};
 use super::settings::TaggerSettings;
@@ -28,7 +29,8 @@ use tagcore::file::Container;
 use tagcore::fingerprint::Fingerprint;
 use tagcore::keys::{self, KNOWN_KEYS};
 use tagcore::release::{Artwork, CaaSummary};
-use tagcore::{CoverImage, ImageType, Metadata, Release, ReleaseCandidate, ReleaseQuery};
+use tagcore::settings::MetadataSettings;
+use tagcore::{CoverImage, ImageType, Metadata, Release, ReleaseCandidate};
 
 /// A result that is still coming, has arrived, or failed.
 #[derive(Debug, Clone, Default)]
@@ -90,7 +92,9 @@ pub struct LoadRequest {
 #[derive(Debug, Clone)]
 pub struct SearchRequest {
     pub request: u64,
-    pub query: ReleaseQuery,
+    pub query: LookupQuery,
+    /// What the candidates are scored against.
+    pub context: lookup::Context,
     pub cancel: CancelToken,
 }
 
@@ -99,6 +103,8 @@ pub struct SearchRequest {
 pub struct ReleaseRequest {
     pub request: u64,
     pub release_id: String,
+    /// The release preferences the tags are built with.
+    pub settings: Arc<MetadataSettings>,
     pub cancel: CancelToken,
 }
 
@@ -246,6 +252,12 @@ pub struct LookupState {
     pub artist: String,
     pub album: String,
     pub track_count: Option<u32>,
+    /// Further search terms, filled from the files' tags: the title of a
+    /// loose track, a release id, barcode and catalogue number.
+    pub title: String,
+    pub release_id: String,
+    pub barcode: String,
+    pub catalog_number: String,
     pub candidates: Remote<Vec<ReleaseCandidate>>,
     /// MBID of the chosen release.
     pub chosen: Option<String>,
@@ -273,6 +285,10 @@ pub struct LookupState {
     /// release applied afterwards starts from these, so switching release
     /// doesn't pile one release's fields on another's.
     baseline: HashMap<FileId, Metadata>,
+    /// What the lookup last wrote into each file's edits. Whatever differs
+    /// from it later is the user's own work, kept when the release changes
+    /// or is discarded.
+    applied_tags: HashMap<FileId, Metadata>,
     /// Recording MBIDs AcoustID identified per file.
     hints: HashMap<FileId, Vec<String>>,
 }
@@ -1333,6 +1349,7 @@ impl TaggerState {
         if let Some(lookup) = &mut self.lookup {
             lookup.targets.retain(|t| !doomed.contains(t));
             lookup.baseline.retain(|f, _| !doomed.contains(f));
+            lookup.applied_tags.retain(|f, _| !doomed.contains(f));
             if lookup.targets.is_empty() {
                 self.lookup = None;
             }
@@ -1554,6 +1571,7 @@ impl TaggerState {
         if let Some(lookup) = &mut self.lookup {
             for id in ids {
                 lookup.baseline.remove(id);
+                lookup.applied_tags.remove(id);
             }
         }
     }
@@ -1602,6 +1620,10 @@ impl TaggerState {
             artist: query.artist.clone(),
             album: query.album.clone(),
             track_count: query.tracks,
+            title: query.title,
+            release_id: query.release_id,
+            barcode: query.barcode,
+            catalog_number: query.catalog_number,
             candidates: Remote::Idle,
             chosen: None,
             release: Remote::Idle,
@@ -1617,6 +1639,7 @@ impl TaggerState {
             cover_cancel: CancelToken::new(),
             cover_target: CoverTarget::Matched,
             baseline: HashMap::new(),
+            applied_tags: HashMap::new(),
             hints: HashMap::new(),
         });
         self.search_now()
@@ -1641,13 +1664,24 @@ impl TaggerState {
 
     fn search_now(&mut self) -> Option<SearchRequest> {
         let request = self.request_id();
-        let lookup = self.lookup.as_mut()?;
-        let query = ReleaseQuery {
+        let lookup = self.lookup.as_ref()?;
+        let query = LookupQuery {
             artist: lookup.artist.clone(),
             album: lookup.album.clone(),
             tracks: lookup.track_count,
+            title: lookup.title.clone(),
+            release_id: lookup.release_id.clone(),
+            barcode: lookup.barcode.clone(),
+            catalog_number: lookup.catalog_number.clone(),
         };
-        if query.artist.trim().is_empty() && query.album.trim().is_empty() {
+        let files = self.files_of(&lookup.targets);
+        let context = lookup::Context {
+            cluster: release::cluster_metadata(&files, &query),
+            file_count: files.len(),
+            settings: self.settings.metadata.clone(),
+        };
+        let lookup = self.lookup.as_mut()?;
+        if query.is_empty() {
             lookup.candidates = Remote::Idle;
             return None;
         }
@@ -1656,8 +1690,31 @@ impl TaggerState {
         Some(SearchRequest {
             request,
             query,
+            context,
             cancel: renew(&mut lookup.search_cancel),
         })
+    }
+
+    /// Sets the barcode the search looks for (digits; empty to ignore it).
+    pub fn set_query_barcode(&mut self, barcode: String) {
+        if let Some(lookup) = &mut self.lookup {
+            lookup.barcode = barcode;
+        }
+    }
+
+    /// Sets the catalogue number the search looks for.
+    pub fn set_query_catalog_number(&mut self, catalog_number: String) {
+        if let Some(lookup) = &mut self.lookup {
+            lookup.catalog_number = catalog_number;
+        }
+    }
+
+    /// Sets the release the search looks for directly: a MusicBrainz release
+    /// id or URL.
+    pub fn set_query_release_id(&mut self, release_id: String) {
+        if let Some(lookup) = &mut self.lookup {
+            lookup.release_id = release_id;
+        }
     }
 
     /// Records the candidates of a finished search.
@@ -1687,6 +1744,7 @@ impl TaggerState {
         Some(ReleaseRequest {
             request,
             release_id: release_id.to_owned(),
+            settings: Arc::new(self.settings.metadata.clone()),
             cancel: renew(&mut lookup.release_cancel),
         })
     }
@@ -1739,9 +1797,13 @@ impl TaggerState {
         }
     }
 
-    /// Writes the plan's tags into the target files' edits, starting from the
-    /// edits they had before any release was applied.
+    /// Writes the plan's tags into the target files' edits. Each file starts
+    /// from the edits it had before any release was applied, loses the fields
+    /// of the release it was tagged from (except the preserved ones) and gets
+    /// the new track's; what the user typed since the lookup last wrote is
+    /// put back on top.
     fn apply_plan(&mut self) {
+        let preserved = self.settings.preserved_tags.clone();
         let Some(lookup) = self.lookup.as_mut() else {
             return;
         };
@@ -1760,15 +1822,23 @@ impl TaggerState {
             if file.status == FileStatus::Saving {
                 continue;
             }
+            let manual = lookup
+                .applied_tags
+                .get(&file.id)
+                .map(|applied| release::ManualEdits::between(applied, &file.edited));
             let base = lookup
                 .baseline
                 .entry(file.id)
                 .or_insert_with(|| file.edited.clone())
                 .clone();
-            file.edited = match &entry.assignment {
-                Some(assignment) => {
-                    release::tags_for(&base, &release, assignment, file.acoustid.as_ref())
-                }
+            let mut tags = match &entry.assignment {
+                Some(assignment) => release::tags_for(
+                    &base,
+                    &release,
+                    assignment,
+                    file.acoustid.as_ref(),
+                    &preserved,
+                ),
                 None => {
                     let mut tags = base;
                     if let Some(hit) = &file.acoustid {
@@ -1780,6 +1850,11 @@ impl TaggerState {
                     tags
                 }
             };
+            lookup.applied_tags.insert(file.id, tags.clone());
+            if let Some(manual) = manual {
+                tags = manual.reapply(tags);
+            }
+            file.edited = tags;
             file.assignment = entry.assignment.clone();
             file.refresh_status();
         }
@@ -1887,12 +1962,17 @@ impl TaggerState {
                     .filter(|e| e.assignment.is_some())
                     .map(|e| e.file)
                     .collect();
+                let applied = self.lookup.as_mut().map(|l| &mut l.applied_tags);
+                let mut applied = applied;
                 for file in self
                     .files
                     .iter_mut()
                     .filter(|f| matched.contains(&f.id) && f.status != FileStatus::Saving)
                 {
                     edit::set_front_cover(&mut file.edited, picture);
+                    if let Some(tags) = applied.as_mut().and_then(|a| a.get_mut(&file.id)) {
+                        tags.images.clone_from(&file.edited.images);
+                    }
                     file.refresh_status();
                 }
             }
@@ -1907,6 +1987,7 @@ impl TaggerState {
             return;
         };
         let baseline = std::mem::take(&mut lookup.baseline);
+        let applied = std::mem::take(&mut lookup.applied_tags);
         lookup.chosen = None;
         lookup.release = Remote::Idle;
         lookup.plan = None;
@@ -1915,7 +1996,12 @@ impl TaggerState {
         lookup.cover_request = 0;
         for (id, tags) in baseline {
             if let Some(file) = self.file_mut(id).filter(|f| f.status != FileStatus::Saving) {
-                file.edited = tags;
+                file.edited = match applied.get(&id) {
+                    Some(applied) => {
+                        release::ManualEdits::between(applied, &file.edited).reapply(tags)
+                    }
+                    None => tags,
+                };
                 file.assignment = None;
                 file.refresh_status();
             }
@@ -2111,11 +2197,27 @@ impl TaggerState {
     }
 
     fn finish_scan(&mut self) -> ScanStep {
+        let Some(scan) = &self.scan else {
+            return ScanStep::NoMatch;
+        };
+        let choice = {
+            let hits: Vec<pick::Hit<'_>> = scan
+                .hits
+                .iter()
+                .filter_map(|(file, result)| {
+                    Some(pick::Hit {
+                        file: *file,
+                        tags: &self.file(*file)?.original,
+                        result,
+                    })
+                })
+                .collect();
+            pick::choose_release(&hits, scan.files.len(), &self.settings.metadata)
+        };
         let Some(scan) = &mut self.scan else {
             return ScanStep::NoMatch;
         };
-        let file_count = scan.files.len();
-        let Some(choice) = pick::choose_release(&scan.hits, file_count) else {
+        let Some(choice) = choice else {
             scan.phase = ScanPhase::NoMatch;
             return ScanStep::NoMatch;
         };
@@ -2141,6 +2243,10 @@ impl TaggerState {
             artist: query.artist,
             album: query.album,
             track_count: query.tracks,
+            title: query.title,
+            release_id: query.release_id,
+            barcode: query.barcode,
+            catalog_number: query.catalog_number,
             candidates: Remote::Idle,
             chosen: Some(choice.release_id.clone()),
             release: Remote::Loading,
@@ -2156,11 +2262,13 @@ impl TaggerState {
             cover_cancel: CancelToken::new(),
             cover_target: CoverTarget::Matched,
             baseline: HashMap::new(),
+            applied_tags: HashMap::new(),
             hints,
         });
         ScanStep::FetchRelease(ReleaseRequest {
             request,
             release_id: choice.release_id,
+            settings: Arc::new(self.settings.metadata.clone()),
             cancel,
         })
     }
@@ -2990,6 +3098,109 @@ mod tests {
                 .iter()
                 .all(|f| f.edited.get(keys::LABEL).is_none()),
             "the first release's label must not leak into the second"
+        );
+    }
+
+    #[test]
+    fn manual_edits_survive_switching_and_discarding_a_release() {
+        let mut state = moderat_state();
+        state.begin_lookup().unwrap();
+        let req = state.choose_release("a").unwrap();
+        state.finish_release(req.request, Ok(fixture_release()), false);
+        // Typed after the release was applied.
+        let first = state.display_order()[0];
+        state.select_only(first);
+        state.set_field_text(keys::COMMENT, "typed".into());
+        state.set_field_text(keys::BARCODE, "0123".into());
+        state.select_all();
+
+        let mut other = fixture_release();
+        for track in &mut other.tracks {
+            track.metadata.set(keys::ALBUM, "Other");
+            track.metadata.remove(keys::BARCODE);
+        }
+        let req = state.choose_release("b").unwrap();
+        state.finish_release(req.request, Ok(other), false);
+        let edited = &state.file(first).unwrap().edited;
+        assert_eq!(edited.get(keys::ALBUM), Some("Other"));
+        assert_eq!(edited.get(keys::COMMENT), Some("typed"));
+        assert_eq!(edited.get(keys::BARCODE), Some("0123"));
+        let untouched = state.display_order()[1];
+        assert_eq!(
+            state.file(untouched).unwrap().edited.get(keys::COMMENT),
+            Some("mine")
+        );
+
+        state.discard_release();
+        let edited = &state.file(first).unwrap().edited;
+        assert_eq!(edited.get(keys::ALBUM), Some("ii"));
+        assert_eq!(edited.get(keys::COMMENT), Some("typed"));
+    }
+
+    #[test]
+    fn a_new_release_drops_the_old_releases_credits_and_ids() {
+        let mut state = moderat_state();
+        state.begin_lookup().unwrap();
+        let req = state.choose_release("a").unwrap();
+        state.finish_release(req.request, Ok(fixture_release()), false);
+        let first = state.display_order()[0];
+        assert!(
+            state
+                .file(first)
+                .unwrap()
+                .edited
+                .get(keys::MUSICBRAINZ_ALBUMID)
+                .is_some()
+        );
+        // A release with nothing but a title: no ids, no label.
+        let mut bare = fixture_release();
+        bare.metadata = Metadata::new();
+        for track in &mut bare.tracks {
+            let title = track.metadata.get(keys::TITLE).map(str::to_owned);
+            track.metadata = Metadata::new();
+            if let Some(title) = title {
+                track.metadata.set(keys::TITLE, title);
+            }
+        }
+        let req = state.choose_release("b").unwrap();
+        state.finish_release(req.request, Ok(bare), false);
+        let edited = &state.file(first).unwrap().edited;
+        assert_eq!(edited.get(keys::MUSICBRAINZ_ALBUMID), None);
+        assert_eq!(edited.get(keys::LABEL), None);
+        assert_eq!(edited.get(keys::COMMENT), Some("mine"));
+    }
+
+    #[test]
+    fn the_search_carries_the_identifiers_found_in_the_tags() {
+        let mut state = TaggerState::new();
+        let req = state
+            .begin_load(vec![PathBuf::from("/m/1.flac")], true, None)
+            .unwrap();
+        state.finish_load(
+            req.generation,
+            vec![loaded(
+                "/m/1.flac",
+                &[
+                    (keys::TITLE, "Bad Kingdom"),
+                    (keys::BARCODE, "5414939623127"),
+                    (keys::CATALOGNUMBER, "BPC-246"),
+                    (
+                        keys::MUSICBRAINZ_ALBUMID,
+                        "00398749-1816-4c98-8a39-377627740365",
+                    ),
+                ],
+            )],
+        );
+        let search = state.begin_lookup().unwrap();
+        assert_eq!(search.query.barcode, "5414939623127");
+        assert_eq!(search.query.catalog_number, "BPC-246");
+        assert_eq!(
+            search.query.release_id,
+            "00398749-1816-4c98-8a39-377627740365"
+        );
+        assert_eq!(
+            search.query.title, "Bad Kingdom",
+            "no album: search the recording"
         );
     }
 

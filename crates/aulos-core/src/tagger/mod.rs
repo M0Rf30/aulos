@@ -21,6 +21,7 @@ pub mod facts;
 pub mod file;
 pub mod jobs;
 pub mod labels;
+pub mod lookup;
 pub mod message;
 pub mod pick;
 pub mod release;

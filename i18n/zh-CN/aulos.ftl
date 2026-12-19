@@ -653,6 +653,7 @@ tagger-notice-keyring-failed = 无法从密钥环读取你的 AcoustID 密钥：
 tagger-task-failed = 后台任务失败：{ $error }
 tagger-fingerprint-failed = 指纹计算失败。
 tagger-scan-no-key = 未配置 AcoustID 应用密钥。
+tagger-lookup-bad-release-id = “{ $id }”不是 MusicBrainz 发行版 ID。
 
 language = 语言
 language-desc = 界面语言。更改立即生效。

@@ -14,6 +14,7 @@
 use super::cancel::CancelToken;
 use super::disk::{self, SaveError};
 use super::jobs::{self, LOAD_CHUNK};
+use super::lookup;
 use super::state::{CoverRequest, ReleaseRequest, SearchRequest, SeedFile};
 use super::{
     FileId, LoadRequest, LoadedFile, SaveJob, ScanFileResult, ScanStart, SubmitJob, SubmitResult,
@@ -175,12 +176,11 @@ pub async fn search(request: SearchRequest) -> TaggerEvent {
     let SearchRequest {
         request,
         query,
+        context,
         cancel,
     } = request;
-    let result = blocking_unless(&cancel, move || {
-        jobs::search_with_retry(&query, musicbrainz::search_releases)
-    })
-    .await;
+    let token = cancel.clone();
+    let result = blocking_unless(&cancel, move || lookup::search(&query, &context, &token)).await;
     TaggerEvent::SearchFinished { request, result }
 }
 
@@ -189,9 +189,13 @@ pub async fn release(request: ReleaseRequest) -> TaggerEvent {
     let ReleaseRequest {
         request,
         release_id,
+        settings,
         cancel,
     } = request;
-    let result = blocking_unless(&cancel, move || musicbrainz::release(&release_id)).await;
+    let result = blocking_unless(&cancel, move || {
+        lookup::fetch_release(&release_id, &settings)
+    })
+    .await;
     TaggerEvent::ReleaseFetched {
         request,
         result: result.map(Box::new),

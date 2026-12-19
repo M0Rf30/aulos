@@ -752,6 +752,7 @@ tagger-notice-keyring-failed = Не вдалося прочитати ваш к�
 tagger-task-failed = Фонове завдання завершилося помилкою: { $error }
 tagger-fingerprint-failed = Не вдалося обчислити відбиток.
 tagger-scan-no-key = Ключ застосунку AcoustID не налаштовано.
+tagger-lookup-bad-release-id = «{ $id }» не є ідентифікатором випуску MusicBrainz.
 
 language = Мова
 language-desc = Мова інтерфейсу. Зміни застосовуються негайно.

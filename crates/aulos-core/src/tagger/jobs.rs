@@ -10,7 +10,6 @@ use crate::fl;
 use std::path::{Path, PathBuf};
 use tagcore::acoustid::submit::{Failure, Outcome, Report};
 use tagcore::fingerprint::Fingerprint;
-use tagcore::{ReleaseCandidate, ReleaseQuery};
 
 /// Files read per background task.
 pub const LOAD_CHUNK: usize = 16;
@@ -43,24 +42,6 @@ pub fn audio_files_under(root: &Path) -> Vec<PathBuf> {
         .collect();
     files.sort();
     files
-}
-
-/// Searches with `search`; when a query that carried a track count finds
-/// nothing, tries once more without the count (releases whose track count
-/// MusicBrainz records differently).
-pub fn search_with_retry(
-    query: &ReleaseQuery,
-    search: impl Fn(&ReleaseQuery) -> Result<Vec<ReleaseCandidate>, String>,
-) -> Result<Vec<ReleaseCandidate>, String> {
-    let hits = search(query)?;
-    if hits.is_empty() && query.tracks.is_some() {
-        let relaxed = ReleaseQuery {
-            tracks: None,
-            ..query.clone()
-        };
-        return search(&relaxed);
-    }
-    Ok(hits)
 }
 
 /// The words for why AcoustID did not take every fingerprint: the first
@@ -101,10 +82,7 @@ pub fn map_submit_report(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
     use std::time::Duration;
-    use tagcore::Metadata;
-    use tagcore::release::{ReleaseId, Source};
 
     #[test]
     fn batches_keep_order_and_bound_their_size() {
@@ -153,71 +131,6 @@ mod tests {
             .collect();
         assert_eq!(names, ["0.opus", "a/1.flac", "b/2.mp3", "b/deep/3.ogg"]);
         std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    fn candidate(id: &str) -> ReleaseCandidate {
-        ReleaseCandidate {
-            id: ReleaseId {
-                source: Source::MusicBrainz,
-                id: id.to_owned(),
-            },
-            search_score: 100,
-            metadata: Metadata::new(),
-        }
-    }
-
-    #[test]
-    fn an_empty_search_with_a_track_count_is_retried_without_it() {
-        let seen = RefCell::new(Vec::new());
-        let query = ReleaseQuery {
-            artist: "A".into(),
-            album: "B".into(),
-            tracks: Some(9),
-        };
-        let result = search_with_retry(&query, |q| {
-            seen.borrow_mut().push(q.tracks);
-            Ok(if q.tracks.is_some() {
-                Vec::new()
-            } else {
-                vec![candidate("x")]
-            })
-        });
-        assert_eq!(result.unwrap().len(), 1);
-        assert_eq!(*seen.borrow(), [Some(9), None]);
-    }
-
-    #[test]
-    fn searches_that_hit_or_fail_are_not_retried() {
-        let calls = RefCell::new(0);
-        let query = ReleaseQuery {
-            artist: "A".into(),
-            album: "B".into(),
-            tracks: Some(9),
-        };
-        let hit = search_with_retry(&query, |_| {
-            *calls.borrow_mut() += 1;
-            Ok(vec![candidate("x")])
-        });
-        assert!(hit.is_ok());
-        let failed = search_with_retry(&query, |_| {
-            *calls.borrow_mut() += 1;
-            Err("offline".to_owned())
-        });
-        assert_eq!(failed.unwrap_err(), "offline");
-        assert_eq!(*calls.borrow(), 2);
-
-        // Without a track count there is nothing to relax.
-        let plain = ReleaseQuery {
-            artist: "A".into(),
-            album: "B".into(),
-            tracks: None,
-        };
-        let none = search_with_retry(&plain, |_| {
-            *calls.borrow_mut() += 1;
-            Ok(Vec::new())
-        });
-        assert!(none.unwrap().is_empty());
-        assert_eq!(*calls.borrow(), 3);
     }
 
     fn report(
