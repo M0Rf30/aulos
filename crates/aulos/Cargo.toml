@@ -132,8 +132,10 @@ identifier = "io.github.m0rf30.aulos"
 icon = ["assets/icon-256.png"]
 category = "public.app-category.music"
 short_description = "A modern music player"
+
+[package.metadata.bundle.osx]
 # Finder's "Open With" for audio files.
-osx_info_plist_exts = ["../../resources/macos/Info.plist.ext"]
+info_plist_exts = ["../../resources/macos/Info.plist.ext"]
 
 # `cargo apk build --release -p aulos --lib` (needs the Android SDK/NDK).
 [package.metadata.android]
