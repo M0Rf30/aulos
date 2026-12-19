@@ -59,6 +59,8 @@ pub(super) struct PcmSink {
     /// While a fade-out ahead of a pause is running: when the stream is
     /// really paused (the fade has reached silence).
     pub(super) pause_fade_until: Option<Instant>,
+    /// The track plays with a gain above unity: its peaks need the limiter.
+    pub(super) boosted: bool,
 }
 
 impl PcmSink {
@@ -116,6 +118,7 @@ impl PcmSink {
             stop_flag: ctx.stop_flag.clone(),
             graceful_stop: ctx.graceful_stop.clone(),
             pause_fade_until: None,
+            boosted: false,
         })
     }
 
@@ -126,6 +129,11 @@ impl PcmSink {
     /// `Err` ends the thread as failed rather than as an exhausted queue.
     pub(super) fn finish(&mut self, buf: &mut [f32], ctx: &ThreadContext) -> Result<()> {
         self.eq.apply(buf);
+        // Only a signal that was boosted (ReplayGain, EQ) can pass full
+        // scale; one that was not stays bit-exact.
+        if self.boosted || self.eq.is_shaping() {
+            crate::player::gain::soft_limit_buffer(buf);
+        }
         self.output.write(buf).map(|_| ()).inspect_err(|e| {
             // A lost device is reported by [`Self::device_lost`], once the
             // caller has had the chance to reopen the output.
@@ -174,6 +182,7 @@ impl PcmSink {
         gain: f32,
         ctx: &ThreadContext,
     ) -> Result<()> {
+        self.boosted = gain > 1.0;
         for s in buf.iter_mut() {
             *s *= gain;
         }
