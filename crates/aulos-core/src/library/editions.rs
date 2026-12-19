@@ -17,6 +17,9 @@ use super::Track;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
+/// Folders found to hold one release: they, their track numbers and tracks.
+type Edition = (Vec<PathBuf>, HashSet<(u32, u32)>, Vec<Track>);
+
 /// Splits the tracks of one album (same name and album artist) into its
 /// editions: `(label, tracks)`, the label being the folder the edition lives
 /// in (empty when the album is a single edition, which is the usual case).
@@ -38,7 +41,7 @@ pub fn split(tracks: Vec<Track>) -> Vec<(String, Vec<Track>)> {
     }
 
     // Folders that share a track number cannot hold the same release.
-    let mut editions: Vec<(Vec<PathBuf>, HashSet<(u32, u32)>, Vec<Track>)> = Vec::new();
+    let mut editions: Vec<Edition> = Vec::new();
     for (dir, tracks) in releases {
         let numbers: HashSet<(u32, u32)> = tracks
             .iter()
@@ -72,7 +75,7 @@ pub fn split(tracks: Vec<Track>) -> Vec<(String, Vec<Track>)> {
         .into_iter()
         .zip(labels)
         .map(|((_, _, mut tracks), label)| {
-            tracks.sort_by(|a, b| Track::disc_track_order(a, b));
+            tracks.sort_by(Track::disc_track_order);
             (label, tracks)
         })
         .collect()

@@ -16,6 +16,7 @@ Add your music folders in **Settings › Library**. Aulos scans them at launch a
 - **Unplugged drives and unmounted shares** are recognised: a folder that cannot be read, holds no music, or lost most of its tracks at once is left as it was. If the tracks really are gone, a second scan confirms it. Each folder shows what its last scan did.
 - **A folder inside another folder** is scanned once, as part of the outer one.
 - A file that cannot be read is skipped, and not tried again until it changes.
+- **Two copies of an album** (say a 1987 CD rip and its 2019 remaster) tagged with the same album and artist show as two albums, named after their folders, when the folders hold the same track numbers. Albums split over `CD1`/`CD2` folders, or into parts numbered on from each other, stay one.
 
 ## Your data
 
