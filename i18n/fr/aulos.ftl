@@ -1192,9 +1192,37 @@ settings-folder-tracks-repick =
        *[other] { $count } titres · resélectionnez le dossier pour les lire
     }
 settings-folder-unavailable = Indisponible · ignoré hors ligne, non supprimé
+settings-folder-result-nested = Analysé avec { $parent }
+settings-folder-result-empty = Aucun fichier musical trouvé, donc rien n'a été supprimé
+settings-folder-result-mostly-gone = { $gone } titres sur { $known } sont introuvables. Rien n'a encore été supprimé : relancez l'analyse pour confirmer
+settings-folder-result-incomplete = Une partie de ce dossier n'a pas pu être lue, donc rien n'a été supprimé
+settings-folder-result-unreadable = { $count } fichiers n'ont pas pu être lus
+settings-folder-result-changes = Dernière analyse : { $added } nouveaux, { $updated } modifiés, { $moved } déplacés, { $missing } manquants
 settings-folder-add = Ajouter un dossier
 settings-folder-path-hint = …ou saisir un chemin
 settings-folder-add-path = Ajouter
+settings-missing-title = Fichiers manquants
+settings-missing-note = Les titres dont le fichier est introuvable sont masqués. Ils gardent leurs favoris, notes et places dans les listes de lecture au cas où le fichier reviendrait.
+settings-missing-count = Titres manquants : { $count }
+settings-missing-none = Aucun titre ne manque
+settings-missing-more = …et { $count } de plus
+settings-missing-purge = Supprimer tous les manquants
+settings-missing-purged = Titres manquants supprimés : { $count }
+settings-data-title = Vos données
+settings-data-note = Les favoris, notes, lectures et listes de lecture sont conservés dans la base de données de la bibliothèque.
+settings-data-backup = Sauvegarder la bibliothèque…
+settings-data-backup-title = Sauvegarder la bibliothèque
+settings-data-export = Exporter favoris et listes de lecture…
+settings-data-export-title = Exporter favoris et listes de lecture
+settings-data-import = Importer…
+settings-data-import-title = Importer favoris et listes de lecture
+settings-data-filter-db = Sauvegarde de la bibliothèque
+settings-data-filter-json = Données Aulos
+settings-data-filter-any = Données Aulos ou sauvegarde de la bibliothèque
+settings-data-backed-up = Bibliothèque sauvegardée dans { $path }
+settings-data-exported = { $tracks } titres et { $playlists } listes de lecture exportés vers { $path }
+settings-data-imported = Importés : { $favourites } favoris, { $ratings } notes, { $plays } lectures et { $playlists } listes de lecture. Absents de cette bibliothèque : { $unmatched }
+settings-data-failed = { $reason }
 settings-watch-title = Surveiller les changements
 settings-watch-desc = Réanalyse automatiquement lorsque des fichiers de vos dossiers de musique changent.
 settings-artist-tags-heading = Tags d’artiste
@@ -1524,6 +1552,8 @@ viz-search-presets =
 viz-no-match = Aucun préréglage correspondant
 
 # overlays
+library-database = Base de données de la bibliothèque
+library-database-recovered = La base de données de la bibliothèque était endommagée ({ $reason }). Elle a été conservée sous { $file } et une nouvelle base vide a été créée. Ajoutez de nouveau vos dossiers, puis récupérez favoris, notes et listes de lecture depuis la dernière sauvegarde dans { $backups } : Réglages › Bibliothèque › Vos données › Importer.
 overlays-connect-title = Impossible de joindre { $provider }
 overlays-connect-attempts =
     { $count ->

@@ -7,4 +7,28 @@
 - **Artist images and biographies** from Deezer and Wikipedia. This is **opt-in** and turned off by default.
 - **Lyrics** from tags or `.lrc` files next to the track. Synced lyrics scroll with playback. Online lookup from [LRCLIB](https://lrclib.net) or your Subsonic server is on demand.
 
+## Keeping the library in step with your folders
+
+Add your music folders in **Settings › Library**. Aulos scans them at launch and, when **Watch for changes** is on, whenever files change. A scan asked for while another is running starts right after it.
+
+- **Moved or renamed files** keep their favourites, ratings, play history and places in playlists: a track that disappears from one place and appears in another with the same tags and length is the same track.
+- **Missing files** are hidden from the library, not deleted, so a favourite on an unplugged drive is still there when you plug it back in. **Settings › Library › Missing files** lists them and can remove them for good. Tracks missing for more than 60 days are forgotten on their own.
+- **Unplugged drives and unmounted shares** are recognised: a folder that cannot be read, holds no music, or lost most of its tracks at once is left as it was. If the tracks really are gone, a second scan confirms it. Each folder shows what its last scan did.
+- **A folder inside another folder** is scanned once, as part of the outer one.
+- A file that cannot be read is skipped, and not tried again until it changes.
+
+## Your data
+
+Favourites, ratings, play counts and playlists live in the library database (`library.db` in the data folder). Aulos keeps a copy of it each day (the last seven, in `backups/` beside it). If the database is damaged, it is set aside as `library.db.bad`, a new one is started and you are told where the latest backup is.
+
+**Settings › Library › Your data** can:
+
+- **Back up library…** save a copy of the whole database;
+- **Export favourites and playlists…** write them as a JSON file that does not depend on file locations;
+- **Import…** merge such a JSON file, or a library backup, into the current library. Tracks are matched by file path, then by title, artist, album and length. Nothing already in the library is removed.
+
+## Settings file
+
+Settings are read field by field: a value that this version cannot read (for example one saved by a newer version) falls back to its default, the rest is kept, and the original file is copied to `settings.ron.bad`.
+
 Back to the [documentation index](../README.md).

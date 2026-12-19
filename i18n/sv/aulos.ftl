@@ -1191,9 +1191,37 @@ settings-folder-tracks-repick =
        *[other] { $count } spår · välj mappen igen för att spela dem
     }
 settings-folder-unavailable = Inte tillgänglig · hoppas över när du är offline, tas inte bort
+settings-folder-result-nested = Genomsökt som en del av { $parent }
+settings-folder-result-empty = Inga musikfiler hittades, så inget togs bort
+settings-folder-result-mostly-gone = { $gone } av { $known } spår hittades inte. Inget har tagits bort än: sök igenom igen för att bekräfta
+settings-folder-result-incomplete = En del av mappen kunde inte läsas, så inget togs bort
+settings-folder-result-unreadable = { $count } filer kunde inte läsas
+settings-folder-result-changes = Senaste genomsökning: { $added } nya, { $updated } ändrade, { $moved } flyttade, { $missing } saknade
 settings-folder-add = Lägg till mapp
 settings-folder-path-hint = …eller skriv en sökväg
 settings-folder-add-path = Lägg till
+settings-missing-title = Saknade filer
+settings-missing-note = Spår vars fil inte hittas är dolda. De behåller favoriter, betyg och platser i spellistor om filen skulle komma tillbaka.
+settings-missing-count = Saknade spår: { $count }
+settings-missing-none = Inga spår saknas
+settings-missing-more = …och { $count } till
+settings-missing-purge = Ta bort alla saknade
+settings-missing-purged = Saknade spår borttagna: { $count }
+settings-data-title = Dina data
+settings-data-note = Favoriter, betyg, uppspelningar och spellistor finns i biblioteksdatabasen.
+settings-data-backup = Säkerhetskopiera biblioteket…
+settings-data-backup-title = Säkerhetskopiera biblioteket
+settings-data-export = Exportera favoriter och spellistor…
+settings-data-export-title = Exportera favoriter och spellistor
+settings-data-import = Importera…
+settings-data-import-title = Importera favoriter och spellistor
+settings-data-filter-db = Bibliotekskopia
+settings-data-filter-json = Aulos-data
+settings-data-filter-any = Aulos-data eller bibliotekskopia
+settings-data-backed-up = Biblioteket säkerhetskopierat till { $path }
+settings-data-exported = Exporterade { $tracks } spår och { $playlists } spellistor till { $path }
+settings-data-imported = Importerade { $favourites } favoriter, { $ratings } betyg, { $plays } uppspelningar och { $playlists } spellistor. Finns inte i det här biblioteket: { $unmatched }
+settings-data-failed = { $reason }
 settings-watch-title = Bevaka ändringar
 settings-watch-desc = Skanna igen automatiskt när filer i dina musikmappar ändras.
 settings-artist-tags-heading = Artisttaggar
@@ -1522,6 +1550,8 @@ viz-search-presets =
 viz-no-match = Inget förval matchar
 
 # overlays
+library-database = Biblioteksdatabas
+library-database-recovered = Biblioteksdatabasen var skadad ({ $reason }). Den sparades som { $file } och en ny, tom databas skapades. Lägg till dina mappar igen och hämta tillbaka favoriter, betyg och spellistor från den senaste kopian i { $backups }: Inställningar › Bibliotek › Dina data › Importera.
 overlays-connect-title = Kan inte nå { $provider }
 overlays-connect-attempts =
     { $count ->

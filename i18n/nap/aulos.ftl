@@ -1191,9 +1191,37 @@ settings-folder-tracks-repick =
        *[other] { $count } tracce · scegli n'ata vota 'a cartella pe 'e sunà
     }
 settings-folder-unavailable = Nun disponibbile · sautata quanno si offline, nun llevata
+settings-folder-result-nested = Scannata comme parte 'e { $parent }
+settings-folder-result-empty = Nisciuna canzone truvata, accussì nun s'è luvato niente
+settings-folder-result-mostly-gone = { $gone } canzone ncopp' a { $known } nun se só truvate. Nun s'è luvato ancora niente: scansiona n'ata vota pe cunfermà
+settings-folder-result-incomplete = Na parte 'e chesta cartella nun s'è pututa leggere, accussì nun s'è luvato niente
+settings-folder-result-unreadable = { $count } file nun se só pututi leggere
+settings-folder-result-changes = Ultima scansione: { $added } nuove, { $updated } cagnate, { $moved } spustate, { $missing } mancante
 settings-folder-add = Aggiungi cartella
 settings-folder-path-hint = …o scrive nu percorso
 settings-folder-add-path = Aggiungi
+settings-missing-title = File mancante
+settings-missing-note = Ê canzone ca 'o file nun se trova se annasconnono. Se tènono 'e preferite, 'e voti e 'o posto into ê playlist, si maje 'o file tornasse.
+settings-missing-count = Canzone mancante: { $count }
+settings-missing-none = Nun manca nisciuna canzone
+settings-missing-more = …e n'ate { $count }
+settings-missing-purge = Lieva tutte 'e mancante
+settings-missing-purged = Canzone mancante luvate: { $count }
+settings-data-title = I dati tuoi
+settings-data-note = Preferite, voti, ascolte e playlist stanno into 'o database d'a libreria.
+settings-data-backup = Fa 'o backup d'a libreria…
+settings-data-backup-title = Backup d'a libreria
+settings-data-export = Esporta preferite e playlist…
+settings-data-export-title = Esporta preferite e playlist
+settings-data-import = Importa…
+settings-data-import-title = Importa preferite e playlist
+settings-data-filter-db = Backup d'a libreria
+settings-data-filter-json = Dati 'e Aulos
+settings-data-filter-any = Dati 'e Aulos o backup d'a libreria
+settings-data-backed-up = Backup d'a libreria sarvato ncopp' a { $path }
+settings-data-exported = Esportate { $tracks } canzone e { $playlists } playlist ncopp' a { $path }
+settings-data-imported = Importate: { $favourites } preferite, { $ratings } voti, { $plays } ascolte e { $playlists } playlist. Nun stanno into sta libreria: { $unmatched }
+settings-data-failed = { $reason }
 settings-watch-title = Cuntrolla 'e cagne
 settings-watch-desc = Scansiona n'ata vota 'a sola quanno cagnano 'e file dint' ê cartelle 'e museca.
 settings-artist-tags-heading = Tag d' 'e artiste
@@ -1522,6 +1550,8 @@ viz-search-presets =
 viz-no-match = Nisciun preset currisponne
 
 # overlays
+library-database = Database d'a libreria
+library-database-recovered = 'O database d'a libreria era scassato ({ $reason }). S'è tenuto comme { $file } e n'è stato criato unu nuovo, vacante. Miette n'ata vota 'e cartelle, po' piglia 'e preferite, 'e voti e 'e playlist dall'ultimo backup into { $backups }: Mpostazione › Libreria › I dati tuoi › Importa.
 overlays-connect-title = Nun se pò arrivà a { $provider }
 overlays-connect-attempts =
     { $count ->

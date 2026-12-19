@@ -1191,9 +1191,37 @@ settings-folder-tracks-repick =
        *[other] { $count } nummers · kies de map opnieuw om ze af te spelen
     }
 settings-folder-unavailable = Niet beschikbaar · overgeslagen terwijl offline, niet verwijderd
+settings-folder-result-nested = Gescand als onderdeel van { $parent }
+settings-folder-result-empty = Geen muziekbestanden gevonden, dus er is niets verwijderd
+settings-folder-result-mostly-gone = { $gone } van { $known } nummers zijn niet gevonden. Er is nog niets verwijderd: scan opnieuw om te bevestigen
+settings-folder-result-incomplete = Een deel van deze map kon niet worden gelezen, dus er is niets verwijderd
+settings-folder-result-unreadable = { $count } bestanden konden niet worden gelezen
+settings-folder-result-changes = Laatste scan: { $added } nieuw, { $updated } gewijzigd, { $moved } verplaatst, { $missing } ontbrekend
 settings-folder-add = Map toevoegen
 settings-folder-path-hint = …of typ een pad
 settings-folder-add-path = Toevoegen
+settings-missing-title = Ontbrekende bestanden
+settings-missing-note = Nummers waarvan het bestand niet te vinden is, zijn verborgen. Favorieten, waarderingen en plekken in afspeellijsten blijven bewaard voor als het bestand terugkomt.
+settings-missing-count = Ontbrekende nummers: { $count }
+settings-missing-none = Er ontbreken geen nummers
+settings-missing-more = …en { $count } meer
+settings-missing-purge = Alle ontbrekende verwijderen
+settings-missing-purged = Ontbrekende nummers verwijderd: { $count }
+settings-data-title = Jouw gegevens
+settings-data-note = Favorieten, waarderingen, afspeelacties en afspeellijsten staan in de bibliotheekdatabase.
+settings-data-backup = Back-up van bibliotheek maken…
+settings-data-backup-title = Back-up van de bibliotheek maken
+settings-data-export = Favorieten en afspeellijsten exporteren…
+settings-data-export-title = Favorieten en afspeellijsten exporteren
+settings-data-import = Importeren…
+settings-data-import-title = Favorieten en afspeellijsten importeren
+settings-data-filter-db = Bibliotheekback-up
+settings-data-filter-json = Aulos-gegevens
+settings-data-filter-any = Aulos-gegevens of bibliotheekback-up
+settings-data-backed-up = Back-up van bibliotheek opgeslagen in { $path }
+settings-data-exported = { $tracks } nummers en { $playlists } afspeellijsten geëxporteerd naar { $path }
+settings-data-imported = Geïmporteerd: { $favourites } favorieten, { $ratings } waarderingen, { $plays } afspeelacties en { $playlists } afspeellijsten. Niet in deze bibliotheek: { $unmatched }
+settings-data-failed = { $reason }
 settings-watch-title = Op wijzigingen letten
 settings-watch-desc = Automatisch opnieuw scannen wanneer bestanden in je muziekmappen veranderen.
 settings-artist-tags-heading = Artiesttags
@@ -1522,6 +1550,8 @@ viz-search-presets =
 viz-no-match = Geen voorinstelling komt overeen
 
 # overlays
+library-database = Bibliotheekdatabase
+library-database-recovered = De bibliotheekdatabase was beschadigd ({ $reason }). Ze is bewaard als { $file } en er is een nieuwe, lege gestart. Voeg je mappen opnieuw toe en haal favorieten, waarderingen en afspeellijsten terug uit de laatste back-up in { $backups }: Instellingen › Bibliotheek › Jouw gegevens › Importeren.
 overlays-connect-title = { $provider } is niet bereikbaar
 overlays-connect-attempts =
     { $count ->

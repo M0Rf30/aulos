@@ -1316,9 +1316,37 @@ settings-folder-tracks-repick =
        *[other] { $count } utworu · wybierz folder ponownie, aby je odtwarzać
     }
 settings-folder-unavailable = Niedostępny · pomijany w trybie offline, nie usunięty
+settings-folder-result-nested = Przeskanowano jako część { $parent }
+settings-folder-result-empty = Nie znaleziono plików muzycznych, więc nic nie usunięto
+settings-folder-result-mostly-gone = Nie znaleziono { $gone } z { $known } utworów. Nic jeszcze nie usunięto: przeskanuj ponownie, aby potwierdzić
+settings-folder-result-incomplete = Nie udało się odczytać części tego folderu, więc nic nie usunięto
+settings-folder-result-unreadable = Nie udało się odczytać plików: { $count }
+settings-folder-result-changes = Ostatnie skanowanie: nowe { $added }, zmienione { $updated }, przeniesione { $moved }, brakujące { $missing }
 settings-folder-add = Dodaj folder
 settings-folder-path-hint = …lub wpisz ścieżkę
 settings-folder-add-path = Dodaj
+settings-missing-title = Brakujące pliki
+settings-missing-note = Utwory, których pliku nie można znaleźć, są ukryte. Zachowują ulubione, oceny i miejsca na playlistach na wypadek powrotu pliku.
+settings-missing-count = Brakujące utwory: { $count }
+settings-missing-none = Żadnych brakujących utworów
+settings-missing-more = …i jeszcze { $count }
+settings-missing-purge = Usuń wszystkie brakujące
+settings-missing-purged = Usunięto brakujące utwory: { $count }
+settings-data-title = Twoje dane
+settings-data-note = Ulubione, oceny, odtworzenia i playlisty są w bazie danych biblioteki.
+settings-data-backup = Utwórz kopię zapasową biblioteki…
+settings-data-backup-title = Kopia zapasowa biblioteki
+settings-data-export = Eksportuj ulubione i playlisty…
+settings-data-export-title = Eksport ulubionych i playlist
+settings-data-import = Importuj…
+settings-data-import-title = Import ulubionych i playlist
+settings-data-filter-db = Kopia zapasowa biblioteki
+settings-data-filter-json = Dane Aulos
+settings-data-filter-any = Dane Aulos lub kopia zapasowa biblioteki
+settings-data-backed-up = Kopia zapasowa biblioteki zapisana w { $path }
+settings-data-exported = Wyeksportowano utwory: { $tracks } i playlisty: { $playlists } do { $path }
+settings-data-imported = Zaimportowano: ulubione { $favourites }, oceny { $ratings }, odtworzenia { $plays }, playlisty { $playlists }. Spoza tej biblioteki: { $unmatched }
+settings-data-failed = { $reason }
 settings-watch-title = Obserwuj zmiany
 settings-watch-desc = Skanuj ponownie automatycznie, gdy pliki w folderach z muzyką ulegną zmianie.
 settings-artist-tags-heading = Tagi wykonawców
@@ -1659,6 +1687,8 @@ viz-search-presets =
 viz-no-match = Brak pasujących ustawień
 
 # overlays
+library-database = Baza danych biblioteki
+library-database-recovered = Baza danych biblioteki była uszkodzona ({ $reason }). Zachowano ją jako { $file } i utworzono nową, pustą. Dodaj foldery ponownie, a potem przywróć ulubione, oceny i playlisty z ostatniej kopii w { $backups }: Ustawienia › Biblioteka › Twoje dane › Importuj.
 overlays-connect-title = Nie można połączyć się z: { $provider }
 overlays-connect-attempts =
     { $count ->

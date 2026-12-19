@@ -280,6 +280,53 @@ pub enum MpdIdleOutcome {
     ReloadPlaylists,
 }
 
+/// Opens the library database, setting a damaged file aside for a fresh one
+/// (the string is what to tell the user then), and schedules today's backup.
+#[cfg(not(target_arch = "wasm32"))]
+fn open_library(path: &std::path::Path) -> Result<(LibraryDb, Option<String>), String> {
+    let (db, recovered) = LibraryDb::open_or_recover(path)?;
+    let notice = recovered.map(|r| {
+        crate::fl!(
+            "library-database-recovered",
+            file = r.kept_as.display().to_string(),
+            backups = crate::paths::backups_dir().display().to_string(),
+            reason = r.reason
+        )
+    });
+    let path = path.to_path_buf();
+    // `VACUUM INTO` of a large library takes a moment: not on the thread
+    // that is starting the app.
+    let spawned = std::thread::Builder::new()
+        .name("library-backup".to_owned())
+        .spawn(move || {
+            let result = LibraryDb::open(&path).and_then(|db| {
+                if db.track_count(None) == 0 {
+                    return Ok(None);
+                }
+                db.daily_backup(
+                    &crate::paths::backups_dir(),
+                    crate::library::DAILY_BACKUPS_KEPT,
+                )
+            });
+            match result {
+                Ok(Some(file)) => tracing::info!("Library backup written to {}", file.display()),
+                Ok(None) => {}
+                Err(e) => tracing::warn!("Library backup failed: {e}"),
+            }
+        });
+    if let Err(e) = spawned {
+        tracing::warn!("Library backup not started: {e}");
+    }
+    Ok((db, notice))
+}
+
+/// The browser's database lives in the page's storage: nothing to recover
+/// or back up as a file.
+#[cfg(target_arch = "wasm32")]
+fn open_library(path: &std::path::Path) -> Result<(LibraryDb, Option<String>), String> {
+    LibraryDb::open(path).map(|db| (db, None))
+}
+
 impl ProvidersState {
     /// Opens the library database, registers the local provider plus one
     /// MPD/Subsonic provider per configured server (browsing returns
@@ -292,11 +339,19 @@ impl ProvidersState {
         }
 
         let mut registry = ProviderRegistry::new();
-        if let Ok(db) = LibraryDb::open(&db_path) {
-            let local = LocalProvider::new(db, config.music_dirs.clone());
-            registry.register(Arc::new(local));
-        } else {
-            tracing::error!("Failed to open library database");
+        let mut library_errors = Vec::new();
+        match open_library(&db_path) {
+            Ok((db, recovered)) => {
+                if let Some(notice) = recovered {
+                    library_errors.push((crate::fl!("library-database"), notice));
+                }
+                let local = LocalProvider::new(db, config.music_dirs.clone());
+                registry.register(Arc::new(local));
+            }
+            Err(reason) => {
+                tracing::error!("Failed to open library database: {reason}");
+                library_errors.push((crate::fl!("library-database"), reason));
+            }
         }
 
         let mut state = Self {
@@ -321,7 +376,8 @@ impl ProvidersState {
         // it is read (see `Session::resolve_server_passwords`): reading it
         // is a D-Bus round trip that must not delay the first frame.
         state.register_mpd(config, None);
-        let init_errors = state.register_subsonic(config, None);
+        let mut init_errors = library_errors;
+        init_errors.extend(state.register_subsonic(config, None));
         state.register_soulseek(config);
         state.rebuild_edit_states(config, &KeyringPasswords::default());
 
@@ -1184,10 +1240,9 @@ impl Session {
         }
         let removed = self.config.config.music_dirs.remove(index);
         tracing::info!("Removed music directory: {}", removed.display());
-        // The rescan the caller starts drops its tracks; the browser also
-        // keeps no access to the folder once it is not listed.
-        #[cfg(not(target_arch = "wasm32"))]
-        self.library.removed_dirs.push(removed);
+        // The rescan the caller starts marks its tracks missing (they are
+        // beneath no listed folder); the browser also keeps no access to the
+        // folder once it is not listed.
         #[cfg(target_arch = "wasm32")]
         wasm_bindgen_futures::spawn_local(async move {
             crate::web_fs::forget_root(&removed).await;

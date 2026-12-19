@@ -24,6 +24,7 @@ mod events;
 mod home;
 mod icons;
 mod library;
+mod maintenance;
 mod mpd;
 mod playback;
 mod playlists;
@@ -48,6 +49,11 @@ pub use events::{
 pub use home::HomeEvent;
 pub use icons::IconState;
 pub use library::{LibraryApplied, LibraryEvent, Reload};
+pub use maintenance::{
+    MISSING_SAMPLE, MaintenanceEvent, MaintenanceNotice, MaintenanceState, MissingFiles,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use maintenance::{back_up_library, export_user_data, import_user_data};
 pub use playback::{PlaybackEvent, PlaybackNotice, PlaybackState, PlaybackUpdate, QueuePlacement};
 pub use playlists::{
     PlaylistEditing, PlaylistEvent, PlaylistOp, PlaylistOutcome, PlaylistUpdate, PlaylistsState,
@@ -95,6 +101,8 @@ pub struct Session {
     pub tagger: TaggerState,
     /// State of the Track/Album Properties drawer.
     pub properties: PropertiesState,
+    /// Missing files, backups, export and import of user data.
+    pub maintenance: MaintenanceState,
 }
 
 impl Session {
@@ -129,6 +137,7 @@ impl Session {
             convert: ConvertState::new(),
             tagger: TaggerState::new(),
             properties: PropertiesState::default(),
+            maintenance: MaintenanceState::default(),
             #[cfg(not(target_arch = "wasm32"))]
             config: ConfigState::new(Some(Config::path()), config),
             #[cfg(target_arch = "wasm32")]

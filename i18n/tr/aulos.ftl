@@ -1191,9 +1191,37 @@ settings-folder-tracks-repick =
        *[other] { $count } parça · oynatmak için klasörü yeniden seçin
     }
 settings-folder-unavailable = Kullanılamıyor · çevrimdışıyken atlanır, kaldırılmaz
+settings-folder-result-nested = { $parent } kapsamında tarandı
+settings-folder-result-empty = Müzik dosyası bulunamadı, bu yüzden hiçbir şey kaldırılmadı
+settings-folder-result-mostly-gone = { $known } parçanın { $gone } tanesi bulunamadı. Henüz hiçbir şey kaldırılmadı: doğrulamak için yeniden tarayın
+settings-folder-result-incomplete = Bu klasörün bir kısmı okunamadı, bu yüzden hiçbir şey kaldırılmadı
+settings-folder-result-unreadable = { $count } dosya okunamadı
+settings-folder-result-changes = Son tarama: { $added } yeni, { $updated } değişen, { $moved } taşınan, { $missing } eksik
 settings-folder-add = Klasör ekle
 settings-folder-path-hint = …veya bir yol yazın
 settings-folder-add-path = Ekle
+settings-missing-title = Eksik dosyalar
+settings-missing-note = Dosyası bulunamayan parçalar gizlenir. Dosya geri gelirse diye favorilerini, puanlarını ve çalma listelerindeki yerlerini korurlar.
+settings-missing-count = Eksik parçalar: { $count }
+settings-missing-none = Eksik parça yok
+settings-missing-more = …ve { $count } tane daha
+settings-missing-purge = Eksiklerin hepsini kaldır
+settings-missing-purged = Kaldırılan eksik parçalar: { $count }
+settings-data-title = Verileriniz
+settings-data-note = Favoriler, puanlar, çalmalar ve çalma listeleri kitaplık veritabanında tutulur.
+settings-data-backup = Kitaplığı yedekle…
+settings-data-backup-title = Kitaplığı yedekle
+settings-data-export = Favorileri ve çalma listelerini dışa aktar…
+settings-data-export-title = Favorileri ve çalma listelerini dışa aktar
+settings-data-import = İçe aktar…
+settings-data-import-title = Favorileri ve çalma listelerini içe aktar
+settings-data-filter-db = Kitaplık yedeği
+settings-data-filter-json = Aulos verileri
+settings-data-filter-any = Aulos verileri veya kitaplık yedeği
+settings-data-backed-up = Kitaplık şuraya yedeklendi: { $path }
+settings-data-exported = { $tracks } parça ve { $playlists } çalma listesi şuraya aktarıldı: { $path }
+settings-data-imported = İçe aktarıldı: { $favourites } favori, { $ratings } puan, { $plays } çalma ve { $playlists } çalma listesi. Bu kitaplıkta olmayan: { $unmatched }
+settings-data-failed = { $reason }
 settings-watch-title = Değişiklikleri izle
 settings-watch-desc = Müzik klasörlerinizdeki dosyalar değiştiğinde otomatik olarak yeniden tarar.
 settings-artist-tags-heading = Sanatçı etiketleri
@@ -1522,6 +1550,8 @@ viz-search-presets =
 viz-no-match = Eşleşen ön ayar yok
 
 # overlays
+library-database = Kitaplık veritabanı
+library-database-recovered = Kitaplık veritabanı hasarlıydı ({ $reason }). { $file } olarak saklandı ve yeni, boş bir veritabanı oluşturuldu. Klasörlerinizi yeniden ekleyin, ardından favorileri, puanları ve çalma listelerini { $backups } içindeki son yedekten geri getirin: Ayarlar › Kitaplık › Verileriniz › İçe aktar.
 overlays-connect-title = { $provider } kaynağına ulaşılamıyor
 overlays-connect-attempts =
     { $count ->
