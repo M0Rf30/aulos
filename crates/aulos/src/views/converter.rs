@@ -17,13 +17,14 @@ use aulos_core::convert::encoder::{FlacBitDepth, FlacOptions, LossyOptions, Mp3M
 use aulos_core::convert::estimate::{self, Target};
 use aulos_core::convert::options::{
     BITRATE_KBPS_OPTIONS, FLAC_BIT_DEPTH_OPTIONS, FLAC_COMPRESSION_OPTIONS, MP3_MODE_OPTIONS,
-    SAMPLE_RATE_OPTIONS, VORBIS_QUALITY_OPTIONS, bitrate_kbps_label, flac_bit_depth_label,
-    format_short_label, mp3_mode_label, rate_label,
+    OPUS_BITRATE_KBPS_OPTIONS, SAMPLE_RATE_OPTIONS, VORBIS_QUALITY_OPTIONS, bitrate_kbps_label,
+    flac_bit_depth_label, format_short_label, mp3_mode_label, rate_label,
 };
 use aulos_core::convert::source::khz;
 use aulos_core::convert::{
-    self, ChannelMode, ConvertJob, ExistingPolicy, GainMode, JobCounts, JobId, JobKind, JobState,
-    OutputFormat, PregapMode, ResamplerSetting, naming,
+    self, BuiltinPreset, ChannelMode, ConvertJob, ConvertPreset, CoverMode, DitherMode,
+    ExistingPolicy, GainMode, JobCounts, JobId, JobKind, JobState, OutputFormat, PregapMode,
+    PresetError, ResamplerSetting, naming,
 };
 use aulos_core::session::ConvertState;
 use gpui::{
@@ -83,6 +84,25 @@ pub struct State {
     scroll: UniformListScrollHandle,
     /// Repaints the page while jobs run (progress lives in atomics the jobs update).
     _tick: Option<Task<()>>,
+    /// The preset name field (created on first use).
+    preset_name: Option<InputField>,
+    /// The saved preset the name field and the Rename / Delete buttons act on.
+    selected_preset: Option<String>,
+    /// The ffmpeg path field and whether it had focus last frame (losing it commits the draft).
+    ffmpeg_path: Option<InputField>,
+    ffmpeg_focused: bool,
+    /// Whether the advanced options are unfolded.
+    advanced: bool,
+    /// The finished job whose details are shown under the queue.
+    detail: Option<JobId>,
+}
+
+/// What the preset dropdown can pick.
+#[derive(Clone)]
+enum PresetPick {
+    Builtin(BuiltinPreset),
+    /// A saved preset, by name.
+    User(String),
 }
 
 /// What the user asked for while the page was drawn.
@@ -110,6 +130,23 @@ enum Intent {
     Mp3Mode(Mp3Mode),
     Bitrate(u32),
     VorbisQuality(f32),
+    Preset(PresetPick),
+    SavePreset,
+    RenamePreset,
+    DeletePreset,
+    Dither(DitherMode),
+    DsdRate(u32),
+    TargetLufs(i32),
+    Limiter(bool),
+    Cover(CoverMode),
+    Gapless(bool),
+    FfmpegPath(String),
+    #[cfg(not(target_arch = "wasm32"))]
+    PickFfmpeg,
+    RecheckFfmpeg,
+    Advanced,
+    Detail(JobId),
+    CopyReport(JobId),
     Start,
     CancelAll,
     ClearFinished,
@@ -134,6 +171,8 @@ pub fn enter(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
             .clone(),
     );
     app.run(probe, cx);
+    let probes = app.session.convert.probe_missing();
+    app.run(probes, cx);
     pattern_field(app, cx);
     app.views.converter._tick = Some(cx.spawn(async move |this, cx| {
         loop {
@@ -195,6 +234,41 @@ fn pattern_field(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> InputField {
     field
 }
 
+fn preset_field(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> InputField {
+    if let Some(field) = &app.views.converter.preset_name {
+        return field.clone();
+    }
+    let field = InputField::new(cx);
+    app.views.converter.preset_name = Some(field.clone());
+    field
+}
+
+fn ffmpeg_field(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> InputField {
+    if let Some(field) = &app.views.converter.ffmpeg_path {
+        return field.clone();
+    }
+    let field = InputField::new(cx);
+    field.set_text(&ffmpeg_path_text(&app.session.config.config), cx);
+    app.views.converter.ffmpeg_path = Some(field.clone());
+    field
+}
+
+fn ffmpeg_path_text(config: &Config) -> String {
+    config
+        .convert_options
+        .ffmpeg_path
+        .as_ref()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default()
+}
+
+/// The text fields of the output card.
+struct Fields {
+    pattern: InputField,
+    preset: InputField,
+    ffmpeg: InputField,
+}
+
 /// What the page needs to draw and to act on the app.
 #[derive(Clone)]
 struct Env {
@@ -233,6 +307,27 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
             field.set_text(saved, cx);
         }
     }
+
+    // The ffmpeg path field works the same way.
+    let ffmpeg = ffmpeg_field(app, cx);
+    let focused = ffmpeg.is_focused(window, cx);
+    let saved = ffmpeg_path_text(&app.session.config.config);
+    if app.views.converter.ffmpeg_focused && !focused {
+        let draft = ffmpeg.text(cx);
+        if draft.trim() != saved {
+            apply(app, Intent::FfmpegPath(draft), cx);
+        }
+    }
+    app.views.converter.ffmpeg_focused = focused;
+    if !focused && ffmpeg.text(cx) != saved {
+        ffmpeg.set_text(&saved, cx);
+    }
+    let preset = preset_field(app, cx);
+    let fields = Fields {
+        pattern: field,
+        preset,
+        ffmpeg,
+    };
 
     let env = Env {
         pal: app.pal,
@@ -327,7 +422,7 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
         if pane == 0 {
             body.child(queue(app, &env))
         } else {
-            body.child(output_card(app, &env, &field, true))
+            body.child(output_card(app, &env, &fields, true))
         }
     } else {
         // The card gives up width before the queue is squeezed under ~half.
@@ -335,7 +430,7 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
         let card_w = (if app.narrow() { 300.0_f32 } else { 340.0 }).min(content * 0.48);
         body.gap(dp(20.0))
             .child(queue(app, &env))
-            .child(output_card(app, &env, &field, false).w(dp(card_w)))
+            .child(output_card(app, &env, &fields, false).w(dp(card_w)))
     };
     page.child(body).into_any_element()
 }
@@ -483,6 +578,8 @@ struct RowModel {
     tip: String,
     intent: Intent,
     menu: Vec<(Icon, String, Intent)>,
+    /// Finished jobs can show what happened; whether that panel is open.
+    detail: Option<bool>,
 }
 
 /// The "FLAC 24/96 → Opus 160" tag of a format with its quality option.
@@ -549,7 +646,7 @@ fn running_status(job: &ConvertJob) -> String {
     }
 }
 
-fn row_model(pal: &Palette, config: &Config, job: &ConvertJob) -> RowModel {
+fn row_model(pal: &Palette, config: &Config, job: &ConvertJob, detail_open: bool) -> RowModel {
     let transparent = gpui::rgba(0);
     let fail_ink = if pal.dark {
         lerp_color(pal.danger, gpui::rgb(0xFFFFFF), 0.37)
@@ -740,6 +837,13 @@ fn row_model(pal: &Palette, config: &Config, job: &ConvertJob) -> RowModel {
         }
         JobState::Queued => {}
     }
+    if matches!(job.state, JobState::Done | JobState::Failed(_)) {
+        menu.push((
+            Icon::Info,
+            aulos_core::fl!("converter-details"),
+            Intent::Detail(job.id),
+        ));
+    }
     if !matches!(job.state, JobState::Running) {
         menu.push((
             Icon::Trash,
@@ -765,6 +869,7 @@ fn row_model(pal: &Palette, config: &Config, job: &ConvertJob) -> RowModel {
         tip,
         intent,
         menu,
+        detail: matches!(job.state, JobState::Done | JobState::Failed(_)).then_some(detail_open),
     }
 }
 
@@ -828,6 +933,17 @@ fn job_row(env: &Env, row: &RowModel) -> AnyElement {
                 )
                 .child(progress_bar(row.frac, 3.0, row.bar_fill, pal.track)),
         )
+        .children(row.detail.map(|open| {
+            IconButton::new(
+                ("converter-job-detail", row.id),
+                Icon::Info,
+                if open { pal.text } else { pal.text_3 },
+                pal.text.opacity(0.07),
+            )
+            .size(28.0, 15.0)
+            .tip(aulos_core::fl!("converter-details"))
+            .on_click(env.click(Intent::Detail(row.id)))
+        }))
         .child(
             IconButton::new(
                 ("converter-job-action", row.id),
@@ -1023,11 +1139,15 @@ fn queue(app: &AulosApp, env: &Env) -> Div {
     }
 
     let config = app.session.config.config.clone();
+    let detail = app.views.converter.detail;
     let rows: Rc<Vec<RowModel>> = Rc::new(
         jobs.iter()
-            .map(|job| row_model(&pal, &config, job))
+            .map(|job| row_model(&pal, &config, job, detail == Some(job.id)))
             .collect(),
     );
+    let panel = detail
+        .and_then(|id| jobs.iter().find(|j| j.id == id))
+        .map(|job| detail_panel(env, job));
     let env = env.clone();
     let list = crate::widgets::uniform_rows(
         "converter-queue",
@@ -1036,6 +1156,507 @@ fn queue(app: &AulosApp, env: &Env) -> Div {
         move |range, _, _| range.map(|i| job_row(&env, &rows[i])).collect::<Vec<_>>(),
     );
     col.child(div().flex_1().min_h_0().child(list))
+        .children(panel)
+}
+
+// ---------------------------------------------------------------- presets
+
+fn builtin_label(preset: BuiltinPreset) -> String {
+    match preset {
+        BuiltinPreset::FlacArchive => aulos_core::fl!("converter-preset-flac-archive"),
+        BuiltinPreset::FlacCd => aulos_core::fl!("converter-preset-flac-cd"),
+        BuiltinPreset::OpusSpeech => aulos_core::fl!("converter-preset-opus-speech"),
+        BuiltinPreset::OpusPhone => aulos_core::fl!("converter-preset-opus-phone"),
+        BuiltinPreset::OpusMusic => aulos_core::fl!("converter-preset-opus-music"),
+        BuiltinPreset::Mp3Portable => aulos_core::fl!("converter-preset-mp3-portable"),
+    }
+}
+
+fn preset_error_text(error: PresetError) -> String {
+    match error {
+        PresetError::EmptyName | PresetError::Missing => {
+            aulos_core::fl!("converter-preset-empty-name")
+        }
+        PresetError::NameTaken => aulos_core::fl!("converter-preset-name-taken"),
+    }
+}
+
+/// Ready-made and saved presets: pick one to apply it, name the current settings to save them.
+fn preset_section(app: &AulosApp, env: &Env, name_field: &InputField) -> Div {
+    let config = &app.session.config.config;
+    let selected = app
+        .views
+        .converter
+        .selected_preset
+        .as_ref()
+        .filter(|name| config.convert_presets.iter().any(|p| &p.name == *name));
+    let mut choices: Vec<Choice> = BuiltinPreset::ALL
+        .iter()
+        .map(|b| {
+            (
+                builtin_label(*b),
+                false,
+                Intent::Preset(PresetPick::Builtin(*b)),
+            )
+        })
+        .collect();
+    choices.extend(config.convert_presets.iter().map(|p| {
+        (
+            p.name.clone(),
+            selected == Some(&p.name),
+            Intent::Preset(PresetPick::User(p.name.clone())),
+        )
+    }));
+    let value = selected
+        .cloned()
+        .unwrap_or_else(|| aulos_core::fl!("converter-preset-pick"));
+    let pill = |id: &'static str, label: String, intent: Intent, kind: PillKind| {
+        Pill::new(id, label, kind)
+            .height(28.0)
+            .on_click(env.click(intent))
+    };
+    let submit = {
+        let app = env.app.clone();
+        move |_: &mut Window, cx: &mut App| {
+            app.update(cx, |app, cx| apply(app, Intent::SavePreset, cx));
+        }
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(dp(8.0))
+        .child(labelled(
+            &env.pal,
+            aulos_core::fl!("converter-presets"),
+            false,
+            dropdown(env, "converter-presets", value, true, choices),
+        ))
+        .child(
+            TextField::new(name_field)
+                .placeholder(aulos_core::fl!("converter-preset-name"))
+                .on_submit(submit),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap(dp(8.0))
+                .child(pill(
+                    "converter-preset-save",
+                    aulos_core::fl!("converter-preset-save"),
+                    Intent::SavePreset,
+                    PillKind::Secondary,
+                ))
+                .when(selected.is_some(), |d| {
+                    d.child(pill(
+                        "converter-preset-rename",
+                        aulos_core::fl!("converter-preset-rename"),
+                        Intent::RenamePreset,
+                        PillKind::Secondary,
+                    ))
+                    .child(pill(
+                        "converter-preset-delete",
+                        aulos_core::fl!("converter-preset-delete"),
+                        Intent::DeletePreset,
+                        PillKind::Danger,
+                    ))
+                }),
+        )
+}
+
+// ---------------------------------------------------------------- advanced options
+
+fn dither_label(mode: DitherMode) -> String {
+    match mode {
+        DitherMode::Auto => aulos_core::fl!("converter-dither-auto"),
+        DitherMode::Off => aulos_core::fl!("converter-dither-off"),
+        DitherMode::On => aulos_core::fl!("converter-dither-on"),
+    }
+}
+
+fn cover_label(mode: CoverMode) -> String {
+    match mode {
+        CoverMode::Front => aulos_core::fl!("converter-cover-front"),
+        CoverMode::All => aulos_core::fl!("converter-cover-all"),
+        CoverMode::None => aulos_core::fl!("converter-cover-none"),
+    }
+}
+
+fn dsd_rate_label(hz: u32) -> String {
+    aulos_core::fl!("converter-meta-khz", khz = khz(hz))
+}
+
+fn lufs_label(lufs: i32) -> String {
+    aulos_core::fl!("converter-lufs", value = lufs)
+}
+
+/// Dither, DSD rate, loudness target, limiter, cover art, gapless and the ffmpeg program: folded
+/// away until asked for.
+fn advanced_section(app: &AulosApp, env: &Env, config: &Config, ffmpeg: &InputField) -> Div {
+    let open = app.views.converter.advanced;
+    let o = &config.convert_options;
+    let line = || div().flex().flex_row().gap(dp(10.0)).w_full();
+    let mut section = div().flex().flex_col().gap(dp(14.0)).child(
+        div().flex().child(
+            Pill::new(
+                "converter-advanced",
+                aulos_core::fl!("converter-advanced"),
+                PillKind::Ghost,
+            )
+            .icon(if open { Icon::CaretUp } else { Icon::CaretDown })
+            .height(28.0)
+            .on_click(env.click(Intent::Advanced)),
+        ),
+    );
+    if !open {
+        return section;
+    }
+    section = section
+        .child(
+            line()
+                .child(option_dropdown(
+                    env,
+                    "converter-dither",
+                    aulos_core::fl!("converter-dither"),
+                    o.dither,
+                    &[DitherMode::Auto, DitherMode::Off, DitherMode::On],
+                    dither_label,
+                    Intent::Dither,
+                ))
+                .child(option_dropdown(
+                    env,
+                    "converter-dsd-rate",
+                    aulos_core::fl!("converter-dsd-rate"),
+                    o.dsd_rate,
+                    &[44_100, 88_200, 176_400, 352_800],
+                    dsd_rate_label,
+                    Intent::DsdRate,
+                )),
+        )
+        .child(
+            line()
+                .child(option_dropdown(
+                    env,
+                    "converter-cover",
+                    aulos_core::fl!("converter-cover"),
+                    o.cover,
+                    &[CoverMode::Front, CoverMode::All, CoverMode::None],
+                    cover_label,
+                    Intent::Cover,
+                ))
+                .child(option_dropdown(
+                    env,
+                    "converter-target-loudness",
+                    aulos_core::fl!("converter-target-loudness"),
+                    o.target_lufs.round() as i32,
+                    &[-23, -18, -16, -14],
+                    lufs_label,
+                    Intent::TargetLufs,
+                )),
+        )
+        .child(switch_row(
+            env,
+            "converter-limiter",
+            aulos_core::fl!("converter-limiter"),
+            aulos_core::fl!("converter-limiter-hint"),
+            o.limiter,
+            Intent::Limiter,
+        ))
+        .child(switch_row(
+            env,
+            "converter-gapless",
+            aulos_core::fl!("converter-gapless"),
+            aulos_core::fl!("converter-gapless-hint"),
+            o.gapless,
+            Intent::Gapless,
+        ));
+    if convert::ffmpeg::SUPPORTED {
+        section = section.child(ffmpeg_section(env, config, ffmpeg));
+    }
+    section
+}
+
+/// Where the ffmpeg program is, with what was found there.
+fn ffmpeg_section(env: &Env, config: &Config, field: &InputField) -> Div {
+    let pal = env.pal;
+    let status = match convert::ffmpeg::cached(config.convert_options.ffmpeg_path.as_deref()) {
+        None => (pal.text_2, aulos_core::fl!("converter-checking-ffmpeg")),
+        Some(Some(caps)) => (
+            pal.text_2,
+            aulos_core::fl!("converter-ffmpeg-found", version = caps.version),
+        ),
+        Some(None) => (pal.warn, aulos_core::fl!("converter-ffmpeg-not-found")),
+    };
+    let row = div().flex().flex_row().items_center().gap(dp(8.0));
+    let browse = {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Some(
+                Pill::new(
+                    "converter-ffmpeg-browse",
+                    aulos_core::fl!("converter-ffmpeg-browse"),
+                    PillKind::Secondary,
+                )
+                .height(28.0)
+                .on_click(env.click(Intent::PickFfmpeg)),
+            )
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            None::<Pill>
+        }
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(dp(6.0))
+        .child(field_label(
+            &pal,
+            aulos_core::fl!("converter-ffmpeg-path"),
+            false,
+        ))
+        .child(
+            row.child(
+                div().flex_1().min_w_0().child(
+                    TextField::new(field)
+                        .placeholder(aulos_core::fl!("converter-ffmpeg-auto"))
+                        .on_submit(|window, cx| window.blur(cx)),
+                ),
+            )
+            .children(browse),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(dp(8.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(dp(11.0))
+                        .text_color(status.0)
+                        .child(status.1),
+                )
+                .child(
+                    Pill::new(
+                        "converter-ffmpeg-recheck",
+                        aulos_core::fl!("converter-ffmpeg-recheck"),
+                        PillKind::Ghost,
+                    )
+                    .height(28.0)
+                    .on_click(env.click(Intent::RecheckFfmpeg)),
+                ),
+        )
+}
+
+// ---------------------------------------------------------------- job details
+
+/// How a finished job ended, as text: what the Copy button puts on the clipboard.
+fn report_text(job: &ConvertJob) -> String {
+    let mut out = job.source.display().to_string();
+    if let JobState::Failed(reason) = &job.state {
+        out.push_str(&format!(
+            "\n{}: {reason}",
+            aulos_core::fl!("converter-details-error")
+        ));
+    }
+    if let Some(detail) = job.error_detail.as_deref().filter(|d| !d.is_empty()) {
+        out.push_str(&format!("\n{detail}"));
+    }
+    if !job.warnings.is_empty() {
+        out.push_str(&format!(
+            "\n{}:",
+            aulos_core::fl!("converter-details-warnings")
+        ));
+        for warning in &job.warnings {
+            out.push_str(&format!("\n- {}", warning.message()));
+        }
+    }
+    if job.skipped > 0 {
+        out.push_str(&format!(
+            "\n{}",
+            aulos_core::fl!("converter-details-skipped", count = job.skipped)
+        ));
+    }
+    if !job.outputs.is_empty() {
+        out.push_str(&format!(
+            "\n{}:",
+            aulos_core::fl!("converter-details-outputs")
+        ));
+        for path in &job.outputs {
+            out.push_str(&format!("\n- {}", path.display()));
+        }
+    }
+    out
+}
+
+/// Most files listed in the details before "and N more".
+const DETAIL_FILES: usize = 20;
+
+/// The error, warnings and files of one finished job, under the queue.
+fn detail_panel(env: &Env, job: &ConvertJob) -> Div {
+    let pal = env.pal;
+    let name = job.source.file_name().map_or_else(
+        || job.source.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    let heading = |text: String| {
+        div()
+            .text_size(dp(12.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(pal.text_2)
+            .child(text)
+    };
+    let mono = |text: String, color: Rgba| {
+        div()
+            .font_family(font_mono())
+            .text_size(dp(11.5))
+            .text_color(color)
+            .child(text)
+    };
+    let mut body = div()
+        .id("converter-detail-body")
+        .flex()
+        .flex_col()
+        .gap(dp(8.0))
+        .max_h(dp(220.0))
+        .overflow_y_scroll();
+    let mut empty = true;
+    if let JobState::Failed(reason) = &job.state {
+        empty = false;
+        let text = job
+            .error_detail
+            .as_deref()
+            .filter(|d| !d.is_empty() && d != reason)
+            .map_or_else(|| reason.clone(), |d| format!("{reason}\n{d}"));
+        body = body
+            .child(heading(aulos_core::fl!("converter-details-error")))
+            .child(mono(text, pal.danger));
+    }
+    if !job.warnings.is_empty() {
+        empty = false;
+        body = body.child(heading(aulos_core::fl!("converter-details-warnings")));
+        for warning in &job.warnings {
+            body = body.child(
+                div()
+                    .text_size(dp(12.0))
+                    .text_color(pal.warn)
+                    .child(warning.message()),
+            );
+        }
+    }
+    if job.skipped > 0 {
+        empty = false;
+        body = body.child(
+            div()
+                .text_size(dp(12.0))
+                .text_color(pal.text_2)
+                .child(aulos_core::fl!(
+                    "converter-details-skipped",
+                    count = job.skipped
+                )),
+        );
+    }
+    if !job.outputs.is_empty() {
+        empty = false;
+        body = body.child(heading(aulos_core::fl!("converter-details-outputs")));
+        for (i, path) in job.outputs.iter().take(DETAIL_FILES).enumerate() {
+            let open = path.parent().map(Path::to_path_buf);
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(dp(8.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(mono(path.display().to_string(), pal.text_1)),
+                    )
+                    .when_some(open.filter(|_| !IN_BROWSER), |d, dir| {
+                        d.child(
+                            IconButton::new(
+                                ("converter-detail-open", i as u64),
+                                Icon::FolderOpen,
+                                pal.text_2,
+                                pal.text.opacity(0.07),
+                            )
+                            .size(24.0, 14.0)
+                            .tip(aulos_core::fl!("converter-show-in-folder"))
+                            .on_click(env.click(Intent::OpenDir(dir))),
+                        )
+                    }),
+            );
+        }
+        if job.outputs.len() > DETAIL_FILES {
+            let more = job.outputs.len() - DETAIL_FILES;
+            body = body.child(mono(
+                aulos_core::fl!("converter-details-more", count = more),
+                pal.text_3,
+            ));
+        }
+    }
+    if empty {
+        body = body.child(
+            div()
+                .text_size(dp(12.0))
+                .text_color(pal.text_3)
+                .child(aulos_core::fl!("converter-details-nothing")),
+        );
+    }
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(dp(8.0))
+        .p(dp(12.0))
+        .rounded(dp(radius::MD))
+        .bg(pal.surface_1)
+        .border_1()
+        .border_color(pal.stroke)
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(dp(8.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(dp(13.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(pal.text)
+                        .child(name),
+                )
+                .child(
+                    Pill::new(
+                        "converter-detail-copy",
+                        aulos_core::fl!("converter-details-copy"),
+                        PillKind::Secondary,
+                    )
+                    .height(26.0)
+                    .on_click(env.click(Intent::CopyReport(job.id))),
+                )
+                .child(
+                    IconButton::new(
+                        "converter-detail-close",
+                        Icon::X,
+                        pal.text_2,
+                        pal.text.opacity(0.07),
+                    )
+                    .size(26.0, 14.0)
+                    .tip(aulos_core::fl!("converter-details-close"))
+                    .on_click(env.click(Intent::Detail(job.id))),
+                ),
+        )
+        .child(body)
 }
 
 // ---------------------------------------------------------------- output card
@@ -1321,7 +1942,12 @@ fn quality_cell(env: &Env, config: &Config) -> Div {
             } else {
                 lossy.opus_bitrate_kbps
             };
-            let choices: Vec<Choice> = BITRATE_KBPS_OPTIONS
+            let options: &[u32] = if format == OutputFormat::Aac {
+                &BITRATE_KBPS_OPTIONS
+            } else {
+                &OPUS_BITRATE_KBPS_OPTIONS
+            };
+            let choices: Vec<Choice> = options
                 .iter()
                 .map(|b| (bitrate_kbps_label(*b), *b == current, Intent::Bitrate(*b)))
                 .collect();
@@ -1724,7 +2350,7 @@ fn folder_section(env: &Env, config: &Config) -> Div {
         )
 }
 
-fn output_card(app: &AulosApp, env: &Env, field: &InputField, full: bool) -> Div {
+fn output_card(app: &AulosApp, env: &Env, fields: &Fields, full: bool) -> Div {
     let pal = env.pal;
     let config = &app.session.config.config;
     let jobs = &app.session.convert.jobs;
@@ -1744,9 +2370,10 @@ fn output_card(app: &AulosApp, env: &Env, field: &InputField, full: bool) -> Div
                 .text_color(pal.text)
                 .child(aulos_core::fl!("convert-output-section")),
         )
+        .child(preset_section(app, env, &fields.preset))
         .child(format_section(env, config.convert_format))
         .child(settings_grid(env, config))
-        .child(pattern_section(env, field))
+        .child(pattern_section(env, &fields.pattern))
         .child(options_section(env, config))
         .child(switch_row(
             env,
@@ -1767,6 +2394,7 @@ fn output_card(app: &AulosApp, env: &Env, field: &InputField, full: bool) -> Div
                 Intent::CopyTags,
             ))
         })
+        .child(advanced_section(app, env, config, &fields.ffmpeg))
         .child(folder_section(env, config));
 
     let counts = JobCounts::compute(jobs);
@@ -2001,11 +2629,146 @@ fn apply(app: &mut AulosApp, intent: Intent, cx: &mut Context<AulosApp>) {
             app.session.convert.remove(id);
             cx.notify();
         }
+        Intent::Preset(pick) => apply_preset(app, pick, cx),
+        Intent::SavePreset => {
+            let name = preset_field(app, cx).text(cx);
+            let preset = ConvertPreset::capture(name, &app.session.config.config);
+            let saved_as = preset.name.trim().to_owned();
+            match convert::save_preset(&mut app.session.config.config.convert_presets, preset) {
+                Ok(_) => {
+                    app.session.config.save();
+                    app.views.converter.selected_preset = Some(saved_as);
+                    cx.notify();
+                }
+                Err(error) => app.toast_error(preset_error_text(error), cx),
+            }
+        }
+        Intent::RenamePreset => {
+            let Some(old) = app.views.converter.selected_preset.clone() else {
+                return;
+            };
+            let name = preset_field(app, cx).text(cx);
+            let presets = &mut app.session.config.config.convert_presets;
+            let Some(index) = presets.iter().position(|p| p.name == old) else {
+                return;
+            };
+            match convert::rename_preset(presets, index, &name) {
+                Ok(()) => {
+                    app.session.config.save();
+                    app.views.converter.selected_preset = Some(name.trim().to_owned());
+                    cx.notify();
+                }
+                Err(error) => app.toast_error(preset_error_text(error), cx),
+            }
+        }
+        Intent::DeletePreset => {
+            let Some(old) = app.views.converter.selected_preset.take() else {
+                return;
+            };
+            let presets = &mut app.session.config.config.convert_presets;
+            if let Some(index) = presets.iter().position(|p| p.name == old) {
+                // The index was just found, so this cannot fail.
+                let _ = convert::delete_preset(presets, index);
+                app.session.config.save();
+            }
+            cx.notify();
+        }
+        Intent::Dither(mode) => set_config(app, cx, |c| c.convert_options.dither = mode),
+        Intent::DsdRate(hz) => set_config(app, cx, |c| c.convert_options.dsd_rate = hz),
+        Intent::TargetLufs(lufs) => {
+            set_config(app, cx, |c| c.convert_options.target_lufs = lufs as f32);
+        }
+        Intent::Limiter(on) => set_config(app, cx, |c| c.convert_options.limiter = on),
+        Intent::Cover(mode) => set_config(app, cx, |c| c.convert_options.cover = mode),
+        Intent::Gapless(on) => set_config(app, cx, |c| c.convert_options.gapless = on),
+        Intent::FfmpegPath(text) => {
+            let text = text.trim();
+            let path = (!text.is_empty()).then(|| PathBuf::from(text));
+            set_config(app, cx, |c| c.convert_options.ffmpeg_path = path);
+            probe_ffmpeg(app, false, cx);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        Intent::PickFfmpeg => {
+            app.pick_files(
+                aulos_core::fl!("converter-pick-ffmpeg-title"),
+                None,
+                cx,
+                |app, files, cx| {
+                    if let Some(path) = files.into_iter().next() {
+                        apply(app, Intent::FfmpegPath(path.display().to_string()), cx);
+                    }
+                },
+            );
+        }
+        Intent::RecheckFfmpeg => probe_ffmpeg(app, true, cx),
+        Intent::Advanced => {
+            app.views.converter.advanced = !app.views.converter.advanced;
+            cx.notify();
+        }
+        Intent::Detail(id) => {
+            let detail = &mut app.views.converter.detail;
+            *detail = if *detail == Some(id) { None } else { Some(id) };
+            cx.notify();
+        }
+        Intent::CopyReport(id) => {
+            if let Some(job) = app.session.convert.jobs.iter().find(|j| j.id == id) {
+                let text = report_text(job);
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                app.toast(aulos_core::fl!("converter-details-copied"), cx);
+            }
+        }
         Intent::Pane(pane) => {
             app.views.converter.pane = pane;
             cx.notify();
         }
     }
+}
+
+/// Applies a ready-made or saved preset to the converter settings.
+fn apply_preset(app: &mut AulosApp, pick: PresetPick, cx: &mut Context<AulosApp>) {
+    match pick {
+        PresetPick::Builtin(builtin) => {
+            set_config(app, cx, |c| builtin.apply(c));
+            app.views.converter.selected_preset = None;
+        }
+        PresetPick::User(name) => {
+            let preset = app
+                .session
+                .config
+                .config
+                .convert_presets
+                .iter()
+                .find(|p| p.name == name)
+                .cloned();
+            let Some(preset) = preset else {
+                return;
+            };
+            set_config(app, cx, |c| preset.apply(c));
+            preset_field(app, cx).set_text(&name, cx);
+            app.views.converter.selected_preset = Some(name);
+        }
+    }
+    // A preset saved on a machine with ffmpeg may name a format this one cannot write.
+    if !app.session.config.config.convert_format.is_available() {
+        set_config(app, cx, |c| c.convert_format = OutputFormat::Flac);
+    }
+}
+
+/// Probes the configured ffmpeg; `force` forgets an earlier result first.
+fn probe_ffmpeg(app: &mut AulosApp, force: bool, cx: &mut Context<AulosApp>) {
+    let path = app
+        .session
+        .config
+        .config
+        .convert_options
+        .ffmpeg_path
+        .clone();
+    if force {
+        convert::ffmpeg::forget(path.as_deref());
+    }
+    let effect = ConvertState::detect_ffmpeg(path);
+    app.run(effect, cx);
+    cx.notify();
 }
 
 /// Changes the persisted converter settings.
@@ -2024,6 +2787,25 @@ mod tests {
         assert_eq!(quality_text(4.0), "4");
         assert_eq!(quality_text(-1.0), "-1");
         assert_eq!(quality_text(2.5), "2.5");
+    }
+
+    #[test]
+    fn the_report_holds_the_error_warnings_and_files() {
+        use aulos_core::convert::{JobWarning, WarningKind};
+        let mut job = ConvertJob::new(1, PathBuf::from("/m/a.flac"), JobKind::Convert);
+        job.state = JobState::Failed("disk full".into());
+        job.error_detail = Some("write failed: No space left on device".into());
+        job.warnings = vec![JobWarning {
+            track: None,
+            kind: WarningKind::Clipped { samples: 3 },
+        }];
+        job.outputs = vec![PathBuf::from("/out/a.opus")];
+        let text = report_text(&job);
+        assert!(text.starts_with("/m/a.flac"), "{text}");
+        assert!(text.contains("disk full"), "{text}");
+        assert!(text.contains("No space left on device"), "{text}");
+        assert!(text.contains(&job.warnings[0].message()), "{text}");
+        assert!(text.contains("/out/a.opus"), "{text}");
     }
 
     #[test]

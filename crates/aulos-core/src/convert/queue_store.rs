@@ -82,7 +82,8 @@ pub(crate) fn snapshot(next_id: u64, jobs: &[ConvertJob]) -> String {
 }
 
 /// The jobs and the next free id stored in `json`; `None` for anything that
-/// is not a current-version snapshot.
+/// is not a current-version snapshot. (The browser keeps no queue.)
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn restore(json: &str) -> Option<(u64, Vec<ConvertJob>)> {
     let stored: Stored = serde_json::from_str(json).ok()?;
     if stored.version != VERSION {
@@ -111,7 +112,7 @@ pub(crate) fn restore(json: &str) -> Option<(u64, Vec<ConvertJob>)> {
     Some((stored.next_id, jobs))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use crate::convert::{OutputFormat, WarningKind};

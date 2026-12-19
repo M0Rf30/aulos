@@ -55,8 +55,8 @@ pub use channels::ChannelMode;
 pub use encoder::OutputFormat;
 pub use report::{JobWarning, WarningKind};
 pub use settings::{
-    ConvertOptions, ConvertPreset, CoverMode, DitherMode, ExistingPolicy, GainMode, PregapMode,
-    ResamplerSetting,
+    BuiltinPreset, ConvertOptions, ConvertPreset, CoverMode, DitherMode, ExistingPolicy, GainMode,
+    PregapMode, PresetError, ResamplerSetting, delete_preset, rename_preset, save_preset,
 };
 pub use source::SourceInfo;
 

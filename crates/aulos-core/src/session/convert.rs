@@ -135,11 +135,6 @@ impl ConvertState {
         self.saved = json;
     }
 
-    /// Saves the job list now; for shutdown.
-    pub fn save_now(&mut self) {
-        self.persist();
-    }
-
     /// Probes the jobs restored without facts about their source (the
     /// converter page shows them in the queue).
     pub fn probe_missing(&mut self) -> Effect<ConvertEvent> {
@@ -178,6 +173,7 @@ impl ConvertState {
                 ConvertEvent::SourceProbed(id, info)
             }));
         }
+        self.persist();
         Effect::batch(probes)
     }
 
