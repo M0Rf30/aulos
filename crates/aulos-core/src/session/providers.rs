@@ -811,20 +811,20 @@ impl Session {
             }
             *in_keyring = false;
         } else if let Some(pw) = password.as_deref() {
-            if !crate::credentials::is_store_persistent() {
-                tracing::warn!(
-                    "The keyring does not persist across reboots, keeping the {kind} \
-                     password of '{id}' in the config"
-                );
-                *in_keyring = false;
-                return;
-            }
-            match crate::credentials::store_password(id, pw) {
-                Ok(()) => {
+            use crate::credentials::{StoreOutcome, store_secret};
+            match store_secret(id, pw) {
+                StoreOutcome::Keyring => {
                     *in_keyring = true;
                     *password = None;
                 }
-                Err(e) => {
+                StoreOutcome::NotPersistent => {
+                    tracing::warn!(
+                        "The keyring does not persist across reboots, keeping the {kind} \
+                         password of '{id}' in the config"
+                    );
+                    *in_keyring = false;
+                }
+                StoreOutcome::Failed(e) => {
                     tracing::warn!(
                         "Failed to store {kind} password for '{id}' in keyring, \
                          keeping plaintext in config: {e}"

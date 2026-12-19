@@ -20,17 +20,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use web_time::Instant;
 
+/// Settings messages. The token and secret typed into the settings card are
+/// read from the text fields when connecting, never carried in a message, so
+/// a logged message cannot leak them.
 #[derive(Debug, Clone)]
 pub enum ScrobbleMessage {
     SetEnabled(Service, bool),
     SetStreams(bool),
     SetLoveSync(bool),
-    LbTokenInput(String),
     LbConnect,
     /// The validated ListenBrainz user name, or an error.
     LbValidated(Result<String, String>),
     LastFmKeyInput(String),
-    LastFmSecretInput(String),
     SaveLastFmKeys,
     LastFmKeysSaved(Result<(), String>),
     /// Request a token and open the browser to authorise it.
@@ -297,10 +298,6 @@ impl ScrobbleController {
                 changed = true;
                 Effect::none()
             }
-            ScrobbleMessage::LbTokenInput(v) => {
-                self.lb_token_input = v;
-                Effect::none()
-            }
             ScrobbleMessage::LbConnect => {
                 let token = self.lb_token_input.trim().to_string();
                 if token.is_empty() {
@@ -315,7 +312,8 @@ impl ScrobbleController {
                                 &token,
                             )
                             .map_err(|e| e.to_string())?;
-                            crate::credentials::store_password(
+                            crate::credentials::store_required_secret(
+                                "ListenBrainz token",
                                 &keys::listenbrainz_token(),
                                 &token,
                             )?;
@@ -353,10 +351,6 @@ impl ScrobbleController {
                 self.lastfm_key_input = v;
                 Effect::none()
             }
-            ScrobbleMessage::LastFmSecretInput(v) => {
-                self.lastfm_secret_input = v;
-                Effect::none()
-            }
             ScrobbleMessage::SaveLastFmKeys => {
                 config.scrobble_lastfm_api_key = self.lastfm_key_input.trim().to_string();
                 changed = true;
@@ -365,7 +359,13 @@ impl ScrobbleController {
                     Effect::none()
                 } else {
                     Effect::blocking(
-                        move || crate::credentials::store_password(&keys::lastfm_secret(), &secret),
+                        move || {
+                            crate::credentials::store_required_secret(
+                                "Last.fm secret",
+                                &keys::lastfm_secret(),
+                                &secret,
+                            )
+                        },
                         ScrobbleMessage::LastFmKeysSaved,
                     )
                 }
@@ -596,7 +596,11 @@ impl ScrobbleController {
                 let (key, secret) = credentials_for(service, &api_key);
                 let (user, session) = audioscrobbler::get_session(&endpoint, &key, &secret, &token)
                     .map_err(|e| e.to_string())?;
-                crate::credentials::store_password(&keys::session_key(service), &session)?;
+                crate::credentials::store_required_secret(
+                    "session key",
+                    &keys::session_key(service),
+                    &session,
+                )?;
                 Ok(user)
             },
             move |r| ScrobbleMessage::AuthCompleted(service, r),

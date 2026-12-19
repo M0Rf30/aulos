@@ -119,7 +119,9 @@ impl ConfigState {
                 if key.is_empty() {
                     crate::credentials::delete_password(entry).map(|()| false)
                 } else {
-                    crate::credentials::store_password(entry, &key).map(|()| true)
+                    crate::online::acoustid::validate_key(&key)?;
+                    crate::credentials::store_required_secret("AcoustID key", entry, &key)
+                        .map(|()| true)
                 }
             },
             ConfigEvent::AcoustidKeyStored,
@@ -138,7 +140,7 @@ impl ConfigState {
             ConfigEvent::AcoustidKeyStored(Ok(stored)) => self.acoustid_key_stored = Some(stored),
             ConfigEvent::AcoustidKeyStored(Err(e)) => {
                 tracing::warn!("AcoustID key keyring access failed: {e}");
-                self.acoustid_key_stored = None;
+                self.acoustid_key_stored = Some(false);
             }
         }
     }
