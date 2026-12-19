@@ -3,7 +3,7 @@
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gpui::{App, ColorExt, Global, Rems, Rgba, SharedString, rems, rgb};
+use gpui::{App, ColorExt, Rems, Rgba, SharedString, rems, rgb};
 
 use crate::system_look::SystemLook;
 
@@ -350,8 +350,6 @@ pub struct Theme {
     pub accent: Accent,
 }
 
-impl Global for Theme {}
-
 static MOTION_REDUCED: AtomicBool = AtomicBool::new(false);
 
 /// Applies the reduce-motion setting: gpui's flag (read through `cx.reduce_motion()`) and the
@@ -374,11 +372,11 @@ pub trait ThemeExt {
 
 impl ThemeExt for App {
     fn pal(&self) -> Palette {
-        self.global::<Theme>().pal
+        crate::globals::global::<Theme>(self).pal
     }
 
     fn accent(&self) -> Accent {
-        self.global::<Theme>().accent
+        crate::globals::global::<Theme>(self).accent
     }
 }
 

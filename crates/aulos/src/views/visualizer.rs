@@ -10,10 +10,10 @@ use aulos_core::player::pcm::PcmBuffer;
 use aulos_core::visualizer::browser::{Row, build_rows, current_row};
 use aulos_core::visualizer::presets::PresetEntry;
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
-    FontWeight, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, ParentElement,
-    Render, ScrollStrategy, SharedString, StatefulInteractiveElement, Styled,
-    UniformListScrollHandle, Window, div, rgba,
+    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, FontWeight,
+    InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, ParentElement, Render,
+    ScrollStrategy, SharedString, StatefulInteractiveElement, Styled, UniformListScrollHandle,
+    Window, context::AppContextEntity as _, div, rgba,
 };
 use gpui_ce_elements::editable_text::TextChanged;
 
@@ -602,7 +602,7 @@ impl VisualizerView {
                                         .text_color(accent.text)
                                 } else {
                                     line.text_color(rgba(0xD6D2CAFF))
-                                        .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+                                        .hover_style(|s| s.bg(rgba(0xFFFFFF0F)))
                                 };
                                 line.on_click(move |_, _, cx| {
                                     this.update(cx, |v, cx| v.load(path.clone(), cx));
@@ -633,7 +633,7 @@ impl VisualizerView {
                 .cursor_pointer()
                 .text_size(dp(12.5))
                 .text_color(pal.text_2)
-                .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+                .hover_style(|s| s.bg(rgba(0xFFFFFF0F)))
                 .child(SharedString::from(label))
         };
         // Native: the preset packs live in the settings. Browser: the user's own files, imported

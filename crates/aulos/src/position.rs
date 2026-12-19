@@ -7,7 +7,7 @@
 use std::cell::Cell;
 use std::time::Duration;
 
-use gpui::{Context, Pixels, Task, Window, WindowVisibility};
+use gpui::{Context, Pixels, Task, Window};
 use web_time::Instant;
 
 use crate::app::AulosApp;
@@ -165,13 +165,10 @@ impl AulosApp {
         self.clock.step(length)
     }
 
-    /// Hands the window's visibility to the clock; a hidden window stops the redraws.
-    pub(crate) fn clock_visibility(
-        &mut self,
-        visibility: WindowVisibility,
-        cx: &mut Context<Self>,
-    ) {
-        self.clock.set_visible(visibility.is_visible());
+    /// Hands the window's visibility to the clock; a window that is not presented stops the
+    /// redraws.
+    pub(crate) fn clock_visibility(&mut self, presented: bool, cx: &mut Context<Self>) {
+        self.clock.set_visible(presented);
         self.sync_position_driver(cx);
     }
 }

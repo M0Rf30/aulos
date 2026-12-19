@@ -345,7 +345,7 @@ fn row(
     if !item.enabled {
         return el.opacity(0.45).into_any_element();
     }
-    el = el.cursor_pointer().hover(move |s| s.bg(pal.hover));
+    el = el.cursor_pointer().hover_style(move |s| s.bg(pal.hover));
     if highlighted {
         el = el.bg(pal.hover);
     }
@@ -481,7 +481,7 @@ fn back_row(label: &str, pal: &Palette, cx: &mut Context<AulosApp>) -> AnyElemen
         .text_size(dp(16.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(pal.text)
-        .active(move |s| s.bg(pal.hover))
+        .active_style(move |s| s.bg(pal.hover))
         .child(icon(Icon::CaretLeft, 20.0, false, pal.text_2))
         .child(div().flex_1().min_w_0().truncate().child(label.to_owned()))
         .on_click(cx.listener(|app, _, _, cx| {
@@ -552,7 +552,7 @@ fn sheet_row(
     if !item.enabled {
         return el.opacity(0.45).into_any_element();
     }
-    el = el.active(move |s| s.bg(pal.hover));
+    el = el.active_style(move |s| s.bg(pal.hover));
     if highlighted {
         el = el.bg(pal.hover);
     }

@@ -346,7 +346,7 @@ fn side_controls(app: &mut AulosApp, width: f32, cx: &mut Context<AulosApp>) -> 
             // Tracks dropped on the button join the queue.
             div()
                 .id("queue-drop")
-                .drag_over::<TrackDrag>(move |s, _, _, _| s.bg(pal.surface_sel).rounded(dp(6.0)))
+                .on_drag_over::<TrackDrag>(move |s, _, _, _| s.bg(pal.surface_sel).rounded(dp(6.0)))
                 .on_drop(cx.listener(|app, drag: &TrackDrag, _, cx| {
                     menus::drop_on_queue(app, drag, cx);
                 }))

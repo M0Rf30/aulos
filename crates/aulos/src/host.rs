@@ -9,9 +9,7 @@ use std::time::Duration;
 
 use aulos_core::config::Config;
 use aulos_core::mpris::{MprisCommand, MprisEvent};
-use gpui::{
-    Bounds, Context, Subscription, Task, Window, WindowBounds, WindowVisibility, point, px, size,
-};
+use gpui::{Bounds, Context, Subscription, Task, Window, WindowBounds, point, px, size};
 
 use crate::app::{AulosApp, Incoming};
 use crate::tray::{self, TrayCommand, TrayEvent, TrayIcon};
@@ -129,7 +127,6 @@ impl AulosApp {
         window.on_window_should_close(cx, move |window, cx| {
             this.update(cx, |app, cx| app.close_requested(window, cx))
         });
-        let weak = cx.weak_entity();
         self.host.subscriptions = vec![
             // Every way out (quit action, tray, MPRIS, the last window closing) ends in
             // `cx.quit()`: write the geometry and the debounced settings before the process goes.
@@ -159,19 +156,13 @@ impl AulosApp {
             }),
             cx.observe_window_activation(window, |app, window, cx| {
                 app.session.set_window_focused(window.is_window_active());
+                // A phone's window stops being presented when the activity leaves the foreground;
+                // a desktop window keeps drawing while another one has the focus.
+                let presented = !app.host.window_hidden
+                    && (!cfg!(target_os = "android") || window.is_window_active());
+                app.clock_visibility(presented, cx);
                 #[cfg(target_os = "android")]
                 crate::android::sync_clipboard(window.is_window_active(), cx);
-                #[cfg(not(target_os = "android"))]
-                let _ = cx;
-            }),
-            window.observe_window_visibility(move |visibility, window, cx| {
-                weak.update(cx, |app, cx| {
-                    app.clock_visibility(visibility, cx);
-                    if visibility == WindowVisibility::Hidden {
-                        app.window_minimized(window, cx);
-                    }
-                })
-                .ok();
             }),
         ];
     }
@@ -206,19 +197,6 @@ impl AulosApp {
         }
     }
 
-    /// The window stopped being presented: with "minimize to tray" on and a tray icon showing,
-    /// that is the app hiding in the tray. Wayland has no minimize signal (a window that is
-    /// merely off-screen is reported the same way), so it is left alone there.
-    fn window_minimized(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.host.window_hidden
-            && !wayland()
-            && self.session.config.config.minimize_to_tray
-            && self.tray_can_hold_window()
-        {
-            self.hide_window(window, cx);
-        }
-    }
-
     /// Hides the app in the tray: the window is unmapped while the session, the media controls
     /// and the tray icon keep running.
     fn hide_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -231,6 +209,7 @@ impl AulosApp {
             self.set_visualizer(false, cx);
         }
         window.set_visible(false);
+        self.clock_visibility(false, cx);
         self.tray_window_changed();
     }
 
@@ -238,6 +217,7 @@ impl AulosApp {
     pub(crate) fn show_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.host.window_hidden = false;
         window.set_visible(true);
+        self.clock_visibility(true, cx);
         window.activate();
         if std::mem::take(&mut self.host.viz_resume) {
             self.set_visualizer(true, cx);
@@ -328,8 +308,8 @@ impl AulosApp {
     fn tray_command(&mut self, command: TrayCommand, window: &mut Window, cx: &mut Context<Self>) {
         match command {
             TrayCommand::Toggle => {
-                // Hidden in the tray, minimized or covered: bring it up; shown: hide it.
-                if self.host.window_hidden || !window.is_visible() {
+                // Hidden in the tray or not in front: bring it up; in front: hide it.
+                if self.host.window_hidden || !window.is_window_active() {
                     self.show_window(window, cx);
                 } else {
                     self.hide_window(window, cx);
@@ -424,11 +404,7 @@ impl AulosApp {
             return;
         }
         // The mini player's size is not the window's: the size to come back to is `mini.saved`.
-        if self.views.mini.on
-            || self.host.window_hidden
-            || !window.is_visible()
-            || window.is_fullscreen()
-        {
+        if self.views.mini.on || self.host.window_hidden || window.is_fullscreen() {
             return;
         }
         let (bounds, maximized) = match window.window_bounds() {

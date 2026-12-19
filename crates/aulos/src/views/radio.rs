@@ -443,7 +443,7 @@ impl SegCell for gpui::Stateful<gpui::Div> {
         if selected {
             self.bg(bg)
         } else {
-            self.hover(move |s| s.text_color(hover_text))
+            self.hover_style(move |s| s.text_color(hover_text))
         }
     }
 }
@@ -858,7 +858,7 @@ fn station_row(
     row = if d.current {
         row.bg(accent.row_tint)
     } else {
-        row.hover(move |s| s.bg(pal.hover))
+        row.hover_style(move |s| s.bg(pal.hover))
     };
     row = row
         .child(art)

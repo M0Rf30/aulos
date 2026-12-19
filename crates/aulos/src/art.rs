@@ -50,10 +50,13 @@ impl AulosApp {
 
     /// Publishes `pal`/`accent` to the theme global and to the entities that hold colours.
     pub fn publish_theme(&mut self, cx: &mut Context<Self>) {
-        cx.set_global(Theme {
-            pal: self.pal,
-            accent: self.accent,
-        });
+        crate::globals::set_global(
+            cx,
+            Theme {
+                pal: self.pal,
+                accent: self.accent,
+            },
+        );
         let (fill, track) = (self.accent.fill, self.pal.track);
         for slider in [&self.seek, &self.volume] {
             slider.update(cx, |s, cx| s.set_colors(fill, track, cx));
@@ -84,7 +87,7 @@ impl AulosApp {
             .config
             .config
             .follow_system_colors
-            .then(|| cx.global::<SystemLook>())
+            .then(|| crate::globals::global::<SystemLook>(cx))
     }
 
     /// The neutrals for `dark`: Aulos' own, or the desktop's when followed.
@@ -111,7 +114,7 @@ impl AulosApp {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        if *cx.global::<SystemLook>() == look {
+        if *crate::globals::global::<SystemLook>(cx) == look {
             return;
         }
         crate::system_look::install(look, cx);
@@ -261,7 +264,7 @@ impl AulosApp {
         }
         // The system font size scales the whole layout the same way (text, icons and targets
         // grow together), up to 2x and while the layout stays at least FONT_MIN_WIDTH dp wide.
-        let text_scale = cx.global::<SystemLook>().text_scale;
+        let text_scale = crate::globals::global::<SystemLook>(cx).text_scale;
         let mut font = (self.system_font_scale() * text_scale).clamp(0.85, 2.0);
         if px_width > 0.0 {
             font = font.min((px_width / (zoom * FONT_MIN_WIDTH)).max(1.0));

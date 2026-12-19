@@ -8,9 +8,9 @@ resolver = "3"
 version = "0.28.0"
 edition = "2024"
 license = "GPL-3.0-only"
-# The newest of the dependencies' own `rust-version`s (parlance 1.96, gpui-ce 1.95, orf-api 1.95);
+# The newest of the dependencies' own `rust-version`s (parlance 1.96, gpui-ce 1.100, orf-api 1.95);
 # the code itself needs 1.91 (`str::floor_char_boundary`). Clippy checks the code against it.
-rust-version = "1.96"
+rust-version = "1.100"
 repository = "https://github.com/M0Rf30/aulos"
 
 # Dependencies used by both the backend (`aulos-core`) and the app (`aulos`),
@@ -62,14 +62,6 @@ open = "5"
 dirs = "7"
 walkdir = "3"
 urlencoding = "2"
-
-# gpui-ce 0.3.0 renders with wgpu 29, lactea with wgpu 31. This branch of the M0Rf30/gpui-ce
-# fork is the published `gpui_ce_wgpu` 0.3.0 moved to wgpu 31, so both share one wgpu and the
-# visualizer draws into gpui's own device (`crates/aulos/src/viz/surface.rs`). Drop it once gpui-ce
-# releases on wgpu 31.
-[patch.crates-io]
-gpui_ce_wgpu = { git = "https://github.com/M0Rf30/gpui-ce", rev = "95c4afa554ed8f0d071a19b88fd3affc04af5a03" }
-gpui_ce_mobile = { git = "https://github.com/M0Rf30/gpui-ce", rev = "95c4afa554ed8f0d071a19b88fd3affc04af5a03" }
 
 [profile.release]
 lto = "fat"

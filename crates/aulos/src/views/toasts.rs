@@ -121,7 +121,7 @@ fn pill(toast: &Toast, app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement
                 .px(dp(12.0))
                 .rounded(dp(7.0))
                 .bg(fg.opacity(0.10))
-                .hover(move |s| s.bg(fg.opacity(0.16)))
+                .hover_style(move |s| s.bg(fg.opacity(0.16)))
                 .cursor_pointer()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(action.label())
@@ -141,7 +141,7 @@ fn pill(toast: &Toast, app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement
             .h(dp(30.0))
             .cursor_pointer()
             .opacity(0.6)
-            .hover(|s| s.opacity(1.0))
+            .hover_style(|s| s.opacity(1.0))
             .child(icon(Icon::X, 13.0, false, fg))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |app, _, _, cx| app.dismiss_toast(id, cx))),

@@ -18,9 +18,11 @@
 //! [`AulosApp::notify_toasts`] notify only the view whose content changed.
 
 use gpui::{
-    AnyElement, App, AppContext, Context, Entity, IntoElement, Render, StyleRefinement, Styled,
-    WeakEntity, Window, div,
+    AnyElement, App, Context, Entity, IntoElement, Render, StyleRefinement, Styled, WeakEntity,
+    Window, div,
 };
+
+use gpui::context::AppContextEntity as _;
 
 use aulos_core::task::Spawner;
 

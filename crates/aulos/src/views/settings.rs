@@ -19,9 +19,9 @@ use aulos_core::settings_search::{SearchQuery, keywords};
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{
-    AnyElement, AppContext as _, ColorExt as _, Context, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, ScrollHandle, StatefulInteractiveElement, Styled, Subscription,
-    Task, Window, div,
+    AnyElement, ColorExt as _, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    ScrollHandle, StatefulInteractiveElement, Styled, Subscription, Task, Window,
+    context::AppContextEntity as _, div,
 };
 use gpui_ce_elements::editable_text::TextChanged;
 
@@ -883,7 +883,7 @@ fn nav(app: &mut AulosApp, f: &Fields, cx: &mut Context<AulosApp>) -> impl IntoE
         if !miss {
             item = item
                 .cursor_pointer()
-                .hover(move |s| if on { s } else { s.bg(pal.text.opacity(0.05)) })
+                .hover_style(move |s| if on { s } else { s.bg(pal.text.opacity(0.05)) })
                 .on_click(cx.listener(move |app, _, _, cx| {
                     let st = &mut app.views.settings;
                     st.scroll_to = Some(i);
