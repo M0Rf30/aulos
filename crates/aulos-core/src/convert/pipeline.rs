@@ -1178,4 +1178,491 @@ mod tests {
         }
         std::fs::remove_dir_all(&dir).ok();
     }
+
+    // ---- processing stages -------------------------------------------------
+
+    /// A mono 44.1 kHz FLAC sine of amplitude `amp` (0..=1), 440 Hz.
+    fn write_flac_amp(path: &Path, amp: f32, frames: u32) {
+        let mut sink = encoder::create_sink(&encoder::SinkSpec {
+            format: encoder::OutputFormat::Flac,
+            path,
+            channels: 1,
+            sample_rate: 44_100,
+            input_rate: 44_100,
+            source_bits: Some(24),
+            flac: encoder::FlacOptions::default(),
+            lossy: encoder::LossyOptions::default(),
+            dither: false,
+            ffmpeg: None,
+        })
+        .unwrap();
+        let samples: Vec<f32> = (0..frames)
+            .map(|i| amp * (TAU * 440.0 * i as f32 / 44_100.0).sin())
+            .collect();
+        sink.write(&samples).unwrap();
+        sink.finish().unwrap();
+    }
+
+    fn convert_with(
+        source: &Path,
+        out_dir: &Path,
+        format: encoder::OutputFormat,
+        tweak: impl FnOnce(&mut JobSettings),
+    ) -> Output {
+        let mut settings = JobSettings::for_test(format, None, out_dir.to_path_buf());
+        tweak(&mut settings);
+        let mut job = ConvertJob::new(1, source.to_path_buf(), JobKind::Convert);
+        job.start(settings);
+        run(&job).expect("conversion should succeed")
+    }
+
+    fn wav_samples(path: &Path) -> Vec<i16> {
+        hound::WavReader::open(path)
+            .unwrap()
+            .samples::<i16>()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    fn peak(samples: &[i16]) -> f64 {
+        samples
+            .iter()
+            .map(|s| f64::from(s.unsigned_abs()))
+            .fold(0.0, f64::max)
+            / 32768.0
+    }
+
+    #[test]
+    fn replaygain_is_applied_to_the_audio_and_the_limiter_holds_the_ceiling() {
+        let dir = temp_dir("gain-apply");
+        let source = dir.join("quiet.flac");
+        write_flac_amp(&source, 0.5, 22_050);
+        tag_source(&source, &[(keys::REPLAYGAIN_TRACK_GAIN, "-6.00 dB")], None);
+
+        convert_with(
+            &source,
+            &dir.join("keep"),
+            encoder::OutputFormat::Wav16,
+            |_| {},
+        );
+        convert_with(
+            &source,
+            &dir.join("apply"),
+            encoder::OutputFormat::Wav16,
+            |s| {
+                s.options.gain = crate::convert::GainMode::Apply;
+            },
+        );
+        let kept = peak(&wav_samples(&dir.join("keep/quiet.wav")));
+        let applied = peak(&wav_samples(&dir.join("apply/quiet.wav")));
+        assert!((applied / kept - 0.5).abs() < 0.01, "{kept} -> {applied}");
+
+        // +12 dB would push the 0.5 peak well over full scale: the limiter
+        // brings it under its ceiling instead of clipping.
+        tag_source(&source, &[(keys::REPLAYGAIN_TRACK_GAIN, "+12.00 dB")], None);
+        let out = convert_with(
+            &source,
+            &dir.join("loud"),
+            encoder::OutputFormat::Wav16,
+            |s| {
+                s.options.gain = crate::convert::GainMode::Apply;
+                s.options.limiter = true;
+            },
+        );
+        let loud = peak(&wav_samples(&dir.join("loud/quiet.wav")));
+        assert!(loud <= 0.9886 + 1e-3 && loud > 0.9, "limited peak {loud}");
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+
+        // Without it, a source that claims more headroom than it has clips,
+        // and says so.
+        tag_source(
+            &source,
+            &[
+                (keys::REPLAYGAIN_TRACK_GAIN, "+12.00 dB"),
+                (keys::REPLAYGAIN_TRACK_PEAK, "0.100000"),
+            ],
+            None,
+        );
+        let out = convert_with(
+            &source,
+            &dir.join("clip"),
+            encoder::OutputFormat::Wav16,
+            |s| {
+                s.options.gain = crate::convert::GainMode::Apply;
+                s.options.limiter = false;
+            },
+        );
+        assert!(
+            out.warnings
+                .iter()
+                .any(|w| matches!(w.kind, WarningKind::Clipped { .. })),
+            "{:?}",
+            out.warnings
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn applying_replaygain_to_an_untagged_source_warns() {
+        let dir = temp_dir("gain-missing");
+        let source = dir.join("plain.flac");
+        write_flac_amp(&source, 0.5, 4_410);
+        let out = convert_with(
+            &source,
+            &dir.join("out"),
+            encoder::OutputFormat::Wav16,
+            |s| {
+                s.options.gain = crate::convert::GainMode::Apply;
+            },
+        );
+        assert!(
+            out.warnings
+                .iter()
+                .any(|w| w.kind == WarningKind::NoReplayGain)
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn dither_is_explicit_and_random_while_off_is_exact() {
+        let dir = temp_dir("dither");
+        let source = dir.join("deep.wav");
+        // A 24-bit ramp of tiny steps: every 16-bit value is hit by many
+        // 24-bit ones, so plain rounding is a staircase and dither is not.
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 44_100,
+            bits_per_sample: 24,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(&source, spec).unwrap();
+        for n in 0..20_000i32 {
+            writer.write_sample(n * 40).unwrap();
+        }
+        writer.finalize().unwrap();
+        let run_with = |name: &str, mode| {
+            convert_with(
+                &source,
+                &dir.join(name),
+                encoder::OutputFormat::Wav16,
+                |s| {
+                    s.options.dither = mode;
+                },
+            );
+            wav_samples(&dir.join(name).join("deep.wav"))
+        };
+        let off_a = run_with("off-a", crate::convert::DitherMode::Off);
+        let off_b = run_with("off-b", crate::convert::DitherMode::Off);
+        let on = run_with("on", crate::convert::DitherMode::On);
+        assert_eq!(off_a, off_b, "no dither is deterministic");
+        let differing = off_a.iter().zip(&on).filter(|(a, b)| a != b).count();
+        assert!(differing > 1_000, "dither changed only {differing} samples");
+        let worst = off_a
+            .iter()
+            .zip(&on)
+            .map(|(a, b)| (i32::from(*a) - i32::from(*b)).abs())
+            .max();
+        assert!(
+            worst <= Some(2),
+            "dither stays within a couple of steps: {worst:?}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn scan_measures_loudness_and_writes_replaygain_tags() {
+        let dir = temp_dir("scan");
+        let (quiet, loud) = (dir.join("quiet.flac"), dir.join("loud.flac"));
+        write_flac_amp(&quiet, 0.25, 88_200);
+        write_flac_amp(&loud, 0.5, 88_200);
+        let mut gains = Vec::new();
+        for source in [&quiet, &loud] {
+            convert_with(source, &dir.join("out"), encoder::OutputFormat::Flac, |s| {
+                s.options.gain = crate::convert::GainMode::Scan;
+            });
+            let name = source.file_stem().unwrap().to_string_lossy().into_owned();
+            let tags = tag_file::load(&dir.join("out").join(format!("{name}.flac")))
+                .unwrap()
+                .metadata;
+            let read = crate::convert::tagging::GainTags::read(&tags);
+            gains.push((
+                read.track_gain.expect("gain"),
+                read.track_peak.expect("peak"),
+            ));
+        }
+        // 6 dB louder source, 6 dB less gain; a 440 Hz sine of 0.25 is about
+        // -15.7 LUFS, so about -2.3 dB to the -18 LUFS reference.
+        assert!(((gains[0].0 - gains[1].0) - 6.02).abs() < 0.2, "{gains:?}");
+        assert!((gains[0].0 + 2.3).abs() < 0.7, "{gains:?}");
+        assert!(
+            (gains[0].1 - 0.25).abs() < 0.01 && (gains[1].1 - 0.5).abs() < 0.01,
+            "{gains:?}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn normalize_brings_the_output_to_the_target_loudness() {
+        let dir = temp_dir("normalize");
+        let source = dir.join("faint.flac");
+        write_flac_amp(&source, 0.05, 88_200);
+        convert_with(
+            &source,
+            &dir.join("norm"),
+            encoder::OutputFormat::Flac,
+            |s| {
+                s.options.gain = crate::convert::GainMode::Normalize;
+                s.options.target_lufs = -18.0;
+                s.options.limiter = true;
+            },
+        );
+        // Measure the result the way Scan does: it should need no more gain.
+        convert_with(
+            &dir.join("norm/faint.flac"),
+            &dir.join("check"),
+            encoder::OutputFormat::Flac,
+            |s| {
+                s.options.gain = crate::convert::GainMode::Scan;
+            },
+        );
+        let tags = tag_file::load(&dir.join("check/faint.flac"))
+            .unwrap()
+            .metadata;
+        let gain = crate::convert::tagging::GainTags::read(&tags)
+            .track_gain
+            .expect("gain");
+        assert!(gain.abs() < 0.3, "still {gain} dB off the target");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn opus_gets_r128_tags_that_read_back_as_the_same_loudness() {
+        let dir = temp_dir("r128");
+        let source = dir.join("tone.flac");
+        write_flac_amp(&source, 0.25, 88_200);
+        convert_with(
+            &source,
+            &dir.join("out"),
+            encoder::OutputFormat::Opus,
+            |s| {
+                s.options.gain = crate::convert::GainMode::Scan;
+            },
+        );
+        let tags = tag_file::load(&dir.join("out/tone.opus")).unwrap().metadata;
+        assert!(tags.get("r128_track_gain").is_some(), "R128 tag written");
+        assert!(
+            tags.get(keys::REPLAYGAIN_TRACK_GAIN).is_none(),
+            "no ReplayGain in Opus"
+        );
+        let gain = crate::convert::tagging::GainTags::read(&tags)
+            .track_gain
+            .expect("gain");
+        assert!((gain + 2.3).abs() < 0.8, "{gain}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A DSD64 stereo `.dsf` of a 1 kHz tone at half scale, `seconds` long.
+    fn write_dsf(path: &Path, seconds: f64) {
+        const RATE: u32 = 2_822_400;
+        let samples = (f64::from(RATE) * seconds) as u64;
+        let bytes_per_channel = samples.div_ceil(8);
+        let block = 4096u64;
+        let padded = bytes_per_channel.div_ceil(block) * block;
+        let mut channel = vec![0u8; padded as usize];
+        // First-order sigma-delta, LSB first.
+        let (mut integrator, mut last) = (0.0f64, -1.0f64);
+        for n in 0..samples {
+            let input = 0.5 * (std::f64::consts::TAU * 1000.0 * n as f64 / f64::from(RATE)).sin();
+            integrator += input - last;
+            let bit = integrator >= 0.0;
+            last = if bit { 1.0 } else { -1.0 };
+            if bit {
+                channel[(n / 8) as usize] |= 1 << (n % 8);
+            }
+        }
+        let data_len = padded * 2;
+        let mut out = Vec::new();
+        out.extend(b"DSD ");
+        out.extend(28u64.to_le_bytes());
+        out.extend((28 + 52 + 12 + data_len).to_le_bytes());
+        out.extend(0u64.to_le_bytes());
+        out.extend(b"fmt ");
+        out.extend(52u64.to_le_bytes());
+        out.extend(1u32.to_le_bytes()); // format version
+        out.extend(0u32.to_le_bytes()); // DSD raw
+        out.extend(2u32.to_le_bytes()); // channel type: stereo
+        out.extend(2u32.to_le_bytes()); // channels
+        out.extend(RATE.to_le_bytes());
+        out.extend(1u32.to_le_bytes()); // bits per sample (LSB first)
+        out.extend(samples.to_le_bytes());
+        out.extend((block as u32).to_le_bytes());
+        out.extend(0u32.to_le_bytes());
+        out.extend(b"data");
+        out.extend((12 + data_len).to_le_bytes());
+        for chunk in 0..(padded / block) as usize {
+            for _ in 0..2 {
+                out.extend(&channel[chunk * block as usize..(chunk + 1) * block as usize]);
+            }
+        }
+        std::fs::write(path, out).unwrap();
+    }
+
+    #[test]
+    fn a_dsd_source_becomes_pcm_at_a_sane_rate() {
+        let dir = temp_dir("dsd");
+        let source = dir.join("tone.dsf");
+        write_dsf(&source, 0.5);
+        let out = convert_with(
+            &source,
+            &dir.join("out"),
+            encoder::OutputFormat::Wav24,
+            |_| {},
+        );
+        assert!(out.bytes > 0);
+        let reader = hound::WavReader::open(dir.join("out/tone.wav")).unwrap();
+        let spec = reader.spec();
+        assert_eq!(spec.sample_rate, 176_400, "decimated, not 2.8 MHz");
+        assert_eq!(spec.channels, 2);
+        let frames = reader.duration();
+        assert!(
+            (i64::from(frames) - 88_200).abs() < 2_000,
+            "{frames} frames"
+        );
+        let samples: Vec<i32> = hound::WavReader::open(dir.join("out/tone.wav"))
+            .unwrap()
+            .samples::<i32>()
+            .map(Result::unwrap)
+            .collect();
+        let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap() as f64 / 8_388_608.0;
+        assert!((0.35..0.7).contains(&peak), "tone peak {peak}");
+
+        // And at a rate asked for.
+        convert_with(
+            &source,
+            &dir.join("rate"),
+            encoder::OutputFormat::Wav16,
+            |s| {
+                s.target_rate = Some(44_100);
+            },
+        );
+        let spec = hound::WavReader::open(dir.join("rate/tone.wav"))
+            .unwrap()
+            .spec();
+        assert_eq!(spec.sample_rate, 44_100);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn cue_job(dir: &Path, pregap: crate::convert::PregapMode, out: &str) -> PathBuf {
+        let rate = 44_100;
+        write_ramp_wav(&dir.join("disc.wav"), rate, rate * 6);
+        let cue = dir.join("disc.cue");
+        std::fs::write(
+            &cue,
+            "FILE \"disc.wav\" WAVE\n TRACK 01 AUDIO\n  TITLE \"One\"\n  INDEX 01 00:02:00\n TRACK 02 AUDIO\n  TITLE \"Two\"\n  INDEX 00 00:03:00\n  INDEX 01 00:03:30\n",
+        )
+        .unwrap();
+        let out_dir = dir.join(out);
+        let mut settings =
+            JobSettings::for_test(encoder::OutputFormat::Wav16, None, out_dir.clone());
+        settings.name_pattern = "{track:02} {title}".to_owned();
+        settings.options.pregap = pregap;
+        let mut job = ConvertJob::new(1, cue, JobKind::CueSplit);
+        job.start(settings);
+        run(&job).expect("split");
+        out_dir
+    }
+
+    #[test]
+    fn pregap_modes_decide_where_the_hidden_track_and_gaps_go() {
+        use crate::convert::PregapMode::{Append, Discard, Prepend};
+        let dir = temp_dir("pregap");
+        let frames =
+            |out: &Path, name: &str| hound::WavReader::open(out.join(name)).unwrap().duration();
+        let rate = 44_100u32;
+
+        // Append: the 2 s before track 1 is its own "track 0"; the gap goes to
+        // the track before it.
+        let out = cue_job(&dir, Append, "append");
+        let names = file_names(&out);
+        assert_eq!(names.len(), 3, "{names:?}");
+        assert!(names[0].starts_with("00 "), "{names:?}");
+        assert_eq!(frames(&out, &names[0]), 2 * rate);
+        assert_eq!(frames(&out, "01 One.wav"), rate * 14 / 10);
+        assert_eq!(
+            frames(&out, "02 Two.wav"),
+            rate * 6 - rate * 3 - rate * 30 / 75
+        );
+
+        // Discard: neither the hidden audio nor the gap is written.
+        let out = cue_job(&dir, Discard, "discard");
+        assert_eq!(file_names(&out), ["01 One.wav", "02 Two.wav"]);
+        assert_eq!(frames(&out, "01 One.wav"), rate);
+        assert_eq!(
+            frames(&out, "02 Two.wav"),
+            rate * 6 - rate * 3 - rate * 30 / 75
+        );
+
+        // Prepend: the hidden audio joins track 1, the gap starts track 2.
+        let out = cue_job(&dir, Prepend, "prepend");
+        assert_eq!(file_names(&out), ["01 One.wav", "02 Two.wav"]);
+        assert_eq!(frames(&out, "01 One.wav"), 3 * rate);
+        assert_eq!(frames(&out, "02 Two.wav"), rate * 3);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn ratings_and_extra_pictures_survive_by_cover_mode() {
+        let dir = temp_dir("rating-pictures");
+        let source = dir.join("song.flac");
+        write_test_flac(&source);
+        let front = tagcore::CoverImage::new(
+            vec![0xFF, 0xD8, 0xFF, 0xD9],
+            "image/jpeg",
+            ImageType::Front,
+            String::new(),
+        );
+        let back = tagcore::CoverImage::new(
+            vec![0xFF, 0xD8, 0xFF, 0xD9, 0],
+            "image/jpeg",
+            ImageType::Back,
+            String::new(),
+        );
+        let mut tags = Metadata::new();
+        tags.set(keys::TITLE, "Rated");
+        tags.set("~rating", "4");
+        tags.images.push(front);
+        tags.images.push(back);
+        tag_file::save(
+            &source,
+            &tags,
+            &WriteOptions {
+                rating_email: Some("aulos".into()),
+                ..WriteOptions::default()
+            },
+            false,
+        )
+        .unwrap();
+
+        for (mode, expected) in [
+            (crate::convert::CoverMode::Front, 1),
+            (crate::convert::CoverMode::All, 2),
+            (crate::convert::CoverMode::None, 0),
+        ] {
+            let name = format!("{mode:?}");
+            convert_with(
+                &source,
+                &dir.join(&name),
+                encoder::OutputFormat::Flac,
+                |s| {
+                    s.options.cover = mode;
+                },
+            );
+            let out = tag_file::load(&dir.join(&name).join("song.flac"))
+                .unwrap()
+                .metadata;
+            assert_eq!(out.images.len(), expected, "{name}");
+            assert_eq!(out.get("~rating"), Some("4"), "rating kept ({name})");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
