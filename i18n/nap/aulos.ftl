@@ -621,10 +621,10 @@ tagger-lookup-artist = Artista
 tagger-lookup-album = Album o titulo d' 'a release
 tagger-lookup-barcode = Codice a barre
 tagger-lookup-catalog-number = Nummero 'e catalogo
-tagger-lookup-release-id = ID d' 'a release o URL 'e MusicBrainz
+tagger-lookup-release-id = ID d' 'a release o link
 tagger-lookup-search = Cerca
 tagger-lookup-idle = Scrive n'artista e n'album, doppo cerca.
-tagger-lookup-searching = Cercanno ncopp'a MusicBrainz…
+tagger-lookup-searching = Cercanno…
 tagger-lookup-failed = 'A ricerca è fallita: { $error }
 tagger-lookup-none = Nisciuna release truvata. Cagna l'artista o l'album e cerca n'ata vota.
 tagger-lookup-tracks =
@@ -644,6 +644,7 @@ tagger-lookup-unused =
 tagger-lookup-unmatched = Nun currispuste: { $files }
 tagger-lookup-unmatched-more = Nun currispuste: { $files } e n'ate { $more }
 tagger-lookup-open = Arape ncopp'a MusicBrainz
+tagger-lookup-open-discogs = Arape ncopp'a Discogs
 tagger-lookup-discard = Scarta 'a release
 tagger-lookup-close = Chiude
 tagger-lookup-cover-loading = Piglianno 'a copertina 'e fronte…
@@ -836,7 +837,8 @@ tagger-notice-keyring-failed = Nun s'è pututa leggere 'a chiave AcoustID d' ô 
 tagger-task-failed = 'Na tarea 'e background è fallita: { $error }
 tagger-fingerprint-failed = 'O calcolo 'e l'impronta è fallito.
 tagger-scan-no-key = Nun c'è nisciuna chiave 'e l'applicazione AcoustID configurata.
-tagger-lookup-bad-release-id = «{ $id }» nun è n'id 'e release 'e MusicBrainz.
+tagger-lookup-bad-release-id = «{ $id }» nun è n'id 'e release.
+tagger-discogs-no-token = P' 'a ricerca ncopp'a Discogs serve 'nu token d'accesso personale. Mettitillo 'int' 'e Mpostazione → Editor 'e tag.
 tagger-cover-too-large = 'A copertina è cchiù gruossa 'e 20 MiB.
 tagger-cover-not-an-image = Cover Art Archive ha risposto cu quacche cosa ca nun è 'na mmagine.
 
@@ -1636,6 +1638,10 @@ settings-acoustid-user-desc-stored = 'A chiave toja sta sarvata dint' ô keyring
 settings-acoustid-user-desc-optional = Facoltativa. Te fa mannà 'e mpronte. Sarvata dint' ô keyring d' ô sistema, maje dint' ô file d' 'e mpostazione.
 settings-acoustid-user-desc-checking = Cuntrollanno 'o keyring d' ô sistema…
 settings-acoustid-user-hint = Chiave utente
+settings-discogs-title = Token 'e Discogs
+settings-discogs-desc-stored = 'O token personale tuojo sta int' 'o portachiavi d' 'o sistema. Mmetteme n'ato pe 'o sostituì, o sarva 'o campo vacante pe 'o scancellà.
+settings-discogs-desc-missing = Serve pe ricercà ncopp'a Discogs; 'o criei int' 'e mpostazione sviluppatore 'e Discogs. Sta int' 'o portachiavi d' 'o sistema, maje int' 'o file d' 'e mpostazione.
+settings-discogs-hint = Token personale
 settings-caa-title = Preferisce 'e copertine d' ô Cover Art Archive
 settings-caa-desc = Quanno s'appicca na release MusicBrainz dint' â l'editor 'e tag.
 
@@ -2007,6 +2013,7 @@ tagger-ui-cover-fetch-hint = Cerca primma na release pe piglià 'a copertina 'e 
 
 ## lookup
 tagger-ui-lookup-caps-musicbrainz = RELEASE MUSICBRAINZ
+tagger-ui-lookup-caps-discogs = RELEASE DISCOGS
 tagger-ui-lookup-caps-acoustid = RISULTATO ACOUSTID
 tagger-ui-lookup-cover-off = 'A copertina 'e fronte nun se piglia automaticamente (vere Mpostazione). Usa “Piglia 'a copertina” ccà sotto.
 

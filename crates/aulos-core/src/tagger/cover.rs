@@ -121,8 +121,12 @@ fn index(kind: &str, id: &str) -> Result<Option<Value>, String> {
     }
 }
 
-fn download(wanted: &Wanted) -> Result<CoverImage, String> {
-    let (data, content_type) = http::get_bytes(&wanted.url, &[]).map_err(|e| e.to_string())?;
+fn download(
+    wanted: &Wanted,
+    origin: &str,
+    headers: http::Headers<'_>,
+) -> Result<CoverImage, String> {
+    let (data, content_type) = http::get_bytes(&wanted.url, headers).map_err(|e| e.to_string())?;
     if data.len() > MAX_COVER_BYTES {
         return Err(fl!("tagger-cover-too-large"));
     }
@@ -132,7 +136,7 @@ fn download(wanted: &Wanted) -> Result<CoverImage, String> {
     }
     let mut image = CoverImage::new(data, mime, wanted.kind, wanted.comment.clone());
     image.is_front = wanted.kind == ImageType::Front;
-    image.source = format!("CAA: {}", wanted.url);
+    image.source = format!("{origin}: {}", wanted.url);
     Ok(image)
 }
 
@@ -173,7 +177,7 @@ pub fn fetch(
         .chain(extras.iter().map(|w| (w, false)))
     {
         check(cancel)?;
-        let image = download(wanted)?;
+        let image = download(wanted, "CAA", &[])?;
         if slot {
             covers.front = Some(image);
         } else {
@@ -181,6 +185,33 @@ pub fn fetch(
         }
     }
     Ok(covers)
+}
+
+/// Downloads the image of a Discogs release at `url` as its front cover. A token
+/// is sent along: Discogs serves its images to authenticated requests.
+pub fn fetch_discogs(
+    url: &str,
+    token: Option<&str>,
+    cancel: &CancelToken,
+) -> Result<Covers, String> {
+    check(cancel)?;
+    let wanted = Wanted {
+        kind: ImageType::Front,
+        url: url.to_owned(),
+        comment: String::new(),
+    };
+    let auth = token
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(|t| format!("Discogs token={t}"));
+    let headers: Vec<(&str, &str)> = auth
+        .iter()
+        .map(|auth| ("Authorization", auth.as_str()))
+        .collect();
+    Ok(Covers {
+        front: Some(download(&wanted, "Discogs", &headers)?),
+        extras: Vec::new(),
+    })
 }
 
 #[cfg(test)]
@@ -206,6 +237,13 @@ mod tests {
               "500": "http://x/front-500.jpg", "1200": "http://x/front-1200.jpg"}},
             {"types": ["Medium"], "front": false, "image": "http://x/cd.png", "thumbnails": {}},
         ]})
+    }
+
+    #[test]
+    fn a_cancelled_discogs_download_never_reaches_the_network() {
+        let cancel = CancelToken::new();
+        cancel.cancel();
+        assert!(fetch_discogs("https://i.discogs.com/x", Some("t"), &cancel).is_err());
     }
 
     #[test]

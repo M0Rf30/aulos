@@ -621,10 +621,10 @@ tagger-lookup-artist = Artiest
 tagger-lookup-album = Album of releasetitel
 tagger-lookup-barcode = Streepjescode
 tagger-lookup-catalog-number = Catalogusnummer
-tagger-lookup-release-id = Release-id of MusicBrainz-URL
+tagger-lookup-release-id = Release-id of link
 tagger-lookup-search = Zoeken
 tagger-lookup-idle = Typ een artiest en een album en zoek dan.
-tagger-lookup-searching = MusicBrainz doorzoeken…
+tagger-lookup-searching = Zoeken…
 tagger-lookup-failed = Zoeken mislukt: { $error }
 tagger-lookup-none = Geen release gevonden. Pas de artiest of het album aan en zoek opnieuw.
 tagger-lookup-tracks =
@@ -644,6 +644,7 @@ tagger-lookup-unused =
 tagger-lookup-unmatched = Niet gekoppeld: { $files }
 tagger-lookup-unmatched-more = Niet gekoppeld: { $files } en { $more } meer
 tagger-lookup-open = Openen op MusicBrainz
+tagger-lookup-open-discogs = Openen op Discogs
 tagger-lookup-discard = Release verwerpen
 tagger-lookup-close = Sluiten
 tagger-lookup-cover-loading = De voorkant ophalen…
@@ -836,7 +837,8 @@ tagger-notice-keyring-failed = Je AcoustID-sleutel kon niet uit de sleutelhanger
 tagger-task-failed = Een achtergrondtaak is mislukt: { $error }
 tagger-fingerprint-failed = Het berekenen van de vingerafdruk is mislukt.
 tagger-scan-no-key = Er is geen AcoustID-toepassingssleutel ingesteld.
-tagger-lookup-bad-release-id = “{ $id }” is geen MusicBrainz-release-id.
+tagger-lookup-bad-release-id = “{ $id }” is geen release-id.
+tagger-discogs-no-token = Zoeken op Discogs vraagt om een persoonlijk toegangstoken. Voeg er een toe via Instellingen → Tag-editor.
 tagger-cover-too-large = De albumhoes is groter dan 20 MiB.
 tagger-cover-not-an-image = Het Cover Art Archive antwoordde met iets dat geen afbeelding is.
 
@@ -1636,6 +1638,10 @@ settings-acoustid-user-desc-stored = Je eigen sleutel is opgeslagen in de systee
 settings-acoustid-user-desc-optional = Optioneel. Hiermee kun je vingerafdrukken indienen. Opgeslagen in de systeemsleutelhanger, nooit in het instellingenbestand.
 settings-acoustid-user-desc-checking = De systeemsleutelhanger controleren…
 settings-acoustid-user-hint = Gebruikerssleutel
+settings-discogs-title = Discogs-token
+settings-discogs-desc-stored = Je persoonlijke token staat in de sleutelhanger van het systeem. Voer een nieuwe in om hem te vervangen, of sla een leeg veld op om hem te verwijderen.
+settings-discogs-desc-missing = Nodig om op Discogs te zoeken; maak er een in de ontwikkelaarsinstellingen van Discogs. Opgeslagen in de sleutelhanger van het systeem, nooit in het instellingenbestand.
+settings-discogs-hint = Persoonlijke token
 settings-caa-title = Covers van Cover Art Archive voorrang geven
 settings-caa-desc = Bij het toepassen van een MusicBrainz-release in de tag-editor.
 
@@ -2007,6 +2013,7 @@ tagger-ui-cover-fetch-hint = Zoek eerst een release op om de voorkant uit het Co
 
 ## lookup
 tagger-ui-lookup-caps-musicbrainz = MUSICBRAINZ-RELEASES
+tagger-ui-lookup-caps-discogs = DISCOGS-RELEASES
 tagger-ui-lookup-caps-acoustid = ACOUSTID-RESULTAAT
 tagger-ui-lookup-cover-off = De voorkant wordt niet automatisch opgehaald (zie instellingen). Gebruik hieronder “Hoes ophalen”.
 

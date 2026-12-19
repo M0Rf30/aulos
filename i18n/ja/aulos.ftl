@@ -561,10 +561,10 @@ tagger-lookup-artist = アーティスト
 tagger-lookup-album = アルバムまたはリリースのタイトル
 tagger-lookup-barcode = バーコード
 tagger-lookup-catalog-number = カタログ番号
-tagger-lookup-release-id = リリース ID または MusicBrainz の URL
+tagger-lookup-release-id = リリース ID またはリンク
 tagger-lookup-search = 検索
 tagger-lookup-idle = アーティストとアルバムを入力して検索してください。
-tagger-lookup-searching = MusicBrainz を検索中…
+tagger-lookup-searching = 検索中…
 tagger-lookup-failed = 検索に失敗しました: { $error }
 tagger-lookup-none = リリースが見つかりません。アーティストまたはアルバムを変更して、もう一度検索してください。
 tagger-lookup-tracks = { $count } トラック
@@ -576,6 +576,7 @@ tagger-lookup-unused = リリースの { $count } トラックにファイルが
 tagger-lookup-unmatched = 一致なし: { $files }
 tagger-lookup-unmatched-more = 一致なし: { $files } ほか { $more } 件
 tagger-lookup-open = MusicBrainz で開く
+tagger-lookup-open-discogs = Discogs で開く
 tagger-lookup-discard = リリースを破棄
 tagger-lookup-close = 閉じる
 tagger-lookup-cover-loading = フロントカバーを取得中…
@@ -768,7 +769,8 @@ tagger-notice-keyring-failed = キーリングから AcoustID キーを読み取
 tagger-task-failed = バックグラウンドタスクが失敗しました: { $error }
 tagger-fingerprint-failed = フィンガープリントの計算に失敗しました。
 tagger-scan-no-key = AcoustID のアプリケーションキーが設定されていません。
-tagger-lookup-bad-release-id = 「{ $id }」は MusicBrainz のリリース ID ではありません。
+tagger-lookup-bad-release-id = 「{ $id }」はリリース ID ではありません。
+tagger-discogs-no-token = Discogs の検索には個人用アクセストークンが必要です。設定 → タグエディターで追加してください。
 tagger-cover-too-large = カバーアートが 20 MiB を超えています。
 tagger-cover-not-an-image = Cover Art Archive が画像ではないものを返しました。
 
@@ -1479,6 +1481,10 @@ settings-acoustid-user-desc-stored = あなた自身のキーはシステムの�
 settings-acoustid-user-desc-optional = 任意です。フィンガープリントを送信できるようになります。設定ファイルではなく、システムのキーリングに保存されます。
 settings-acoustid-user-desc-checking = システムのキーリングを確認中…
 settings-acoustid-user-hint = ユーザーキー
+settings-discogs-title = Discogs トークン
+settings-discogs-desc-stored = 個人用トークンはシステムのキーリングに保存されています。置き換えるには新しいトークンを入力し、削除するには空欄のまま保存してください。
+settings-discogs-desc-missing = Discogs の検索に必要です。Discogs の開発者設定で作成してください。システムのキーリングに保存され、設定ファイルには保存されません。
+settings-discogs-hint = 個人用トークン
 settings-caa-title = Cover Art Archive のカバーを優先
 settings-caa-desc = タグエディターで MusicBrainz のリリースを適用するとき。
 
@@ -1802,6 +1808,7 @@ tagger-ui-cover-fetch-hint = 先にリリースを検索すると、Cover Art Ar
 
 ## lookup
 tagger-ui-lookup-caps-musicbrainz = MUSICBRAINZ のリリース
+tagger-ui-lookup-caps-discogs = DISCOGS のリリース
 tagger-ui-lookup-caps-acoustid = ACOUSTID の結果
 tagger-ui-lookup-cover-off = フロントカバーは自動では取得されません（設定を参照）。下の「カバーを取得」を使用してください。
 

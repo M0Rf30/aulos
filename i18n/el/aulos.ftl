@@ -621,10 +621,10 @@ tagger-lookup-artist = Καλλιτέχνης
 tagger-lookup-album = Τίτλος άλμπουμ ή κυκλοφορίας
 tagger-lookup-barcode = Barcode
 tagger-lookup-catalog-number = Αριθμός καταλόγου
-tagger-lookup-release-id = Αναγνωριστικό κυκλοφορίας ή URL MusicBrainz
+tagger-lookup-release-id = Αναγνωριστικό κυκλοφορίας ή σύνδεσμος
 tagger-lookup-search = Αναζήτηση
 tagger-lookup-idle = Πληκτρολογήστε έναν καλλιτέχνη και ένα άλμπουμ και κάντε αναζήτηση.
-tagger-lookup-searching = Αναζήτηση στο MusicBrainz…
+tagger-lookup-searching = Αναζήτηση…
 tagger-lookup-failed = Η αναζήτηση απέτυχε: { $error }
 tagger-lookup-none = Δεν βρέθηκε κυκλοφορία. Προσαρμόστε τον καλλιτέχνη ή το άλμπουμ και αναζητήστε ξανά.
 tagger-lookup-tracks =
@@ -644,6 +644,7 @@ tagger-lookup-unused =
 tagger-lookup-unmatched = Δεν αντιστοιχίστηκαν: { $files }
 tagger-lookup-unmatched-more = Δεν αντιστοιχίστηκαν: { $files } και άλλα { $more }
 tagger-lookup-open = Άνοιγμα στο MusicBrainz
+tagger-lookup-open-discogs = Άνοιγμα στο Discogs
 tagger-lookup-discard = Απόρριψη κυκλοφορίας
 tagger-lookup-close = Κλείσιμο
 tagger-lookup-cover-loading = Λήψη του μπροστινού εξωφύλλου…
@@ -836,7 +837,8 @@ tagger-notice-keyring-failed = Δεν ήταν δυνατή η ανάγνωση 
 tagger-task-failed = Μια εργασία παρασκηνίου απέτυχε: { $error }
 tagger-fingerprint-failed = Η εργασία δημιουργίας αποτυπώματος απέτυχε.
 tagger-scan-no-key = Δεν έχει ρυθμιστεί κλειδί εφαρμογής AcoustID.
-tagger-lookup-bad-release-id = Το «{ $id }» δεν είναι αναγνωριστικό έκδοσης του MusicBrainz.
+tagger-lookup-bad-release-id = Το «{ $id }» δεν είναι αναγνωριστικό κυκλοφορίας.
+tagger-discogs-no-token = Η αναζήτηση στο Discogs απαιτεί προσωπικό διακριτικό πρόσβασης. Προσθέστε ένα στις Ρυθμίσεις → Επεξεργαστής ετικετών.
 tagger-cover-too-large = Το εξώφυλλο είναι μεγαλύτερο από 20 MiB.
 tagger-cover-not-an-image = Το Cover Art Archive απάντησε με κάτι που δεν είναι εικόνα.
 
@@ -1636,6 +1638,10 @@ settings-acoustid-user-desc-stored = Το δικό σας κλειδί είνα�
 settings-acoustid-user-desc-optional = Προαιρετικό. Σας επιτρέπει να υποβάλλετε αποτυπώματα. Αποθηκεύεται στο keyring του συστήματος, ποτέ στο αρχείο ρυθμίσεων.
 settings-acoustid-user-desc-checking = Έλεγχος του keyring του συστήματος…
 settings-acoustid-user-hint = Κλειδί χρήστη
+settings-discogs-title = Διακριτικό Discogs
+settings-discogs-desc-stored = Το προσωπικό σας διακριτικό είναι αποθηκευμένο στην κλειδοθήκη του συστήματος. Εισαγάγετε νέο για αντικατάσταση ή αποθηκεύστε κενό πεδίο για διαγραφή.
+settings-discogs-desc-missing = Απαιτείται για αναζήτηση στο Discogs· δημιουργήστε το στις ρυθμίσεις προγραμματιστή του Discogs. Αποθηκεύεται στην κλειδοθήκη του συστήματος, ποτέ στο αρχείο ρυθμίσεων.
+settings-discogs-hint = Προσωπικό διακριτικό
 settings-caa-title = Προτίμηση εξωφύλλων Cover Art Archive
 settings-caa-desc = Κατά την εφαρμογή μιας κυκλοφορίας MusicBrainz στον επεξεργαστή ετικετών.
 
@@ -2007,6 +2013,7 @@ tagger-ui-cover-fetch-hint = Αναζητήστε πρώτα μια κυκλοφ
 
 ## lookup
 tagger-ui-lookup-caps-musicbrainz = ΚΥΚΛΟΦΟΡΙΕΣ MUSICBRAINZ
+tagger-ui-lookup-caps-discogs = ΚΥΚΛΟΦΟΡΙΕΣ DISCOGS
 tagger-ui-lookup-caps-acoustid = ΑΠΟΤΕΛΕΣΜΑ ACOUSTID
 tagger-ui-lookup-cover-off = Το μπροστινό εξώφυλλο δεν λαμβάνεται αυτόματα (δείτε τις Ρυθμίσεις). Χρησιμοποιήστε το «Λήψη εξωφύλλου» παρακάτω.
 

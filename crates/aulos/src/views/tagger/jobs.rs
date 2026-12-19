@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use aulos_core::online::{acoustid, musicbrainz};
 use aulos_core::tagger::edit::PICTURE_KINDS;
+use aulos_core::tagger::lookup as tagger_lookup;
 use aulos_core::tagger::{
     ClusterKey, SaveMode, SaveSummary, ScanStep, TagAction, TaggerEvent, TaggerMessage,
     is_taggable, work,
@@ -264,6 +265,11 @@ pub(super) fn dispatch(app: &mut AulosApp, msg: TaggerMessage, cx: &mut Context<
                 spawn(app, cx, work::search(request));
             }
         }
+        M::SetProvider(provider) => {
+            if let Some(request) = app.session.tagger.set_provider(provider) {
+                spawn(app, cx, work::search(request));
+            }
+        }
         M::ChooseRelease(id) => {
             if let Some(request) = app.session.tagger.choose_release(&id) {
                 spawn(app, cx, work::release(request));
@@ -271,7 +277,7 @@ pub(super) fn dispatch(app: &mut AulosApp, msg: TaggerMessage, cx: &mut Context<
         }
         M::DiscardRelease => app.session.tagger.discard_release(),
         M::CloseLookup => app.session.tagger.close_lookup(),
-        M::OpenReleasePage(id) => report_open(app, musicbrainz::open_release_page(&id)),
+        M::OpenReleasePage(id) => report_open(app, tagger_lookup::open_release_page(&id)),
         M::OpenRecordingPage(id) => report_open(app, musicbrainz::open_recording_page(&id)),
         M::OpenAcoustIdPage(id) => report_open(app, acoustid::open_track_page(&id)),
         M::AddAsRelease(cluster) => start_seed(app, cluster, cx),

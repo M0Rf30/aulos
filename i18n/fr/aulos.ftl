@@ -621,10 +621,10 @@ tagger-lookup-artist = Artiste
 tagger-lookup-album = Titre de l'album ou de la sortie
 tagger-lookup-barcode = Code-barres
 tagger-lookup-catalog-number = Numéro de catalogue
-tagger-lookup-release-id = Identifiant de sortie ou URL MusicBrainz
+tagger-lookup-release-id = Identifiant de sortie ou lien
 tagger-lookup-search = Rechercher
 tagger-lookup-idle = Saisissez un artiste et un album, puis lancez la recherche.
-tagger-lookup-searching = Recherche sur MusicBrainz…
+tagger-lookup-searching = Recherche…
 tagger-lookup-failed = La recherche a échoué : { $error }
 tagger-lookup-none = Aucune sortie trouvée. Ajustez l'artiste ou l'album et relancez la recherche.
 tagger-lookup-tracks =
@@ -644,6 +644,7 @@ tagger-lookup-unused =
 tagger-lookup-unmatched = Non associés : { $files }
 tagger-lookup-unmatched-more = Non associés : { $files } et { $more } de plus
 tagger-lookup-open = Ouvrir sur MusicBrainz
+tagger-lookup-open-discogs = Ouvrir sur Discogs
 tagger-lookup-discard = Abandonner la sortie
 tagger-lookup-close = Fermer
 tagger-lookup-cover-loading = Récupération de la pochette avant…
@@ -836,7 +837,8 @@ tagger-notice-keyring-failed = Impossible de lire votre clé AcoustID dans le tr
 tagger-task-failed = Une tâche en arrière-plan a échoué : { $error }
 tagger-fingerprint-failed = Le calcul de l'empreinte a échoué.
 tagger-scan-no-key = Aucune clé d'application AcoustID n'est configurée.
-tagger-lookup-bad-release-id = « { $id } » n’est pas un identifiant de sortie MusicBrainz.
+tagger-lookup-bad-release-id = « { $id } » n’est pas un identifiant de sortie.
+tagger-discogs-no-token = La recherche sur Discogs nécessite un jeton d’accès personnel. Ajoutez-en un dans Réglages → Éditeur d’étiquettes.
 tagger-cover-too-large = La pochette dépasse 20 Mio.
 tagger-cover-not-an-image = Cover Art Archive a répondu par autre chose qu’une image.
 
@@ -1637,6 +1639,10 @@ settings-acoustid-user-desc-stored = Votre propre clé est stockée dans le trou
 settings-acoustid-user-desc-optional = Facultatif. Permet de soumettre des empreintes. Stockée dans le trousseau système, jamais dans le fichier de réglages.
 settings-acoustid-user-desc-checking = Vérification du trousseau système…
 settings-acoustid-user-hint = Clé utilisateur
+settings-discogs-title = Jeton Discogs
+settings-discogs-desc-stored = Votre jeton personnel est enregistré dans le trousseau du système. Saisissez-en un nouveau pour le remplacer, ou enregistrez un champ vide pour le supprimer.
+settings-discogs-desc-missing = Nécessaire pour chercher sur Discogs ; créez-le dans les paramètres développeur de Discogs. Enregistré dans le trousseau du système, jamais dans le fichier de réglages.
+settings-discogs-hint = Jeton personnel
 settings-caa-title = Préférer les pochettes de Cover Art Archive
 settings-caa-desc = Lors de l’application d’une sortie MusicBrainz dans l’éditeur de tags.
 
@@ -2009,6 +2015,7 @@ tagger-ui-cover-fetch-hint = Recherchez d’abord une sortie pour récupérer sa
 
 ## lookup
 tagger-ui-lookup-caps-musicbrainz = SORTIES MUSICBRAINZ
+tagger-ui-lookup-caps-discogs = SORTIES DISCOGS
 tagger-ui-lookup-caps-acoustid = RÉSULTAT ACOUSTID
 tagger-ui-lookup-cover-off = La pochette de face n’est pas récupérée automatiquement (voir les Réglages). Utilisez « Récupérer la pochette » ci-dessous.
 

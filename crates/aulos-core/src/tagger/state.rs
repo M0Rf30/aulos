@@ -31,7 +31,7 @@ use tagcore::file::Container;
 use tagcore::fingerprint::Fingerprint;
 use tagcore::keys::{self, KNOWN_KEYS};
 use tagcore::mb::ReleaseVersion;
-use tagcore::release::Artwork;
+use tagcore::release::{Artwork, ReleaseId, Source};
 use tagcore::settings::MetadataSettings;
 use tagcore::{CoverImage, ImageType, Metadata, Release, ReleaseCandidate};
 
@@ -98,6 +98,8 @@ pub struct LoadRequest {
 #[derive(Debug, Clone)]
 pub struct SearchRequest {
     pub request: u64,
+    /// The catalogue to search.
+    pub provider: Source,
     pub query: LookupQuery,
     /// What the candidates are scored against.
     pub context: lookup::Context,
@@ -122,13 +124,24 @@ pub struct VersionsRequest {
     pub cancel: CancelToken,
 }
 
-/// Cover Art Archive images to fetch.
+/// Where a release's cover art is fetched from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CoverSource {
+    /// The Cover Art Archive: the release's images, and the release group's
+    /// front cover standing in for a missing one.
+    Archive {
+        release_id: String,
+        release_group_id: Option<String>,
+    },
+    /// The primary image of a Discogs release.
+    Discogs { url: String },
+}
+
+/// Cover art to fetch.
 #[derive(Debug, Clone)]
 pub struct CoverRequest {
     pub request: u64,
-    pub release_id: String,
-    /// The release group whose front cover stands in for a missing one.
-    pub release_group_id: Option<String>,
+    pub source: CoverSource,
     pub settings: CoverSettings,
     pub cancel: CancelToken,
 }
@@ -264,6 +277,9 @@ enum CoverTarget {
 #[derive(Debug)]
 pub struct LookupState {
     pub source: LookupSource,
+    /// The catalogue searched: MusicBrainz, or Discogs when the user took
+    /// the search there (or pasted a Discogs release link).
+    pub provider: Source,
     /// The files the lookup is for, in display order.
     pub targets: Vec<FileId>,
     /// The search terms (editable before searching again).
@@ -333,6 +349,16 @@ impl Drop for LookupState {
         self.cover_cancel.cancel();
         self.versions_cancel.cancel();
     }
+}
+
+/// The image of a Discogs release that serves as its front cover: the
+/// primary one, else the first.
+fn discogs_cover_url(images: &[(String, bool)]) -> Option<String> {
+    images
+        .iter()
+        .find(|(_, primary)| *primary)
+        .or_else(|| images.first())
+        .map(|(url, _)| url.clone())
 }
 
 /// Stops what `token` guards and hands out a fresh token for the next job.
@@ -1727,6 +1753,7 @@ impl TaggerState {
         let request = self.request_id();
         self.lookup = Some(LookupState {
             source: LookupSource::Search,
+            provider: Source::MusicBrainz,
             targets,
             artist: query.artist.clone(),
             album: query.album.clone(),
@@ -1802,14 +1829,36 @@ impl TaggerState {
             lookup.candidates = Remote::Idle;
             return None;
         }
+        // A pasted release link says which catalogue it belongs to.
+        if let Some(id) = ReleaseId::parse(&query.release_id) {
+            lookup.provider = id.source;
+        }
         lookup.search_request = request;
         lookup.candidates = Remote::Loading;
         Some(SearchRequest {
             request,
+            provider: lookup.provider,
             query,
             context,
             cancel: renew(&mut lookup.search_cancel),
         })
+    }
+
+    /// Searches `provider`'s catalogue instead; the candidates of the other
+    /// one are dropped. `None` when it is already the one searched.
+    pub fn set_provider(&mut self, provider: Source) -> Option<SearchRequest> {
+        let lookup = self.lookup.as_mut()?;
+        if lookup.provider == provider {
+            return None;
+        }
+        lookup.provider = provider;
+        // The pasted link, if any, was for the other catalogue.
+        if ReleaseId::parse(&lookup.release_id).is_some_and(|id| id.source != provider) {
+            lookup.release_id.clear();
+        }
+        renew(&mut lookup.search_cancel);
+        lookup.candidates = Remote::Idle;
+        self.search_now()
     }
 
     /// Sets the barcode the search looks for (digits; empty to ignore it).
@@ -2050,14 +2099,32 @@ impl TaggerState {
         }
         let release = lookup.release.ready()?;
         let settings = &self.settings.cover;
-        let Artwork::CoverArtArchive {
-            release_group_id,
-            archive,
-            ..
-        } = &release.artwork
-        else {
-            lookup.cover = Remote::Ready(None);
-            return None;
+        let (release_group_id, archive) = match &release.artwork {
+            Artwork::CoverArtArchive {
+                release_group_id,
+                archive,
+                ..
+            } => (release_group_id, archive),
+            Artwork::Discogs(images) => {
+                let Some(url) = discogs_cover_url(images) else {
+                    lookup.cover = Remote::Ready(None);
+                    return None;
+                };
+                let covers = CoverRequest {
+                    request,
+                    source: CoverSource::Discogs { url },
+                    settings: settings.clone(),
+                    cancel: renew(&mut lookup.cover_cancel),
+                };
+                lookup.cover = Remote::Loading;
+                lookup.cover_target = CoverTarget::Matched;
+                lookup.cover_request = request;
+                return Some(covers);
+            }
+            Artwork::None => {
+                lookup.cover = Remote::Ready(None);
+                return None;
+            }
         };
         let has_front = archive.is_some_and(|a| a.front);
         let wants_more = !settings.extra_types.is_empty() && archive.is_some_and(|a| a.count > 0);
@@ -2068,8 +2135,10 @@ impl TaggerState {
         }
         let covers = CoverRequest {
             request,
-            release_id: release.id.id.clone(),
-            release_group_id: release_group_id.clone(),
+            source: CoverSource::Archive {
+                release_id: release.id.id.clone(),
+                release_group_id: release_group_id.clone(),
+            },
             settings: settings.clone(),
             cancel: renew(&mut lookup.cover_cancel),
         };
@@ -2098,20 +2167,24 @@ impl TaggerState {
             Remote::Idle | Remote::Failed(_) => {}
         }
         let release = lookup.release.ready()?;
-        let release_id = release.id.id.clone();
-        let release_group_id = match &release.artwork {
+        let source = match &release.artwork {
             Artwork::CoverArtArchive {
                 release_group_id, ..
-            } => release_group_id.clone(),
-            _ => None,
+            } => CoverSource::Archive {
+                release_id: release.id.id.clone(),
+                release_group_id: release_group_id.clone(),
+            },
+            Artwork::Discogs(images) => CoverSource::Discogs {
+                url: discogs_cover_url(images)?,
+            },
+            Artwork::None => return None,
         };
         lookup.cover = Remote::Loading;
         lookup.cover_target = CoverTarget::Selection;
         lookup.cover_request = request;
         Some(CoverRequest {
             request,
-            release_id,
-            release_group_id,
+            source,
             settings: self.settings.cover.clone(),
             cancel: renew(&mut lookup.cover_cancel),
         })
@@ -2454,6 +2527,7 @@ impl TaggerState {
         let request = self.request_id();
         self.lookup = Some(LookupState {
             source: LookupSource::AcoustId,
+            provider: Source::MusicBrainz,
             targets,
             artist: query.artist,
             album: query.album,
@@ -3615,6 +3689,69 @@ mod tests {
         assert_eq!(state.lookup().unwrap().extra_covers.len(), 2);
     }
 
+    #[test]
+    fn switching_catalogue_drops_the_candidates_and_searches_the_other_one() {
+        let mut state = moderat_state();
+        let first = state.begin_lookup().unwrap();
+        assert_eq!(first.provider, Source::MusicBrainz);
+        state.finish_search(first.request, Ok(vec![candidate()]));
+
+        assert!(state.set_provider(Source::MusicBrainz).is_none());
+        let discogs = state.set_provider(Source::Discogs).unwrap();
+        assert_eq!(discogs.provider, Source::Discogs);
+        assert!(state.lookup().unwrap().candidates.is_loading());
+        // The MusicBrainz search that was in flight is stopped and ignored.
+        assert!(first.cancel.is_cancelled());
+        state.finish_search(first.request, Ok(vec![candidate()]));
+        assert!(state.lookup().unwrap().candidates.is_loading());
+    }
+
+    #[test]
+    fn a_pasted_release_link_picks_its_catalogue() {
+        let mut state = moderat_state();
+        state.begin_lookup().unwrap();
+        state.set_query_release_id("https://www.discogs.com/release/1234-Moderat-II".into());
+        let request = state.search_again().unwrap();
+        assert_eq!(request.provider, Source::Discogs);
+        assert_eq!(state.lookup().unwrap().provider, Source::Discogs);
+
+        // Going back to MusicBrainz leaves the Discogs link behind.
+        let request = state.set_provider(Source::MusicBrainz).unwrap();
+        assert!(request.query.release_id.is_empty());
+
+        state.set_query_release_id("00398749-1816-4c98-8a39-377627740365".into());
+        assert_eq!(state.search_again().unwrap().provider, Source::MusicBrainz);
+    }
+
+    #[test]
+    fn a_discogs_release_takes_its_primary_image_as_the_cover() {
+        let mut state = moderat_state();
+        state.begin_lookup().unwrap();
+        let req = state.choose_release("1234").unwrap();
+        let mut release = fixture_release();
+        release.artwork = Artwork::Discogs(vec![
+            ("https://i.discogs.com/second".into(), false),
+            ("https://i.discogs.com/primary".into(), true),
+        ]);
+        state.finish_release(req.request, Ok(release), false);
+        let cover = state.take_cover_request(true).unwrap();
+        assert_eq!(
+            cover.source,
+            CoverSource::Discogs {
+                url: "https://i.discogs.com/primary".into()
+            }
+        );
+
+        let mut state = moderat_state();
+        state.begin_lookup().unwrap();
+        let req = state.choose_release("1234").unwrap();
+        let mut bare = fixture_release();
+        bare.artwork = Artwork::Discogs(Vec::new());
+        state.finish_release(req.request, Ok(bare), false);
+        assert!(state.take_cover_request(true).is_none());
+        assert!(matches!(state.lookup().unwrap().cover, Remote::Ready(None)));
+    }
+
     fn version(id: &str) -> ReleaseVersion {
         ReleaseVersion {
             id: id.into(),
@@ -3703,7 +3840,13 @@ mod tests {
             false,
         );
         let cover_req = state.take_cover_request(true).unwrap();
-        assert_eq!(cover_req.release_group_id.as_deref(), Some("group-1"));
+        assert_eq!(
+            cover_req.source,
+            CoverSource::Archive {
+                release_id: "00398749-1816-4c98-8a39-377627740365".into(),
+                release_group_id: Some("group-1".into()),
+            }
+        );
 
         let mut off = TaggerSettings::default();
         off.cover.release_group_fallback = false;

@@ -621,10 +621,10 @@ tagger-lookup-artist = Künstler
 tagger-lookup-album = Album- oder Release-Titel
 tagger-lookup-barcode = Barcode
 tagger-lookup-catalog-number = Katalognummer
-tagger-lookup-release-id = Release-ID oder MusicBrainz-URL
+tagger-lookup-release-id = Release-ID oder Link
 tagger-lookup-search = Suchen
 tagger-lookup-idle = Künstler und Album eingeben, dann suchen.
-tagger-lookup-searching = MusicBrainz wird durchsucht…
+tagger-lookup-searching = Suche läuft …
 tagger-lookup-failed = Die Suche ist fehlgeschlagen: { $error }
 tagger-lookup-none = Kein Release gefunden. Künstler oder Album anpassen und erneut suchen.
 tagger-lookup-tracks =
@@ -644,6 +644,7 @@ tagger-lookup-unused =
 tagger-lookup-unmatched = Nicht zugeordnet: { $files }
 tagger-lookup-unmatched-more = Nicht zugeordnet: { $files } und { $more } weitere
 tagger-lookup-open = Auf MusicBrainz öffnen
+tagger-lookup-open-discogs = Auf Discogs öffnen
 tagger-lookup-discard = Release verwerfen
 tagger-lookup-close = Schließen
 tagger-lookup-cover-loading = Frontcover wird abgerufen…
@@ -836,7 +837,8 @@ tagger-notice-keyring-failed = AcoustID-Schlüssel konnte nicht aus dem Schlüss
 tagger-task-failed = Eine Hintergrundaufgabe ist fehlgeschlagen: { $error }
 tagger-fingerprint-failed = Die Fingerabdruck-Berechnung ist fehlgeschlagen.
 tagger-scan-no-key = Es ist kein AcoustID-Anwendungsschlüssel eingerichtet.
-tagger-lookup-bad-release-id = „{ $id }“ ist keine MusicBrainz-Release-ID.
+tagger-lookup-bad-release-id = „{ $id }“ ist keine Release-ID.
+tagger-discogs-no-token = Für die Discogs-Suche ist ein persönliches Zugriffstoken nötig. Füge eines unter Einstellungen → Tag-Editor hinzu.
 tagger-cover-too-large = Das Cover ist größer als 20 MiB.
 tagger-cover-not-an-image = Das Cover Art Archive hat etwas geliefert, das kein Bild ist.
 
@@ -1636,6 +1638,10 @@ settings-acoustid-user-desc-stored = Dein eigener Schlüssel ist im System-Schl�
 settings-acoustid-user-desc-optional = Optional. Ermöglicht das Übermitteln von Fingerabdrücken. Wird im System-Schlüsselbund gespeichert, nie in der Einstellungsdatei.
 settings-acoustid-user-desc-checking = System-Schlüsselbund wird geprüft…
 settings-acoustid-user-hint = Benutzerschlüssel
+settings-discogs-title = Discogs-Token
+settings-discogs-desc-stored = Dein persönliches Token ist im System-Schlüsselbund gespeichert. Gib ein neues ein, um es zu ersetzen, oder speichere ein leeres Feld, um es zu löschen.
+settings-discogs-desc-missing = Nötig für die Suche auf Discogs; du erstellst es in den Entwicklereinstellungen von Discogs. Wird im System-Schlüsselbund gespeichert, nie in der Einstellungsdatei.
+settings-discogs-hint = Persönliches Token
 settings-caa-title = Cover aus dem Cover Art Archive bevorzugen
 settings-caa-desc = Beim Anwenden einer MusicBrainz-Veröffentlichung im Tag-Editor.
 
@@ -2007,6 +2013,7 @@ tagger-ui-cover-fetch-hint = Schlage zuerst eine Veröffentlichung nach, um ihr 
 
 ## lookup
 tagger-ui-lookup-caps-musicbrainz = MUSICBRAINZ-VERÖFFENTLICHUNGEN
+tagger-ui-lookup-caps-discogs = DISCOGS-VERÖFFENTLICHUNGEN
 tagger-ui-lookup-caps-acoustid = ACOUSTID-ERGEBNIS
 tagger-ui-lookup-cover-off = Das Frontcover wird nicht automatisch abgerufen (siehe Einstellungen). Verwende unten „Cover abrufen“.
 

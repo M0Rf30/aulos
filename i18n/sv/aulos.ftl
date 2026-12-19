@@ -621,10 +621,10 @@ tagger-lookup-artist = Artist
 tagger-lookup-album = Album- eller utgåvetitel
 tagger-lookup-barcode = Streckkod
 tagger-lookup-catalog-number = Katalognummer
-tagger-lookup-release-id = Utgåve-id eller MusicBrainz-URL
+tagger-lookup-release-id = Utgåve-id eller länk
 tagger-lookup-search = Sök
 tagger-lookup-idle = Skriv en artist och ett album och sök sedan.
-tagger-lookup-searching = Söker på MusicBrainz…
+tagger-lookup-searching = Söker …
 tagger-lookup-failed = Sökningen misslyckades: { $error }
 tagger-lookup-none = Ingen utgåva hittades. Justera artisten eller albumet och sök igen.
 tagger-lookup-tracks =
@@ -644,6 +644,7 @@ tagger-lookup-unused =
 tagger-lookup-unmatched = Ej matchade: { $files }
 tagger-lookup-unmatched-more = Ej matchade: { $files } och { $more } till
 tagger-lookup-open = Öppna på MusicBrainz
+tagger-lookup-open-discogs = Öppna på Discogs
 tagger-lookup-discard = Kasta utgåva
 tagger-lookup-close = Stäng
 tagger-lookup-cover-loading = Hämtar framsidan…
@@ -836,7 +837,8 @@ tagger-notice-keyring-failed = Kunde inte läsa din AcoustID-nyckel från nyckel
 tagger-task-failed = En bakgrundsuppgift misslyckades: { $error }
 tagger-fingerprint-failed = Det gick inte att beräkna fingeravtrycket.
 tagger-scan-no-key = Ingen AcoustID-programnyckel är konfigurerad.
-tagger-lookup-bad-release-id = ”{ $id }” är inget MusicBrainz-utgivnings-id.
+tagger-lookup-bad-release-id = ”{ $id }” är inget utgivnings-id.
+tagger-discogs-no-token = Sökning på Discogs kräver en personlig åtkomsttoken. Lägg till en i Inställningar → Taggredigerare.
 tagger-cover-too-large = Omslaget är större än 20 MiB.
 tagger-cover-not-an-image = Cover Art Archive svarade med något som inte är en bild.
 
@@ -1636,6 +1638,10 @@ settings-acoustid-user-desc-stored = Din egen nyckel lagras i systemets nyckelri
 settings-acoustid-user-desc-optional = Valfri. Låter dig skicka in fingeravtryck. Lagras i systemets nyckelring, aldrig i inställningsfilen.
 settings-acoustid-user-desc-checking = Kontrollerar systemets nyckelring…
 settings-acoustid-user-hint = Användarnyckel
+settings-discogs-title = Discogs-token
+settings-discogs-desc-stored = Din personliga token finns i systemets nyckelring. Ange en ny för att ersätta den, eller spara ett tomt fält för att ta bort den.
+settings-discogs-desc-missing = Behövs för att söka på Discogs; skapa en i Discogs utvecklarinställningar. Sparas i systemets nyckelring, aldrig i inställningsfilen.
+settings-discogs-hint = Personlig token
 settings-caa-title = Föredra omslag från Cover Art Archive
 settings-caa-desc = När en MusicBrainz-utgåva tillämpas i taggredigeraren.
 
@@ -2007,6 +2013,7 @@ tagger-ui-cover-fetch-hint = Slå först upp en utgåva för att hämta dess fra
 
 ## lookup
 tagger-ui-lookup-caps-musicbrainz = MUSICBRAINZ-UTGÅVOR
+tagger-ui-lookup-caps-discogs = DISCOGS-UTGÅVOR
 tagger-ui-lookup-caps-acoustid = ACOUSTID-RESULTAT
 tagger-ui-lookup-cover-off = Framsidan hämtas inte automatiskt (se Inställningar). Använd ”Hämta omslag” nedan.
 

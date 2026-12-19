@@ -621,10 +621,10 @@ tagger-lookup-artist = Artist
 tagger-lookup-album = Album or release title
 tagger-lookup-barcode = Barcode
 tagger-lookup-catalog-number = Catalog number
-tagger-lookup-release-id = Release id or MusicBrainz URL
+tagger-lookup-release-id = Release id or link
 tagger-lookup-search = Search
 tagger-lookup-idle = Type an artist and an album, then search.
-tagger-lookup-searching = Searching MusicBrainz…
+tagger-lookup-searching = Searching…
 tagger-lookup-failed = The search failed: { $error }
 tagger-lookup-none = No release found. Adjust the artist or album and search again.
 tagger-lookup-tracks =
@@ -644,6 +644,7 @@ tagger-lookup-unused =
 tagger-lookup-unmatched = Not matched: { $files }
 tagger-lookup-unmatched-more = Not matched: { $files } and { $more } more
 tagger-lookup-open = Open on MusicBrainz
+tagger-lookup-open-discogs = Open on Discogs
 tagger-lookup-discard = Discard release
 tagger-lookup-close = Close
 tagger-lookup-cover-loading = Fetching the front cover…
@@ -836,7 +837,8 @@ tagger-notice-keyring-failed = Couldn't read your AcoustID key from the keyring:
 tagger-task-failed = A background task failed: { $error }
 tagger-fingerprint-failed = The fingerprinting task failed.
 tagger-scan-no-key = No AcoustID application key is configured.
-tagger-lookup-bad-release-id = “{ $id }” is not a MusicBrainz release id.
+tagger-lookup-bad-release-id = “{ $id }” is not a release id.
+tagger-discogs-no-token = Searching Discogs needs a personal access token. Add one in Settings → Tag editor.
 tagger-cover-too-large = The cover art is larger than 20 MiB.
 tagger-cover-not-an-image = The Cover Art Archive answered with something that is not an image.
 
@@ -1636,6 +1638,10 @@ settings-acoustid-user-desc-stored = Your own key is stored in the system keyrin
 settings-acoustid-user-desc-optional = Optional. Lets you submit fingerprints. Stored in the system keyring, never in the settings file.
 settings-acoustid-user-desc-checking = Checking the system keyring…
 settings-acoustid-user-hint = User key
+settings-discogs-title = Discogs token
+settings-discogs-desc-stored = Your personal token is stored in the system keyring. Enter a new one to replace it, or save an empty field to delete it.
+settings-discogs-desc-missing = Needed to search Discogs; create one in your Discogs developer settings. Stored in the system keyring, never in the settings file.
+settings-discogs-hint = Personal access token
 settings-caa-title = Prefer Cover Art Archive covers
 settings-caa-desc = When applying a MusicBrainz release in the tag editor.
 
@@ -2008,6 +2014,7 @@ tagger-ui-cover-fetch-hint = Look up a release first to fetch its front cover fr
 
 ## lookup
 tagger-ui-lookup-caps-musicbrainz = MUSICBRAINZ RELEASES
+tagger-ui-lookup-caps-discogs = DISCOGS RELEASES
 tagger-ui-lookup-caps-acoustid = ACOUSTID RESULT
 tagger-ui-lookup-cover-off = The front cover is not fetched automatically (see Settings). Use “Fetch cover” below.
 

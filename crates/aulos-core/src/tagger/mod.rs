@@ -43,12 +43,13 @@ pub use file::{AcoustIdHit, FileId, FileStatus, SubmissionState, TagFile, TrackA
 pub use message::{TaggerEvent, TaggerMessage};
 pub use settings::TaggerSettings;
 pub use state::{
-    AddFieldDraft, AddFieldError, Confirm, EditPreview, FieldChange, LoadRequest, LoadedFile,
-    LookupSource, LookupState, MatchField, Notice, Remote, RenameJob, RenameSummary, SaveJob,
-    SaveMode, SaveSummary, ScanFileResult, ScanPhase, ScanStart, ScanState, ScanStep, SeedFile,
-    SubmitJob, SubmitResult, SubmitStart, TaggerState, VersionsRequest,
+    AddFieldDraft, AddFieldError, Confirm, CoverSource, EditPreview, FieldChange, LoadRequest,
+    LoadedFile, LookupSource, LookupState, MatchField, Notice, Remote, RenameJob, RenameSummary,
+    SaveJob, SaveMode, SaveSummary, ScanFileResult, ScanPhase, ScanStart, ScanState, ScanStep,
+    SeedFile, SubmitJob, SubmitResult, SubmitStart, TaggerState, VersionsRequest,
 };
 pub use tagcore::keys;
+pub use tagcore::release::Source;
 pub use tagcore::{ImageType, settings::MetadataSettings};
 
 use crate::library::Track;
@@ -56,6 +57,11 @@ use crate::library::Track;
 /// Keyring entry holding the user's own AcoustID API key (needed to submit
 /// fingerprints). The application key lives in `Config::acoustid_api_key`.
 pub const ACOUSTID_USER_KEY_ENTRY: &str = "acoustid-user-key";
+
+/// Keyring entry holding the user's Discogs personal access token (searching
+/// Discogs needs one; reading a release does not, but a token lifts the rate
+/// limit and unlocks the full-size images).
+pub const DISCOGS_TOKEN_ENTRY: &str = "discogs-token";
 
 /// Where users get an AcoustID application key.
 pub const ACOUSTID_NEW_APPLICATION_URL: &str = "https://acoustid.org/new-application";

@@ -231,12 +231,87 @@ pub fn search(
     Ok(rank(found, context, SEARCH_LIMIT as usize))
 }
 
-/// Fetches a MusicBrainz release with the editor's metadata preferences.
-pub fn fetch_release(mbid: &str, settings: &MetadataSettings) -> Result<Release, String> {
-    if !tagcore::mb::is_mbid(mbid) {
-        return Err(fl!("tagger-lookup-bad-release-id", id = mbid.to_owned()));
+/// Searches Discogs for the release of the files `context` describes: the
+/// release a pasted link names, else the album and artist. Discogs has no
+/// barcode or catalogue number search here, and its search needs the user's
+/// personal access token.
+pub fn search_discogs(
+    query: &LookupQuery,
+    context: &Context,
+    token: Option<&str>,
+    cancel: &CancelToken,
+) -> Result<Vec<ReleaseCandidate>, String> {
+    check(cancel)?;
+    let token = token.map(str::trim).filter(|t| !t.is_empty());
+    let mut found: Vec<(ReleaseCandidate, bool)> = Vec::new();
+    if let Some(id) = ReleaseId::parse(&query.release_id).filter(|id| id.source == Source::Discogs)
+    {
+        let release = tagcore::discogs::lookup_release(&id.id, token, &context.settings)
+            .map_err(|e| e.to_string())?;
+        found.push((
+            ReleaseCandidate {
+                id: release.id,
+                search_score: 100,
+                metadata: release.metadata,
+            },
+            true,
+        ));
     }
-    tagcore::mb::lookup_release(mbid, settings, None).map_err(|e| e.to_string())
+    let (album, artist) = (query.album.trim(), query.artist.trim());
+    if !album.is_empty() || !artist.is_empty() {
+        let token = token.ok_or_else(|| fl!("tagger-discogs-no-token"))?;
+        check(cancel)?;
+        let hits = tagcore::discogs::search_releases(
+            &tagcore::release::ReleaseQuery {
+                album: album.to_owned(),
+                artist: artist.to_owned(),
+                tracks: query.tracks,
+            },
+            SEARCH_LIMIT,
+            Some(token),
+        )
+        .map_err(|e| e.to_string())?;
+        found.extend(hits.into_iter().map(|c| (c, false)));
+    }
+    Ok(rank(found, context, SEARCH_LIMIT as usize))
+}
+
+/// Fetches a release with the editor's metadata preferences: a MusicBrainz
+/// id from MusicBrainz, a Discogs release number from Discogs (`token` is
+/// optional there).
+pub fn fetch_release(
+    id: &str,
+    settings: &MetadataSettings,
+    token: Option<&str>,
+) -> Result<Release, String> {
+    if tagcore::mb::is_mbid(id) {
+        return tagcore::mb::lookup_release(id, settings, None).map_err(|e| e.to_string());
+    }
+    if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) {
+        return tagcore::discogs::lookup_release(id, token, settings).map_err(|e| e.to_string());
+    }
+    Err(fl!("tagger-lookup-bad-release-id", id = id.to_owned()))
+}
+
+/// Opens a release's page in the default browser: MusicBrainz for an MBID,
+/// else Discogs.
+pub fn open_release_page(id: &str) -> Result<(), String> {
+    if tagcore::mb::is_mbid(id) {
+        return crate::online::musicbrainz::open_release_page(id);
+    }
+    let url = discogs_release_url(id)?;
+    crate::desktop::browser::open_in_browser(&url)
+}
+
+fn discogs_release_url(id: &str) -> Result<String, String> {
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(fl!("tagger-lookup-bad-release-id", id = id.to_owned()));
+    }
+    Ok(ReleaseId {
+        source: Source::Discogs,
+        id: id.to_owned(),
+    }
+    .url())
 }
 
 #[cfg(test)]
@@ -268,6 +343,47 @@ mod tests {
             file_count: 12,
             settings: MetadataSettings::default(),
         }
+    }
+
+    #[test]
+    fn searching_discogs_needs_a_token_but_an_empty_query_does_not() {
+        let cancel = CancelToken::new();
+        let query = LookupQuery {
+            album: "II".into(),
+            artist: "Moderat".into(),
+            ..LookupQuery::default()
+        };
+        for token in [None, Some(""), Some("  ")] {
+            let error = search_discogs(&query, &context(), token, &cancel).unwrap_err();
+            assert_eq!(error, fl!("tagger-discogs-no-token"));
+        }
+        let nothing = LookupQuery {
+            barcode: "0541493962631".into(),
+            ..LookupQuery::default()
+        };
+        assert!(
+            search_discogs(&nothing, &context(), None, &cancel)
+                .unwrap()
+                .is_empty()
+        );
+        cancel.cancel();
+        assert!(search_discogs(&query, &context(), Some("t"), &cancel).is_err());
+    }
+
+    #[test]
+    fn a_release_id_picks_the_catalogue_to_fetch_from() {
+        let settings = MetadataSettings::default();
+        for bad in ["", "not-an-id", "12ab"] {
+            assert_eq!(
+                fetch_release(bad, &settings, None).unwrap_err(),
+                fl!("tagger-lookup-bad-release-id", id = bad.to_owned())
+            );
+        }
+        assert_eq!(
+            discogs_release_url("1234").unwrap(),
+            "https://www.discogs.com/release/1234"
+        );
+        assert!(discogs_release_url("12/34").is_err());
     }
 
     #[test]

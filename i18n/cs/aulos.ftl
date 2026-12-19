@@ -699,10 +699,10 @@ tagger-lookup-artist = Interpret
 tagger-lookup-album = Album nebo název vydání
 tagger-lookup-barcode = Čárový kód
 tagger-lookup-catalog-number = Katalogové číslo
-tagger-lookup-release-id = ID vydání nebo adresa MusicBrainz
+tagger-lookup-release-id = ID vydání nebo odkaz
 tagger-lookup-search = Hledat
 tagger-lookup-idle = Zadejte interpreta a album a spusťte hledání.
-tagger-lookup-searching = Hledá se na MusicBrainz…
+tagger-lookup-searching = Hledá se…
 tagger-lookup-failed = Hledání se nezdařilo: { $error }
 tagger-lookup-none = Nenalezeno žádné vydání. Upravte interpreta nebo album a hledejte znovu.
 tagger-lookup-tracks =
@@ -726,6 +726,7 @@ tagger-lookup-unused =
 tagger-lookup-unmatched = Nepřiřazeno: { $files }
 tagger-lookup-unmatched-more = Nepřiřazeno: { $files } a { $more } dalších
 tagger-lookup-open = Otevřít na MusicBrainz
+tagger-lookup-open-discogs = Otevřít na Discogs
 tagger-lookup-discard = Zahodit vydání
 tagger-lookup-close = Zavřít
 tagger-lookup-cover-loading = Načítá se přední obal…
@@ -918,7 +919,8 @@ tagger-notice-keyring-failed = Nepodařilo se přečíst váš klíč AcoustID z
 tagger-task-failed = Úloha na pozadí selhala: { $error }
 tagger-fingerprint-failed = Úloha vytvoření otisku selhala.
 tagger-scan-no-key = Není nastaven aplikační klíč AcoustID.
-tagger-lookup-bad-release-id = „{ $id }“ není ID vydání MusicBrainz.
+tagger-lookup-bad-release-id = „{ $id }“ není ID vydání.
+tagger-discogs-no-token = Hledání na Discogs vyžaduje osobní přístupový token. Přidejte ho v Nastavení → Editor značek.
 tagger-cover-too-large = Obal je větší než 20 MiB.
 tagger-cover-not-an-image = Cover Art Archive odpověděl něčím, co není obrázek.
 
@@ -1770,6 +1772,10 @@ settings-acoustid-user-desc-stored = Váš vlastní klíč je uložen ve správc
 settings-acoustid-user-desc-optional = Volitelné. Umožňuje odesílat otisky. Uloženo ve správci klíčů systému, nikdy v souboru nastavení.
 settings-acoustid-user-desc-checking = Kontroluje se správce klíčů systému…
 settings-acoustid-user-hint = Uživatelský klíč
+settings-discogs-title = Token Discogs
+settings-discogs-desc-stored = Váš osobní token je uložen v systémové klíčence. Zadáním nového ho nahradíte, uložením prázdného pole ho smažete.
+settings-discogs-desc-missing = Potřebný pro hledání na Discogs; vytvoříte ho ve vývojářském nastavení Discogs. Ukládá se do systémové klíčenky, nikdy do souboru s nastavením.
+settings-discogs-hint = Osobní token
 settings-caa-title = Preferovat obaly z Cover Art Archive
 settings-caa-desc = Při použití vydání z MusicBrainz v editoru značek.
 
@@ -2165,6 +2171,7 @@ tagger-ui-cover-fetch-hint = Nejprve vyhledejte vydání, abyste mohli načíst 
 
 ## lookup
 tagger-ui-lookup-caps-musicbrainz = VYDÁNÍ MUSICBRAINZ
+tagger-ui-lookup-caps-discogs = VYDÁNÍ DISCOGS
 tagger-ui-lookup-caps-acoustid = VÝSLEDEK ACOUSTID
 tagger-ui-lookup-cover-off = Přední obal se nenačítá automaticky (viz Nastavení). Použijte níže „Načíst obal“.
 

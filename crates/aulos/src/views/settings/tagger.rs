@@ -98,6 +98,26 @@ pub fn tagger(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div 
         let effect = app.session.config.save_acoustid_user_key(key);
         app.run(effect, cx);
     }));
+    let discogs = app.session.config.discogs_token_stored;
+    let discogs_desc = match discogs {
+        Some(true) => aulos_core::fl!("settings-discogs-desc-stored"),
+        Some(false) => aulos_core::fl!("settings-discogs-desc-missing"),
+        None => aulos_core::fl!("settings-acoustid-user-desc-checking"),
+    };
+    let discogs_hint = if discogs == Some(true) {
+        "\u{2022}".repeat(8)
+    } else {
+        aulos_core::fl!("settings-discogs-hint")
+    };
+    let discogs_token = env.f.discogs_token.clone();
+    let discogs_save = Pill::new("discogs-save", aulos_core::fl!("save"), PillKind::Secondary)
+        .height(28.0)
+        .on_click(cx.listener(move |app, _, _, cx| {
+            let token = discogs_token.text().trim().to_owned();
+            discogs_token.clear(cx);
+            let effect = app.session.config.save_discogs_token(token);
+            app.run(effect, cx);
+        }));
     let caa = app.session.config.config.tagger_use_caa_cover;
     let settings = app.session.config.config.tagger.clone();
     let id3v2_at = ID3V2
@@ -171,6 +191,24 @@ pub fn tagger(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div 
                         .child(env.f.acoustid_user.field().placeholder(user_hint)),
                 )
                 .child(save),
+        ))
+        .child(row(
+            env,
+            aulos_core::fl!("settings-discogs-title"),
+            discogs_desc,
+            true,
+            330.0,
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(dp(10.0))
+                .child(
+                    div()
+                        .w(dp(240.0))
+                        .child(env.f.discogs_token.field().placeholder(discogs_hint)),
+                )
+                .child(discogs_save),
         ))
         .child(subhead(env, aulos_core::fl!("settings-tagger-writing")))
         .child(seg_row(

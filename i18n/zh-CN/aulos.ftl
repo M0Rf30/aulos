@@ -606,10 +606,10 @@ tagger-lookup-artist = 艺术家
 tagger-lookup-album = 专辑或发行版标题
 tagger-lookup-barcode = 条形码
 tagger-lookup-catalog-number = 目录编号
-tagger-lookup-release-id = 发行版 ID 或 MusicBrainz 网址
+tagger-lookup-release-id = 发行版 ID 或链接
 tagger-lookup-search = 搜索
 tagger-lookup-idle = 输入艺术家和专辑，然后搜索。
-tagger-lookup-searching = 正在搜索 MusicBrainz…
+tagger-lookup-searching = 正在搜索…
 tagger-lookup-failed = 搜索失败：{ $error }
 tagger-lookup-none = 未找到发行版。请调整艺术家或专辑后重新搜索。
 tagger-lookup-tracks =
@@ -627,6 +627,7 @@ tagger-lookup-unused =
 tagger-lookup-unmatched = 未匹配：{ $files }
 tagger-lookup-unmatched-more = 未匹配：{ $files }，另有 { $more } 个
 tagger-lookup-open = 在 MusicBrainz 上打开
+tagger-lookup-open-discogs = 在 Discogs 上打开
 tagger-lookup-discard = 放弃发行版
 tagger-lookup-close = 关闭
 tagger-lookup-cover-loading = 正在获取封面…
@@ -819,7 +820,8 @@ tagger-notice-keyring-failed = 无法从密钥环读取你的 AcoustID 密钥：
 tagger-task-failed = 后台任务失败：{ $error }
 tagger-fingerprint-failed = 指纹计算失败。
 tagger-scan-no-key = 未配置 AcoustID 应用密钥。
-tagger-lookup-bad-release-id = “{ $id }”不是 MusicBrainz 发行版 ID。
+tagger-lookup-bad-release-id = “{ $id }”不是发行版 ID。
+tagger-discogs-no-token = 在 Discogs 上搜索需要个人访问令牌。请在“设置 → 标签编辑器”中添加。
 tagger-cover-too-large = 封面超过 20 MiB。
 tagger-cover-not-an-image = Cover Art Archive 返回的内容不是图片。
 
@@ -1593,6 +1595,10 @@ settings-acoustid-user-desc-stored = 你自己的密钥存储在系统密钥环�
 settings-acoustid-user-desc-optional = 可选。用于提交指纹。存储在系统密钥环中，绝不会写入设置文件。
 settings-acoustid-user-desc-checking = 正在检查系统密钥环…
 settings-acoustid-user-hint = 用户密钥
+settings-discogs-title = Discogs 令牌
+settings-discogs-desc-stored = 你的个人令牌已保存在系统钥匙串中。输入新令牌可替换它，保存空白则删除。
+settings-discogs-desc-missing = 搜索 Discogs 时需要；可在 Discogs 的开发者设置中创建。保存在系统钥匙串中，不会写入设置文件。
+settings-discogs-hint = 个人令牌
 settings-caa-title = 优先使用 Cover Art Archive 封面
 settings-caa-desc = 在标签编辑器中应用 MusicBrainz 发行版时。
 
@@ -1952,6 +1958,7 @@ tagger-ui-cover-fetch-hint = 请先查找发行版，再从 Cover Art Archive �
 
 ## lookup
 tagger-ui-lookup-caps-musicbrainz = MUSICBRAINZ 发行版
+tagger-ui-lookup-caps-discogs = DISCOGS 发行版
 tagger-ui-lookup-caps-acoustid = ACOUSTID 结果
 tagger-ui-lookup-cover-off = 不会自动获取封面（见“设置”）。请使用下方的“获取封面”。
 

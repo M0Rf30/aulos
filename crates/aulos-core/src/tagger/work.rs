@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! The tag editor's background I/O: reading and writing tags, fingerprinting,
-//! MusicBrainz and AcoustID, and refreshing the library afterwards.
+//! MusicBrainz, Discogs and AcoustID, and refreshing the library afterwards.
 //!
 //! Every job is a plain future that resolves to the [`TaggerEvent`] the UI
 //! feeds back to [`super::TaggerState`]; the UI only decides how to run it.
@@ -18,7 +18,7 @@ use super::jobs::{self, LOAD_CHUNK};
 use super::lookup;
 use super::naming::{self, MoveOutcome, RenameOptions};
 use super::state::{
-    CoverRequest, ReleaseRequest, RenameJob, SearchRequest, SeedFile, VersionsRequest,
+    CoverRequest, CoverSource, ReleaseRequest, RenameJob, SearchRequest, SeedFile, VersionsRequest,
 };
 use super::{
     FileId, LoadRequest, LoadedFile, SaveJob, ScanFileResult, ScanStart, SubmitJob, SubmitResult,
@@ -31,6 +31,7 @@ use std::path::PathBuf;
 use tagcore::ImageType;
 use tagcore::acoustid::submit::{Submission, SubmissionTags};
 use tagcore::fingerprint::{self, Fingerprint};
+use tagcore::release::Source;
 use tokio::sync::Semaphore;
 
 /// Files being read at once (in chunks of [`LOAD_CHUNK`]).
@@ -175,16 +176,31 @@ async fn load_chunk(generation: u64, chunk: Vec<PathBuf>, cancel: CancelToken) -
 
 // --- MusicBrainz ----------------------------------------------------------------
 
+/// The user's Discogs token from the keyring; `None` when there is none.
+fn discogs_token() -> Result<Option<String>, String> {
+    crate::credentials::retrieve_password(super::DISCOGS_TOKEN_ENTRY)
+        .map(|token| token.filter(|t| !t.trim().is_empty()))
+        .map_err(|e| fl!("tagger-notice-keyring-failed", error = e))
+}
+
 /// Searches releases for a lookup.
 pub async fn search(request: SearchRequest) -> TaggerEvent {
     let SearchRequest {
         request,
+        provider,
         query,
         context,
         cancel,
     } = request;
     let token = cancel.clone();
-    let result = blocking_unless(&cancel, move || lookup::search(&query, &context, &token)).await;
+    let result = blocking_unless(&cancel, move || match provider {
+        Source::Discogs => {
+            let discogs = discogs_token()?;
+            lookup::search_discogs(&query, &context, discogs.as_deref(), &token)
+        }
+        Source::MusicBrainz => lookup::search(&query, &context, &token),
+    })
+    .await;
     TaggerEvent::SearchFinished { request, result }
 }
 
@@ -197,7 +213,12 @@ pub async fn release(request: ReleaseRequest) -> TaggerEvent {
         cancel,
     } = request;
     let result = blocking_unless(&cancel, move || {
-        lookup::fetch_release(&release_id, &settings)
+        let discogs = if tagcore::mb::is_mbid(&release_id) {
+            None
+        } else {
+            discogs_token()?
+        };
+        lookup::fetch_release(&release_id, &settings, discogs.as_deref())
     })
     .await;
     TaggerEvent::ReleaseFetched {
@@ -224,14 +245,19 @@ pub async fn versions(request: VersionsRequest) -> TaggerEvent {
 pub async fn cover(request: CoverRequest) -> TaggerEvent {
     let CoverRequest {
         request,
-        release_id,
-        release_group_id,
+        source,
         settings,
         cancel,
     } = request;
     let token = cancel.clone();
-    let result: Result<Covers, String> = blocking_unless(&cancel, move || {
-        cover::fetch(&release_id, release_group_id.as_deref(), &settings, &token)
+    let result: Result<Covers, String> = blocking_unless(&cancel, move || match source {
+        CoverSource::Archive {
+            release_id,
+            release_group_id,
+        } => cover::fetch(&release_id, release_group_id.as_deref(), &settings, &token),
+        CoverSource::Discogs { url } => {
+            cover::fetch_discogs(&url, discogs_token()?.as_deref(), &token)
+        }
     })
     .await;
     TaggerEvent::CoverFetched { request, result }

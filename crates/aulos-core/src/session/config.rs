@@ -17,6 +17,8 @@ pub enum ConfigEvent {
     /// Whether the user's AcoustID key is in the keyring (after a probe or a
     /// save/delete); `Err` when the keyring could not be read.
     AcoustidKeyStored(Result<bool, String>),
+    /// The same for the user's Discogs token.
+    DiscogsTokenStored(Result<bool, String>),
 }
 
 /// The loaded settings and how they are persisted.
@@ -30,6 +32,9 @@ pub struct ConfigState {
     /// Whether the user's AcoustID key is in the keyring; `None` until
     /// known.
     pub acoustid_key_stored: Option<bool>,
+    /// Whether the user's Discogs token is in the keyring; `None` until
+    /// known.
+    pub discogs_token_stored: Option<bool>,
 }
 
 impl ConfigState {
@@ -46,6 +51,7 @@ impl ConfigState {
             path,
             writer,
             acoustid_key_stored: None,
+            discogs_token_stored: None,
         }
     }
 
@@ -58,6 +64,7 @@ impl ConfigState {
             config,
             path: None,
             acoustid_key_stored: None,
+            discogs_token_stored: None,
         }
     }
 
@@ -78,7 +85,7 @@ impl ConfigState {
 
     /// Startup keyring work, off the UI thread: verifying/migrating the
     /// server passwords (only when some server has one) and probing whether
-    /// the AcoustID key is stored. Costs secret-service round trips, so it
+    /// the AcoustID key and the Discogs token are stored. Costs secret-service round trips, so it
     /// must not run before the first frame.
     pub fn startup_checks(&self) -> Effect<ConfigEvent> {
         let credentials = needs_credential_check(&self.config).then(|| {
@@ -108,7 +115,14 @@ impl ConfigState {
             },
             ConfigEvent::AcoustidKeyStored,
         );
-        Effect::batch(credentials.into_iter().chain([acoustid]))
+        let discogs = Effect::blocking(
+            || {
+                crate::credentials::retrieve_password(crate::tagger::DISCOGS_TOKEN_ENTRY)
+                    .map(|token| token.is_some_and(|t| !t.is_empty()))
+            },
+            ConfigEvent::DiscogsTokenStored,
+        );
+        Effect::batch(credentials.into_iter().chain([acoustid, discogs]))
     }
 
     /// Store (or, when `key` is empty, delete) the user's AcoustID key in
@@ -130,6 +144,24 @@ impl ConfigState {
         )
     }
 
+    /// Store (or, when `token` is empty, delete) the user's Discogs token in
+    /// the keyring.
+    pub fn save_discogs_token(&mut self, token: String) -> Effect<ConfigEvent> {
+        self.discogs_token_stored = None;
+        Effect::blocking(
+            move || {
+                let entry = crate::tagger::DISCOGS_TOKEN_ENTRY;
+                if token.is_empty() {
+                    crate::credentials::delete_password(entry).map(|()| false)
+                } else {
+                    crate::credentials::store_required_secret("Discogs token", entry, &token)
+                        .map(|()| true)
+                }
+            },
+            ConfigEvent::DiscogsTokenStored,
+        )
+    }
+
     /// Apply the result of a background keyring job; persists config changes
     /// the credential check asked for.
     pub fn apply_event(&mut self, event: ConfigEvent) {
@@ -143,6 +175,11 @@ impl ConfigState {
             ConfigEvent::AcoustidKeyStored(Err(e)) => {
                 tracing::warn!("AcoustID key keyring access failed: {e}");
                 self.acoustid_key_stored = Some(false);
+            }
+            ConfigEvent::DiscogsTokenStored(Ok(stored)) => self.discogs_token_stored = Some(stored),
+            ConfigEvent::DiscogsTokenStored(Err(e)) => {
+                tracing::warn!("Discogs token keyring access failed: {e}");
+                self.discogs_token_stored = Some(false);
             }
         }
     }

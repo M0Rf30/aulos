@@ -621,10 +621,10 @@ tagger-lookup-artist = Artista
 tagger-lookup-album = Título do álbum ou lançamento
 tagger-lookup-barcode = Código de barras
 tagger-lookup-catalog-number = Número de catálogo
-tagger-lookup-release-id = ID do lançamento ou URL do MusicBrainz
+tagger-lookup-release-id = ID do lançamento ou link
 tagger-lookup-search = Pesquisar
 tagger-lookup-idle = Digite um artista e um álbum e pesquise.
-tagger-lookup-searching = Pesquisando no MusicBrainz…
+tagger-lookup-searching = Pesquisando…
 tagger-lookup-failed = A pesquisa falhou: { $error }
 tagger-lookup-none = Nenhum lançamento encontrado. Ajuste o artista ou o álbum e pesquise novamente.
 tagger-lookup-tracks =
@@ -644,6 +644,7 @@ tagger-lookup-unused =
 tagger-lookup-unmatched = Não associados: { $files }
 tagger-lookup-unmatched-more = Não associados: { $files } e mais { $more }
 tagger-lookup-open = Abrir no MusicBrainz
+tagger-lookup-open-discogs = Abrir no Discogs
 tagger-lookup-discard = Descartar lançamento
 tagger-lookup-close = Fechar
 tagger-lookup-cover-loading = Buscando a capa frontal…
@@ -836,7 +837,8 @@ tagger-notice-keyring-failed = Não foi possível ler sua chave do AcoustID no c
 tagger-task-failed = Uma tarefa em segundo plano falhou: { $error }
 tagger-fingerprint-failed = Falha ao calcular a impressão digital.
 tagger-scan-no-key = Nenhuma chave de aplicativo do AcoustID está configurada.
-tagger-lookup-bad-release-id = “{ $id }” não é um id de lançamento do MusicBrainz.
+tagger-lookup-bad-release-id = “{ $id }” não é um id de lançamento.
+tagger-discogs-no-token = A busca no Discogs exige um token de acesso pessoal. Adicione um em Configurações → Editor de tags.
 tagger-cover-too-large = A capa tem mais de 20 MiB.
 tagger-cover-not-an-image = O Cover Art Archive respondeu com algo que não é uma imagem.
 
@@ -1638,6 +1640,10 @@ settings-acoustid-user-desc-stored = Sua chave própria está armazenada no chav
 settings-acoustid-user-desc-optional = Opcional. Permite enviar impressões digitais. Armazenada no chaveiro do sistema, nunca no arquivo de configurações.
 settings-acoustid-user-desc-checking = Verificando o chaveiro do sistema…
 settings-acoustid-user-hint = Chave de usuário
+settings-discogs-title = Token do Discogs
+settings-discogs-desc-stored = Seu token pessoal está guardado no chaveiro do sistema. Digite um novo para substituí-lo ou salve o campo vazio para excluí-lo.
+settings-discogs-desc-missing = Necessário para buscar no Discogs; crie um nas configurações de desenvolvedor do Discogs. Guardado no chaveiro do sistema, nunca no arquivo de configurações.
+settings-discogs-hint = Token pessoal
 settings-caa-title = Preferir capas do Cover Art Archive
 settings-caa-desc = Ao aplicar um lançamento do MusicBrainz no editor de tags.
 
@@ -2009,6 +2015,7 @@ tagger-ui-cover-fetch-hint = Pesquise um lançamento primeiro para buscar a capa
 
 ## lookup
 tagger-ui-lookup-caps-musicbrainz = LANÇAMENTOS DO MUSICBRAINZ
+tagger-ui-lookup-caps-discogs = LANÇAMENTOS DO DISCOGS
 tagger-ui-lookup-caps-acoustid = RESULTADO DO ACOUSTID
 tagger-ui-lookup-cover-off = A capa frontal não é buscada automaticamente (veja Configurações). Use “Buscar capa” abaixo.
 

@@ -603,10 +603,10 @@ tagger-lookup-artist = 아티스트
 tagger-lookup-album = 앨범 또는 릴리스 제목
 tagger-lookup-barcode = 바코드
 tagger-lookup-catalog-number = 카탈로그 번호
-tagger-lookup-release-id = 릴리스 ID 또는 MusicBrainz URL
+tagger-lookup-release-id = 릴리스 ID 또는 링크
 tagger-lookup-search = 검색
 tagger-lookup-idle = 아티스트와 앨범을 입력한 다음 검색하세요.
-tagger-lookup-searching = MusicBrainz에서 검색 중…
+tagger-lookup-searching = 검색 중…
 tagger-lookup-failed = 검색에 실패했습니다: { $error }
 tagger-lookup-none = 릴리스를 찾을 수 없습니다. 아티스트나 앨범을 수정한 후 다시 검색하세요.
 tagger-lookup-tracks =
@@ -624,6 +624,7 @@ tagger-lookup-unused =
 tagger-lookup-unmatched = 일치하지 않음: { $files }
 tagger-lookup-unmatched-more = 일치하지 않음: { $files } 외 { $more }개
 tagger-lookup-open = MusicBrainz에서 열기
+tagger-lookup-open-discogs = Discogs에서 열기
 tagger-lookup-discard = 릴리스 버리기
 tagger-lookup-close = 닫기
 tagger-lookup-cover-loading = 앞면 커버를 가져오는 중…
@@ -816,7 +817,8 @@ tagger-notice-keyring-failed = 키링에서 AcoustID 키를 읽을 수 없습니
 tagger-task-failed = 백그라운드 작업이 실패했습니다: { $error }
 tagger-fingerprint-failed = 핑거프린트 계산에 실패했습니다.
 tagger-scan-no-key = AcoustID 애플리케이션 키가 설정되어 있지 않습니다.
-tagger-lookup-bad-release-id = “{ $id }”은(는) MusicBrainz 릴리스 ID가 아닙니다.
+tagger-lookup-bad-release-id = “{ $id }”은(는) 릴리스 ID가 아닙니다.
+tagger-discogs-no-token = Discogs 검색에는 개인 액세스 토큰이 필요합니다. 설정 → 태그 편집기에서 추가하세요.
 tagger-cover-too-large = 커버 아트가 20 MiB보다 큽니다.
 tagger-cover-not-an-image = Cover Art Archive가 이미지가 아닌 응답을 보냈습니다.
 
@@ -1569,6 +1571,10 @@ settings-acoustid-user-desc-stored = 내 키가 시스템 키링에 저장되어
 settings-acoustid-user-desc-optional = 선택 사항입니다. 핑거프린트를 제출할 수 있습니다. 설정 파일이 아닌 시스템 키링에 저장됩니다.
 settings-acoustid-user-desc-checking = 시스템 키링 확인 중…
 settings-acoustid-user-hint = 사용자 키
+settings-discogs-title = Discogs 토큰
+settings-discogs-desc-stored = 개인 토큰이 시스템 키링에 저장되어 있습니다. 새 토큰을 입력하면 교체되고, 빈 칸으로 저장하면 삭제됩니다.
+settings-discogs-desc-missing = Discogs 검색에 필요합니다. Discogs 개발자 설정에서 만들 수 있습니다. 시스템 키링에 저장되며 설정 파일에는 저장되지 않습니다.
+settings-discogs-hint = 개인 토큰
 settings-caa-title = Cover Art Archive 커버 우선 사용
 settings-caa-desc = 태그 편집기에서 MusicBrainz 릴리스를 적용할 때 사용합니다.
 
@@ -1928,6 +1934,7 @@ tagger-ui-cover-fetch-hint = 먼저 릴리스를 조회하면 Cover Art Archive�
 
 ## lookup
 tagger-ui-lookup-caps-musicbrainz = MUSICBRAINZ 릴리스
+tagger-ui-lookup-caps-discogs = DISCOGS 릴리스
 tagger-ui-lookup-caps-acoustid = ACOUSTID 결과
 tagger-ui-lookup-cover-off = 앞면 커버는 자동으로 가져오지 않습니다 (설정 참고). 아래의 "커버 가져오기"를 사용하세요.
 

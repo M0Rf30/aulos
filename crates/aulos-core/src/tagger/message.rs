@@ -15,6 +15,7 @@ use super::state::{LoadedFile, ScanFileResult, SubmitResult};
 use std::path::PathBuf;
 use tagcore::mb::ReleaseVersion;
 use tagcore::naming::Script;
+use tagcore::release::Source;
 use tagcore::{CoverImage, ImageType, Release, ReleaseCandidate};
 
 /// Direct UI actions, emitted by `views::tagger`.
@@ -139,6 +140,8 @@ pub enum TaggerMessage {
     QueryArtist(String),
     QueryAlbum(String),
     SearchAgain,
+    /// Search another catalogue (MusicBrainz or Discogs).
+    SetProvider(Source),
     /// A release was chosen from the candidates (MBID).
     ChooseRelease(String),
     /// Undo the applied release.
@@ -160,8 +163,8 @@ pub enum TaggerMessage {
     ReapplyRelease,
     /// Hide the lookup panel (applied tags stay as edits).
     CloseLookup,
-    /// Open a release / recording / AcoustID page in the browser (MBID or
-    /// AcoustID).
+    /// Open a release / recording / AcoustID page in the browser (a MusicBrainz
+    /// or Discogs release id, MBID or AcoustID).
     OpenReleasePage(String),
     OpenRecordingPage(String),
     OpenAcoustIdPage(String),

@@ -621,10 +621,10 @@ tagger-lookup-artist = Artista
 tagger-lookup-album = Album o titolo della release
 tagger-lookup-barcode = Codice a barre
 tagger-lookup-catalog-number = Numero di catalogo
-tagger-lookup-release-id = ID della release o URL di MusicBrainz
+tagger-lookup-release-id = ID della release o link
 tagger-lookup-search = Cerca
 tagger-lookup-idle = Digita un artista e un album, poi cerca.
-tagger-lookup-searching = Ricerca su MusicBrainz…
+tagger-lookup-searching = Ricerca…
 tagger-lookup-failed = La ricerca non è riuscita: { $error }
 tagger-lookup-none = Nessuna release trovata. Modifica l'artista o l'album e cerca di nuovo.
 tagger-lookup-tracks =
@@ -644,6 +644,7 @@ tagger-lookup-unused =
 tagger-lookup-unmatched = Non associati: { $files }
 tagger-lookup-unmatched-more = Non associati: { $files } e altri { $more }
 tagger-lookup-open = Apri su MusicBrainz
+tagger-lookup-open-discogs = Apri su Discogs
 tagger-lookup-discard = Scarta release
 tagger-lookup-close = Chiudi
 tagger-lookup-cover-loading = Recupero della copertina frontale…
@@ -836,7 +837,8 @@ tagger-notice-keyring-failed = Impossibile leggere la chiave AcoustID dal portac
 tagger-task-failed = Un'attività in background non è riuscita: { $error }
 tagger-fingerprint-failed = Il calcolo dell'impronta non è riuscito.
 tagger-scan-no-key = Non è configurata nessuna chiave applicazione AcoustID.
-tagger-lookup-bad-release-id = «{ $id }» non è un id di release di MusicBrainz.
+tagger-lookup-bad-release-id = «{ $id }» non è un id di release.
+tagger-discogs-no-token = La ricerca su Discogs richiede un token di accesso personale. Aggiungine uno in Impostazioni → Editor di tag.
 tagger-cover-too-large = La copertina supera i 20 MiB.
 tagger-cover-not-an-image = Cover Art Archive ha risposto con qualcosa che non è un'immagine.
 
@@ -1637,6 +1639,10 @@ settings-acoustid-user-desc-stored = La tua chiave è memorizzata nel portachiav
 settings-acoustid-user-desc-optional = Facoltativa. Permette di inviare le impronte. Memorizzata nel portachiavi di sistema, mai nel file delle impostazioni.
 settings-acoustid-user-desc-checking = Verifica del portachiavi di sistema…
 settings-acoustid-user-hint = Chiave utente
+settings-discogs-title = Token di Discogs
+settings-discogs-desc-stored = Il tuo token personale è salvato nel portachiavi di sistema. Inseriscine uno nuovo per sostituirlo, oppure salva il campo vuoto per eliminarlo.
+settings-discogs-desc-missing = Necessario per cercare su Discogs; crealo nelle impostazioni sviluppatore di Discogs. Salvato nel portachiavi di sistema, mai nel file delle impostazioni.
+settings-discogs-hint = Token personale
 settings-caa-title = Preferisci le copertine di Cover Art Archive
 settings-caa-desc = Quando si applica una release MusicBrainz nell'editor dei tag.
 
@@ -2008,6 +2014,7 @@ tagger-ui-cover-fetch-hint = Cerca prima una release per scaricarne la copertina
 
 ## lookup
 tagger-ui-lookup-caps-musicbrainz = RELEASE MUSICBRAINZ
+tagger-ui-lookup-caps-discogs = RELEASE DISCOGS
 tagger-ui-lookup-caps-acoustid = RISULTATO ACOUSTID
 tagger-ui-lookup-cover-off = La copertina frontale non viene scaricata automaticamente (vedi Impostazioni). Usa “Scarica copertina” qui sotto.
 

@@ -3,7 +3,8 @@
 use aulos_core::tagger::edit::PICTURE_KINDS;
 use aulos_core::tagger::labels::{self, Tone};
 use aulos_core::tagger::{
-    LookupSource, LookupState, PictureRow, Remote, SubmissionState, TagFile, TaggerMessage, keys,
+    LookupSource, LookupState, PictureRow, Remote, Source, SubmissionState, TagFile, TaggerMessage,
+    keys,
 };
 use gpui::ColorExt as _;
 use gpui::prelude::FluentBuilder as _;
@@ -16,7 +17,7 @@ use super::ui::{FieldDropdown, TagInput, busy_line, caps, card, hint, mono_text,
 use super::{act, input, send};
 use crate::app::AulosApp;
 use crate::theme::{dp, font_mono, radius};
-use crate::widgets::{Icon, IconButton, Pill, PillKind, cover, icon};
+use crate::widgets::{Icon, IconButton, Pill, PillKind, Seg, Segmented, cover, icon};
 
 const CANDIDATE_H: f32 = 44.0;
 const CANDIDATE_STEP: f32 = CANDIDATE_H + 4.0;
@@ -343,10 +344,18 @@ fn lookup_card(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosAp
     let Some(lookup) = app.session.tagger.lookup() else {
         return div().into_any_element();
     };
-    let title = match lookup.source {
-        LookupSource::Search => aulos_core::fl!("tagger-ui-lookup-caps-musicbrainz"),
-        LookupSource::AcoustId => aulos_core::fl!("tagger-ui-lookup-caps-acoustid"),
+    let provider = lookup.provider;
+    let discogs = provider == Source::Discogs;
+    let title = match (lookup.source, provider) {
+        (LookupSource::AcoustId, _) => aulos_core::fl!("tagger-ui-lookup-caps-acoustid"),
+        (LookupSource::Search, Source::MusicBrainz) => {
+            aulos_core::fl!("tagger-ui-lookup-caps-musicbrainz")
+        }
+        (LookupSource::Search, Source::Discogs) => {
+            aulos_core::fl!("tagger-ui-lookup-caps-discogs")
+        }
     };
+    let no_token = discogs && app.session.config.discogs_token_stored == Some(false);
     let files_hint = aulos_core::fl!("tagger-lookup-files", count = lookup.targets.len());
     let summary = match (&lookup.source, &lookup.acoustid_choice) {
         (LookupSource::AcoustId, Some(choice)) => Some(aulos_core::fl!(
@@ -384,6 +393,23 @@ fn lookup_card(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosAp
             }
         });
     };
+    let entity_switch = cx.entity();
+    let provider_switch = Segmented::new(
+        "tagger-provider",
+        [Seg::from("MusicBrainz"), Seg::from("Discogs")],
+        usize::from(discogs),
+    )
+    .height(26.0)
+    .on_change(move |ix, _, cx| {
+        let provider = if ix == 0 {
+            Source::MusicBrainz
+        } else {
+            Source::Discogs
+        };
+        entity_switch.update(cx, |app, cx| {
+            send(app, TaggerMessage::SetProvider(provider), cx)
+        });
+    });
     card(&pal)
         .child(
             div()
@@ -402,6 +428,14 @@ fn lookup_card(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosAp
         .when_some(summary, |d, text| {
             d.child(tone_hint(text, Tone::Accent, &pal))
         })
+        .child(div().flex().child(provider_switch))
+        .when(no_token, |d| {
+            d.child(tone_hint(
+                aulos_core::fl!("tagger-discogs-no-token"),
+                Tone::Warning,
+                &pal,
+            ))
+        })
         .child(
             TagInput::new("q-artist", &artist_field)
                 .placeholder(aulos_core::fl!("tagger-lookup-artist"))
@@ -412,16 +446,18 @@ fn lookup_card(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosAp
                 .placeholder(aulos_core::fl!("tagger-lookup-album"))
                 .on_submit(submit.clone()),
         )
-        .child(
-            TagInput::new("q-barcode", &barcode_field)
-                .placeholder(aulos_core::fl!("tagger-lookup-barcode"))
-                .on_submit(submit.clone()),
-        )
-        .child(
-            TagInput::new("q-catno", &catno_field)
-                .placeholder(aulos_core::fl!("tagger-lookup-catalog-number"))
-                .on_submit(submit.clone()),
-        )
+        .when(!discogs, |d| {
+            d.child(
+                TagInput::new("q-barcode", &barcode_field)
+                    .placeholder(aulos_core::fl!("tagger-lookup-barcode"))
+                    .on_submit(submit.clone()),
+            )
+            .child(
+                TagInput::new("q-catno", &catno_field)
+                    .placeholder(aulos_core::fl!("tagger-lookup-catalog-number"))
+                    .on_submit(submit.clone()),
+            )
+        })
         .child(
             TagInput::new("q-relid", &relid_field)
                 .placeholder(aulos_core::fl!("tagger-lookup-release-id"))
@@ -667,6 +703,10 @@ fn release_state(app: &AulosApp, lookup: &LookupState, cx: &mut Context<AulosApp
                 });
             }
             let release_id = release.id.id.clone();
+            let open_label = match release.id.source {
+                Source::MusicBrainz => aulos_core::fl!("tagger-lookup-open"),
+                Source::Discogs => aulos_core::fl!("tagger-lookup-open-discogs"),
+            };
             col = col.child(
                 div()
                     .flex()
@@ -674,14 +714,10 @@ fn release_state(app: &AulosApp, lookup: &LookupState, cx: &mut Context<AulosApp
                     .flex_wrap()
                     .gap(dp(6.0))
                     .child(
-                        Pill::new(
-                            "tagger-open-release",
-                            aulos_core::fl!("tagger-lookup-open"),
-                            PillKind::Secondary,
-                        )
-                        .icon(Icon::ArrowSquareOut)
-                        .height(28.0)
-                        .on_click(act(cx, TaggerMessage::OpenReleasePage(release_id))),
+                        Pill::new("tagger-open-release", open_label, PillKind::Secondary)
+                            .icon(Icon::ArrowSquareOut)
+                            .height(28.0)
+                            .on_click(act(cx, TaggerMessage::OpenReleasePage(release_id))),
                     )
                     .when(lookup.applied(), |d| {
                         d.child(

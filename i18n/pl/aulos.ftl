@@ -692,10 +692,10 @@ tagger-lookup-artist = Wykonawca
 tagger-lookup-album = Album lub tytuł wydania
 tagger-lookup-barcode = Kod kreskowy
 tagger-lookup-catalog-number = Numer katalogowy
-tagger-lookup-release-id = Identyfikator wydania lub adres MusicBrainz
+tagger-lookup-release-id = Identyfikator wydania lub link
 tagger-lookup-search = Szukaj
 tagger-lookup-idle = Wpisz wykonawcę i album, a następnie wyszukaj.
-tagger-lookup-searching = Przeszukiwanie MusicBrainz…
+tagger-lookup-searching = Wyszukiwanie…
 tagger-lookup-failed = Wyszukiwanie nie powiodło się: { $error }
 tagger-lookup-none = Nie znaleziono wydania. Zmień wykonawcę lub album i wyszukaj ponownie.
 tagger-lookup-tracks =
@@ -719,6 +719,7 @@ tagger-lookup-unused =
 tagger-lookup-unmatched = Niedopasowane: { $files }
 tagger-lookup-unmatched-more = Niedopasowane: { $files } i { $more } więcej
 tagger-lookup-open = Otwórz w MusicBrainz
+tagger-lookup-open-discogs = Otwórz w Discogs
 tagger-lookup-discard = Odrzuć wydanie
 tagger-lookup-close = Zamknij
 tagger-lookup-cover-loading = Pobieranie przodu okładki…
@@ -911,7 +912,8 @@ tagger-notice-keyring-failed = Nie udało się odczytać klucza AcoustID z bazy 
 tagger-task-failed = Zadanie w tle nie powiodło się: { $error }
 tagger-fingerprint-failed = Obliczanie odcisku nie powiodło się.
 tagger-scan-no-key = Nie skonfigurowano klucza aplikacji AcoustID.
-tagger-lookup-bad-release-id = „{ $id }” nie jest identyfikatorem wydania MusicBrainz.
+tagger-lookup-bad-release-id = „{ $id }” nie jest identyfikatorem wydania.
+tagger-discogs-no-token = Wyszukiwanie w Discogs wymaga osobistego tokenu dostępu. Dodaj go w Ustawienia → Edytor znaczników.
 tagger-cover-too-large = Okładka jest większa niż 20 MiB.
 tagger-cover-not-an-image = Cover Art Archive odpowiedziało czymś, co nie jest obrazem.
 
@@ -1763,6 +1765,10 @@ settings-acoustid-user-desc-stored = Twój własny klucz jest przechowywany w sy
 settings-acoustid-user-desc-optional = Opcjonalny. Umożliwia wysyłanie odcisków. Przechowywany w systemowej bazie kluczy, nigdy w pliku ustawień.
 settings-acoustid-user-desc-checking = Sprawdzanie systemowej bazy kluczy…
 settings-acoustid-user-hint = Klucz użytkownika
+settings-discogs-title = Token Discogs
+settings-discogs-desc-stored = Twój osobisty token jest zapisany w systemowym breloku kluczy. Wpisz nowy, aby go zastąpić, lub zapisz puste pole, aby go usunąć.
+settings-discogs-desc-missing = Potrzebny do wyszukiwania w Discogs; utworzysz go w ustawieniach programisty Discogs. Przechowywany w systemowym breloku kluczy, nigdy w pliku ustawień.
+settings-discogs-hint = Osobisty token
 settings-caa-title = Preferuj okładki z Cover Art Archive
 settings-caa-desc = Podczas stosowania wydania MusicBrainz w edytorze tagów.
 
@@ -2158,6 +2164,7 @@ tagger-ui-cover-fetch-hint = Najpierw wyszukaj wydanie, aby pobrać jego przód 
 
 ## lookup
 tagger-ui-lookup-caps-musicbrainz = WYDANIA MUSICBRAINZ
+tagger-ui-lookup-caps-discogs = WYDANIA DISCOGS
 tagger-ui-lookup-caps-acoustid = WYNIK ACOUSTID
 tagger-ui-lookup-cover-off = Przód okładki nie jest pobierany automatycznie (zobacz ustawienia). Użyj poniżej „Pobierz okładkę”.
 

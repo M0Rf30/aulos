@@ -699,10 +699,10 @@ tagger-lookup-artist = Виконавець
 tagger-lookup-album = Альбом або назва релізу
 tagger-lookup-barcode = Штрихкод
 tagger-lookup-catalog-number = Номер за каталогом
-tagger-lookup-release-id = ID випуску або посилання MusicBrainz
+tagger-lookup-release-id = ID випуску або посилання
 tagger-lookup-search = Знайти
 tagger-lookup-idle = Введіть виконавця й альбом, потім натисніть «Знайти».
-tagger-lookup-searching = Пошук у MusicBrainz…
+tagger-lookup-searching = Пошук…
 tagger-lookup-failed = Пошук не вдався: { $error }
 tagger-lookup-none = Реліз не знайдено. Змініть виконавця чи альбом і повторіть пошук.
 tagger-lookup-tracks =
@@ -726,6 +726,7 @@ tagger-lookup-unused =
 tagger-lookup-unmatched = Не зіставлено: { $files }
 tagger-lookup-unmatched-more = Не зіставлено: { $files } і ще { $more }
 tagger-lookup-open = Відкрити в MusicBrainz
+tagger-lookup-open-discogs = Відкрити в Discogs
 tagger-lookup-discard = Відхилити реліз
 tagger-lookup-close = Закрити
 tagger-lookup-cover-loading = Завантаження передньої обкладинки…
@@ -918,7 +919,8 @@ tagger-notice-keyring-failed = Не вдалося прочитати ваш к�
 tagger-task-failed = Фонове завдання завершилося помилкою: { $error }
 tagger-fingerprint-failed = Не вдалося обчислити відбиток.
 tagger-scan-no-key = Ключ застосунку AcoustID не налаштовано.
-tagger-lookup-bad-release-id = «{ $id }» не є ідентифікатором випуску MusicBrainz.
+tagger-lookup-bad-release-id = «{ $id }» не є ідентифікатором випуску.
+tagger-discogs-no-token = Для пошуку в Discogs потрібен особистий токен доступу. Додайте його в Налаштування → Редактор тегів.
 tagger-cover-too-large = Обкладинка більша за 20 МіБ.
 tagger-cover-not-an-image = Cover Art Archive відповів чимось, що не є зображенням.
 
@@ -1770,6 +1772,10 @@ settings-acoustid-user-desc-stored = Ваш власний ключ зберіг
 settings-acoustid-user-desc-optional = Необов’язково. Дозволяє надсилати відбитки. Зберігається в системній в’язці ключів, а не у файлі налаштувань.
 settings-acoustid-user-desc-checking = Перевірка системної в’язки ключів…
 settings-acoustid-user-hint = Ключ користувача
+settings-discogs-title = Токен Discogs
+settings-discogs-desc-stored = Ваш особистий токен зберігається в системній в’язці ключів. Введіть новий, щоб замінити його, або збережіть порожнє поле, щоб видалити.
+settings-discogs-desc-missing = Потрібен для пошуку в Discogs; створіть його в налаштуваннях розробника Discogs. Зберігається в системній в’язці ключів, а не у файлі налаштувань.
+settings-discogs-hint = Особистий токен
 settings-caa-title = Надавати перевагу обкладинкам Cover Art Archive
 settings-caa-desc = Під час застосування релізу MusicBrainz у редакторі тегів.
 
@@ -2165,6 +2171,7 @@ tagger-ui-cover-fetch-hint = Спершу знайдіть реліз, щоб з
 
 ## lookup
 tagger-ui-lookup-caps-musicbrainz = РЕЛІЗИ MUSICBRAINZ
+tagger-ui-lookup-caps-discogs = РЕЛІЗИ DISCOGS
 tagger-ui-lookup-caps-acoustid = РЕЗУЛЬТАТ ACOUSTID
 tagger-ui-lookup-cover-off = Передня обкладинка не завантажується автоматично (див. налаштування). Скористайтеся «Завантажити обкладинку» нижче.
 

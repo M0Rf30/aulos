@@ -621,10 +621,10 @@ tagger-lookup-artist = Sanatçı
 tagger-lookup-album = Albüm veya sürüm başlığı
 tagger-lookup-barcode = Barkod
 tagger-lookup-catalog-number = Katalog numarası
-tagger-lookup-release-id = Yayın kimliği veya MusicBrainz URL'si
+tagger-lookup-release-id = Yayın kimliği veya bağlantı
 tagger-lookup-search = Ara
 tagger-lookup-idle = Bir sanatçı ve albüm yazın, sonra arayın.
-tagger-lookup-searching = MusicBrainz'de aranıyor…
+tagger-lookup-searching = Aranıyor…
 tagger-lookup-failed = Arama başarısız oldu: { $error }
 tagger-lookup-none = Sürüm bulunamadı. Sanatçıyı veya albümü değiştirip yeniden arayın.
 tagger-lookup-tracks =
@@ -644,6 +644,7 @@ tagger-lookup-unused =
 tagger-lookup-unmatched = Eşleşmeyen: { $files }
 tagger-lookup-unmatched-more = Eşleşmeyen: { $files } ve { $more } tane daha
 tagger-lookup-open = MusicBrainz'de aç
+tagger-lookup-open-discogs = Discogs'ta aç
 tagger-lookup-discard = Sürümü at
 tagger-lookup-close = Kapat
 tagger-lookup-cover-loading = Ön kapak getiriliyor…
@@ -836,7 +837,8 @@ tagger-notice-keyring-failed = AcoustID anahtarınız anahtar zincirinden okunam
 tagger-task-failed = Bir arka plan görevi başarısız oldu: { $error }
 tagger-fingerprint-failed = Parmak izi hesaplama görevi başarısız oldu.
 tagger-scan-no-key = Yapılandırılmış bir AcoustID uygulama anahtarı yok.
-tagger-lookup-bad-release-id = “{ $id }” bir MusicBrainz yayın kimliği değil.
+tagger-lookup-bad-release-id = “{ $id }” bir yayın kimliği değil.
+tagger-discogs-no-token = Discogs'ta arama için kişisel erişim jetonu gerekir. Ayarlar → Etiket düzenleyici bölümünden ekleyin.
 tagger-cover-too-large = Kapak 20 MiB'tan büyük.
 tagger-cover-not-an-image = Cover Art Archive bir görüntü olmayan bir yanıt verdi.
 
@@ -1636,6 +1638,10 @@ settings-acoustid-user-desc-stored = Kendi anahtarınız sistem anahtar zincirin
 settings-acoustid-user-desc-optional = İsteğe bağlı. Parmak izi göndermenizi sağlar. Sistem anahtar zincirinde saklanır, hiçbir zaman ayar dosyasında değil.
 settings-acoustid-user-desc-checking = Sistem anahtar zinciri denetleniyor…
 settings-acoustid-user-hint = Kullanıcı anahtarı
+settings-discogs-title = Discogs jetonu
+settings-discogs-desc-stored = Kişisel jetonunuz sistem anahtarlığında saklanıyor. Değiştirmek için yenisini girin, silmek için boş alanı kaydedin.
+settings-discogs-desc-missing = Discogs'ta arama için gerekir; Discogs geliştirici ayarlarında oluşturun. Sistem anahtarlığında saklanır, ayar dosyasında asla.
+settings-discogs-hint = Kişisel jeton
 settings-caa-title = Cover Art Archive kapaklarını tercih et
 settings-caa-desc = Etiket düzenleyicide bir MusicBrainz sürümü uygulanırken.
 
@@ -2007,6 +2013,7 @@ tagger-ui-cover-fetch-hint = Ön kapağını Cover Art Archive'dan getirmek içi
 
 ## lookup
 tagger-ui-lookup-caps-musicbrainz = MUSICBRAINZ SÜRÜMLERİ
+tagger-ui-lookup-caps-discogs = DISCOGS SÜRÜMLERİ
 tagger-ui-lookup-caps-acoustid = ACOUSTID SONUCU
 tagger-ui-lookup-cover-off = Ön kapak otomatik olarak getirilmez (bkz. Ayarlar). Aşağıdaki “Kapağı getir”i kullanın.
 

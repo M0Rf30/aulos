@@ -668,10 +668,10 @@ tagger-lookup-artist = Artist
 tagger-lookup-album = Titlul albumului sau al ediției
 tagger-lookup-barcode = Cod de bare
 tagger-lookup-catalog-number = Număr de catalog
-tagger-lookup-release-id = ID-ul ediției sau URL MusicBrainz
+tagger-lookup-release-id = ID-ul ediției sau link
 tagger-lookup-search = Caută
 tagger-lookup-idle = Scrie un artist și un album, apoi caută.
-tagger-lookup-searching = Se caută pe MusicBrainz…
+tagger-lookup-searching = Se caută…
 tagger-lookup-failed = Căutarea a eșuat: { $error }
 tagger-lookup-none = Nicio ediție găsită. Ajustează artistul sau albumul și caută din nou.
 tagger-lookup-tracks =
@@ -693,6 +693,7 @@ tagger-lookup-unused =
 tagger-lookup-unmatched = Neasociate: { $files }
 tagger-lookup-unmatched-more = Neasociate: { $files } și încă { $more }
 tagger-lookup-open = Deschide pe MusicBrainz
+tagger-lookup-open-discogs = Deschide pe Discogs
 tagger-lookup-discard = Renunță la ediție
 tagger-lookup-close = Închide
 tagger-lookup-cover-loading = Se preia coperta frontală…
@@ -885,7 +886,8 @@ tagger-notice-keyring-failed = Nu s-a putut citi cheia AcoustID din keyring: { $
 tagger-task-failed = O sarcină din fundal a eșuat: { $error }
 tagger-fingerprint-failed = Calcularea amprentei a eșuat.
 tagger-scan-no-key = Nu este configurată nicio cheie de aplicație AcoustID.
-tagger-lookup-bad-release-id = „{ $id }” nu este un id de ediție MusicBrainz.
+tagger-lookup-bad-release-id = „{ $id }” nu este un id de ediție.
+tagger-discogs-no-token = Căutarea pe Discogs necesită un token de acces personal. Adaugă unul în Setări → Editor de etichete.
 tagger-cover-too-large = Coperta este mai mare de 20 MiB.
 tagger-cover-not-an-image = Cover Art Archive a răspuns cu ceva ce nu este o imagine.
 
@@ -1711,6 +1713,10 @@ settings-acoustid-user-desc-stored = Cheia ta este stocată în keyring-ul siste
 settings-acoustid-user-desc-optional = Opțională. Îți permite să trimiți amprente. Stocată în keyring-ul sistemului, niciodată în fișierul de setări.
 settings-acoustid-user-desc-checking = Se verifică keyring-ul sistemului…
 settings-acoustid-user-hint = Cheia de utilizator
+settings-discogs-title = Token Discogs
+settings-discogs-desc-stored = Tokenul tău personal este salvat în breloul de chei al sistemului. Introdu unul nou ca să-l înlocuiești sau salvează câmpul gol ca să-l ștergi.
+settings-discogs-desc-missing = Necesar pentru căutarea pe Discogs; creează-l în setările de dezvoltator Discogs. Se păstrează în breloul de chei al sistemului, niciodată în fișierul de setări.
+settings-discogs-hint = Token personal
 settings-caa-title = Preferă coperțile din Cover Art Archive
 settings-caa-desc = La aplicarea unei ediții MusicBrainz în editorul de etichete.
 
@@ -2094,6 +2100,7 @@ tagger-ui-cover-fetch-hint = Caută mai întâi o ediție pentru a-i prelua cope
 
 ## lookup
 tagger-ui-lookup-caps-musicbrainz = EDIȚII MUSICBRAINZ
+tagger-ui-lookup-caps-discogs = EDIȚII DISCOGS
 tagger-ui-lookup-caps-acoustid = REZULTAT ACOUSTID
 tagger-ui-lookup-cover-off = Coperta frontală nu este preluată automat (vezi Setări). Folosește „Preia coperta” mai jos.
 
