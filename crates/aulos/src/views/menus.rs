@@ -198,13 +198,23 @@ fn tag_rows(
 }
 
 /// The tag rows of `tracks`, shown when any of them can be tagged.
-fn track_tag_rows(menu: Menu, tracks: &[Track]) -> Menu {
-    tag_rows(menu, tracks.iter().any(is_taggable), true, |action| {
+fn track_tag_rows(app: &AulosApp, menu: Menu, tracks: &[Track]) -> Menu {
+    let menu = tag_rows(menu, tracks.iter().any(is_taggable), true, |action| {
         MenuAction::Tag {
             tracks: tracks.to_vec(),
             action,
         }
-    })
+    });
+    // The converter reads files from disk, and is an experimental page.
+    if app.session.config.config.experimental_converter && tracks.iter().any(is_taggable) {
+        menu.item(row(
+            Icon::ArrowsLeftRight,
+            aulos_core::fl!("menu-convert"),
+            MenuAction::Convert(tracks.iter().filter(|t| is_taggable(t)).cloned().collect()),
+        ))
+    } else {
+        menu
+    }
 }
 
 /// The menu of an album: play, queue, playlists, artist, properties, tags.
@@ -238,7 +248,7 @@ pub fn album_menu(app: &AulosApp, album: &Album) -> Menu {
         )
         .key("Alt ↵"),
     );
-    track_tag_rows(menu, &tracks)
+    track_tag_rows(app, menu, &tracks)
 }
 
 /// The menu of a track. `stop_after` is `Some(armed)` for the playing track's menu.
@@ -279,7 +289,7 @@ pub fn track_menu(app: &AulosApp, track: &Track, stop_after: Option<bool>) -> Me
             )
             .key("Alt ↵"),
         );
-    track_tag_rows(menu, &one())
+    track_tag_rows(app, menu, &one())
 }
 
 /// The menu of a track row: the track's own, or the selection's when the row is part of a

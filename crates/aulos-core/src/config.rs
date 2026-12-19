@@ -426,6 +426,10 @@ pub struct Config {
     /// Bitrate/quality knobs for the lossy formats (MP3, AAC, Opus, Ogg
     /// Vorbis) in local file conversion jobs.
     pub lossy_options: crate::convert::encoder::LossyOptions,
+    /// Quality, safety and CUE options of local file conversion jobs.
+    pub convert_options: crate::convert::ConvertOptions,
+    /// Named presets of the whole converter configuration.
+    pub convert_presets: Vec<crate::convert::ConvertPreset>,
     /// Id of the provider that was active when the app last exited
     /// (`"local"`, an MPD server id, or a Subsonic server id). Restored on
     /// the next startup via `resolve_active_provider`; falls back to the
@@ -618,6 +622,8 @@ impl Default for Config {
             experimental_converter: false,
             flac_options: crate::convert::encoder::FlacOptions::default(),
             lossy_options: crate::convert::encoder::LossyOptions::default(),
+            convert_options: crate::convert::ConvertOptions::default(),
+            convert_presets: Vec::new(),
             active_provider: None,
             fetch_artist_bio: false,
             fetch_artist_photos: false,

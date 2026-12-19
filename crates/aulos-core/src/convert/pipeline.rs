@@ -1,898 +1,388 @@
 // SPDX-FileCopyrightText: 2026 Gianluca Boiano
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Standalone decode → resample → encode pipeline for local file
-//! conversion, transcoding, and CUE-sheet splitting.
+//! The conversion of one job: which files to read, what to do with each, and
+//! how the results reach the output folder.
 //!
-//! Decoding uses the same probe/track-selection pattern as
-//! [`playcore::decoder`], but against a plain `File` /
-//! `MediaSourceStream` — no DSD, no HTTP streaming, since this pipeline
-//! never touches playback. Because symphonia's probe is content-based, this
-//! transparently "rips" the first audio track out of video containers
-//! (mp4/mkv) too, with no container-specific special-casing.
-//!
-//! # Pausing
-//!
-//! Every packet-sized step of the decode → mix → resample → encode loop
-//! first passes [`checkpoint`], which blocks while the job's shared `pause`
-//! flag is set (and still reacts to cancellation). Pausing therefore needs
-//! no cooperation from the encoder: the pure-Rust sinks simply stop being
-//! fed, and the `ffmpeg` child stops receiving PCM on its stdin, blocks on
-//! the empty pipe and idles at zero CPU until the feed resumes — no
-//! `SIGSTOP`, which would be Unix-only and could leave the child stopped if
-//! Aulos died while paused.
+//! The pieces live in their own modules: `source_audio` (decoding),
+//! `transcode` (one pass of audio to an encoder), `output` (names, `.part`
+//! files, the existing-file policy), `tagging` (tags and loudness tags) and
+//! `cue_split` (a sheet's tracks, in parallel). This is the glue.
 
-use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use symphonia::core::codecs::CodecParameters;
-use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
-use symphonia::core::errors::Error as SymphoniaError;
-use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatReader, SeekMode, SeekTo, SeekedTo, TrackType};
-use symphonia::core::io::{MediaSource, MediaSourceStream};
-use symphonia::core::meta::MetadataOptions;
-use symphonia::core::packet::Packet;
-use symphonia::core::units::{Time, TimeBase};
+use tagcore::Metadata;
 
-use playcore::decoder::{
-    MAX_SEEK_RESETS, ResettableSeek, SeekSkip, chain_duration_secs, seek_with_resets,
-};
-use playcore::format::local_file_format_options;
-use playcore::resample::{ResamplerQuality, StreamResampler};
-use tagcore::file::{self as tag_file, WriteOptions};
-use tagcore::{ImageType, Metadata, keys};
+use super::dsp::{LoudnessMeter, replaygain_db};
+use super::fs;
+use super::naming::NameFields;
+use super::output::{Committed, CreatedDirs, Pending, Planned};
+use super::report::{JobWarning, WarningKind};
+use super::settings::GainMode;
+use super::source::CueSource;
+use super::source_audio::Facts;
+use super::tagging::{self, GainTags};
+use super::transcode::{self, Ctl, Pass, Window};
+use super::{ConvertError, ConvertJob, JobKind, JobSettings, cue_split, output};
 
-use super::cue;
-use super::encoder;
-use super::fs::{self, File};
-use super::naming::{self, NameFields};
-use super::source::cue_audio_path;
-use super::{ConvertError, ConvertJob, JobId, JobKind, JobSettings};
-use crate::channel_mix::Mixer;
-
-/// How often a paused job re-checks its pause/cancel flags.
-const PAUSE_POLL: std::time::Duration = std::time::Duration::from_millis(100);
-
-/// The settings `job` is running with. Panics if called before
-/// [`super::ConvertJob::start`] set them — every job passed to `run` here
-/// has already transitioned `Queued` -> `Running`, which always sets them.
-fn settings(job: &ConvertJob) -> &JobSettings {
-    job.settings
-        .as_ref()
-        .expect("pipeline::run called on a job without settings (not yet started)")
+/// What a finished job produced.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Output {
+    /// Total size of the files written.
+    pub bytes: u64,
+    /// The files written.
+    pub outputs: Vec<PathBuf>,
+    /// Outputs left alone because the file existed (policy: skip).
+    pub skipped: u32,
+    pub warnings: Vec<JobWarning>,
 }
 
-/// Runs `job` to completion: decodes, optionally mixes channels and
-/// resamples, encodes, and tags the output(s). Returns the total size in
-/// bytes of the files it produced. Checks `job.cancel` between packets.
-/// Encoding happens on a scratch file next to the real output; on
-/// cancellation, a decode error, or an encode error the scratch file is
-/// deleted, so nothing partial is ever left behind at the output name. The
-/// output name itself is reserved up front as an empty placeholder (so
-/// parallel jobs can't pick the same one) and removed again on failure; the
-/// finished scratch file atomically replaces it.
-pub fn run(job: &ConvertJob) -> Result<u64, ConvertError> {
-    fs::create_dir_all(&settings(job).out_dir)?;
-    match job.kind {
-        JobKind::Convert => convert_file(job, &job.source),
-        JobKind::CueSplit if settings(job).split_cue => cue_split(job),
-        JobKind::CueSplit => {
-            // Splitting is off: treat the sheet as a pointer to the one
-            // audio file it describes and convert that whole.
-            let cue_text = crate::library::m3u::decode_text(&fs::read(&job.source)?);
-            let audio_path = cue_audio_path(&job.source, &cue_text)
-                .ok_or_else(|| ConvertError::Cue("no FILE line in CUE sheet".to_owned()))?;
-            convert_file(job, &audio_path)
+/// A running job's state, shared by its worker threads.
+pub(super) struct Ctx<'a> {
+    pub job: &'a ConvertJob,
+    pub settings: &'a JobSettings,
+    pub dirs: CreatedDirs,
+    seq: AtomicU32,
+    bytes: AtomicU64,
+    skipped: AtomicU32,
+    outputs: Mutex<Vec<PathBuf>>,
+    warnings: Mutex<Vec<JobWarning>>,
+}
+
+fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl<'a> Ctx<'a> {
+    fn new(job: &'a ConvertJob) -> Self {
+        Self {
+            job,
+            settings: job
+                .settings
+                .as_ref()
+                .expect("pipeline::run called on a job without settings (not yet started)"),
+            dirs: CreatedDirs::default(),
+            seq: AtomicU32::new(0),
+            bytes: AtomicU64::new(0),
+            skipped: AtomicU32::new(0),
+            outputs: Mutex::new(Vec::new()),
+            warnings: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub fn ctl(&self) -> Ctl<'_> {
+        Ctl {
+            cancel: &self.job.cancel,
+            pause: &self.job.pause,
+        }
+    }
+
+    pub fn next_seq(&self) -> u32 {
+        self.seq.fetch_add(1, Ordering::Relaxed)
+    }
+
+    pub fn warn(&self, track: Option<u32>, kind: WarningKind) {
+        locked(&self.warnings).push(JobWarning { track, kind });
+    }
+
+    pub fn skipped(&self) {
+        self.skipped.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Sets the job's overall progress (permille).
+    pub fn set_progress(&self, permille: u32) {
+        self.job
+            .progress
+            .store(permille.min(1000), Ordering::Relaxed);
+    }
+
+    /// Deletes what the job has written so far (a failed all-or-nothing job).
+    pub fn remove_outputs(&self) {
+        for path in locked(&self.outputs).drain(..) {
+            let _ = fs::remove_file(&path);
+        }
+    }
+
+    fn finish(self) -> Output {
+        let mut warnings = self.warnings.into_inner().unwrap_or_default();
+        warnings.sort_by_key(|w| w.track);
+        Output {
+            bytes: self.bytes.into_inner(),
+            outputs: self.outputs.into_inner().unwrap_or_default(),
+            skipped: self.skipped.into_inner(),
+            warnings,
         }
     }
 }
 
-/// Converts the whole of `source` to one output named by the job's file name
-/// pattern; returns its size.
-fn convert_file(job: &ConvertJob, source: &Path) -> Result<u64, ConvertError> {
-    let stem = source
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("track");
-    let mut tags = read_source_tags(source);
-    let fields = NameFields::from_tags(tags.as_ref(), stem);
-    let out_path = output_path(settings(job), &fields)?;
-    // The reserved (empty) output file goes away again unless the encode
-    // completes and replaces it.
-    let mut reserved = TempFileGuard::new(out_path.clone());
-    transcode(job, source, &out_path, None, None, 0, 1000)?;
-    reserved.disarm();
-    if settings(job).copy_tags
-        && let Some(tags) = tags.as_mut()
-    {
-        keep_front_cover(tags);
-        write_output_tags(&out_path, tags);
+/// Runs `job` to completion: decodes, optionally mixes channels and
+/// resamples, encodes, and tags the output(s). Checks `job.cancel` between
+/// chunks of audio.
+///
+/// Every output is encoded into a hidden file beside its final place and tagged
+/// there; it only gets its real name once complete, so nothing partial or
+/// untagged is ever visible. On cancellation or an error nothing is left
+/// behind: not the partial files, not the finished tracks of a CUE sheet
+/// (which is written all or nothing), not the folders made for them.
+///
+/// # Errors
+/// [`ConvertError::Cancelled`], or what made the job fail.
+pub fn run(job: &ConvertJob) -> Result<Output, ConvertError> {
+    let ctx = Ctx::new(job);
+    if let Some(requested) = ctx.settings.target_rate {
+        let used = ctx.settings.format.resolve_rate(requested);
+        if used != requested {
+            ctx.warn(None, WarningKind::RateChanged { requested, used });
+        }
     }
-    let len = file_len(&out_path);
-    deliver(job, &out_path)?;
-    Ok(len)
-}
-
-/// Hands the finished `out_path` to the platform's output staging (see
-/// [`super::OutputStaging`]), if there is one; its failure fails the job and leaves nothing
-/// behind.
-fn deliver(job: &ConvertJob, out_path: &Path) -> Result<(), ConvertError> {
-    let Some(staging) = super::STAGING.get() else {
-        return Ok(());
+    let result = match job.kind {
+        JobKind::Convert => convert_file(&ctx, &job.source, 0, 1000),
+        JobKind::CueSplit if ctx.settings.split_cue => cue_split::run(&ctx),
+        JobKind::CueSplit => convert_whole_sheet(&ctx),
     };
-    staging
-        .deliver(&settings(job).out_dir, out_path)
-        .map_err(|reason| {
-            let _ = fs::remove_file(out_path);
-            ConvertError::Io(std::io::Error::other(reason))
-        })
+    match result {
+        Ok(()) => Ok(ctx.finish()),
+        Err(e) => {
+            ctx.remove_outputs();
+            ctx.dirs.remove_empty();
+            Err(e)
+        }
+    }
 }
 
-/// Size of `path` in bytes; 0 if it can't be read.
-fn file_len(path: &Path) -> u64 {
-    fs::len(path).unwrap_or(0)
+/// Splitting is off: the sheet is a pointer to the audio it describes, which
+/// is converted whole (each file of a multi-file sheet in turn).
+fn convert_whole_sheet(ctx: &Ctx<'_>) -> Result<(), ConvertError> {
+    let cue = CueSource::load(&ctx.job.source)?;
+    let count = u32::try_from(cue.audio.len()).unwrap_or(u32::MAX).max(1);
+    for (i, audio) in cue.audio.iter().enumerate() {
+        let i = i as u32;
+        convert_file(ctx, audio, 1000 * i / count, 1000 * (i + 1) / count)?;
+    }
+    Ok(())
 }
 
-/// The output path for a file with `fields`: the job's pattern expanded
-/// under the output folder (its folders created), made unique, with the
-/// format's extension. The path is *reserved* — an empty placeholder file
-/// already exists there (see [`unique_out_path`]) — so the caller must
-/// delete it if the encode doesn't complete, and the final rename replaces it.
-fn output_path(settings: &JobSettings, fields: &NameFields) -> Result<PathBuf, ConvertError> {
-    let mut segments = naming::expand(&settings.name_pattern, fields);
-    let stem = segments
-        .pop()
-        .expect("naming::expand always returns at least one segment");
-    let dir = segments
-        .iter()
-        .fold(settings.out_dir.clone(), |dir, segment| dir.join(segment));
-    fs::create_dir_all(&dir)?;
-    Ok(unique_out_path(&dir, &stem, settings.format.extension())?)
-}
-
-/// Splits the audio file referenced by a `.cue` sheet (`job.source`) into
-/// one tagged output file per track. Each track's slice of the overall
-/// `job.progress` permille range is fixed up front by
-/// [`track_progress_range`] (equal-weight per track), so progress climbs
-/// monotonically across the whole rip instead of resetting to ~0 at every
-/// track boundary — `transcode` alone can't know it's one of several calls
-/// sharing a single job's progress bar. Returns the total output size.
-fn cue_split(job: &ConvertJob) -> Result<u64, ConvertError> {
-    let cue_text = crate::library::m3u::decode_text(&fs::read(&job.source)?);
-    let tracks = cue::parse(&cue_text).map_err(|e| ConvertError::Cue(e.to_string()))?;
-    let audio_path = cue_audio_path(&job.source, &cue_text)
-        .ok_or_else(|| ConvertError::Cue("no FILE line in CUE sheet".to_owned()))?;
-    let audio_stem = audio_path
+/// Converts the whole of `source` to one output named by the job's file name
+/// pattern. Progress goes from `from` to `to` permille of the job's.
+fn convert_file(ctx: &Ctx<'_>, source: &Path, from: u32, to: u32) -> Result<(), ConvertError> {
+    let settings = ctx.settings;
+    let stem = source
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("track")
         .to_owned();
-
-    // Read the whole album's tag once so every track can carry over the
-    // release-level fields the CUE sheet itself doesn't encode (album,
-    // genre, date, MBIDs, cover art), rather than each track ending up
-    // untagged beyond its title.
-    let album_tags = album_tags(&audio_path);
-
-    let track_count = tracks.len();
-    job.cue_total.store(
-        u32::try_from(track_count).unwrap_or(u32::MAX),
-        Ordering::Relaxed,
-    );
-    let mut total_bytes = 0;
-    for (i, track) in tracks.iter().enumerate() {
-        checkpoint(job)?;
-        job.cue_track
-            .store(u32::try_from(i + 1).unwrap_or(u32::MAX), Ordering::Relaxed);
-
-        // The track's own fields on top of the release-level ones: they
-        // name the file, and are what gets written with it.
-        let cue_tags = cue_track_tags(track, track_count);
-        let mut named = album_tags.clone().unwrap_or_default();
-        for (key, values) in cue_tags.iter() {
-            named.set_all(key, values.iter().cloned());
-        }
-        let mut fields = NameFields::from_tags(Some(&named), &audio_stem);
-        if fields.title.is_empty() {
-            fields.title = format!("Track {:02}", track.number);
-        }
-        let out_path = output_path(settings(job), &fields)?;
-        let mut reserved = TempFileGuard::new(out_path.clone());
-
-        let start = track.start.as_secs_f64();
-        let end = track.end.map(|d| d.as_secs_f64());
-        let (progress_base, progress_span) = track_progress_range(i, track_count);
-        transcode(
-            job,
-            &audio_path,
-            &out_path,
-            Some(start),
-            end,
-            progress_base,
-            progress_span,
-        )?;
-        reserved.disarm();
-
-        write_output_tags(
-            &out_path,
-            if settings(job).copy_tags {
-                &named
-            } else {
-                &cue_tags
-            },
-        );
-        total_bytes += file_len(&out_path);
-        deliver(job, &out_path)?;
-    }
-    Ok(total_bytes)
-}
-
-/// The tags a CUE sheet itself provides for `track`.
-fn cue_track_tags(track: &cue::CueTrack, track_count: usize) -> Metadata {
-    let mut tags = Metadata::new();
-    tags.set(keys::TITLE, track.title.as_str());
-    tags.set(keys::ARTIST, track.performer.as_str());
-    tags.set(keys::TRACKNUMBER, track.number.to_string());
-    tags.set(keys::TOTALTRACKS, track_count.to_string());
-    tags
-}
-
-/// Computes the `(progress_base, progress_span)` permille slice that CUE
-/// track `index` (0-based) of `total` tracks owns within the job's overall
-/// progress bar. Allocates equal weight per track rather than by duration —
-/// exact duration-weighting would need a separate full-file probe pass,
-/// which isn't worth the complexity here. Integer division keeps the spans
-/// exact: they sum to 1000 with no drift, for any `total >= 1`.
-fn track_progress_range(index: usize, total: usize) -> (u32, u32) {
-    let total = total.max(1) as u32;
-    let index = index as u32;
-    let base = 1000 * index / total;
-    let next_base = 1000 * (index + 1) / total;
-    (base, next_base - base)
-}
-
-/// Decodes `[start, end)` seconds of `source_path` (the whole file when
-/// both are `None`) and encodes it to `out_path` per `job.format` /
-/// `job.target_rate`. `progress_base`/`progress_span` place this call's
-/// own 0-1000 permille progress within a larger slice of `job.progress` —
-/// `[progress_base, progress_base + progress_span]`, i.e. `(0, 1000)` for
-/// a plain whole-file conversion, or a per-track slice when `cue_split`
-/// calls this once per track and needs the job's progress to climb
-/// monotonically across all of them instead of restarting at each track.
-///
-/// Encodes into a same-directory scratch file and installs it with an
-/// atomic rename only once it's fully written — see [`TempFileGuard`].
-fn transcode(
-    job: &ConvertJob,
-    source_path: &Path,
-    out_path: &Path,
-    start: Option<f64>,
-    end: Option<f64>,
-    progress_base: u32,
-    progress_span: u32,
-) -> Result<(), ConvertError> {
-    let mut source = AudioSource::open(source_path, settings(job).gapless)?;
-    if let Some(start) = start.filter(|&s| s > 0.0) {
-        source.seek(start)?;
-    }
-
-    let format = settings(job).format;
-    let src_rate = source.sample_rate;
-    let src_channels = source.channels;
-    let mut channels = settings(job).channels.output_channels(src_channels);
-    if let Some(max) = format.max_channels() {
-        channels = channels.min(max);
-    }
-    let mixer = Mixer::new(src_channels, channels);
-    let mut mixed = Vec::new();
-    let dst_rate = format
-        .fixed_rate()
-        .or(settings(job).target_rate)
-        .unwrap_or(src_rate);
-    let mut resampler = (dst_rate != src_rate)
-        .then(|| {
-            StreamResampler::new(
-                src_rate,
-                dst_rate,
-                channels as usize,
-                ResamplerQuality::SincMedium,
-            )
+    let mut source_tags = tagging::read_source_tags(source);
+    let fields = NameFields::from_tags(source_tags.as_ref(), &stem);
+    let gain = source_tags.as_ref().map(GainTags::read).unwrap_or_default();
+    let tags = if settings.copy_tags {
+        source_tags.take().map(|mut tags| {
+            tagging::apply_cover_mode(&mut tags, settings.options.cover);
+            tags
         })
-        .flatten();
-
-    let tmp_path = temp_out_path(out_path, job.id);
-    let mut tmp_guard = TempFileGuard::new(tmp_path.clone());
-    let mut sink = encoder::create_sink(
-        format,
-        &tmp_path,
-        channels,
-        dst_rate,
-        source.bits_per_sample,
-        settings(job).flac_options,
-        settings(job).lossy_options,
-    )?;
-
-    // Frame budget for the `[start, end)` window, in source-domain frames.
-    let max_frames =
-        end.map(|e| ((e - start.unwrap_or(0.0)).max(0.0) * f64::from(src_rate)).round() as u64);
-
-    // Frames this job will decode, for progress: a CUE track is a slice of
-    // the file, so dividing by the whole file's frames would under-report.
-    let window_frames = max_frames.or_else(|| {
-        let skipped = (start.unwrap_or(0.0).max(0.0) * f64::from(src_rate)).round() as u64;
-        source
-            .total_frames
-            .filter(|_| start.is_some())
-            .map(|t| t.saturating_sub(skipped))
-    });
-
-    const CHUNK_FRAMES: usize = 8192;
-    let mut buf = vec![0f32; CHUNK_FRAMES * src_channels.max(1) as usize];
-    let mut frames_done: u64 = 0;
-
-    loop {
-        checkpoint(job)?;
-
-        let mut want = buf.len();
-        if let Some(max) = max_frames {
-            let remaining = max.saturating_sub(frames_done) as usize * src_channels.max(1) as usize;
-            if remaining == 0 {
-                break;
-            }
-            want = want.min(remaining);
-        }
-
-        let n = source.read(&mut buf[..want])?;
-        if n == 0 {
-            break;
-        }
-        frames_done += (n / src_channels.max(1) as usize) as u64;
-
-        let chunk: &[f32] = match &mixer {
-            Some(mixer) => {
-                mixer.process(&buf[..n], &mut mixed);
-                &mixed
-            }
-            None => &buf[..n],
-        };
-        match resampler.as_mut() {
-            Some(rs) => sink.write(&rs.process(chunk))?,
-            None => sink.write(chunk)?,
-        }
-
-        job.progress.store(
-            progress_base
-                + source.progress_permille(frames_done, window_frames) * progress_span / 1000,
-            Ordering::Relaxed,
-        );
+    } else {
+        None
+    };
+    let unit = Unit {
+        source,
+        window: Window::WHOLE,
+        facts: Facts::probe(source),
+        fields,
+        tags,
+        track: None,
+        seq: ctx.next_seq(),
+        source_gain: gain,
+        prefer_album: false,
+    };
+    let progress = |p: u32| ctx.set_progress(from + (to - from) * p / 1000);
+    if let Some(done) = encode(ctx, &unit, &progress)? {
+        finalize(ctx, done)?;
     }
-
-    // `StreamResampler::process` only emits output once a full internal
-    // chunk of input has accumulated, so it's always holding back a
-    // fractional chunk plus its filter's group delay. Without draining
-    // that here, every resampled conversion loses its true tail — for a
-    // clip shorter than one resampler chunk, the entire output is silently
-    // empty.
-    if let Some(rs) = resampler.as_mut() {
-        let tail = rs.flush();
-        if !tail.is_empty() {
-            sink.write(&tail)?;
-        }
-    }
-
-    sink.finish()?;
-    fs::rename(&tmp_path, out_path)?;
-    tmp_guard.disarm();
-    job.progress
-        .store(progress_base + progress_span, Ordering::Relaxed);
     Ok(())
 }
 
-/// Blocks while the job is paused; fails with [`ConvertError::Cancelled`]
-/// as soon as cancellation is requested (also while paused).
-fn checkpoint(job: &ConvertJob) -> Result<(), ConvertError> {
-    loop {
-        if job.cancel.load(Ordering::Relaxed) {
-            return Err(ConvertError::Cancelled);
+/// One output to produce: a file, or a slice of one.
+pub(super) struct Unit<'a> {
+    pub source: &'a Path,
+    pub window: Window,
+    pub facts: Facts,
+    pub fields: NameFields,
+    /// The tags to write (`None`: none, unless the job adds loudness tags).
+    pub tags: Option<Metadata>,
+    /// The CUE track (1-based; 0 for the hidden one) the warnings concern.
+    pub track: Option<u32>,
+    pub seq: u32,
+    /// The loudness tags the source carries.
+    pub source_gain: GainTags,
+    /// Prefer the album's gain over the track's when applying ReplayGain.
+    pub prefer_album: bool,
+}
+
+/// An output encoded into its `.part` file, waiting for its tags and name.
+pub(super) struct Done {
+    pub pending: Pending,
+    pub tags: Option<Metadata>,
+    pub track: Option<u32>,
+    /// What [`GainMode::Scan`] measured.
+    pub measured: Option<Measured>,
+}
+
+pub(super) struct Measured {
+    pub meter: LoudnessMeter,
+    pub gain: GainTags,
+}
+
+/// Encodes `unit` into a `.part` file. `None` when the policy leaves an
+/// existing file alone.
+pub(super) fn encode(
+    ctx: &Ctx<'_>,
+    unit: &Unit<'_>,
+    progress: &dyn Fn(u32),
+) -> Result<Option<Done>, ConvertError> {
+    let settings = ctx.settings;
+    let options = &settings.options;
+    let pending = match output::plan(settings, &unit.fields, ctx.job.id, unit.seq, &ctx.dirs)? {
+        Planned::Write(pending) => pending,
+        Planned::Skip(existing) => {
+            tracing::debug!(
+                "not converting {}: {} exists",
+                unit.source.display(),
+                existing.display()
+            );
+            ctx.skipped();
+            progress(1000);
+            return Ok(None);
         }
-        if !job.pause.load(Ordering::Relaxed) {
-            return Ok(());
-        }
-        std::thread::sleep(PAUSE_POLL);
-    }
-}
-
-/// Same-directory scratch path for `out_path`'s encode, suffixed with
-/// `job_id` so two concurrently-running jobs never collide on the same
-/// temp file.
-fn temp_out_path(out_path: &Path, job_id: JobId) -> PathBuf {
-    let file_name = out_path
-        .file_name()
-        .and_then(|f| f.to_str())
-        .unwrap_or("output");
-    out_path.with_file_name(format!(".{file_name}.{job_id}.part"))
-}
-
-/// Deletes its file on drop unless [`disarm`](Self::disarm) was called
-/// first. `transcode` disarms it only after `sink.finish()` and the
-/// rename into the real output path both succeed, so every early return
-/// (cancellation, a decode error, an encode error) deletes the scratch
-/// file instead of leaving a partial result on disk.
-struct TempFileGuard {
-    path: PathBuf,
-    keep: bool,
-}
-
-impl TempFileGuard {
-    fn new(path: PathBuf) -> Self {
-        Self { path, keep: false }
-    }
-
-    fn disarm(&mut self) {
-        self.keep = true;
-    }
-}
-
-impl Drop for TempFileGuard {
-    fn drop(&mut self) {
-        if !self.keep {
-            let _ = fs::remove_file(&self.path);
-        }
-    }
-}
-
-/// The source file's full tag set (every field `tagcore` reads, so MBIDs,
-/// ReplayGain, credits, … survive a copy), best-effort: an unreadable source
-/// is logged and yields `None`, never a hard error, since the encoded output
-/// is valid without tags.
-#[cfg(not(target_arch = "wasm32"))]
-fn read_source_tags(src: &Path) -> Option<Metadata> {
-    match tag_file::load(src) {
-        Ok(file) => {
-            let mut tags = file.metadata;
-            // The source's length says nothing about the output (CUE tracks are slices).
-            tags.remove(tagcore::metadata::LENGTH);
-            Some(tags)
-        }
-        Err(e) => {
-            tracing::warn!("couldn't read tags from {}: {e}", src.display());
-            None
-        }
-    }
-}
-
-/// No tags in the browser: `tagcore` reads and writes files by path, on the
-/// real file system, so outputs are named from the source file name only.
-#[cfg(target_arch = "wasm32")]
-fn read_source_tags(_src: &Path) -> Option<Metadata> {
-    None
-}
-
-/// Reduces `tags.images` to the front cover, falling back to the first
-/// embedded picture if none is explicitly typed as the front cover — most
-/// rips only embed a single (untyped-as-front) picture, and that's still
-/// the one users expect to see as artwork.
-fn keep_front_cover(tags: &mut Metadata) {
-    let idx = tags
-        .images
-        .iter()
-        .position(|p| p.kind == ImageType::Front)
-        .unwrap_or(0);
-    if idx < tags.images.len() {
-        let cover = tags.images.swap_remove(idx);
-        tags.images = vec![cover];
-    }
-}
-
-/// Keys describing one specific recording/track rather than the release;
-/// dropped when an album-wide source tag is split into CUE tracks, which
-/// get their own title/artist/number from the cue sheet.
-const TRACK_LEVEL_KEYS: &[&str] = &[
-    keys::TITLE,
-    keys::ARTIST,
-    keys::ARTISTS,
-    keys::TRACKNUMBER,
-    keys::TOTALTRACKS,
-    keys::DISCNUMBER,
-    keys::TITLESORT,
-    keys::ARTISTSORT,
-    keys::LYRICS,
-    keys::ISRC,
-    keys::BPM,
-    keys::MUSICBRAINZ_RECORDINGID,
-    keys::MUSICBRAINZ_TRACKID,
-    keys::ACOUSTID_ID,
-    keys::ACOUSTID_FINGERPRINT,
-    keys::REPLAYGAIN_TRACK_GAIN,
-    keys::REPLAYGAIN_TRACK_PEAK,
-];
-
-/// Release-level tags of an album-wide source, for CUE-split tracks.
-fn album_tags(src: &Path) -> Option<Metadata> {
-    let mut tags = read_source_tags(src)?;
-    for key in TRACK_LEVEL_KEYS {
-        tags.remove(key);
-    }
-    keep_front_cover(&mut tags);
-    Some(tags)
-}
-
-/// Writes `tags` into the finished output via `tagcore`, best-effort: a
-/// failure (including a container `tagcore` can't write yet) is logged, never
-/// fails the job. Nothing in the browser (see the browser `read_source_tags`).
-fn write_output_tags(path: &Path, tags: &Metadata) {
-    if cfg!(target_arch = "wasm32")
-        || (tags.visible_keys().next().is_none() && tags.images.is_empty())
-    {
-        return;
-    }
-    if let Err(e) = tag_file::save(path, tags, &WriteOptions::default(), false) {
-        tracing::warn!("failed to write tags to {}: {e}", path.display());
-    }
-}
-
-/// Picks and reserves `dir/stem.ext`, appending ` (N)` before the extension
-/// if that name is taken, so repeated conversions never clobber each other.
-///
-/// The pick is atomic: the name is claimed by creating an empty placeholder
-/// with `create_new` (`O_EXCL`), so two jobs running in parallel for the same
-/// name can never be handed the same path — a plain `exists()` check would
-/// leave a window between choosing and the later rename. The encode's final
-/// rename replaces the placeholder; whoever abandons the path must delete it.
-fn unique_out_path(dir: &Path, stem: &str, ext: &str) -> io::Result<PathBuf> {
-    /// How many ` (N)` suffixes to try before giving up.
-    const MAX_ATTEMPTS: u32 = 1000;
-
-    let reserve = |candidate: PathBuf| match fs::create_new(&candidate) {
-        Ok(()) => Ok(Some(candidate)),
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(None),
-        Err(e) => Err(e),
+    };
+    let ctl = ctx.ctl();
+    let pass = |gain_db: f64, limit: bool, measure: bool| Pass {
+        source: unit.source,
+        window: unit.window,
+        facts: unit.facts,
+        settings,
+        gain_db,
+        limit,
+        measure,
     };
 
-    if let Some(path) = reserve(dir.join(format!("{stem}.{ext}")))? {
-        return Ok(path);
-    }
-    for n in 1..MAX_ATTEMPTS {
-        if let Some(path) = reserve(dir.join(format!("{stem} ({n}).{ext}")))? {
-            return Ok(path);
-        }
-    }
-    Err(io::Error::new(
-        io::ErrorKind::AlreadyExists,
-        format!("no free output name for {stem}.{ext}"),
-    ))
-}
-
-/// Wraps a `File` so decode progress can be tracked by bytes consumed, for
-/// formats/sources where symphonia can't report `num_frames` up front.
-struct CountingFile {
-    inner: File,
-    byte_len: Option<u64>,
-    read_bytes: Arc<AtomicU64>,
-}
-
-impl Read for CountingFile {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let n = self.inner.read(buf)?;
-        self.read_bytes.fetch_add(n as u64, Ordering::Relaxed);
-        Ok(n)
-    }
-}
-
-impl Seek for CountingFile {
-    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
-        self.inner.seek(pos)
-    }
-}
-
-impl MediaSource for CountingFile {
-    fn is_seekable(&self) -> bool {
-        true
-    }
-
-    fn byte_len(&self) -> Option<u64> {
-        self.byte_len
-    }
-}
-
-/// A single open, probed audio track ready for streaming PCM reads.
-struct AudioSource {
-    reader: Box<dyn FormatReader>,
-    decoder: Box<dyn AudioDecoder>,
-    track_id: u32,
-    sample_rate: u32,
-    channels: u16,
-    /// Bits per decoded sample, if the codec reports one (only consulted
-    /// for picking a FLAC output bit depth).
-    bits_per_sample: Option<u32>,
-    /// Total frames if known from container metadata; falls back to
-    /// `file_len`/`read_bytes` for progress when unknown.
-    total_frames: Option<u64>,
-    file_len: Option<u64>,
-    read_bytes: Arc<AtomicU64>,
-    sample_buf: Vec<f32>,
-    sample_pos: usize,
-    time_base: Option<TimeBase>,
-    /// Pending sample-accurate seek (frames before the target are discarded).
-    seek_skip: Option<SeekSkip>,
-    /// Whether the decoder trims the demuxer-flagged delay/padding.
-    gapless: bool,
-}
-
-impl ResettableSeek for AudioSource {
-    fn try_seek(&mut self, time: Time) -> Result<SeekedTo, SymphoniaError> {
-        // The track id is read on every attempt: it changes when a reset switched links.
-        self.reader.seek(
-            SeekMode::Accurate,
-            SeekTo::Time {
-                time,
-                track_id: Some(self.track_id),
-            },
-        )
-    }
-
-    fn rebuild_after_reset(&mut self) -> Result<(), SymphoniaError> {
-        self.reinit_after_reset()
-    }
-}
-
-impl AudioSource {
-    fn open(path: &Path, gapless: bool) -> Result<Self, ConvertError> {
-        let mut hint = Hint::new();
-        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-            hint.with_extension(ext);
-        }
-
-        let file = fs::open(path)?;
-        let file_len = fs::len(path).ok();
-        let read_bytes = Arc::new(AtomicU64::new(0));
-        let counting = CountingFile {
-            inner: file,
-            byte_len: file_len,
-            read_bytes: Arc::clone(&read_bytes),
-        };
-        let mss = MediaSourceStream::new(Box::new(counting), Default::default());
-
-        let reader = playcore::format::probe()
-            .probe(
-                &hint,
-                mss,
-                // A local WavPack `.wv` picks up a sibling `.wvc` (hybrid lossless).
-                local_file_format_options(path),
-                MetadataOptions::default(),
-            )
-            .map_err(|e| ConvertError::Decode(format!("probe failed: {e}")))?;
-
-        let track = reader
-            .default_track(TrackType::Audio)
-            .ok_or(ConvertError::NoAudioTrack)?;
-        let track_id = track.id;
-
-        let audio = match track.codec_params.as_ref() {
-            Some(CodecParameters::Audio(audio)) => audio.clone(),
-            _ => return Err(ConvertError::NoAudioTrack),
-        };
-        let sample_rate = audio
-            .sample_rate
-            .ok_or_else(|| ConvertError::Decode("source has no sample rate".to_owned()))?;
-        let channels = audio.channels.as_ref().map_or(2, |c| c.count() as u16);
-        let bits_per_sample = crate::library::tech_info::stream_bit_depth(&audio);
-        let total_frames = track.num_frames;
-        let time_base = track.time_base;
-
-        let decoder = symphonia::default::get_codecs()
-            .make_audio_decoder(&audio, &AudioDecoderOptions::default().gapless(gapless))
-            .map_err(|e| ConvertError::Decode(format!("no decoder available: {e}")))?;
-
-        // The decoder may report a different output rate than the container (explicitly
-        // signalled HE-AAC decodes at twice the AAC core rate).
-        let sample_rate = decoder.codec_params().sample_rate.unwrap_or(sample_rate);
-
-        // A chained Ogg stream reports the whole chain's duration at the media level.
-        let total_frames = chain_duration_secs(reader.format_info().format, reader.media_info())
-            .map(|secs| (secs * f64::from(sample_rate)).round() as u64)
-            .or(total_frames);
-
-        Ok(Self {
-            reader,
-            decoder,
-            track_id,
-            sample_rate,
-            channels,
-            bits_per_sample,
-            total_frames,
-            file_len,
-            read_bytes,
-            sample_buf: Vec::new(),
-            sample_pos: 0,
-            time_base,
-            seek_skip: None,
-            gapless,
-        })
-    }
-
-    /// Seeks near `secs` seconds from the start (used for CUE track
-    /// boundaries).
-    fn seek(&mut self, secs: f64) -> Result<(), ConvertError> {
-        let time = Time::try_from_secs_f64(secs.max(0.0))
-            .ok_or_else(|| ConvertError::Decode("invalid seek position".to_owned()))?;
-        self.seek_skip = None;
-        let seeked = seek_with_resets(self, time, MAX_SEEK_RESETS)
-            .map_err(|e| ConvertError::Decode(format!("seek failed: {e}")))?;
-        self.decoder.reset();
-        self.sample_buf.clear();
-        self.sample_pos = 0;
-        // The demuxer lands at or before the target (long pre-roll for Opus/MKV): the frames
-        // before the requested timestamp are discarded by `read`.
-        self.seek_skip = SeekSkip::new(
-            seeked.required_ts,
-            seeked.actual_ts,
-            self.time_base,
-            self.sample_rate,
-        );
-        Ok(())
-    }
-
-    /// Number of leading frames of the just-decoded `packet` to discard to honour a pending
-    /// sample-accurate seek.
-    fn seek_skip_frames(&mut self, packet: &Packet, frames: usize, rate: u32) -> usize {
-        let Some(tb) = self.time_base else {
-            self.seek_skip = None;
-            return 0;
-        };
-        let Some(skip) = self.seek_skip.as_mut() else {
-            return 0;
-        };
-        // With gapless on the decoder already dropped `trim_start` frames from the front;
-        // with it off the buffer starts at `pts`.
-        let valid_start = if self.gapless {
-            packet.pts.saturating_add(packet.trim_start)
-        } else {
-            packet.pts
-        };
-        let (n, done) = skip.advance(valid_start, frames, tb, rate);
-        if done {
-            self.seek_skip = None;
-        }
-        n
-    }
-
-    /// Re-read the default audio track and re-create the decoder after the demuxer returned
-    /// `ResetRequired` (a new link of a chained Ogg stream has a new track id). The output
-    /// format negotiated for the first link is kept.
-    fn reinit_after_reset(&mut self) -> Result<(), SymphoniaError> {
-        let (track_id, time_base, audio) =
+    let mut gain_db = 0.0;
+    let mut limit = options.limiter;
+    let mut measure = false;
+    let mut first_pass_share = 0;
+    match options.gain {
+        GainMode::Keep => {}
+        GainMode::Apply => match unit.source_gain.choose(unit.prefer_album) {
+            Some((db, peak)) => {
+                gain_db = peak.map_or(db, |p| db.min(tagging::headroom_db(p)));
+                limit |= peak.is_none();
+            }
+            None => ctx.warn(unit.track, WarningKind::NoReplayGain),
+        },
+        GainMode::Scan => measure = true,
+        GainMode::Normalize => {
+            // Measure first, then scale to the target.
+            let first = transcode::run(ctl, &pass(0.0, false, true), None, &|p| progress(p / 2))?;
+            if let Some(lufs) = first
+                .meter
+                .as_ref()
+                .and_then(LoudnessMeter::integrated_lufs)
             {
-                let track = self.reader.default_track(TrackType::Audio).ok_or(
-                    SymphoniaError::Unsupported("no audio track after stream reset"),
-                )?;
-                let audio = match track.codec_params.as_ref() {
-                    Some(CodecParameters::Audio(audio)) => audio.clone(),
-                    _ => {
-                        return Err(SymphoniaError::Unsupported(
-                            "no audio codec parameters after stream reset",
-                        ));
-                    }
+                gain_db = (f64::from(options.target_lufs) - lufs).clamp(-60.0, 40.0);
+            }
+            limit = true;
+            first_pass_share = 500;
+        }
+    }
+
+    let outcome = transcode::run(
+        ctl,
+        &pass(gain_db, limit, measure),
+        Some(pending.part()),
+        &|p| progress(first_pass_share + p * (1000 - first_pass_share) / 1000),
+    )?;
+    for kind in outcome.warnings {
+        ctx.warn(unit.track, kind);
+    }
+
+    let mut tags = unit.tags.clone();
+    let mut measured = None;
+    match options.gain {
+        GainMode::Keep => {
+            if let Some(tags) = &mut tags {
+                tagging::translate_gain_tags(tags, settings.format);
+            }
+        }
+        GainMode::Apply | GainMode::Normalize => {
+            if let Some(tags) = &mut tags {
+                tagging::clear_gain_tags(tags);
+            }
+        }
+        GainMode::Scan => {
+            if let Some(meter) = outcome.meter {
+                let peak = f64::from(outcome.peak.peak).max(meter.true_peak());
+                let gain = GainTags {
+                    track_gain: meter.integrated_lufs().map(replaygain_db),
+                    track_peak: Some(peak),
+                    ..GainTags::default()
                 };
-                (track.id, track.time_base, audio)
-            };
-        self.decoder = symphonia::default::get_codecs().make_audio_decoder(
-            &audio,
-            &AudioDecoderOptions::default().gapless(self.gapless),
-        )?;
-        self.track_id = track_id;
-        self.time_base = time_base;
-        self.sample_buf.clear();
-        self.sample_pos = 0;
-        self.seek_skip = None;
-        Ok(())
-    }
-
-    /// Reads decoded, interleaved `f32` PCM into `buffer`, returning how
-    /// many samples were written (0 only at end-of-stream).
-    fn read(&mut self, buffer: &mut [f32]) -> Result<usize, ConvertError> {
-        let mut written = 0;
-
-        while written < buffer.len() {
-            if self.sample_pos < self.sample_buf.len() {
-                let available = self.sample_buf.len() - self.sample_pos;
-                let to_copy = (buffer.len() - written).min(available);
-                buffer[written..written + to_copy]
-                    .copy_from_slice(&self.sample_buf[self.sample_pos..self.sample_pos + to_copy]);
-                written += to_copy;
-                self.sample_pos += to_copy;
-                if written >= buffer.len() {
-                    break;
-                }
+                tagging::set_gain_tags(
+                    tags.get_or_insert_with(Metadata::new),
+                    settings.format,
+                    &gain,
+                );
+                measured = Some(Measured { meter, gain });
             }
-
-            let packet = match self.reader.next_packet() {
-                Ok(Some(packet)) => packet,
-                Ok(None) => break,
-                Err(SymphoniaError::ResetRequired) => {
-                    self.reinit_after_reset().map_err(|e| {
-                        ConvertError::Decode(format!("failed to reinitialise after reset: {e}"))
-                    })?;
-                    continue;
-                }
-                Err(SymphoniaError::IoError(e)) if e.kind() == io::ErrorKind::UnexpectedEof => {
-                    break;
-                }
-                Err(e) => return Err(ConvertError::Decode(format!("failed to read packet: {e}"))),
-            };
-
-            if packet.track_id != self.track_id {
-                continue;
-            }
-
-            let decoded = match self.decoder.decode(&packet) {
-                Ok(decoded) => decoded,
-                // A corrupt packet or transient I/O error costs only that packet.
-                Err(SymphoniaError::DecodeError(_) | SymphoniaError::IoError(_)) => continue,
-                Err(SymphoniaError::ResetRequired) => {
-                    self.reinit_after_reset().map_err(|e| {
-                        ConvertError::Decode(format!("failed to reinitialise after reset: {e}"))
-                    })?;
-                    continue;
-                }
-                Err(e) => {
-                    return Err(ConvertError::Decode(format!(
-                        "failed to decode packet: {e}"
-                    )));
-                }
-            };
-
-            if decoded.frames() == 0 {
-                continue;
-            }
-
-            let frames = decoded.frames();
-            let rate = decoded.spec().rate();
-            let channel_count = decoded.spec().channels().count();
-            decoded.copy_to_vec_interleaved(&mut self.sample_buf);
-            // After a seek, drop the frames in front of the requested position.
-            let skip_frames = self.seek_skip_frames(&packet, frames, rate);
-            self.sample_pos = (skip_frames * channel_count).min(self.sample_buf.len());
-        }
-
-        Ok(written)
-    }
-
-    /// Progress in permille (0-1000), from decoded source frames when the
-    /// total is known, else from bytes consumed out of the source file.
-    /// `window_frames` is the span being decoded when it is less than the
-    /// whole file (a CUE track).
-    fn progress_permille(&self, frames_done: u64, window_frames: Option<u64>) -> u32 {
-        if let Some(total) = window_frames.or(self.total_frames).filter(|&t| t > 0) {
-            ((frames_done.min(total) * 1000) / total) as u32
-        } else if let Some(total) = self.file_len.filter(|&t| t > 0) {
-            let done = self.read_bytes.load(Ordering::Relaxed);
-            ((done.min(total) * 1000) / total) as u32
-        } else {
-            0
         }
     }
+    Ok(Some(Done {
+        pending,
+        tags,
+        track: unit.track,
+        measured,
+    }))
+}
+
+/// Tags the encoded file, gives it its name and hands it to the platform.
+pub(super) fn finalize(ctx: &Ctx<'_>, done: Done) -> Result<(), ConvertError> {
+    if let Some(tags) = &done.tags
+        && let Err(reason) = tagging::write_output_tags(done.pending.part(), tags)
+    {
+        tracing::warn!("couldn't tag the output: {reason}");
+        ctx.warn(done.track, WarningKind::TagsNotWritten { reason });
+    }
+    let bytes = done.pending.len();
+    match done.pending.commit()? {
+        Committed::Skipped => ctx.skipped(),
+        Committed::Written(path) => {
+            ctx.bytes.fetch_add(bytes, Ordering::Relaxed);
+            locked(&ctx.outputs).push(path.clone());
+            deliver(ctx, &path)?;
+        }
+    }
+    Ok(())
+}
+
+/// Hands the finished `path` to the platform's output staging (see
+/// [`super::OutputStaging`]), if there is one; its failure fails the job.
+fn deliver(ctx: &Ctx<'_>, path: &Path) -> Result<(), ConvertError> {
+    let Some(staging) = super::STAGING.get() else {
+        return Ok(());
+    };
+    staging
+        .deliver(&ctx.settings.out_dir, path)
+        .map_err(|reason| ConvertError::Io(std::io::Error::other(reason)))
 }
 
 #[cfg(test)]
 mod tests {
-    /// ALAC states its depth only in the codec's magic cookie; FLAC "Auto"
-    /// needs it to keep a 16-bit source at 16 bits instead of padding to 24.
-    #[test]
-    fn alac_sources_report_their_bit_depth() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/probe");
-        for (name, depth) in [("alac16.m4a", 16), ("alac24.m4a", 24)] {
-            let source = AudioSource::open(&dir.join(name), true).expect(name);
-            assert_eq!(source.bits_per_sample, Some(depth), "{name}");
-        }
-    }
-
     use super::*;
+    use crate::convert::source_audio::{OpenOptions, SourceAudio};
+    use crate::convert::{encoder, naming};
     use crate::library::tags as track_tags;
     use std::f32::consts::TAU;
+    use tagcore::file::{self as tag_file, WriteOptions};
+    use tagcore::{ImageType, keys};
 
     /// Writes a mono 44.1kHz sine WAV of `num_frames` samples (no tags —
     /// used only by tests that don't care about tag round-tripping).
@@ -931,15 +421,18 @@ mod tests {
 
     /// Writes a mono 44.1kHz sine FLAC of `num_frames` samples, untagged.
     fn write_test_flac_frames(path: &Path, num_frames: u32) {
-        let mut sink = encoder::create_sink(
-            encoder::OutputFormat::Flac,
+        let mut sink = encoder::create_sink(&encoder::SinkSpec {
+            format: encoder::OutputFormat::Flac,
             path,
-            1,
-            44_100,
-            Some(16),
-            encoder::FlacOptions::default(),
-            encoder::LossyOptions::default(),
-        )
+            channels: 1,
+            sample_rate: 44_100,
+            input_rate: 44_100,
+            source_bits: Some(16),
+            flac: encoder::FlacOptions::default(),
+            lossy: encoder::LossyOptions::default(),
+            dither: false,
+            ffmpeg: None,
+        })
         .unwrap();
         let samples: Vec<f32> = (0..num_frames)
             .map(|i| (TAU * 440.0 * i as f32 / 44_100.0).sin())
@@ -1052,29 +545,6 @@ mod tests {
         );
 
         std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn track_progress_range_allocates_equal_monotonic_spans() {
-        for total in [1usize, 2, 3, 7] {
-            let mut prev_end = 0u32;
-            for index in 0..total {
-                let (base, span) = track_progress_range(index, total);
-                assert_eq!(
-                    base, prev_end,
-                    "track {index}/{total} should start where the previous one ended"
-                );
-                assert!(
-                    span > 0,
-                    "track {index}/{total} got a zero-width progress span"
-                );
-                prev_end = base + span;
-            }
-            assert_eq!(
-                prev_end, 1000,
-                "spans for {total} tracks should sum to exactly 1000"
-            );
-        }
     }
 
     #[test]
@@ -1208,51 +678,6 @@ mod tests {
     }
 
     #[test]
-    fn unique_out_path_reserves_the_name_it_returns() {
-        let dir = temp_dir("reserve");
-        let first = unique_out_path(&dir, "song", "flac").unwrap();
-        let second = unique_out_path(&dir, "song", "flac").unwrap();
-        assert_eq!(first, dir.join("song.flac"));
-        assert_eq!(second, dir.join("song (1).flac"));
-        // Both names are claimed on disk before any encode wrote to them.
-        assert_eq!(file_names(&dir), ["song (1).flac", "song.flac"]);
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn unique_out_path_never_hands_the_same_name_to_parallel_pickers() {
-        let dir = temp_dir("reserve-race");
-        let barrier = Arc::new(std::sync::Barrier::new(16));
-        let pickers: Vec<_> = (0..16)
-            .map(|_| {
-                let (dir, barrier) = (dir.clone(), Arc::clone(&barrier));
-                std::thread::spawn(move || {
-                    barrier.wait();
-                    unique_out_path(&dir, "song", "flac").unwrap()
-                })
-            })
-            .collect();
-        let mut paths: Vec<PathBuf> = pickers.into_iter().map(|t| t.join().unwrap()).collect();
-        paths.sort();
-        paths.dedup();
-        assert_eq!(paths.len(), 16, "every picker must get its own path");
-        assert_eq!(file_names(&dir).len(), 16);
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn unique_out_path_skips_names_already_on_disk() {
-        let dir = temp_dir("reserve-existing");
-        std::fs::write(dir.join("song.flac"), b"x").unwrap();
-        assert_eq!(
-            unique_out_path(&dir, "song", "flac").unwrap(),
-            dir.join("song (1).flac")
-        );
-        assert_eq!(std::fs::read(dir.join("song.flac")).unwrap(), b"x");
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
     fn parallel_jobs_for_the_same_name_keep_separate_outputs() {
         let dir = temp_dir("parallel-same-name");
         let source = dir.join("source.wav");
@@ -1297,10 +722,17 @@ mod tests {
     fn gapless_setting_controls_trimming_of_encoder_delay_and_padding() {
         let fixture =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/probe/gapless_lame.mp3");
-        let track_frames = AudioSource::open(&fixture, true)
-            .unwrap()
-            .total_frames
-            .expect("LAME tag gives the frame count");
+        let track_frames = SourceAudio::open(
+            &fixture,
+            &OpenOptions {
+                gapless: true,
+                dsd_rate: 176_400,
+                target_rate: None,
+            },
+        )
+        .unwrap()
+        .total_frames()
+        .expect("LAME tag gives the frame count");
 
         let dir = temp_dir("gapless-setting");
         let mut frames = [0u32; 2];
@@ -1308,7 +740,7 @@ mod tests {
             let out_dir = dir.join(format!("out{i}"));
             let mut settings =
                 JobSettings::for_test(encoder::OutputFormat::Wav16, None, out_dir.clone());
-            settings.gapless = gapless;
+            settings.options.gapless = gapless;
             let mut job = ConvertJob::new(i as u64, fixture.clone(), JobKind::Convert);
             job.start(settings);
             run(&job).expect("conversion should succeed");
@@ -1347,7 +779,7 @@ mod tests {
         let mut job = ConvertJob::new(1, source, JobKind::Convert);
         job.start(settings);
 
-        let bytes = run(&job).expect("conversion should succeed");
+        let bytes = run(&job).expect("conversion should succeed").bytes;
 
         let out_path = out_dir
             .join("Mira Okafor")
@@ -1443,7 +875,7 @@ mod tests {
         let mut job = ConvertJob::new(1, cue_path, JobKind::CueSplit);
         job.start(settings);
 
-        let bytes = run(&job).expect("cue split should succeed");
+        let bytes = run(&job).expect("cue split should succeed").bytes;
 
         assert_eq!(file_names(&out_dir), ["01 One.wav", "02 Two.wav"]);
         let sizes: u64 = file_names(&out_dir)
@@ -1524,7 +956,8 @@ mod tests {
         job.cancel();
         let result = worker.join().unwrap();
         assert!(matches!(result, Err(ConvertError::Cancelled)), "{result:?}");
-        assert!(file_names(&out_dir).is_empty());
+        // The folder made for the job is taken away again with nothing in it.
+        assert!(!out_dir.exists() || file_names(&out_dir).is_empty());
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -1534,7 +967,7 @@ mod tests {
     /// `$PATH`, since CI/dev environments aren't guaranteed to have it.
     #[test]
     fn run_encodes_mp3_via_ffmpeg_when_available() {
-        if !crate::convert::ffmpeg::detect() {
+        if crate::convert::ffmpeg::detect(None).is_none() {
             eprintln!("skipping: ffmpeg not found on $PATH");
             return;
         }
@@ -1572,6 +1005,664 @@ mod tests {
             "title tag should have been written by tagcore"
         );
 
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A mono 44.1 kHz ramp whose sample `n` is `n % 30000` scaled, so the
+    /// first sample of a slice says where it started.
+    fn write_ramp_wav(path: &Path, rate: u32, frames: u32) {
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: rate,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(path, spec).unwrap();
+        for n in 0..frames {
+            writer.write_sample((n % 30_000) as i16).unwrap();
+        }
+        writer.finalize().unwrap();
+    }
+
+    fn first_sample(path: &Path) -> i32 {
+        hound::WavReader::open(path)
+            .unwrap()
+            .samples::<i16>()
+            .next()
+            .unwrap()
+            .map(i32::from)
+            .unwrap()
+    }
+
+    #[test]
+    fn cue_tracks_start_on_the_exact_sample_at_any_rate() {
+        for rate in [44_100u32, 48_000, 96_000] {
+            let dir = temp_dir(&format!("cue-exact-{rate}"));
+            write_ramp_wav(&dir.join("album.wav"), rate, rate * 6);
+            let cue = dir.join("album.cue");
+            std::fs::write(
+                &cue,
+                "FILE \"album.wav\" WAVE\n TRACK 01 AUDIO\n  INDEX 01 00:00:00\n TRACK 02 AUDIO\n  INDEX 01 00:02:01\n TRACK 03 AUDIO\n  INDEX 01 00:04:02\n",
+            )
+            .unwrap();
+            let out_dir = dir.join("out");
+            let mut settings =
+                JobSettings::for_test(encoder::OutputFormat::Wav16, None, out_dir.clone());
+            settings.name_pattern = "{track:02}".to_owned();
+            let mut job = ConvertJob::new(1, cue, JobKind::CueSplit);
+            job.start(settings);
+            run(&job).expect("split");
+            let start = |cd: u64| (cd * u64::from(rate) / 75) as i32 % 30_000;
+            assert_eq!(
+                first_sample(&out_dir.join("02.wav")),
+                start(2 * 75 + 1),
+                "{rate}"
+            );
+            assert_eq!(
+                first_sample(&out_dir.join("03.wav")),
+                start(4 * 75 + 2),
+                "{rate}"
+            );
+            // Tracks tile the file exactly: no sample lost or repeated.
+            let total: u32 = ["01", "02", "03"]
+                .iter()
+                .map(|n| {
+                    hound::WavReader::open(out_dir.join(format!("{n}.wav")))
+                        .unwrap()
+                        .duration()
+                })
+                .sum();
+            assert_eq!(total, rate * 6, "{rate}");
+            std::fs::remove_dir_all(&dir).ok();
+        }
+    }
+
+    #[test]
+    fn a_failed_cue_split_leaves_nothing_behind() {
+        let dir = temp_dir("cue-cleanup");
+        let cue_path = write_cue_fixture(&dir);
+        let out_dir = dir.join("out");
+        let mut job = ConvertJob::new(1, cue_path, JobKind::CueSplit);
+        job.start(JobSettings::for_test(
+            encoder::OutputFormat::Wav16,
+            None,
+            out_dir.clone(),
+        ));
+        job.cancel();
+        assert!(matches!(run(&job), Err(ConvertError::Cancelled)));
+        assert!(!out_dir.exists() || file_names(&out_dir).is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn existing_files_are_skipped_or_renamed_by_policy() {
+        let dir = temp_dir("policy");
+        let source = dir.join("source.wav");
+        write_test_wav(&source);
+        let out_dir = dir.join("out");
+        std::fs::create_dir_all(&out_dir).unwrap();
+        std::fs::write(out_dir.join("source.wav"), b"mine").unwrap();
+        for (policy, expect) in [
+            (crate::convert::ExistingPolicy::Skip, vec!["source.wav"]),
+            (
+                crate::convert::ExistingPolicy::Rename,
+                vec!["source (1).wav", "source.wav"],
+            ),
+        ] {
+            let mut settings =
+                JobSettings::for_test(encoder::OutputFormat::Wav16, None, out_dir.clone());
+            settings.options.existing = policy;
+            let mut job = ConvertJob::new(1, source.clone(), JobKind::Convert);
+            job.start(settings);
+            let out = run(&job).unwrap();
+            assert_eq!(file_names(&out_dir), expect);
+            assert_eq!(
+                out.skipped,
+                u32::from(policy == crate::convert::ExistingPolicy::Skip)
+            );
+            assert_eq!(std::fs::read(out_dir.join("source.wav")).unwrap(), b"mine");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn flac_above_96_khz_is_written() {
+        let dir = temp_dir("flac-192k");
+        let source = dir.join("hi.wav");
+        write_ramp_wav(&source, 192_000, 19_200);
+        let out_dir = dir.join("out");
+        let mut job = ConvertJob::new(1, source, JobKind::Convert);
+        job.start(JobSettings::for_test(
+            encoder::OutputFormat::Flac,
+            None,
+            out_dir.clone(),
+        ));
+        run(&job).expect("192 kHz FLAC");
+        let info = crate::library::tech_info::probe_source(
+            &out_dir.join("hi.flac"),
+            std::fs::File::open(out_dir.join("hi.flac")).unwrap(),
+            std::fs::metadata(out_dir.join("hi.flac")).unwrap().len(),
+        )
+        .unwrap();
+        assert_eq!(info.sample_rate, Some(192_000));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_truncated_source_is_reported_and_strict_mode_fails_it() {
+        let dir = temp_dir("truncated");
+        let source = dir.join("cut.flac");
+        write_test_flac_frames(&source, 88_200);
+        let bytes = std::fs::read(&source).unwrap();
+        std::fs::write(&source, &bytes[..bytes.len() * 2 / 3]).unwrap();
+        for (strict, fails) in [(false, false), (true, true)] {
+            let mut settings = JobSettings::for_test(
+                encoder::OutputFormat::Wav16,
+                None,
+                dir.join(format!("out{strict}")),
+            );
+            settings.options.strict = strict;
+            let mut job = ConvertJob::new(1, source.clone(), JobKind::Convert);
+            job.start(settings);
+            let result = run(&job);
+            assert_eq!(result.is_err(), fails, "strict={strict}: {result:?}");
+            if let Ok(out) = result {
+                assert!(
+                    out.warnings
+                        .iter()
+                        .any(|w| matches!(w.kind, WarningKind::Truncated { .. })),
+                    "{:?}",
+                    out.warnings
+                );
+            }
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    // ---- processing stages -------------------------------------------------
+
+    /// A mono 44.1 kHz FLAC sine of amplitude `amp` (0..=1), 440 Hz.
+    fn write_flac_amp(path: &Path, amp: f32, frames: u32) {
+        let mut sink = encoder::create_sink(&encoder::SinkSpec {
+            format: encoder::OutputFormat::Flac,
+            path,
+            channels: 1,
+            sample_rate: 44_100,
+            input_rate: 44_100,
+            source_bits: Some(24),
+            flac: encoder::FlacOptions::default(),
+            lossy: encoder::LossyOptions::default(),
+            dither: false,
+            ffmpeg: None,
+        })
+        .unwrap();
+        let samples: Vec<f32> = (0..frames)
+            .map(|i| amp * (TAU * 440.0 * i as f32 / 44_100.0).sin())
+            .collect();
+        sink.write(&samples).unwrap();
+        sink.finish().unwrap();
+    }
+
+    fn convert_with(
+        source: &Path,
+        out_dir: &Path,
+        format: encoder::OutputFormat,
+        tweak: impl FnOnce(&mut JobSettings),
+    ) -> Output {
+        let mut settings = JobSettings::for_test(format, None, out_dir.to_path_buf());
+        tweak(&mut settings);
+        let mut job = ConvertJob::new(1, source.to_path_buf(), JobKind::Convert);
+        job.start(settings);
+        run(&job).expect("conversion should succeed")
+    }
+
+    fn wav_samples(path: &Path) -> Vec<i16> {
+        hound::WavReader::open(path)
+            .unwrap()
+            .samples::<i16>()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    fn peak(samples: &[i16]) -> f64 {
+        samples
+            .iter()
+            .map(|s| f64::from(s.unsigned_abs()))
+            .fold(0.0, f64::max)
+            / 32768.0
+    }
+
+    #[test]
+    fn replaygain_is_applied_to_the_audio_and_the_limiter_holds_the_ceiling() {
+        let dir = temp_dir("gain-apply");
+        let source = dir.join("quiet.flac");
+        write_flac_amp(&source, 0.5, 22_050);
+        tag_source(&source, &[(keys::REPLAYGAIN_TRACK_GAIN, "-6.00 dB")], None);
+
+        convert_with(
+            &source,
+            &dir.join("keep"),
+            encoder::OutputFormat::Wav16,
+            |_| {},
+        );
+        convert_with(
+            &source,
+            &dir.join("apply"),
+            encoder::OutputFormat::Wav16,
+            |s| {
+                s.options.gain = crate::convert::GainMode::Apply;
+            },
+        );
+        let kept = peak(&wav_samples(&dir.join("keep/quiet.wav")));
+        let applied = peak(&wav_samples(&dir.join("apply/quiet.wav")));
+        assert!((applied / kept - 0.5).abs() < 0.01, "{kept} -> {applied}");
+
+        // +12 dB would push the 0.5 peak well over full scale: the limiter
+        // brings it under its ceiling instead of clipping.
+        tag_source(&source, &[(keys::REPLAYGAIN_TRACK_GAIN, "+12.00 dB")], None);
+        let out = convert_with(
+            &source,
+            &dir.join("loud"),
+            encoder::OutputFormat::Wav16,
+            |s| {
+                s.options.gain = crate::convert::GainMode::Apply;
+                s.options.limiter = true;
+            },
+        );
+        let loud = peak(&wav_samples(&dir.join("loud/quiet.wav")));
+        assert!(loud <= 0.9886 + 1e-3 && loud > 0.9, "limited peak {loud}");
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+
+        // Without it, a source that claims more headroom than it has clips,
+        // and says so.
+        tag_source(
+            &source,
+            &[
+                (keys::REPLAYGAIN_TRACK_GAIN, "+12.00 dB"),
+                (keys::REPLAYGAIN_TRACK_PEAK, "0.100000"),
+            ],
+            None,
+        );
+        let out = convert_with(
+            &source,
+            &dir.join("clip"),
+            encoder::OutputFormat::Wav16,
+            |s| {
+                s.options.gain = crate::convert::GainMode::Apply;
+                s.options.limiter = false;
+            },
+        );
+        assert!(
+            out.warnings
+                .iter()
+                .any(|w| matches!(w.kind, WarningKind::Clipped { .. })),
+            "{:?}",
+            out.warnings
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn applying_replaygain_to_an_untagged_source_warns() {
+        let dir = temp_dir("gain-missing");
+        let source = dir.join("plain.flac");
+        write_flac_amp(&source, 0.5, 4_410);
+        let out = convert_with(
+            &source,
+            &dir.join("out"),
+            encoder::OutputFormat::Wav16,
+            |s| {
+                s.options.gain = crate::convert::GainMode::Apply;
+            },
+        );
+        assert!(
+            out.warnings
+                .iter()
+                .any(|w| w.kind == WarningKind::NoReplayGain)
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn dither_is_explicit_and_random_while_off_is_exact() {
+        let dir = temp_dir("dither");
+        let source = dir.join("deep.wav");
+        // A 24-bit ramp of tiny steps: every 16-bit value is hit by many
+        // 24-bit ones, so plain rounding is a staircase and dither is not.
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 44_100,
+            bits_per_sample: 24,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(&source, spec).unwrap();
+        for n in 0..20_000i32 {
+            writer.write_sample(n * 40).unwrap();
+        }
+        writer.finalize().unwrap();
+        let run_with = |name: &str, mode| {
+            convert_with(
+                &source,
+                &dir.join(name),
+                encoder::OutputFormat::Wav16,
+                |s| {
+                    s.options.dither = mode;
+                },
+            );
+            wav_samples(&dir.join(name).join("deep.wav"))
+        };
+        let off_a = run_with("off-a", crate::convert::DitherMode::Off);
+        let off_b = run_with("off-b", crate::convert::DitherMode::Off);
+        let on = run_with("on", crate::convert::DitherMode::On);
+        assert_eq!(off_a, off_b, "no dither is deterministic");
+        let differing = off_a.iter().zip(&on).filter(|(a, b)| a != b).count();
+        assert!(differing > 1_000, "dither changed only {differing} samples");
+        let worst = off_a
+            .iter()
+            .zip(&on)
+            .map(|(a, b)| (i32::from(*a) - i32::from(*b)).abs())
+            .max();
+        assert!(
+            worst <= Some(2),
+            "dither stays within a couple of steps: {worst:?}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn scan_measures_loudness_and_writes_replaygain_tags() {
+        let dir = temp_dir("scan");
+        let (quiet, loud) = (dir.join("quiet.flac"), dir.join("loud.flac"));
+        write_flac_amp(&quiet, 0.25, 88_200);
+        write_flac_amp(&loud, 0.5, 88_200);
+        let mut gains = Vec::new();
+        for source in [&quiet, &loud] {
+            convert_with(source, &dir.join("out"), encoder::OutputFormat::Flac, |s| {
+                s.options.gain = crate::convert::GainMode::Scan;
+            });
+            let name = source.file_stem().unwrap().to_string_lossy().into_owned();
+            let tags = tag_file::load(&dir.join("out").join(format!("{name}.flac")))
+                .unwrap()
+                .metadata;
+            let read = crate::convert::tagging::GainTags::read(&tags);
+            gains.push((
+                read.track_gain.expect("gain"),
+                read.track_peak.expect("peak"),
+            ));
+        }
+        // 6 dB louder source, 6 dB less gain; a 440 Hz sine of 0.25 is about
+        // -15.7 LUFS, so about -2.3 dB to the -18 LUFS reference.
+        assert!(((gains[0].0 - gains[1].0) - 6.02).abs() < 0.2, "{gains:?}");
+        assert!((gains[0].0 + 2.3).abs() < 0.7, "{gains:?}");
+        assert!(
+            (gains[0].1 - 0.25).abs() < 0.01 && (gains[1].1 - 0.5).abs() < 0.01,
+            "{gains:?}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn normalize_brings_the_output_to_the_target_loudness() {
+        let dir = temp_dir("normalize");
+        let source = dir.join("faint.flac");
+        write_flac_amp(&source, 0.05, 88_200);
+        convert_with(
+            &source,
+            &dir.join("norm"),
+            encoder::OutputFormat::Flac,
+            |s| {
+                s.options.gain = crate::convert::GainMode::Normalize;
+                s.options.target_lufs = -18.0;
+                s.options.limiter = true;
+            },
+        );
+        // Measure the result the way Scan does: it should need no more gain.
+        convert_with(
+            &dir.join("norm/faint.flac"),
+            &dir.join("check"),
+            encoder::OutputFormat::Flac,
+            |s| {
+                s.options.gain = crate::convert::GainMode::Scan;
+            },
+        );
+        let tags = tag_file::load(&dir.join("check/faint.flac"))
+            .unwrap()
+            .metadata;
+        let gain = crate::convert::tagging::GainTags::read(&tags)
+            .track_gain
+            .expect("gain");
+        assert!(gain.abs() < 0.3, "still {gain} dB off the target");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn opus_gets_r128_tags_that_read_back_as_the_same_loudness() {
+        let dir = temp_dir("r128");
+        let source = dir.join("tone.flac");
+        write_flac_amp(&source, 0.25, 88_200);
+        convert_with(
+            &source,
+            &dir.join("out"),
+            encoder::OutputFormat::Opus,
+            |s| {
+                s.options.gain = crate::convert::GainMode::Scan;
+            },
+        );
+        let tags = tag_file::load(&dir.join("out/tone.opus")).unwrap().metadata;
+        assert!(tags.get("r128_track_gain").is_some(), "R128 tag written");
+        assert!(
+            tags.get(keys::REPLAYGAIN_TRACK_GAIN).is_none(),
+            "no ReplayGain in Opus"
+        );
+        let gain = crate::convert::tagging::GainTags::read(&tags)
+            .track_gain
+            .expect("gain");
+        assert!((gain + 2.3).abs() < 0.8, "{gain}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A DSD64 stereo `.dsf` of a 1 kHz tone at half scale, `seconds` long.
+    fn write_dsf(path: &Path, seconds: f64) {
+        const RATE: u32 = 2_822_400;
+        let samples = (f64::from(RATE) * seconds) as u64;
+        let bytes_per_channel = samples.div_ceil(8);
+        let block = 4096u64;
+        let padded = bytes_per_channel.div_ceil(block) * block;
+        let mut channel = vec![0u8; padded as usize];
+        // First-order sigma-delta, LSB first.
+        let (mut integrator, mut last) = (0.0f64, -1.0f64);
+        for n in 0..samples {
+            let input = 0.5 * (std::f64::consts::TAU * 1000.0 * n as f64 / f64::from(RATE)).sin();
+            integrator += input - last;
+            let bit = integrator >= 0.0;
+            last = if bit { 1.0 } else { -1.0 };
+            if bit {
+                channel[(n / 8) as usize] |= 1 << (n % 8);
+            }
+        }
+        let data_len = padded * 2;
+        let mut out = Vec::new();
+        out.extend(b"DSD ");
+        out.extend(28u64.to_le_bytes());
+        out.extend((28 + 52 + 12 + data_len).to_le_bytes());
+        out.extend(0u64.to_le_bytes());
+        out.extend(b"fmt ");
+        out.extend(52u64.to_le_bytes());
+        out.extend(1u32.to_le_bytes()); // format version
+        out.extend(0u32.to_le_bytes()); // DSD raw
+        out.extend(2u32.to_le_bytes()); // channel type: stereo
+        out.extend(2u32.to_le_bytes()); // channels
+        out.extend(RATE.to_le_bytes());
+        out.extend(1u32.to_le_bytes()); // bits per sample (LSB first)
+        out.extend(samples.to_le_bytes());
+        out.extend((block as u32).to_le_bytes());
+        out.extend(0u32.to_le_bytes());
+        out.extend(b"data");
+        out.extend((12 + data_len).to_le_bytes());
+        for chunk in 0..(padded / block) as usize {
+            for _ in 0..2 {
+                out.extend(&channel[chunk * block as usize..(chunk + 1) * block as usize]);
+            }
+        }
+        std::fs::write(path, out).unwrap();
+    }
+
+    #[test]
+    fn a_dsd_source_becomes_pcm_at_a_sane_rate() {
+        let dir = temp_dir("dsd");
+        let source = dir.join("tone.dsf");
+        write_dsf(&source, 0.5);
+        let out = convert_with(
+            &source,
+            &dir.join("out"),
+            encoder::OutputFormat::Wav24,
+            |_| {},
+        );
+        assert!(out.bytes > 0);
+        let reader = hound::WavReader::open(dir.join("out/tone.wav")).unwrap();
+        let spec = reader.spec();
+        assert_eq!(spec.sample_rate, 176_400, "decimated, not 2.8 MHz");
+        assert_eq!(spec.channels, 2);
+        let frames = reader.duration();
+        assert!(
+            (i64::from(frames) - 88_200).abs() < 2_000,
+            "{frames} frames"
+        );
+        let samples: Vec<i32> = hound::WavReader::open(dir.join("out/tone.wav"))
+            .unwrap()
+            .samples::<i32>()
+            .map(Result::unwrap)
+            .collect();
+        let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap() as f64 / 8_388_608.0;
+        assert!((0.35..0.7).contains(&peak), "tone peak {peak}");
+
+        // And at a rate asked for.
+        convert_with(
+            &source,
+            &dir.join("rate"),
+            encoder::OutputFormat::Wav16,
+            |s| {
+                s.target_rate = Some(44_100);
+            },
+        );
+        let spec = hound::WavReader::open(dir.join("rate/tone.wav"))
+            .unwrap()
+            .spec();
+        assert_eq!(spec.sample_rate, 44_100);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn cue_job(dir: &Path, pregap: crate::convert::PregapMode, out: &str) -> PathBuf {
+        let rate = 44_100;
+        write_ramp_wav(&dir.join("disc.wav"), rate, rate * 6);
+        let cue = dir.join("disc.cue");
+        std::fs::write(
+            &cue,
+            "FILE \"disc.wav\" WAVE\n TRACK 01 AUDIO\n  TITLE \"One\"\n  INDEX 01 00:02:00\n TRACK 02 AUDIO\n  TITLE \"Two\"\n  INDEX 00 00:03:00\n  INDEX 01 00:03:30\n",
+        )
+        .unwrap();
+        let out_dir = dir.join(out);
+        let mut settings =
+            JobSettings::for_test(encoder::OutputFormat::Wav16, None, out_dir.clone());
+        settings.name_pattern = "{track:02} {title}".to_owned();
+        settings.options.pregap = pregap;
+        let mut job = ConvertJob::new(1, cue, JobKind::CueSplit);
+        job.start(settings);
+        run(&job).expect("split");
+        out_dir
+    }
+
+    #[test]
+    fn pregap_modes_decide_where_the_hidden_track_and_gaps_go() {
+        use crate::convert::PregapMode::{Append, Discard, Prepend};
+        let dir = temp_dir("pregap");
+        let frames =
+            |out: &Path, name: &str| hound::WavReader::open(out.join(name)).unwrap().duration();
+        let rate = 44_100u32;
+
+        // Append: the 2 s before track 1 is its own "track 0"; the gap goes to
+        // the track before it.
+        let out = cue_job(&dir, Append, "append");
+        let names = file_names(&out);
+        assert_eq!(names.len(), 3, "{names:?}");
+        assert!(names[0].starts_with("00 "), "{names:?}");
+        assert_eq!(frames(&out, &names[0]), 2 * rate);
+        assert_eq!(frames(&out, "01 One.wav"), rate * 14 / 10);
+        assert_eq!(
+            frames(&out, "02 Two.wav"),
+            rate * 6 - rate * 3 - rate * 30 / 75
+        );
+
+        // Discard: neither the hidden audio nor the gap is written.
+        let out = cue_job(&dir, Discard, "discard");
+        assert_eq!(file_names(&out), ["01 One.wav", "02 Two.wav"]);
+        assert_eq!(frames(&out, "01 One.wav"), rate);
+        assert_eq!(
+            frames(&out, "02 Two.wav"),
+            rate * 6 - rate * 3 - rate * 30 / 75
+        );
+
+        // Prepend: the hidden audio joins track 1, the gap starts track 2.
+        let out = cue_job(&dir, Prepend, "prepend");
+        assert_eq!(file_names(&out), ["01 One.wav", "02 Two.wav"]);
+        assert_eq!(frames(&out, "01 One.wav"), 3 * rate);
+        assert_eq!(frames(&out, "02 Two.wav"), rate * 3);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn ratings_and_extra_pictures_survive_by_cover_mode() {
+        let dir = temp_dir("rating-pictures");
+        let source = dir.join("song.flac");
+        write_test_flac(&source);
+        let front = tagcore::CoverImage::new(
+            vec![0xFF, 0xD8, 0xFF, 0xD9],
+            "image/jpeg",
+            ImageType::Front,
+            String::new(),
+        );
+        let back = tagcore::CoverImage::new(
+            vec![0xFF, 0xD8, 0xFF, 0xD9, 0],
+            "image/jpeg",
+            ImageType::Back,
+            String::new(),
+        );
+        let mut tags = Metadata::new();
+        tags.set(keys::TITLE, "Rated");
+        tags.set("~rating", "4");
+        tags.images.push(front);
+        tags.images.push(back);
+        tag_file::save(
+            &source,
+            &tags,
+            &WriteOptions {
+                rating_email: Some("aulos".into()),
+                ..WriteOptions::default()
+            },
+            false,
+        )
+        .unwrap();
+
+        for (mode, expected) in [
+            (crate::convert::CoverMode::Front, 1),
+            (crate::convert::CoverMode::All, 2),
+            (crate::convert::CoverMode::None, 0),
+        ] {
+            let name = format!("{mode:?}");
+            convert_with(
+                &source,
+                &dir.join(&name),
+                encoder::OutputFormat::Flac,
+                |s| {
+                    s.options.cover = mode;
+                },
+            );
+            let out = tag_file::load(&dir.join(&name).join("song.flac"))
+                .unwrap()
+                .metadata;
+            assert_eq!(out.images.len(), expected, "{name}");
+            assert_eq!(out.get("~rating"), Some("4"), "rating kept ({name})");
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 }

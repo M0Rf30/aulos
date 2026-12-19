@@ -111,6 +111,8 @@ symphonia-codec-opus = { git = "https://github.com/M0Rf30/Symphonia", branch = "
     "ogg",
 ] }
 hound = "3.5"
+# EBU R128 loudness (pure Rust): the converter's ReplayGain scan and normalize.
+ebur128 = "0.1"
 
 # Everything that needs an operating system underneath: the sound card, TCP
 # sockets, threads, blocking HTTP, file watching. None of it exists in the

@@ -4,9 +4,10 @@
 //! Output encoders for the local file converter.
 //!
 //! Pure Rust covers every lossless format: WAV via `hound`, FLAC via
-//! `flacenc`, and AIFF via a small hand-written writer (see [`AiffSink`] —
-//! no pure-Rust AIFF-*writing* crate exists, but the container is simple
-//! enough that hand-rolling it is far less code than a new dependency).
+//! `flacenc` (see [`super::flac`]), and AIFF via a small hand-written writer
+//! (see [`super::aiff`] — no pure-Rust AIFF-*writing* crate exists, but the
+//! container is simple enough that hand-rolling it is far less code than a
+//! new dependency).
 //!
 //! Opus is pure Rust too: the CELT encoder and Ogg Opus muxer of the
 //! Symphonia fork (`symphonia-codec-opus`, features `encoder`/`ogg`, the
@@ -39,6 +40,9 @@ use std::path::Path;
 use symphonia_codec_opus::encoder::ogg::OggOpusWriter;
 
 use super::ConvertError;
+use super::aiff::AiffSink;
+use super::dsp::Quantizer;
+use super::flac::{self, FlacSink};
 use super::fs::{self, File};
 
 /// Output container/codec choice. The four formats [`Self::requires_ffmpeg`]
@@ -91,8 +95,8 @@ impl OutputFormat {
     }
 
     /// True for the formats with no usable pure-Rust encoder (see the
-    /// module docs) — these need `ffmpeg` on `$PATH`, checked once and
-    /// cached by [`super::ffmpeg::detect`].
+    /// module docs) — these need an `ffmpeg`, probed once and cached by
+    /// [`super::ffmpeg::detect`].
     pub fn requires_ffmpeg(self) -> bool {
         matches!(self, Self::Mp3 | Self::Aac | Self::OggVorbis | Self::Alac)
     }
@@ -117,14 +121,81 @@ impl OutputFormat {
     pub fn max_channels(self) -> Option<u16> {
         (self == Self::Opus).then_some(2)
     }
+
+    /// The closed set of rates the encoder can write, if it is not "any".
+    fn rate_list(self) -> Option<&'static [u32]> {
+        match self {
+            Self::Opus => Some(&[OPUS_RATE]),
+            // MPEG-1/2/2.5 Layer III.
+            Self::Mp3 => Some(&[
+                8_000, 11_025, 12_000, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000,
+            ]),
+            // ffmpeg's native AAC encoder (the MPEG-4 sampling-frequency table).
+            Self::Aac => Some(&[
+                7_350, 8_000, 11_025, 12_000, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000,
+                64_000, 88_200, 96_000,
+            ]),
+            // libvorbis accepts 8-192 kHz; the table lists the usual rates.
+            Self::OggVorbis => Some(&[
+                8_000, 11_025, 16_000, 22_050, 32_000, 44_100, 48_000, 88_200, 96_000, 176_400,
+                192_000,
+            ]),
+            _ => None,
+        }
+    }
+
+    /// Whether the encoder can write `rate` (every format takes a rate that
+    /// is in [`Self::rate_list`]; the lossless ones take any up to what the
+    /// container holds).
+    #[must_use]
+    pub fn supports_rate(self, rate: u32) -> bool {
+        match self.rate_list() {
+            Some(list) => list.contains(&rate),
+            None => (1..=flac::MAX_RATE).contains(&rate),
+        }
+    }
+
+    /// The rate the encoder will really be fed for a job that asks for
+    /// `requested`: the request itself when supported, otherwise the nearest
+    /// supported rate that does not exceed it within the same family
+    /// (44.1 or 48 kHz), so a converted file never silently plays at a
+    /// different speed or quality than the UI says.
+    #[must_use]
+    pub fn resolve_rate(self, requested: u32) -> u32 {
+        if let Some(fixed) = self.fixed_rate() {
+            return fixed;
+        }
+        if self.supports_rate(requested) {
+            return requested;
+        }
+        let Some(list) = self.rate_list() else {
+            return requested.clamp(1, flac::MAX_RATE);
+        };
+        let family_441 = requested.is_multiple_of(11_025);
+        let same_family = |r: &&u32| r.is_multiple_of(11_025) == family_441;
+        list.iter()
+            .filter(same_family)
+            .filter(|r| **r <= requested)
+            .max()
+            .or_else(|| list.iter().filter(|r| **r <= requested).max())
+            .or_else(|| list.first())
+            .copied()
+            .unwrap_or(requested)
+    }
+
+    /// Whether [`FlacOptions::bit_depth`] decides the output depth of the
+    /// format (FLAC and ALAC; the others have a depth of their own).
+    #[must_use]
+    pub fn has_selectable_depth(self) -> bool {
+        matches!(self, Self::Flac | Self::Alac)
+    }
 }
 
 /// The only input rate the Opus encoder takes.
 const OPUS_RATE: u32 = 48_000;
 
-/// FLAC output bit depth: either auto-picked from the source (see
-/// [`flac_bit_depth_auto`] — the pre-existing behavior) or forced
-/// regardless of the source's own depth.
+/// FLAC and ALAC output bit depth: either auto-picked from the source (see
+/// [`flac_bit_depth_auto`]) or forced regardless of the source's own depth.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum FlacBitDepth {
     #[default]
@@ -134,7 +205,7 @@ pub enum FlacBitDepth {
 }
 
 impl FlacBitDepth {
-    fn resolve(self, source_bits: Option<u32>) -> u32 {
+    pub fn resolve(self, source_bits: Option<u32>) -> u32 {
         match self {
             Self::Auto => flac_bit_depth_auto(source_bits),
             Self::Bits16 => 16,
@@ -143,14 +214,16 @@ impl FlacBitDepth {
     }
 }
 
-/// FLAC-specific encode knobs, persisted in [`crate::config::Config`] and
-/// captured onto a job's [`super::JobSettings`] like everything else there.
+/// Lossless-encoder knobs (FLAC; ALAC takes the bit depth), persisted in
+/// [`crate::config::Config`] and captured onto a job's [`super::JobSettings`]
+/// like everything else there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct FlacOptions {
     pub bit_depth: FlacBitDepth,
     /// 0 (fastest, largest output) .. 8 (slowest, smallest output),
     /// mirroring the reference FLAC encoder's `-0`..`-8` scale — see
-    /// [`apply_compression_level`] for what it actually maps to.
+    /// [`super::flac::tune`] for what it actually maps to.
     pub compression_level: u8,
 }
 
@@ -180,17 +253,33 @@ impl Default for Mp3Mode {
     }
 }
 
+/// Opus rate control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum OpusMode {
+    /// Variable bitrate around the target (best quality per byte).
+    #[default]
+    Vbr,
+    /// VBR with a bit reservoir keeping the short-term rate near the target
+    /// (libopus's "constrained VBR"; good for streaming).
+    ConstrainedVbr,
+    /// Every packet the same size.
+    Cbr,
+}
+
 /// Per-format lossy quality/bitrate knobs (MP3, AAC, Opus, Ogg Vorbis),
 /// persisted in [`crate::config::Config`] and captured onto a job's
 /// [`super::JobSettings`]. Formats a given field doesn't apply to simply
 /// ignore it.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct LossyOptions {
     pub mp3_mode: Mp3Mode,
     /// AAC bitrate, kbps.
     pub aac_bitrate_kbps: u32,
-    /// Opus bitrate, kbps.
+    /// Opus bitrate, kbps (the encoder takes 6..=510; speech-grade presets
+    /// start at 24).
     pub opus_bitrate_kbps: u32,
+    pub opus_mode: OpusMode,
     /// Ogg Vorbis quality, `libvorbis`'s `-q:a` scale (-1.0 lowest ..
     /// 10.0 highest).
     pub vorbis_quality: f32,
@@ -202,6 +291,7 @@ impl Default for LossyOptions {
             mp3_mode: Mp3Mode::default(),
             aac_bitrate_kbps: 192,
             opus_bitrate_kbps: 160,
+            opus_mode: OpusMode::default(),
             vorbis_quality: 6.0,
         }
     }
@@ -226,60 +316,38 @@ fn flac_bit_depth_auto(source_bits: Option<u32>) -> u32 {
     }
 }
 
-/// Applies `level` (0-8) to `config`'s LPC search depth. `flacenc` has no
-/// single "compression level" knob of its own (see its `config::Encoder`
-/// docs) — this hand-picks the one setting (LPC order, i.e. how many
-/// past samples the predictor considers) that most affects FLAC's
-/// size/speed trade-off, clamping `level` to `0..=8`. Level 0 disables
-/// LPC entirely (fixed predictors only — fastest, worst ratio); level 5
-/// (this module's default) lands on `flacenc`'s own default order (10);
-/// level 8 uses the format's max order (24).
-fn apply_compression_level(config: &mut flacenc::config::Encoder, level: u8) {
-    let lpc_order = match level.min(8) {
-        0 => 0,
-        1 => 2,
-        2 => 4,
-        3 => 6,
-        4 => 8,
-        5 => 10,
-        6 => 14,
-        7 => 18,
-        _ => 24,
-    };
-    config.subframe_coding.use_lpc = lpc_order > 0;
-    if lpc_order > 0 {
-        config.subframe_coding.qlpc.lpc_order = lpc_order;
-    }
+/// Everything a sink needs to know about the stream it will receive.
+#[derive(Debug, Clone, Copy)]
+pub struct SinkSpec<'a> {
+    pub format: OutputFormat,
+    pub path: &'a Path,
+    pub channels: u16,
+    /// The rate of the PCM handed to the sink (already resolved with
+    /// [`OutputFormat::resolve_rate`]).
+    pub sample_rate: u32,
+    /// The rate of the original source (informational: Opus records it).
+    pub input_rate: u32,
+    /// The source's bit depth, for [`FlacBitDepth::Auto`].
+    pub source_bits: Option<u32>,
+    pub flac: FlacOptions,
+    pub lossy: LossyOptions,
+    /// Add TPDF dither when quantizing to a fixed-point depth.
+    pub dither: bool,
+    /// The ffmpeg binary the user configured (`None`: search for one).
+    pub ffmpeg: Option<&'a Path>,
 }
 
-/// Scales a `[-1.0, 1.0]` sample to a signed `bits`-wide integer, clamping
-/// out-of-range input rather than wrapping. No dither is added: plain
-/// round-to-nearest quantization noise is inaudible at the 16-24 bit
-/// depths this converter targets, so the added complexity isn't worth it.
-fn f32_to_int(sample: f32, bits: u32) -> i32 {
-    let scale = (1i64 << (bits - 1)) as f64;
-    let max = scale - 1.0;
-    let min = -scale;
-    (f64::from(sample.clamp(-1.0, 1.0)) * scale)
-        .round()
-        .clamp(min, max) as i32
-}
-
-/// Creates the [`SampleSink`] for `format` at `path`. `source_bits_hint`
-/// is only consulted for [`OutputFormat::Flac`]; `flac_options`/
-/// `lossy_options` are only consulted for the formats they apply to.
-pub fn create_sink(
-    format: OutputFormat,
-    path: &Path,
-    channels: u16,
-    sample_rate: u32,
-    source_bits_hint: Option<u32>,
-    flac_options: FlacOptions,
-    lossy_options: LossyOptions,
-) -> Result<Box<dyn SampleSink>, ConvertError> {
+/// Creates the [`SampleSink`] for `spec.format` at `spec.path`.
+pub fn create_sink(spec: &SinkSpec<'_>) -> Result<Box<dyn SampleSink>, ConvertError> {
+    let SinkSpec {
+        format,
+        path,
+        channels,
+        sample_rate,
+        ..
+    } = *spec;
     if format.requires_ffmpeg() {
-        let sink =
-            super::ffmpeg::spawn_encoder(format, path, channels, sample_rate, &lossy_options)?;
+        let sink = super::ffmpeg::spawn_encoder(spec)?;
         return Ok(Box::new(sink));
     }
 
@@ -288,8 +356,9 @@ pub fn create_sink(
             path,
             channels,
             sample_rate,
-            flac_options.bit_depth.resolve(source_bits_hint),
-            flac_options.compression_level,
+            spec.flac.bit_depth.resolve(spec.source_bits),
+            spec.flac.compression_level,
+            spec.dither,
         )?)),
         OutputFormat::Wav16 | OutputFormat::Wav24 | OutputFormat::Wav32Float => {
             let depth = match format {
@@ -297,22 +366,28 @@ pub fn create_sink(
                 OutputFormat::Wav24 => WavDepth::I24,
                 _ => WavDepth::F32,
             };
-            let spec = hound::WavSpec {
+            let bits = match depth {
+                WavDepth::I16 => 16,
+                WavDepth::I24 => 24,
+                WavDepth::F32 => 32,
+            };
+            let wav_spec = hound::WavSpec {
                 channels,
                 sample_rate,
-                bits_per_sample: match depth {
-                    WavDepth::I16 => 16,
-                    WavDepth::I24 => 24,
-                    WavDepth::F32 => 32,
-                },
+                bits_per_sample: bits,
                 sample_format: match depth {
                     WavDepth::F32 => hound::SampleFormat::Float,
                     WavDepth::I16 | WavDepth::I24 => hound::SampleFormat::Int,
                 },
             };
-            let writer = hound::WavWriter::new(BufWriter::new(fs::create(path)?), spec)
+            let writer = hound::WavWriter::new(BufWriter::new(fs::create(path)?), wav_spec)
                 .map_err(|e| ConvertError::Encode(format!("cannot create WAV file: {e}")))?;
-            Ok(Box::new(WavSink { writer, depth }))
+            Ok(Box::new(WavSink {
+                writer,
+                depth,
+                quantizer: Quantizer::new(u32::from(bits), spec.dither),
+                bytes: 0,
+            }))
         }
         OutputFormat::Aiff16 | OutputFormat::Aiff24 => {
             let bits = if format == OutputFormat::Aiff16 {
@@ -325,13 +400,15 @@ pub fn create_sink(
                 channels,
                 sample_rate,
                 bits,
+                spec.dither,
             )?))
         }
         OutputFormat::Opus => Ok(Box::new(OpusSink::create(
             path,
             channels,
             sample_rate,
-            lossy_options.opus_bitrate_kbps,
+            spec.input_rate,
+            spec.lossy,
         )?)),
         OutputFormat::Mp3 | OutputFormat::Aac | OutputFormat::OggVorbis | OutputFormat::Alac => {
             unreachable!("requires_ffmpeg formats are handled above")
@@ -339,8 +416,8 @@ pub fn create_sink(
     }
 }
 
-/// Ogg Opus through the Symphonia fork's encoder (VBR at the chosen
-/// bitrate, default complexity). Takes 48 kHz mono or stereo PCM — the
+/// Ogg Opus through the Symphonia fork's encoder (at the chosen bitrate and
+/// rate-control mode, default complexity). Takes 48 kHz mono or stereo PCM — the
 /// pipeline resamples and downmixes to that (see
 /// [`OutputFormat::fixed_rate`]).
 struct OpusSink {
@@ -352,9 +429,10 @@ impl OpusSink {
         path: &Path,
         channels: u16,
         sample_rate: u32,
-        bitrate_kbps: u32,
+        input_rate: u32,
+        options: LossyOptions,
     ) -> Result<Self, ConvertError> {
-        use symphonia_codec_opus::encoder::{EncoderConfig, MAX_BITRATE, MIN_BITRATE};
+        use symphonia_codec_opus::encoder::{BitrateMode, EncoderConfig, MAX_BITRATE, MIN_BITRATE};
 
         if sample_rate != OPUS_RATE {
             return Err(ConvertError::Encode(format!(
@@ -367,14 +445,23 @@ impl OpusSink {
             .ok_or_else(|| {
                 ConvertError::Encode(format!("Opus takes 1 or 2 channels, got {channels}"))
             })?;
-        let bitrate = bitrate_kbps
+        let bitrate = options
+            .opus_bitrate_kbps
             .saturating_mul(1000)
             .clamp(MIN_BITRATE, MAX_BITRATE);
+        let mut config = EncoderConfig::new(channels, bitrate);
+        config.mode = match options.opus_mode {
+            OpusMode::Vbr => BitrateMode::Vbr,
+            OpusMode::ConstrainedVbr => BitrateMode::ConstrainedVbr,
+            OpusMode::Cbr => BitrateMode::Cbr,
+        };
+        // `OpusHead` records the original rate (informational; players
+        // always decode at 48 kHz).
         let writer = OggOpusWriter::new(
             BufWriter::new(fs::create(path)?),
             ogg_serial(path),
-            EncoderConfig::new(channels, bitrate),
-            sample_rate,
+            config,
+            input_rate,
             &[],
         )?;
         Ok(Self { writer })
@@ -412,14 +499,34 @@ enum WavDepth {
 struct WavSink {
     writer: hound::WavWriter<BufWriter<File>>,
     depth: WavDepth,
+    quantizer: Quantizer,
+    /// Sample bytes written so far (the RIFF sizes are 32-bit).
+    bytes: u64,
 }
+
+/// The most sample bytes a WAV holds with 32-bit RIFF sizes, less headers.
+const WAV_MAX_DATA_BYTES: u64 = u32::MAX as u64 - 1024;
 
 impl SampleSink for WavSink {
     fn write(&mut self, interleaved: &[f32]) -> Result<(), ConvertError> {
+        let width = match self.depth {
+            WavDepth::I16 => 2,
+            WavDepth::I24 => 3,
+            WavDepth::F32 => 4,
+        };
+        self.bytes += interleaved.len() as u64 * width;
+        // Refuse rather than let the RIFF sizes wrap into a corrupt file.
+        if self.bytes > WAV_MAX_DATA_BYTES {
+            return Err(ConvertError::Encode(
+                "WAV files cannot exceed 4 GiB; use FLAC for this much audio".to_owned(),
+            ));
+        }
         for &sample in interleaved {
             let result = match self.depth {
-                WavDepth::I16 => self.writer.write_sample(f32_to_int(sample, 16) as i16),
-                WavDepth::I24 => self.writer.write_sample(f32_to_int(sample, 24)),
+                WavDepth::I16 => self
+                    .writer
+                    .write_sample(self.quantizer.quantize(sample) as i16),
+                WavDepth::I24 => self.writer.write_sample(self.quantizer.quantize(sample)),
                 WavDepth::F32 => self.writer.write_sample(sample),
             };
             result.map_err(|e| ConvertError::Encode(format!("WAV write failed: {e}")))?;
@@ -434,335 +541,6 @@ impl SampleSink for WavSink {
     }
 }
 
-/// Streaming FLAC writer: PCM is buffered only up to one block, each full
-/// block is encoded and written to the output file immediately, and the
-/// header (`fLaC` + STREAMINFO, whose totals / MD5 / frame sizes are unknown
-/// until the last block) is a placeholder that [`SampleSink::finish`] seeks
-/// back and overwrites. Memory stays at one block of samples regardless of
-/// track length — a multi-hour hi-res file would otherwise need gigabytes
-/// to hold every sample (and the whole encoded stream) at once.
-struct FlacSink {
-    writer: BufWriter<File>,
-    config: flacenc::error::Verified<flacenc::config::Encoder>,
-    /// Header-only stream; accumulates STREAMINFO totals via `update_frame_info`.
-    stream: flacenc::component::Stream,
-    /// The block being encoded and the running MD5 / frame counter.
-    block: (flacenc::source::FrameBuf, flacenc::source::Context),
-    /// Interleaved samples not yet forming a whole block.
-    pending: Vec<i32>,
-    scratch: flacenc::bitsink::ByteSink,
-    block_size: usize,
-    channels: usize,
-    bits_per_sample: u32,
-    /// Byte length of the placeholder header written at the file's start.
-    header_len: usize,
-}
-
-impl FlacSink {
-    fn create(
-        path: &Path,
-        channels: u16,
-        sample_rate: u32,
-        bits_per_sample: u32,
-        compression_level: u8,
-    ) -> Result<Self, ConvertError> {
-        use flacenc::error::Verify;
-
-        let enc_err =
-            |what: &str, e: &dyn std::fmt::Display| ConvertError::Encode(format!("{what}: {e}"));
-        // `multithread` defaults to on (the `par` feature): its worker
-        // split appears to mis-number frames on some inputs (the reference
-        // `flac` decoder tolerates it with a warning, but symphonia's
-        // stricter demuxer rejects the stream outright). Job-level
-        // concurrency is already capped elsewhere, so single-threaded FLAC
-        // encoding costs nothing here and sidesteps the bug entirely.
-        let mut encoder_config = flacenc::config::Encoder::default();
-        encoder_config.multithread = false;
-        apply_compression_level(&mut encoder_config, compression_level);
-        let config = encoder_config
-            .into_verified()
-            .map_err(|(_, e)| enc_err("invalid FLAC encoder config", &e))?;
-        let block_size = config.block_size;
-        let channels = usize::from(channels);
-        let bits = bits_per_sample as usize;
-
-        let stream = flacenc::component::Stream::new(sample_rate as usize, channels, bits)
-            .map_err(|e| enc_err("invalid FLAC stream parameters", &e))?;
-        let block = (
-            flacenc::source::FrameBuf::with_size(channels, block_size)
-                .map_err(|e| enc_err("invalid FLAC block parameters", &e))?,
-            flacenc::source::Context::new(bits, channels),
-        );
-        let mut sink = Self {
-            writer: BufWriter::new(fs::create(path)?),
-            config,
-            stream,
-            block,
-            pending: Vec::with_capacity(block_size * channels),
-            scratch: flacenc::bitsink::ByteSink::new(),
-            block_size,
-            channels,
-            bits_per_sample,
-            header_len: 0,
-        };
-        sink.header_len = sink.write_header()?;
-        Ok(sink)
-    }
-
-    /// Writes `fLaC` + the current STREAMINFO at the writer's position and
-    /// returns its length in bytes (constant for any STREAMINFO values).
-    fn write_header(&mut self) -> Result<usize, ConvertError> {
-        use flacenc::component::BitRepr;
-
-        self.scratch.clear();
-        self.stream
-            .write(&mut self.scratch)
-            .map_err(|e| ConvertError::Encode(format!("FLAC header write failed: {e}")))?;
-        self.writer.write_all(self.scratch.as_slice())?;
-        Ok(self.scratch.as_slice().len())
-    }
-
-    /// Encodes the first `samples` interleaved values of `pending` as one
-    /// (possibly short, for the last) block and writes it out.
-    fn encode_block(&mut self, samples: usize) -> Result<(), ConvertError> {
-        use flacenc::component::BitRepr;
-        use flacenc::source::Fill;
-
-        self.block
-            .fill_interleaved(&self.pending[..samples])
-            .map_err(|e| ConvertError::Encode(format!("FLAC source failed: {e}")))?;
-        let frame_number = self.block.1.current_frame_number().unwrap_or(0);
-        let frame = flacenc::encode_fixed_size_frame(
-            &self.config,
-            &self.block.0,
-            frame_number,
-            self.stream.stream_info(),
-        )
-        .map_err(|e| ConvertError::Encode(format!("FLAC encode failed: {e}")))?;
-        self.stream.stream_info_mut().update_frame_info(&frame);
-        self.scratch.clear();
-        frame
-            .write(&mut self.scratch)
-            .map_err(|e| ConvertError::Encode(format!("FLAC bitstream write failed: {e}")))?;
-        self.writer.write_all(self.scratch.as_slice())?;
-        Ok(())
-    }
-}
-
-impl SampleSink for FlacSink {
-    fn write(&mut self, interleaved: &[f32]) -> Result<(), ConvertError> {
-        let bits = self.bits_per_sample;
-        let block_len = self.block_size * self.channels;
-        let mut converted = interleaved.iter().map(|&s| f32_to_int(s, bits));
-        loop {
-            let room = block_len - self.pending.len();
-            self.pending.extend(converted.by_ref().take(room));
-            if self.pending.len() < block_len {
-                // Input exhausted before the block filled; keep for later.
-                return Ok(());
-            }
-            self.encode_block(block_len)?;
-            self.pending.clear();
-        }
-    }
-
-    fn finish(mut self: Box<Self>) -> Result<(), ConvertError> {
-        use std::io::{Seek, SeekFrom};
-
-        // A trailing partial block (whole frames only) is a short last frame.
-        let tail = self.pending.len() - self.pending.len() % self.channels;
-        if tail > 0 {
-            self.encode_block(tail)?;
-        }
-
-        // `Stream::add_frame` lets a shorter last block lower
-        // `StreamInfo::min_block_size` below `block_size`. The reference
-        // `flac` encoder never does this (it always reports
-        // `min_block_size == max_block_size == block_size`), and at least
-        // one symphonia decoder infers "variable blocksize stream" from
-        // `min != max` — misreading every frame's fixed-blocksize frame
-        // number as a sample offset and failing to sync. Restoring the
-        // libFLAC-style min/max keeps the (fully spec-legal) short last
-        // frame decodable everywhere; per-frame headers already encode
-        // each frame's true size independently, so this touches only
-        // informational metadata, never the audio data.
-        let digest = self.block.1.md5_digest();
-        let total = self.block.1.total_samples();
-        let block_size = self.block_size;
-        let info = self.stream.stream_info_mut();
-        info.set_block_sizes(block_size, block_size).ok();
-        info.set_md5_digest(&digest);
-        info.set_total_samples(total);
-
-        self.writer.seek(SeekFrom::Start(0))?;
-        let written = self.write_header()?;
-        debug_assert_eq!(written, self.header_len);
-        self.writer.flush()?;
-        Ok(())
-    }
-}
-
-/// Hand-rolled writer for the (simple, big-endian) AIFF container: a
-/// `FORM`/`AIFF` chunk wrapping a `COMM` chunk (channel count, frame
-/// count, bit depth, sample rate) and an `SSND` chunk (raw big-endian PCM
-/// samples) — see the module docs for why this is hand-written instead of
-/// pulling in a crate.
-///
-/// `COMM`'s frame count and `FORM`/`SSND`'s chunk sizes aren't known until
-/// every sample has been written, so [`AiffSink::create`] writes a
-/// placeholder header up front and [`SampleSink::finish`] seeks back and
-/// patches the size fields once the real totals are known — the same
-/// "stream, then patch sizes at the end" shape `hound`'s WAV writer uses,
-/// just without a crate to do it for us. Verified byte-for-byte against
-/// `symphonia-format-riff`'s AIFF reader (this fork's `symphonia`
-/// dependency bundles it — see `tests::aiff_roundtrip_*` below) rather
-/// than only against the header layout on paper.
-struct AiffSink {
-    writer: BufWriter<File>,
-    channels: u16,
-    bits_per_sample: u16,
-    frames_written: u64,
-}
-
-/// Byte offset of `COMM`'s `numSampleFrames` field: right after
-/// `FORM`+size(8) + `AIFF`(4) + `COMM`+size(8) + numChannels(2).
-const AIFF_COMM_NUM_FRAMES_OFFSET: u64 = 8 + 4 + 8 + 2;
-/// Byte offset of `SSND`'s own size field: right after `FORM`+size(8) +
-/// `AIFF`(4) + `COMM`+size(8) + the (fixed 18-byte) `COMM` body + `SSND`(4).
-const AIFF_SSND_SIZE_OFFSET: u64 = 8 + 4 + 8 + 18 + 4;
-/// Fixed size of `COMM`'s body: numChannels(2) + numSampleFrames(4) +
-/// sampleSize(2) + the 80-bit extended sampleRate(10).
-const AIFF_COMM_BODY_LEN: u64 = 2 + 4 + 2 + 10;
-
-impl AiffSink {
-    fn create(
-        path: &Path,
-        channels: u16,
-        sample_rate: u32,
-        bits_per_sample: u16,
-    ) -> Result<Self, ConvertError> {
-        let mut writer = BufWriter::new(fs::create(path)?);
-
-        writer.write_all(b"FORM")?;
-        writer.write_all(&0u32.to_be_bytes())?; // FORM size, patched in `finish`
-        writer.write_all(b"AIFF")?;
-
-        writer.write_all(b"COMM")?;
-        #[allow(clippy::cast_possible_truncation)]
-        writer.write_all(&(AIFF_COMM_BODY_LEN as u32).to_be_bytes())?;
-        writer.write_all(&channels.to_be_bytes())?;
-        writer.write_all(&0u32.to_be_bytes())?; // numSampleFrames, patched in `finish`
-        writer.write_all(&bits_per_sample.to_be_bytes())?;
-        writer.write_all(&f64_to_ieee80(f64::from(sample_rate)))?;
-
-        writer.write_all(b"SSND")?;
-        writer.write_all(&0u32.to_be_bytes())?; // SSND size, patched in `finish`
-        writer.write_all(&0u32.to_be_bytes())?; // offset (always 0 — no block-alignment padding)
-        writer.write_all(&0u32.to_be_bytes())?; // blockSize (always 0, ditto)
-
-        Ok(Self {
-            writer,
-            channels,
-            bits_per_sample,
-            frames_written: 0,
-        })
-    }
-}
-
-impl SampleSink for AiffSink {
-    fn write(&mut self, interleaved: &[f32]) -> Result<(), ConvertError> {
-        let bits = self.bits_per_sample;
-        let mut buf = Vec::with_capacity(interleaved.len() * (bits as usize / 8));
-        for &sample in interleaved {
-            let be = f32_to_int(sample, u32::from(bits)).to_be_bytes();
-            match bits {
-                16 => buf.extend_from_slice(&be[2..4]),
-                24 => buf.extend_from_slice(&be[1..4]),
-                _ => unreachable!("AIFF output is only ever created at 16 or 24 bits"),
-            }
-        }
-        self.writer.write_all(&buf)?;
-        self.frames_written += (interleaved.len() / usize::from(self.channels.max(1))) as u64;
-        Ok(())
-    }
-
-    fn finish(mut self: Box<Self>) -> Result<(), ConvertError> {
-        use std::io::{Seek, SeekFrom};
-
-        let bytes_per_frame = u64::from(self.channels) * u64::from(self.bits_per_sample) / 8;
-        let data_bytes = self.frames_written * bytes_per_frame;
-        // AIFF chunks are word-aligned: an odd-length SSND payload needs a
-        // physical pad byte so any following chunk (none, here — SSND is
-        // always last) would start on an even offset. Per the IFF/RIFF
-        // convention `symphonia-format-riff` itself implements, this pad
-        // byte is never counted in SSND's own declared size or in FORM's.
-        if data_bytes % 2 == 1 {
-            self.writer.write_all(&[0u8])?;
-        }
-        self.writer.flush()?;
-
-        let mut file = self
-            .writer
-            .into_inner()
-            .map_err(|e| ConvertError::Encode(format!("AIFF finalize failed: {e}")))?;
-
-        let ssnd_chunk_size = 8 + data_bytes; // offset(4) + blockSize(4) + data
-        let form_size = 4 // "AIFF" form type
-            + (8 + AIFF_COMM_BODY_LEN) // COMM header + body
-            + (8 + ssnd_chunk_size); // SSND header + body
-
-        #[allow(clippy::cast_possible_truncation)]
-        {
-            file.seek(SeekFrom::Start(4))?;
-            file.write_all(&(form_size as u32).to_be_bytes())?;
-
-            file.seek(SeekFrom::Start(AIFF_COMM_NUM_FRAMES_OFFSET))?;
-            file.write_all(&(self.frames_written as u32).to_be_bytes())?;
-
-            file.seek(SeekFrom::Start(AIFF_SSND_SIZE_OFFSET))?;
-            file.write_all(&(ssnd_chunk_size as u32).to_be_bytes())?;
-        }
-
-        Ok(())
-    }
-}
-
-/// Encodes `rate` (expected positive and finite) as the 10-byte 80-bit
-/// IEEE-754 extended-precision float AIFF's `COMM` chunk uses for its
-/// sample rate field — the historical Motorola/x87 80-bit format: 1 sign
-/// bit + 15 exponent bits (bias 16383) + a 64-bit mantissa with an
-/// *explicit* leading integer bit, unlike the implicit-leading-bit f32/f64
-/// IEEE formats. Converts by re-biasing `rate`'s f64 exponent and shifting
-/// its 52-bit implicit-leading-1 mantissa into a 63-bit explicit-leading-1
-/// one; every sample rate this converter ever writes (8 kHz - 192 kHz) is
-/// an exactly-representable small integer, so no rounding edge case here
-/// is ever actually reachable. Cross-checked against `numpy.longdouble`
-/// (x86's native 80-bit extended type) for 44100/48000/96000/192000 while
-/// developing this.
-fn f64_to_ieee80(rate: f64) -> [u8; 10] {
-    if !rate.is_finite() || rate <= 0.0 {
-        return [0; 10];
-    }
-    let bits = rate.to_bits();
-    let sign = (bits >> 63) & 1;
-    let exponent = (bits >> 52) & 0x7FF;
-    let mantissa = bits & 0x000F_FFFF_FFFF_FFFF;
-
-    let (new_exponent, mantissa64) = if exponent == 0 {
-        // Subnormal f64 input: not reachable for any real sample rate,
-        // but handled rather than panicking/miscomputing.
-        (0u64, mantissa << 11)
-    } else {
-        (exponent - 1023 + 16383, (1u64 << 63) | (mantissa << 11))
-    };
-
-    let mut out = [0u8; 10];
-    let exp_word = ((sign as u16) << 15) | (new_exponent as u16 & 0x7FFF);
-    out[0..2].copy_from_slice(&exp_word.to_be_bytes());
-    out[2..10].copy_from_slice(&mantissa64.to_be_bytes());
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -770,21 +548,38 @@ mod tests {
 
     /// One second of 440 Hz sine at 44.1 kHz mono, as interleaved `f32`.
     fn sine_1s() -> Vec<f32> {
-        let sample_rate = 44_100;
-        (0..sample_rate)
-            .map(|i| (TAU * 440.0 * i as f32 / sample_rate as f32).sin() * 0.5)
+        sine(44_100, 1.0)
+    }
+
+    fn sine(rate: u32, seconds: f32) -> Vec<f32> {
+        (0..(rate as f32 * seconds) as u32)
+            .map(|i| (TAU * 440.0 * i as f32 / rate as f32).sin() * 0.5)
             .collect()
     }
 
-    fn flac_opts(bit_depth: FlacBitDepth) -> FlacOptions {
-        FlacOptions {
-            bit_depth,
-            compression_level: 5,
+    fn spec<'a>(format: OutputFormat, path: &'a Path, channels: u16, rate: u32) -> SinkSpec<'a> {
+        SinkSpec {
+            format,
+            path,
+            channels,
+            sample_rate: rate,
+            input_rate: rate,
+            source_bits: Some(16),
+            flac: FlacOptions::default(),
+            lossy: LossyOptions::default(),
+            dither: false,
+            ffmpeg: None,
         }
     }
 
-    /// Probes `path` with symphonia and returns the decoded frame count.
-    fn probe_frame_count(path: &Path) -> u64 {
+    fn scratch_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("aulos-convert-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Decodes `path` with symphonia: `(rate, channels, interleaved samples)`.
+    fn decode_pcm(path: &Path) -> (u32, usize, Vec<f32>) {
         use symphonia::core::codecs::audio::AudioDecoderOptions;
         use symphonia::core::formats::{FormatOptions, TrackType};
         use symphonia::core::io::MediaSourceStream;
@@ -813,79 +608,75 @@ mod tests {
             .make_audio_decoder(audio, &AudioDecoderOptions::default())
             .expect("make decoder");
 
-        let mut frames = 0u64;
-        loop {
-            let packet = match reader.next_packet() {
-                Ok(Some(packet)) => packet,
-                Ok(None) => break,
-                Err(_) => break,
-            };
+        let (mut rate, mut channels) = (0, 0);
+        let mut samples = Vec::new();
+        while let Ok(Some(packet)) = reader.next_packet() {
             if packet.track_id != track_id {
                 continue;
             }
             if let Ok(decoded) = decoder.decode(&packet) {
-                frames += decoded.frames() as u64;
+                rate = decoded.spec().rate();
+                channels = decoded.spec().channels().count();
+                let mut block = Vec::new();
+                decoded.copy_to_vec_interleaved::<f32>(&mut block);
+                samples.extend_from_slice(&block);
             }
         }
-        frames
+        (rate, channels, samples)
+    }
+
+    fn encode(spec: &SinkSpec<'_>, samples: &[f32], chunk: usize) {
+        let mut sink = create_sink(spec).unwrap();
+        for piece in samples.chunks(chunk) {
+            sink.write(piece).unwrap();
+        }
+        sink.finish().unwrap();
     }
 
     #[test]
     fn wav16_roundtrip_preserves_frame_count() {
-        let dir = std::env::temp_dir().join(format!("aulos-convert-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("wav16.wav");
-
+        let dir = scratch_dir("wav16");
+        let path = dir.join("sine.wav");
         let samples = sine_1s();
-        let mut sink = create_sink(
-            OutputFormat::Wav16,
-            &path,
-            1,
-            44_100,
-            None,
-            FlacOptions::default(),
-            LossyOptions::default(),
-        )
-        .unwrap();
-        sink.write(&samples).unwrap();
-        sink.finish().unwrap();
-
-        let frames = probe_frame_count(&path);
-        assert!(
-            frames.abs_diff(samples.len() as u64) <= 1,
-            "expected ~{} frames, got {frames}",
-            samples.len()
-        );
-        std::fs::remove_file(&path).ok();
+        encode(&spec(OutputFormat::Wav16, &path, 1, 44_100), &samples, 4096);
+        let (rate, channels, decoded) = decode_pcm(&path);
+        assert_eq!((rate, channels, decoded.len()), (44_100, 1, samples.len()));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
-    fn flac_roundtrip_preserves_frame_count() {
-        let dir = std::env::temp_dir().join(format!("aulos-convert-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+    fn flac_roundtrip_is_bit_exact_for_16_bit() {
+        let dir = scratch_dir("flac16");
         let path = dir.join("sine.flac");
-
         let samples = sine_1s();
-        let mut sink = create_sink(
-            OutputFormat::Flac,
-            &path,
-            1,
-            44_100,
-            Some(16),
-            flac_opts(FlacBitDepth::Auto),
-            LossyOptions::default(),
-        )
-        .unwrap();
-        sink.write(&samples).unwrap();
-        sink.finish().unwrap();
+        encode(&spec(OutputFormat::Flac, &path, 1, 44_100), &samples, 4096);
+        let (rate, channels, decoded) = decode_pcm(&path);
+        assert_eq!((rate, channels, decoded.len()), (44_100, 1, samples.len()));
+        // 16-bit quantization of the source, undone by the decoder's scaling.
+        let mut q = Quantizer::new(16, false);
+        for (src, out) in samples.iter().zip(&decoded) {
+            assert_eq!(q.quantize(*src), (out * 32768.0).round() as i32);
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
-        let frames = probe_frame_count(&path);
-        assert!(
-            frames.abs_diff(samples.len() as u64) <= 1,
-            "expected ~{} frames, got {frames}",
-            samples.len()
-        );
-        std::fs::remove_file(&path).ok();
+    #[test]
+    fn flac_above_96khz_round_trips_with_the_real_rate() {
+        // `flacenc` itself rejects these rates; the sink must still write a
+        // valid stream whose STREAMINFO and frame headers name the real one.
+        for rate in [176_400u32, 192_000, 352_800] {
+            let dir = scratch_dir(&format!("flac-hires-{rate}"));
+            let path = dir.join("hires.flac");
+            let samples: Vec<f32> = sine(rate, 0.5).into_iter().flat_map(|s| [s, -s]).collect();
+            let mut sp = spec(OutputFormat::Flac, &path, 2, rate);
+            sp.source_bits = Some(24);
+            encode(&sp, &samples, 5000);
+            let (got_rate, channels, decoded) = decode_pcm(&path);
+            assert_eq!(got_rate, rate);
+            assert_eq!(channels, 2);
+            assert_eq!(decoded.len(), samples.len());
+            std::fs::remove_dir_all(&dir).ok();
+        }
     }
 
     #[test]
@@ -893,225 +684,202 @@ mod tests {
         // The sink encodes block by block as samples arrive; chunk sizes
         // that straddle block boundaries (and a short final block) must
         // produce exactly the bytes a single write does.
-        let dir = std::env::temp_dir().join(format!(
-            "aulos-convert-flacchunk-test-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch_dir("flacchunk");
         let samples: Vec<f32> = sine_1s().into_iter().chain(sine_1s()).collect();
-
-        let encode = |name: &str, chunk: usize| {
-            let path = dir.join(name);
-            let mut sink = create_sink(
-                OutputFormat::Flac,
-                &path,
-                2,
-                44_100,
-                Some(16),
-                flac_opts(FlacBitDepth::Auto),
-                LossyOptions::default(),
-            )
-            .unwrap();
-            for piece in samples.chunks(chunk) {
-                sink.write(piece).unwrap();
-            }
-            sink.finish().unwrap();
-            path
-        };
-        let whole = encode("whole.flac", samples.len());
-        let chunked = encode("chunked.flac", 1234); // even: whole stereo frames
+        let whole = dir.join("whole.flac");
+        let chunked = dir.join("chunked.flac");
+        encode(
+            &spec(OutputFormat::Flac, &whole, 2, 44_100),
+            &samples,
+            samples.len(),
+        );
+        encode(
+            &spec(OutputFormat::Flac, &chunked, 2, 44_100),
+            &samples,
+            1234,
+        );
         assert_eq!(
             std::fs::read(&whole).unwrap(),
             std::fs::read(&chunked).unwrap()
         );
-        assert_eq!(probe_frame_count(&chunked), samples.len() as u64 / 2);
+        assert_eq!(decode_pcm(&chunked).2.len(), samples.len());
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
-    fn flac_compression_levels_all_round_trip() {
-        // Every level from 0 (LPC disabled) to 8 (max LPC order) should
-        // produce a decodable file with the same frame count — this is
-        // the only thing exercising `apply_compression_level` at all.
+    fn flac_compression_levels_all_round_trip_and_higher_is_not_larger() {
+        let dir = scratch_dir("flaclevels");
+        // Noise-over-tones: compressible, but not trivially so.
+        let mut seed = 1u32;
+        let samples: Vec<f32> = sine(44_100, 1.0)
+            .into_iter()
+            .flat_map(|s| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let noise = (seed >> 16) as f32 / 65_536.0 - 0.5;
+                [s + noise * 0.01, s * 0.7 - noise * 0.01]
+            })
+            .collect();
+        let mut sizes = Vec::new();
         for level in 0..=8u8 {
-            let dir = std::env::temp_dir().join(format!(
-                "aulos-convert-flaclevel-test-{}-{level}",
-                std::process::id()
-            ));
-            std::fs::create_dir_all(&dir).unwrap();
-            let path = dir.join("sine.flac");
-
-            let samples = sine_1s();
-            let mut sink = create_sink(
-                OutputFormat::Flac,
-                &path,
-                1,
-                44_100,
-                Some(16),
-                FlacOptions {
-                    bit_depth: FlacBitDepth::Bits16,
-                    compression_level: level,
-                },
-                LossyOptions::default(),
-            )
-            .unwrap();
-            sink.write(&samples).unwrap();
-            sink.finish().unwrap();
-
-            let frames = probe_frame_count(&path);
-            assert!(
-                frames.abs_diff(samples.len() as u64) <= 1,
-                "level {level}: expected ~{} frames, got {frames}",
-                samples.len()
-            );
-            std::fs::remove_dir_all(&dir).ok();
+            let path = dir.join(format!("level{level}.flac"));
+            let mut sp = spec(OutputFormat::Flac, &path, 2, 44_100);
+            sp.flac.compression_level = level;
+            encode(&sp, &samples, 4096);
+            assert_eq!(decode_pcm(&path).2.len(), samples.len(), "level {level}");
+            sizes.push(std::fs::metadata(&path).unwrap().len());
         }
+        assert!(
+            sizes[8] < sizes[0],
+            "level 8 should beat level 0, got {sizes:?}"
+        );
+        assert!(
+            sizes[5] < sizes[0],
+            "level 5 should beat level 0, got {sizes:?}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
     fn flac_bit_depth_forced_24_ignores_16_bit_source_hint() {
-        let dir =
-            std::env::temp_dir().join(format!("aulos-convert-flac24-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("sine24.flac");
-
-        let samples = sine_1s();
-        let mut sink = create_sink(
-            OutputFormat::Flac,
-            &path,
-            1,
-            44_100,
-            Some(16), // source is 16-bit; Bits24 should still force 24-bit output
-            flac_opts(FlacBitDepth::Bits24),
-            LossyOptions::default(),
-        )
-        .unwrap();
-        sink.write(&samples).unwrap();
-        sink.finish().unwrap();
-
+        let dir = scratch_dir("flac24");
+        let path = dir.join("sine.flac");
+        let mut sp = spec(OutputFormat::Flac, &path, 1, 44_100);
+        sp.source_bits = Some(16);
+        sp.flac.bit_depth = FlacBitDepth::Bits24;
+        encode(&sp, &sine_1s(), 4096);
+        // STREAMINFO: bits per sample - 1 spans the low bit of byte 20 and
+        // the top four bits of byte 21.
         let bytes = std::fs::read(&path).unwrap();
-        // STREAMINFO's bits-per-sample field: bits 36-40 of the 34-byte
-        // block, stored 1-indexed (bits_per_sample - 1) packed across
-        // bytes 34 (low nibble) and 35 (top 4 bits) of the FLAC stream,
-        // i.e. byte offsets 8+34=42.. of the file after "fLaC" + the
-        // STREAMINFO block header. Rather than hand-decode that bit
-        // packing here, just confirm the round-trip is still readable
-        // and re-probe via `crate::library::tags` (which does decode it).
-        assert!(!bytes.is_empty());
+        let bits = (((bytes[20] & 1) << 4) | (bytes[21] >> 4)) + 1;
+        assert_eq!(bits, 24);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn dither_changes_the_low_bits_but_not_the_level() {
+        let dir = scratch_dir("dither");
+        let samples: Vec<f32> = vec![0.25; 8192];
+        let plain = dir.join("plain.wav");
+        let dithered = dir.join("dithered.wav");
+        encode(
+            &spec(OutputFormat::Wav16, &plain, 1, 44_100),
+            &samples,
+            4096,
+        );
+        let mut sp = spec(OutputFormat::Wav16, &dithered, 1, 44_100);
+        sp.dither = true;
+        encode(&sp, &samples, 4096);
+        let a = decode_pcm(&plain).2;
+        let b = decode_pcm(&dithered).2;
+        assert!(a.iter().all(|s| *s == a[0]));
+        assert!(b.iter().any(|s| *s != b[0]));
+        let mean = b.iter().sum::<f32>() / b.len() as f32;
+        assert!(
+            (mean - 0.25).abs() < 1e-3,
+            "dither must not bias the signal: {mean}"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
     fn aiff16_roundtrip_preserves_frame_count_and_header() {
-        let dir =
-            std::env::temp_dir().join(format!("aulos-convert-aiff16-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch_dir("aiff16");
         let path = dir.join("sine.aiff");
-
         let samples = sine_1s();
-        let mut sink = create_sink(
-            OutputFormat::Aiff16,
-            &path,
-            1,
-            44_100,
-            None,
-            FlacOptions::default(),
-            LossyOptions::default(),
-        )
-        .unwrap();
-        sink.write(&samples).unwrap();
-        sink.finish().unwrap();
+        encode(
+            &spec(OutputFormat::Aiff16, &path, 1, 44_100),
+            &samples,
+            4096,
+        );
 
-        // Header correctness: FORM/AIFF/COMM tags, channel count, bit
-        // depth, and sample rate, read directly off the bytes we wrote.
+        // Header correctness read directly off the bytes we wrote.
         let bytes = std::fs::read(&path).unwrap();
         assert_eq!(&bytes[0..4], b"FORM");
         assert_eq!(&bytes[8..12], b"AIFF");
         assert_eq!(&bytes[12..16], b"COMM");
-        let comm_size = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
-        assert_eq!(comm_size, 18);
-        let num_channels = u16::from_be_bytes(bytes[20..22].try_into().unwrap());
-        assert_eq!(num_channels, 1);
-        let num_sample_frames = u32::from_be_bytes(bytes[22..26].try_into().unwrap());
-        assert_eq!(num_sample_frames, samples.len() as u32);
-        let sample_size = u16::from_be_bytes(bytes[26..28].try_into().unwrap());
-        assert_eq!(sample_size, 16);
+        assert_eq!(u32::from_be_bytes(bytes[16..20].try_into().unwrap()), 18);
+        assert_eq!(u16::from_be_bytes(bytes[20..22].try_into().unwrap()), 1);
+        assert_eq!(
+            u32::from_be_bytes(bytes[22..26].try_into().unwrap()),
+            samples.len() as u32
+        );
+        assert_eq!(u16::from_be_bytes(bytes[26..28].try_into().unwrap()), 16);
         assert_eq!(&bytes[38..42], b"SSND");
+        assert_eq!(
+            u32::from_be_bytes(bytes[42..46].try_into().unwrap()) as u64,
+            8 + samples.len() as u64 * 2
+        );
+        assert_eq!(
+            u32::from_be_bytes(bytes[4..8].try_into().unwrap()) as u64,
+            bytes.len() as u64 - 8
+        );
+
+        let (rate, channels, decoded) = decode_pcm(&path);
+        assert_eq!((rate, channels), (44_100, 1));
+        assert!(decoded.len().abs_diff(samples.len()) <= 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn aiff24_odd_data_length_is_padded_and_counted_in_form_size() {
+        // Mono 24-bit => 3 bytes/frame, so an odd frame count makes the
+        // SSND payload odd-length and exercises the pad-byte path.
+        let dir = scratch_dir("aiff24");
+        let path = dir.join("sine24.aiff");
+        let samples: Vec<f32> = sine_1s().into_iter().take(4_001).collect();
+        encode(
+            &spec(OutputFormat::Aiff24, &path, 1, 44_100),
+            &samples,
+            4096,
+        );
+
+        let bytes = std::fs::read(&path).unwrap();
         let ssnd_size = u32::from_be_bytes(bytes[42..46].try_into().unwrap());
-        assert_eq!(ssnd_size as u64, 8 + samples.len() as u64 * 2);
+        assert_eq!(ssnd_size as u64, 8 + 4_001 * 3);
+        assert_eq!(ssnd_size % 2, 1, "test needs an odd SSND payload");
+        // The pad byte is physically there and FORM's size covers it.
+        assert_eq!(bytes.len() % 2, 0);
         let form_size = u32::from_be_bytes(bytes[4..8].try_into().unwrap());
         assert_eq!(form_size as u64, bytes.len() as u64 - 8);
 
-        // Full round trip through symphonia's actual AIFF demuxer/decoder.
-        let frames = probe_frame_count(&path);
-        assert!(
-            frames.abs_diff(samples.len() as u64) <= 1,
-            "expected ~{} frames, got {frames}",
-            samples.len()
-        );
+        let (_, _, decoded) = decode_pcm(&path);
+        assert!(decoded.len().abs_diff(samples.len()) <= 1);
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
-    fn aiff24_odd_frame_count_pads_ssnd_to_even_length() {
-        // Mono 24-bit => 3 bytes/frame, so an odd frame count makes the
-        // SSND payload odd-length and exercises the pad-byte path.
-        let dir =
-            std::env::temp_dir().join(format!("aulos-convert-aiff24-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("sine24.aiff");
+    fn rates_are_resolved_to_what_the_encoder_can_write() {
+        // MP3 tops out at 48 kHz and keeps the 44.1/48 family.
+        assert_eq!(OutputFormat::Mp3.resolve_rate(96_000), 48_000);
+        assert_eq!(OutputFormat::Mp3.resolve_rate(88_200), 44_100);
+        assert_eq!(OutputFormat::Mp3.resolve_rate(44_100), 44_100);
+        assert_eq!(OutputFormat::Mp3.resolve_rate(192_000), 48_000);
+        assert_eq!(OutputFormat::Mp3.resolve_rate(100), 8_000);
+        assert_eq!(OutputFormat::Aac.resolve_rate(192_000), 96_000);
+        assert_eq!(OutputFormat::Aac.resolve_rate(88_200), 88_200);
+        assert_eq!(OutputFormat::Opus.resolve_rate(44_100), 48_000);
+        assert_eq!(OutputFormat::Flac.resolve_rate(352_800), 352_800);
+        assert_eq!(OutputFormat::Flac.resolve_rate(1_000_000), 655_350);
+        assert!(OutputFormat::Flac.supports_rate(192_000));
+        assert!(!OutputFormat::Mp3.supports_rate(96_000));
+    }
 
-        let samples: Vec<f32> = sine_1s().into_iter().take(4_001).collect(); // odd frame count
-        let mut sink = create_sink(
-            OutputFormat::Aiff24,
-            &path,
-            1,
-            44_100,
-            None,
-            FlacOptions::default(),
-            LossyOptions::default(),
-        )
-        .unwrap();
-        sink.write(&samples).unwrap();
-        sink.finish().unwrap();
-
+    #[test]
+    fn opus_record_the_input_rate_and_decode_at_48k() {
+        let dir = scratch_dir("opus");
+        let path = dir.join("sine.opus");
+        let samples = sine(48_000, 1.0);
+        let mut sp = spec(OutputFormat::Opus, &path, 1, 48_000);
+        sp.input_rate = 96_000;
+        encode(&sp, &samples, 4096);
         let bytes = std::fs::read(&path).unwrap();
-        let data_bytes = samples.len() as u64 * 3;
-        assert_eq!(
-            data_bytes % 2,
-            1,
-            "test fixture should exercise the odd-length pad path"
-        );
-        // The physical file has one extra pad byte beyond FORM's declared
-        // size (which excludes it, per the IFF pad-byte convention).
-        let form_size = u32::from_be_bytes(bytes[4..8].try_into().unwrap());
-        assert_eq!(form_size as u64, bytes.len() as u64 - 8 - 1);
-
-        let frames = probe_frame_count(&path);
-        assert!(
-            frames.abs_diff(samples.len() as u64) <= 1,
-            "expected ~{} frames, got {frames}",
-            samples.len()
-        );
+        let head = bytes
+            .windows(8)
+            .position(|w| w == b"OpusHead")
+            .expect("OpusHead packet");
+        let input_rate = u32::from_le_bytes(bytes[head + 12..head + 16].try_into().unwrap());
+        assert_eq!(input_rate, 96_000);
+        assert_eq!(decode_pcm(&path).0, 48_000);
         std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn f64_to_ieee80_matches_known_extended_encoding() {
-        // Cross-checked against `numpy.longdouble` (x86's native 80-bit
-        // extended float) for these exact rates while developing this.
-        assert_eq!(f64_to_ieee80(44_100.0), hex10("400eac44000000000000"));
-        assert_eq!(f64_to_ieee80(48_000.0), hex10("400ebb80000000000000"));
-        assert_eq!(f64_to_ieee80(96_000.0), hex10("400fbb80000000000000"));
-        assert_eq!(f64_to_ieee80(192_000.0), hex10("4010bb80000000000000"));
-        assert_eq!(f64_to_ieee80(22_050.0), hex10("400dac44000000000000"));
-
-        fn hex10(s: &str) -> [u8; 10] {
-            let mut out = [0u8; 10];
-            for i in 0..10 {
-                out[i] = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).unwrap();
-            }
-            out
-        }
     }
 }

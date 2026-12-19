@@ -133,11 +133,26 @@ impl AulosApp {
         self.host.subscriptions = vec![
             // Every way out (quit action, tray, MPRIS, the last window closing) ends in
             // `cx.quit()`: write the geometry and the debounced settings before the process goes.
-            cx.on_app_quit(|app, _| {
+            cx.on_app_quit(|app, cx| {
                 app.flush_geometry();
                 app.session.save_queue_now();
                 app.session.config.flush();
-                async {}
+                // Running conversions stop at their next checkpoint and delete their partial
+                // files; give them a moment to do so before the process goes.
+                let converting = app
+                    .session
+                    .convert
+                    .jobs
+                    .iter()
+                    .any(|j| j.state == aulos_core::convert::JobState::Running);
+                app.session.convert.cancel_all();
+                let grace =
+                    converting.then(|| cx.background_executor().timer(Duration::from_millis(600)));
+                async move {
+                    if let Some(grace) = grace {
+                        grace.await;
+                    }
+                }
             }),
             cx.observe_window_bounds(window, |app, window, cx| {
                 app.track_window_geometry(window, cx);

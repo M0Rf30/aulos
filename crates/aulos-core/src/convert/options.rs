@@ -46,8 +46,11 @@ pub const MP3_MODE_OPTIONS: [Mp3Mode; 8] = [
     Mp3Mode::Cbr(320),
 ];
 
-/// Bitrate dropdown options shared by AAC and Opus.
+/// AAC bitrate dropdown options.
 pub const BITRATE_KBPS_OPTIONS: [u32; 6] = [96, 128, 160, 192, 256, 320];
+
+/// Opus bitrate dropdown options: speech-grade rates up to transparent music.
+pub const OPUS_BITRATE_KBPS_OPTIONS: [u32; 10] = [24, 32, 48, 64, 80, 96, 128, 160, 192, 256];
 
 /// Ogg Vorbis `-q:a` quality dropdown options (-1.0 lowest .. 10.0 highest).
 pub const VORBIS_QUALITY_OPTIONS: [f32; 7] = [-1.0, 0.0, 2.0, 4.0, 6.0, 8.0, 10.0];
