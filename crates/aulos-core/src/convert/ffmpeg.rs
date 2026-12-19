@@ -560,7 +560,11 @@ mod tests {
             lossy: &lossy,
             alac_bits: 16,
         });
-        assert_eq!(args.last().unwrap(), &OsString::from("./-evil.mp3"));
+        // Joined with the platform's separator: `.\-evil.mp3` is as good for ffmpeg on Windows.
+        assert_eq!(
+            args.last().unwrap(),
+            Path::new(".").join("-evil.mp3").as_os_str()
+        );
     }
 
     #[test]

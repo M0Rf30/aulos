@@ -66,10 +66,18 @@ pub(crate) fn cue_audio_path(cue_path: &Path, name: &str, single_file: bool) -> 
     let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let dir = cue_path.parent().unwrap_or_else(|| Path::new(""));
     let target = dir.join(name);
-    if name.is_empty() || fs::exists(&target) {
+    if name.is_empty() {
         return target;
     }
+    // The directory is listed even when `target` exists: a case-insensitive file system
+    // (macOS, Windows) finds it under any casing, and the file's own name is what is wanted.
     let files = fs::list_files(dir);
+    if files
+        .iter()
+        .any(|p| p.file_name() == Some(std::ffi::OsStr::new(name)))
+    {
+        return target;
+    }
     let name_of = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
     let wanted = name.to_lowercase();
     if let Some(same) = files
@@ -77,6 +85,9 @@ pub(crate) fn cue_audio_path(cue_path: &Path, name: &str, single_file: bool) -> 
         .find(|p| name_of(p).as_deref() == Some(&wanted))
     {
         return same.clone();
+    }
+    if fs::exists(&target) {
+        return target;
     }
     let is_audio = |p: &&PathBuf| {
         p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
@@ -397,22 +408,18 @@ mod tests {
         .unwrap();
         let single = dir.join("single.wav");
         let got = collect_sources(vec![dir.clone(), single.clone()]);
-        let names: Vec<String> = got
+        // `Path` equality goes by components, so the separator style does not matter.
+        let names: Vec<&Path> = got
             .iter()
-            .map(|p| {
-                p.strip_prefix(&dir)
-                    .unwrap_or(p)
-                    .to_string_lossy()
-                    .into_owned()
-            })
+            .map(|p| p.strip_prefix(&dir).unwrap_or(p))
             .collect();
         assert_eq!(
             names,
             [
-                "album/album.cue",
-                "loose/a.flac",
-                "loose/b.mp3",
-                "single.wav"
+                Path::new("album/album.cue"),
+                Path::new("loose/a.flac"),
+                Path::new("loose/b.mp3"),
+                Path::new("single.wav"),
             ]
         );
         std::fs::remove_dir_all(&dir).ok();
