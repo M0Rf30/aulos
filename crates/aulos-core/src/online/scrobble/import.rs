@@ -20,7 +20,7 @@
 //!   `LibraryDb::import_plays`, which is idempotent.
 
 use super::audioscrobbler::{self, Endpoint, encode_form};
-use super::{ScrobbleError, Service, http_client, keys, net_error};
+use super::{ScrobbleError, Service, keys, net_error};
 use crate::fl;
 use crate::library::LibraryDb;
 use crate::library::history::{ImportPlay, ImportTrack, LOCAL_PROVIDER};
@@ -435,7 +435,7 @@ impl ListenBrainzSource {
             if cancel.load(Ordering::Relaxed) {
                 return Err("cancelled".into());
             }
-            let mut req = http_client().get(url);
+            let mut req = crate::http::blocking_service().get(url);
             if let Some(t) = &self.token {
                 req = req.header("Authorization", format!("Token {t}"));
             }
@@ -605,7 +605,7 @@ impl AudioscrobblerSource {
                 return Err("cancelled".into());
             }
             self.first_request = false;
-            let resp = match http_client().get(&url).send() {
+            let resp = match crate::http::blocking_service().get(&url).send() {
                 Ok(r) => r,
                 Err(e) => {
                     last_error = net_error(e).to_string();

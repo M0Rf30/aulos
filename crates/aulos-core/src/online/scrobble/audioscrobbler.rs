@@ -7,7 +7,7 @@
 //! token in a browser → `auth.getSession` yields a permanent session key.
 
 use super::sign::api_sig;
-use super::{ScrobbleError, ScrobbleTrack, Scrobbler, Service, http_client, net_error};
+use super::{ScrobbleError, ScrobbleTrack, Scrobbler, Service, net_error};
 use serde_json::Value;
 
 pub const LASTFM_ENDPOINT: &str = "https://ws.audioscrobbler.com/2.0/";
@@ -121,7 +121,7 @@ fn post(
         )));
     }
     let form = signed_form(method, api_key, api_secret, session_key, params);
-    let resp = http_client()
+    let resp = crate::http::blocking_service()
         .post(endpoint.url)
         .header(
             "Content-Type",
@@ -371,7 +371,10 @@ pub fn get_loved_tracks(
                 ("page".to_string(), page.to_string()),
             ])
         );
-        let resp = http_client().get(url).send().map_err(net_error)?;
+        let resp = crate::http::blocking_service()
+            .get(url)
+            .send()
+            .map_err(net_error)?;
         let status = resp.status().as_u16();
         let body = crate::online::read_capped_text(resp, crate::online::API_MAX_BYTES)
             .map_err(ScrobbleError::Transient)?;

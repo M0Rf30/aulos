@@ -3,9 +3,7 @@
 
 //! ListenBrainz backend (`/1/submit-listens`, user-token auth).
 
-use super::{
-    CLIENT_NAME, ScrobbleError, ScrobbleTrack, Scrobbler, Service, http_client, net_error,
-};
+use super::{CLIENT_NAME, ScrobbleError, ScrobbleTrack, Scrobbler, Service, net_error};
 use serde_json::{Value, json};
 
 pub const DEFAULT_BASE_URL: &str = "https://api.listenbrainz.org";
@@ -28,7 +26,7 @@ impl ListenBrainz {
     }
 
     fn submit_payload(&self, body: &Value) -> Result<(), ScrobbleError> {
-        let resp = http_client()
+        let resp = crate::http::blocking_service()
             .post(format!("{}/1/submit-listens", self.base_url))
             .header("Authorization", format!("Token {}", self.token))
             .json(body)
@@ -111,7 +109,7 @@ pub fn classify_response(status: u16, body: &str) -> Result<(), ScrobbleError> {
 
 /// Validate a user token; returns the ListenBrainz user name.
 pub fn validate_token(base_url: &str, token: &str) -> Result<String, ScrobbleError> {
-    let resp = http_client()
+    let resp = crate::http::blocking_service()
         .get(format!("{base_url}/1/validate-token"))
         .header("Authorization", format!("Token {token}"))
         .send()

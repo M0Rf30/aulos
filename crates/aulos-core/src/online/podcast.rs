@@ -242,7 +242,7 @@ pub async fn search_itunes(
 
 /// Searches the iTunes podcast directory with the shared HTTP client.
 pub async fn search(query: &str) -> Result<Vec<PodcastSearchResult>, String> {
-    search_itunes(super::http(), query).await
+    search_itunes(crate::http::api(), query).await
 }
 
 /// Loads the subscribed podcasts from the online store. A store error is
@@ -285,7 +285,7 @@ pub fn save_episode_position(
 /// then upserts the show and its episodes into the online store. Returns
 /// the show's title for the confirmation toast.
 pub async fn subscribe(feed_url: &str) -> Result<String, String> {
-    let (meta, episodes) = fetch_feed(super::http(), feed_url).await?;
+    let (meta, episodes) = fetch_feed(crate::http::api(), feed_url).await?;
     let feed_url = feed_url.to_owned();
     OnlineStore::run(move |store| {
         let id = store.add_podcast(&feed_url, &meta)?;
@@ -299,7 +299,7 @@ pub async fn subscribe(feed_url: &str) -> Result<String, String> {
 /// Re-fetches a subscribed podcast's feed and updates its metadata and
 /// episodes in the online store.
 pub async fn refresh(id: i64, feed_url: &str) -> Result<(), String> {
-    let (meta, episodes) = fetch_feed(super::http(), feed_url).await?;
+    let (meta, episodes) = fetch_feed(crate::http::api(), feed_url).await?;
     OnlineStore::run(move |store| {
         store.touch_podcast_refresh(id, &meta, crate::unix_now())?;
         store.upsert_episodes(id, &episodes)?;
@@ -403,7 +403,7 @@ pub fn download_episode(
     let part = dir.join(format!("{}.{ext}.part", episode.id));
 
     let write_result = (|| -> Result<(), DownloadError> {
-        let mut response = super::HTTP_CLIENT
+        let mut response = crate::http::blocking_download()
             .get(&episode.enclosure_url)
             .send()
             .map_err(|e| {

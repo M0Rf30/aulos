@@ -240,24 +240,24 @@ pub const DISCOVER_LIMIT: u32 = 50;
 /// Searches the directory with the shared HTTP client (see
 /// [`search_stations`]).
 pub async fn search(query: &StationQuery) -> Result<Vec<StationSearchResult>, String> {
-    search_stations(super::http(), query).await
+    search_stations(crate::http::api(), query).await
 }
 
 /// The Discover "Popular" preset: the [`DISCOVER_LIMIT`] most-clicked stations.
 pub async fn popular() -> Result<Vec<StationSearchResult>, String> {
-    top_click_stations(super::http(), DISCOVER_LIMIT).await
+    top_click_stations(crate::http::api(), DISCOVER_LIMIT).await
 }
 
 /// The Discover "Top voted" preset: the [`DISCOVER_LIMIT`] top-voted stations.
 pub async fn top_voted() -> Result<Vec<StationSearchResult>, String> {
-    top_vote_stations(super::http(), DISCOVER_LIMIT).await
+    top_vote_stations(crate::http::api(), DISCOVER_LIMIT).await
 }
 
 /// Resolves a station URL to a playable stream with the shared HTTP client,
 /// following a `.pls`/`.m3u`/`.m3u8` playlist if needed (see
 /// [`resolve_stream_url`]).
 pub async fn resolve_stream(url: &str) -> Result<String, String> {
-    resolve_stream_url(super::http(), url).await
+    resolve_stream_url(crate::http::api(), url).await
 }
 
 /// Derives a two-letter upper-case country code from the `LC_ALL`/`LANG`
@@ -365,7 +365,7 @@ const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 /// `.pls`/`.m3u` playlist is resolved first.
 pub async fn probe_stream_format(url: &str) -> Result<StreamFormat, String> {
     let stream_url = resolve_stream(url).await?;
-    let response = crate::task::timeout(PROBE_TIMEOUT, super::http().get(&stream_url).send())
+    let response = crate::task::timeout(PROBE_TIMEOUT, crate::http::api().get(&stream_url).send())
         .await
         .map_err(|_| "Stream probe timed out".to_string())?
         .map_err(|e| super::request_error("Stream probe failed", &stream_url, e))?;

@@ -2,31 +2,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! The HTTP transport `tagcore` (MusicBrainz, AcoustID, Cover Art Archive)
-//! sends its requests through: the shared blocking [`HTTP_CLIENT`] (stall
+//! sends its requests through: the shared blocking download client (stall
 //! and connect timeouts, platform TLS roots) with aulos's `User-Agent`,
 //! which MusicBrainz requires and blocks generic ones without. Native only:
 //! a browser has no blocking requests, so there tagcore reports that no
 //! transport is configured.
 
-use std::io::Read;
 use std::sync::Arc;
 
 use tagcore::http::{Headers, MAX_BODY, Response, Transport};
 
-use super::HTTP_CLIENT;
-
-const USER_AGENT: &str = concat!(
-    "Aulos/",
-    env!("CARGO_PKG_VERSION"),
-    " ( https://github.com/M0Rf30/aulos )"
-);
+/// Largest cover image accepted from the Cover Art Archive.
+const COVER_MAX_BYTES: u64 = 32 * 1024 * 1024;
 
 struct ReqwestTransport;
 
 impl ReqwestTransport {
     fn finish(request: reqwest::blocking::RequestBuilder) -> tagcore::Result<Response> {
         let response = request
-            .header(reqwest::header::USER_AGENT, USER_AGENT)
             .send()
             .map_err(|e| tagcore::Error::Http(e.without_url().to_string()))?;
         let status = response.status().as_u16();
@@ -37,16 +30,15 @@ impl ReqwestTransport {
             .and_then(|v| v.split(';').next())
             .map(|v| v.trim().to_ascii_lowercase())
             .unwrap_or_default();
-        let mut body = Vec::new();
-        response
-            .take(MAX_BODY + 1)
-            .read_to_end(&mut body)
-            .map_err(|e| tagcore::Error::Http(format!("Failed to read response body: {e}")))?;
-        if body.len() as u64 > MAX_BODY {
-            return Err(tagcore::Error::Http(format!(
-                "Response exceeded {MAX_BODY} byte limit"
-            )));
+        // MusicBrainz and AcoustID answer with small JSON; only cover art is
+        // big. tagcore's own cap (`MAX_BODY`) is far above what either needs.
+        let cap = if content_type.starts_with("image/") {
+            COVER_MAX_BYTES
+        } else {
+            super::API_MAX_BYTES
         }
+        .min(MAX_BODY);
+        let body = super::read_capped_body(response, cap).map_err(tagcore::Error::Http)?;
         Ok(Response {
             status,
             content_type,
@@ -57,7 +49,7 @@ impl ReqwestTransport {
 
 impl Transport for ReqwestTransport {
     fn get(&self, url: &str, headers: Headers<'_>) -> tagcore::Result<Response> {
-        let mut request = HTTP_CLIENT.get(url);
+        let mut request = crate::http::blocking_download().get(url);
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
@@ -71,7 +63,7 @@ impl Transport for ReqwestTransport {
             .collect::<Vec<_>>()
             .join("&");
         Self::finish(
-            HTTP_CLIENT
+            crate::http::blocking_download()
                 .post(url)
                 .header(
                     reqwest::header::CONTENT_TYPE,

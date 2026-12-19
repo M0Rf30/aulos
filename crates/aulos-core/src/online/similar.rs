@@ -566,7 +566,7 @@ impl SimilarArtists for LastFmSimilar {
             urlencoding::encode(artist),
             urlencoding::encode(&self.api_key),
         );
-        let resp = crate::online::scrobble::http_client()
+        let resp = crate::http::blocking_service()
             .get(&url)
             .send()
             .map_err(|e| SimilarError::Network(e.without_url().to_string()))?;

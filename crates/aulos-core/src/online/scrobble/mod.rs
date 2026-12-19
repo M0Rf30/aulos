@@ -37,7 +37,6 @@ pub mod tracker;
 pub mod worker;
 
 use serde::{Deserialize, Serialize};
-use std::sync::LazyLock;
 use std::time::Duration;
 
 pub use controller::{ScrobbleController, ScrobbleMessage};
@@ -145,19 +144,6 @@ pub trait Scrobbler: Send {
     fn set_loved(&self, _artist: &str, _title: &str, _loved: bool) -> Result<(), ScrobbleError> {
         Ok(())
     }
-}
-
-/// Shared blocking HTTP client for every scrobbling request.
-pub(crate) fn http_client() -> &'static crate::http::blocking::Client {
-    static CLIENT: LazyLock<crate::http::blocking::Client> = LazyLock::new(|| {
-        crate::http::blocking_builder()
-            .user_agent(format!("{CLIENT_NAME}/{}", env!("CARGO_PKG_VERSION")))
-            .timeout(Duration::from_secs(20))
-            .connect_timeout(Duration::from_secs(10))
-            .build()
-            .unwrap_or_else(|_| crate::http::blocking_client())
-    });
-    &CLIENT
 }
 
 /// Map a transport-level failure to a [`ScrobbleError`].
