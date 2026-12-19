@@ -70,12 +70,40 @@ pub enum UrlError {
     NotHttp,
 }
 
+/// Maps the podcast-app schemes `feed://`, `itpc://` and `pcast://` (any
+/// case) to `http://`, and `feed:https://…` to the URL it wraps; anything
+/// else is returned unchanged.
+#[must_use]
+pub fn normalize_feed_url(url: &str) -> String {
+    let strip = |prefix: &str| {
+        url.get(..prefix.len())
+            .filter(|head| head.eq_ignore_ascii_case(prefix))
+            .map(|_| &url[prefix.len()..])
+    };
+    if let Some(rest) = strip("feed:").filter(|r| {
+        r.get(..5).is_some_and(|h| h.eq_ignore_ascii_case("http:"))
+            || r.get(..6).is_some_and(|h| h.eq_ignore_ascii_case("https:"))
+    }) {
+        return rest.to_owned();
+    }
+    for prefix in ["feed://", "itpc://", "pcast://"] {
+        if let Some(rest) = strip(prefix) {
+            return format!("http://{rest}");
+        }
+    }
+    url.to_owned()
+}
+
 /// Checks that `url` (already trimmed) is a non-empty `http(s)` URL.
 pub fn validate_http_url(url: &str) -> Result<(), UrlError> {
     if url.is_empty() {
         return Err(UrlError::Empty);
     }
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
+    let scheme_is = |scheme: &str| {
+        url.get(..scheme.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(scheme))
+    };
+    if !(scheme_is("http://") || scheme_is("https://")) {
         return Err(UrlError::NotHttp);
     }
     Ok(())
@@ -195,6 +223,18 @@ impl<R: std::io::Read> std::io::Read for DeadlineReader<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn podcast_app_schemes_become_http_and_schemes_are_case_insensitive() {
+        assert_eq!(normalize_feed_url("FEED://h/rss"), "http://h/rss");
+        assert_eq!(normalize_feed_url("itpc://h/rss"), "http://h/rss");
+        assert_eq!(normalize_feed_url("pcast://h/rss"), "http://h/rss");
+        assert_eq!(normalize_feed_url("feed:https://h/rss"), "https://h/rss");
+        assert_eq!(normalize_feed_url("https://h/rss"), "https://h/rss");
+        assert!(validate_http_url("HTTPS://h/rss").is_ok());
+        assert!(validate_http_url("ftp://h/rss").is_err());
+        assert!(validate_http_url("htt").is_err());
+    }
 
     /// Yields one byte per read, pausing between them.
     struct Dribble(u8);
