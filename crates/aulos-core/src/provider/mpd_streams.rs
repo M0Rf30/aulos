@@ -59,12 +59,39 @@ fn status_poll_delay(state: PlaybackState) -> Duration {
 /// paused server is re-polled exactly when something happened instead of on a
 /// timer. `Notify` stores one permit, so a poke that lands while the stream is
 /// mid-poll is not lost.
-fn status_waker(provider_id: &str) -> Arc<tokio::sync::Notify> {
+#[derive(Default)]
+struct StatusWaker {
+    wake: tokio::sync::Notify,
+    /// The next status is forwarded even if it equals the last one sent: the
+    /// UI guessed a state (an optimistic play) the server then refused, and
+    /// an unchanged server status would otherwise never correct it.
+    resend: std::sync::atomic::AtomicBool,
+}
+
+impl StatusWaker {
+    /// Whether a resend was requested since the last call (clears it).
+    fn take_resend(&self) -> bool {
+        self.resend.swap(false, std::sync::atomic::Ordering::AcqRel)
+    }
+}
+
+fn status_waker(provider_id: &str) -> Arc<StatusWaker> {
     static WAKERS: std::sync::LazyLock<
-        std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Notify>>>,
+        std::sync::Mutex<std::collections::HashMap<String, Arc<StatusWaker>>>,
     > = std::sync::LazyLock::new(Default::default);
     let mut map = WAKERS.lock().unwrap_or_else(|e| e.into_inner());
     Arc::clone(map.entry(provider_id.to_string()).or_default())
+}
+
+/// Makes the status stream of `provider_id` poll now and forward the result
+/// whether or not it changed: the way a command that failed gets the UI back
+/// in step with what the server really does.
+pub fn request_status_refresh(provider_id: &str) {
+    let waker = status_waker(provider_id);
+    waker
+        .resend
+        .store(true, std::sync::atomic::Ordering::Release);
+    waker.wake.notify_one();
 }
 
 /// MPD: poll status from the server and forward it only when it changed (see
@@ -81,6 +108,10 @@ pub fn status_stream(
         let mut last_song_id: Option<mpd_client::commands::SongId> = None;
         let mut last_sent: Option<StatusSig> = None;
         loop {
+            if waker.take_resend() {
+                last_sent = None;
+                last_song_id = None;
+            }
             let delay = match client.command(mpd_client::commands::Status).await {
                 Ok(status) => {
                     let state = match status.state {
@@ -160,7 +191,7 @@ pub fn status_stream(
 
             tokio::select! {
                 () = crate::task::sleep(delay) => {}
-                () = waker.notified() => {}
+                () = waker.wake.notified() => {}
             }
         }
     })
@@ -206,7 +237,7 @@ pub fn idle_stream(provider: Arc<MpdProvider>) -> BoxStream<'static, MpdEvent> {
 
             // Both connections established
             _ = emitter.send(MpdEvent::Connected(pid.clone())).await;
-            status_waker(&pid).notify_one();
+            status_waker(&pid).wake.notify_one();
 
             // Loop on idle events until the connection drops or closes.
             // Each event carries which MPD subsystem changed; only
@@ -224,7 +255,7 @@ pub fn idle_stream(provider: Arc<MpdProvider>) -> BoxStream<'static, MpdEvent> {
                         // may alter the status: re-poll now rather than
                         // on a timer (the status stream sleeps while MPD
                         // is stopped/paused).
-                        status_waker(&pid).notify_one();
+                        status_waker(&pid).wake.notify_one();
                         let idle_subsystem = IdleSubsystem::from(&subsystem);
                         _ = emitter
                             .send(MpdEvent::Idle(pid.clone(), idle_subsystem))
@@ -304,6 +335,27 @@ mod status_poll_tests {
         let mut louder = base;
         louder.volume = Some(60);
         assert!(status_changed(Some(&base), &louder));
+    }
+
+    #[test]
+    fn a_refresh_request_is_taken_once_and_wakes_the_stream() {
+        let id = "refresh-test-provider";
+        let waker = status_waker(id);
+        assert!(!waker.take_resend());
+        request_status_refresh(id);
+        assert!(waker.take_resend(), "the next status must be forwarded");
+        assert!(!waker.take_resend(), "and only that one");
+        // The permit survives until the stream gets to wait for it.
+        let woken = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(async {
+                tokio::time::timeout(Duration::from_secs(1), waker.wake.notified())
+                    .await
+                    .is_ok()
+            });
+        assert!(woken);
     }
 
     #[test]
