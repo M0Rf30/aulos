@@ -8,7 +8,7 @@
 //! browser too) and store access runs on the blocking pool; only
 //! [`download_episode`] blocks and is native-only in practice.
 
-use super::store::{Episode, OnlineStore, Podcast};
+use super::store::{Episode, FeedValidators, OnlineStore, Podcast};
 use feed_rs::model::{Entry, Feed};
 use serde::Deserialize;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,19 +45,74 @@ const MAX_FEED_RESPONSE_BYTES: u64 = 20 * 1024 * 1024;
 /// entry count (bounding memory and the size of the follow-up DB upsert).
 const MAX_EPISODES_PER_FEED: usize = 5_000;
 
-/// Fetch and parse a podcast feed, returning its metadata and episodes.
-pub async fn fetch_feed(
+/// A feed as fetched: its metadata, episodes and what to remember for the
+/// next conditional request.
+pub struct FetchedFeed {
+    pub meta: PodcastMeta,
+    pub episodes: Vec<EpisodeMeta>,
+    pub validators: FeedValidators,
+    /// The address the show announced it moved to (`itunes:new-feed-url`).
+    pub new_feed_url: Option<String>,
+}
+
+/// The answer to a conditional feed request.
+pub enum FeedFetch {
+    /// The server confirmed our copy is current (HTTP 304).
+    NotModified,
+    Fresh(Box<FetchedFeed>),
+}
+
+/// Fetches and parses a feed unconditionally.
+pub async fn fetch_feed(client: &reqwest::Client, feed_url: &str) -> Result<FetchedFeed, String> {
+    match fetch_feed_conditional(client, feed_url, &FeedValidators::default()).await? {
+        FeedFetch::Fresh(feed) => Ok(*feed),
+        FeedFetch::NotModified => {
+            Err("Feed server answered 304 to an unconditional request".into())
+        }
+    }
+}
+
+/// Fetches a feed, sending `validators` so an unchanged one costs no body.
+pub async fn fetch_feed_conditional(
     client: &reqwest::Client,
     feed_url: &str,
-) -> Result<(PodcastMeta, Vec<EpisodeMeta>), String> {
-    let response = client
-        .get(feed_url)
+    validators: &FeedValidators,
+) -> Result<FeedFetch, String> {
+    let mut request = client.get(feed_url).header(
+        reqwest::header::ACCEPT,
+        "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.5",
+    );
+    if !validators.etag.is_empty() {
+        request = request.header(reqwest::header::IF_NONE_MATCH, validators.etag.as_str());
+    }
+    if !validators.last_modified.is_empty() {
+        request = request.header(
+            reqwest::header::IF_MODIFIED_SINCE,
+            validators.last_modified.as_str(),
+        );
+    }
+    let response = request
         .send()
         .await
         .map_err(|e| super::request_error("Failed to fetch feed", feed_url, e))?;
+    if response.status() == reqwest::StatusCode::NOT_MODIFIED {
+        return Ok(FeedFetch::NotModified);
+    }
     if !response.status().is_success() {
         return Err(format!("Failed to fetch feed: HTTP {}", response.status()));
     }
+    let header = |name: reqwest::header::HeaderName| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let validators = FeedValidators {
+        etag: header(reqwest::header::ETAG),
+        last_modified: header(reqwest::header::LAST_MODIFIED),
+    };
     let bytes = super::read_capped_response(response, MAX_FEED_RESPONSE_BYTES).await?;
     let feed =
         feed_rs::parser::parse(&bytes[..]).map_err(|e| format!("Failed to parse feed: {e}"))?;
@@ -69,7 +124,32 @@ pub async fn fetch_feed(
         .filter_map(entry_to_episode_meta)
         .take(MAX_EPISODES_PER_FEED)
         .collect();
-    Ok((meta, episodes))
+    let new_feed_url = announced_feed_url(&bytes).filter(|new| new != feed_url);
+    Ok(FeedFetch::Fresh(Box::new(FetchedFeed {
+        meta,
+        episodes,
+        validators,
+        new_feed_url,
+    })))
+}
+
+/// The `<itunes:new-feed-url>` a show uses to announce its move, if it names
+/// an http(s) address. Only the head of the document is searched: the tag
+/// belongs to the channel header.
+fn announced_feed_url(xml: &[u8]) -> Option<String> {
+    const TAG: &str = "<itunes:new-feed-url>";
+    let head = String::from_utf8_lossy(&xml[..xml.len().min(64 * 1024)]);
+    let lower = head.to_ascii_lowercase();
+    let start = lower.find(TAG)? + TAG.len();
+    let rest = head.get(start..)?.trim_start();
+    // Feeds often wrap the address in CDATA.
+    let url = match rest.strip_prefix("<![CDATA[") {
+        Some(cdata) => &cdata[..cdata.find("]]>")?],
+        None => &rest[..rest.find('<')?],
+    }
+    .trim();
+    super::validate_http_url(url).ok()?;
+    Some(url.to_owned())
 }
 
 /// Map a parsed [`Feed`] to podcast-level metadata.
@@ -314,13 +394,14 @@ pub fn save_episode_position(
 /// then upserts the show and its episodes into the online store. Returns
 /// the show's title for the confirmation toast.
 pub async fn subscribe(feed_url: &str) -> Result<String, String> {
-    let (meta, episodes) = fetch_feed(crate::http::api(), feed_url).await?;
+    let feed = fetch_feed(crate::http::api(), feed_url).await?;
     let feed_url = feed_url.to_owned();
     OnlineStore::run(move |store| {
-        let id = store.add_podcast(&feed_url, &meta)?;
-        store.upsert_episodes(id, &episodes)?;
-        store.touch_podcast_refresh(id, &meta, crate::unix_now())?;
-        Ok(meta.title)
+        let id = store.add_podcast(&feed_url, &feed.meta)?;
+        store.upsert_episodes(id, &feed.episodes)?;
+        store.touch_podcast_refresh(id, &feed.meta, crate::unix_now())?;
+        store.set_feed_validators(id, &feed.validators)?;
+        Ok(feed.meta.title)
     })
     .await
 }
@@ -329,19 +410,36 @@ pub async fn subscribe(feed_url: &str) -> Result<String, String> {
 const REFRESH_CONCURRENCY: usize = 4;
 
 /// Re-fetches a subscribed podcast's feed and updates its metadata and
-/// episodes in the online store.
+/// episodes in the online store. A feed the server reports unchanged costs
+/// no body and only moves the "last refreshed" time; a show that announces a
+/// new address (`itunes:new-feed-url`) is moved to it.
 pub async fn refresh(id: i64, feed_url: &str) -> Result<(), String> {
     // "Refresh all" starts every show at once: only a few feeds are fetched
     // and parsed at a time.
     static GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(REFRESH_CONCURRENCY);
     let _permit = GATE.acquire().await.map_err(|e| e.to_string())?;
-    let (meta, episodes) = fetch_feed(crate::http::api(), feed_url).await?;
-    OnlineStore::run(move |store| {
-        store.touch_podcast_refresh(id, &meta, crate::unix_now())?;
-        store.upsert_episodes(id, &episodes)?;
-        Ok(())
-    })
-    .await
+    let validators = OnlineStore::run(move |store| store.feed_validators(id))
+        .await
+        .unwrap_or_default();
+    match fetch_feed_conditional(crate::http::api(), feed_url, &validators).await? {
+        FeedFetch::NotModified => {
+            OnlineStore::run(move |store| store.mark_podcast_checked(id, crate::unix_now())).await
+        }
+        FeedFetch::Fresh(feed) => {
+            OnlineStore::run(move |store| {
+                store.touch_podcast_refresh(id, &feed.meta, crate::unix_now())?;
+                store.upsert_episodes(id, &feed.episodes)?;
+                store.set_feed_validators(id, &feed.validators)?;
+                if let Some(new_url) = &feed.new_feed_url
+                    && let Err(e) = store.set_feed_url(id, new_url)
+                {
+                    tracing::warn!("Could not follow the feed's new address: {e}");
+                }
+                Ok(())
+            })
+            .await
+        }
+    }
 }
 
 /// Unsubscribes from a podcast: deletes its downloaded episode files, then
@@ -370,9 +468,11 @@ fn remove_download_files(dir: &std::path::Path, episode_ids: &[i64]) {
     };
     for entry in entries.flatten() {
         let path = entry.path();
+        // `7.mp3` and `7.mp3.part` both belong to episode 7.
         let is_episode_file = path
-            .file_stem()
+            .file_name()
             .and_then(|s| s.to_str())
+            .and_then(|s| s.split('.').next())
             .and_then(|s| s.parse::<i64>().ok())
             .is_some_and(|id| episode_ids.contains(&id));
         if is_episode_file {
@@ -410,6 +510,74 @@ fn episode_file_extension(mime: &str, enclosure_url: &str) -> String {
         .unwrap_or_else(|| "mp3".to_owned())
 }
 
+/// Downloads `url` into `part`, continuing a partial file from an earlier
+/// attempt when the server supports `Range`.
+fn download_to_part(
+    url: &str,
+    part: &std::path::Path,
+    cancel: &AtomicBool,
+    on_progress: &mut impl FnMut(u64, Option<u64>),
+) -> Result<(), DownloadError> {
+    let request_error = |e: reqwest::Error| {
+        DownloadError::Failed(format!("Download request error: {}", e.without_url()))
+    };
+    let mut have = std::fs::metadata(part).map_or(0, |m| m.len());
+    let mut response = loop {
+        let mut request = crate::http::blocking_download().get(url);
+        if have > 0 {
+            request = request.header(reqwest::header::RANGE, format!("bytes={have}-"));
+        }
+        let response = request.send().map_err(request_error)?;
+        let status = response.status();
+        if have > 0 && status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+            // The partial file is not part of what the server has now.
+            let _ = std::fs::remove_file(part);
+            have = 0;
+            continue;
+        }
+        let response = response.error_for_status().map_err(|e| {
+            DownloadError::Failed(format!("Download response error: {}", e.without_url()))
+        })?;
+        // Only a 206 that continues exactly where the file ends is appended.
+        let resumed = status == reqwest::StatusCode::PARTIAL_CONTENT
+            && content_range_start(&response) == Some(have);
+        if have > 0 && !resumed {
+            // The server ignored or misapplied the range: start over.
+            have = 0;
+        }
+        break response;
+    };
+    let total = response
+        .content_length()
+        .filter(|&n| n > 0)
+        .map(|n| n + have);
+    let mut file = if have > 0 {
+        std::fs::OpenOptions::new().append(true).open(part)
+    } else {
+        std::fs::File::create(part)
+    }
+    .map_err(|e| DownloadError::Failed(format!("Create download file error: {e}")))?;
+    copy_with_progress(&mut response, &mut file, have, total, cancel, on_progress)?;
+    file.sync_all()
+        .map_err(|e| DownloadError::Failed(format!("Write download error: {e}")))
+}
+
+/// The first byte a `206` response's `Content-Range: bytes <start>-…` starts at.
+fn content_range_start(response: &reqwest::blocking::Response) -> Option<u64> {
+    let value = response
+        .headers()
+        .get(reqwest::header::CONTENT_RANGE)?
+        .to_str()
+        .ok()?;
+    value
+        .strip_prefix("bytes ")?
+        .split(['-', '/'])
+        .next()?
+        .trim()
+        .parse()
+        .ok()
+}
+
 /// Moves the finished `.part` file into place, and only then records the
 /// path with `record` (so a failed rename can never leave the library
 /// pointing at a file that does not exist). If nothing may refer to the file
@@ -445,7 +613,7 @@ fn finish_download(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DownloadError {
     /// The caller's cancel flag was raised mid-transfer; the partial file is
-    /// gone.
+    /// gone. (A transfer that *fails* keeps its partial file for resuming.)
     Cancelled,
     Failed(String),
 }
@@ -475,26 +643,16 @@ pub fn download_episode(
     let dest = dir.join(format!("{}.{ext}", episode.id));
     let part = dir.join(format!("{}.{ext}.part", episode.id));
 
-    let write_result = (|| -> Result<(), DownloadError> {
-        let mut response = crate::http::blocking_download()
-            .get(&episode.enclosure_url)
-            .send()
-            .map_err(|e| {
-                DownloadError::Failed(format!("Download request error: {}", e.without_url()))
-            })?
-            .error_for_status()
-            .map_err(|e| {
-                DownloadError::Failed(format!("Download response error: {}", e.without_url()))
-            })?;
-        let total = response.content_length().filter(|&n| n > 0);
-        let mut file = std::fs::File::create(&part)
-            .map_err(|e| DownloadError::Failed(format!("Create download file error: {e}")))?;
-        copy_with_progress(&mut response, &mut file, total, cancel, &mut on_progress)
-    })();
-
-    if let Err(e) = write_result {
-        let _ = std::fs::remove_file(&part);
-        return Err(e);
+    let write_result = download_to_part(&episode.enclosure_url, &part, cancel, &mut on_progress);
+    match write_result {
+        Ok(()) => {}
+        // A cancelled transfer leaves nothing behind; a failed one keeps its
+        // `.part` so the next attempt resumes instead of starting over.
+        Err(DownloadError::Cancelled) => {
+            let _ = std::fs::remove_file(&part);
+            return Err(DownloadError::Cancelled);
+        }
+        Err(e) => return Err(e),
     }
 
     let path = dest.to_string_lossy().into_owned();
@@ -510,13 +668,14 @@ pub fn download_episode(
 fn copy_with_progress(
     reader: &mut impl std::io::Read,
     writer: &mut impl std::io::Write,
+    already: u64,
     total: Option<u64>,
     cancel: &AtomicBool,
     on_progress: &mut impl FnMut(u64, Option<u64>),
 ) -> Result<(), DownloadError> {
     let mut buf = [0u8; 32 * 1024];
-    let mut received = 0u64;
-    let mut reported = 0u64;
+    let mut received = already;
+    let mut reported = already;
     loop {
         if cancel.load(Ordering::Relaxed) {
             return Err(DownloadError::Cancelled);
@@ -604,8 +763,7 @@ impl Episode {
         if needle.is_empty() {
             return true;
         }
-        self.title.to_lowercase().contains(&needle)
-            || self.description.to_lowercase().contains(&needle)
+        self.search_key.contains(&needle)
     }
 
     /// Progress fraction (0.0-1.0) for the playback progress bar.
@@ -721,6 +879,134 @@ fn format_epoch_date(epoch_secs: i64) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// Answers every request on a local port with `handler(request head)`.
+    fn serve(handler: impl Fn(&str) -> Vec<u8> + Send + 'static) -> u16 {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {
+                    head.push(byte[0]);
+                }
+                let _ = stream.write_all(&handler(&String::from_utf8_lossy(&head)));
+            }
+        });
+        port
+    }
+
+    const FEED: &str = r#"<?xml version="1.0"?><rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+        <channel><title>S</title><itunes:new-feed-url><![CDATA[https://new.example/rss]]></itunes:new-feed-url>
+        <item><title>E</title><guid>g</guid><enclosure url="https://h/e.mp3" type="audio/mpeg" length="1"/></item>
+        </channel></rss>"#;
+
+    #[test]
+    fn an_unchanged_feed_is_answered_with_304_and_costs_no_parse() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let port = serve(|head| {
+            if head.to_ascii_lowercase().contains("if-none-match: \"v1\"") {
+                b"HTTP/1.1 304 Not Modified\r\nConnection: close\r\n\r\n".to_vec()
+            } else {
+                format!(
+                    "HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nLast-Modified: Wed, 01 Jan 2025 00:00:00 GMT\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{FEED}",
+                    FEED.len()
+                )
+                .into_bytes()
+            }
+        });
+        let url = format!("http://127.0.0.1:{port}/rss");
+        let client = reqwest::Client::new();
+        let first = runtime
+            .block_on(fetch_feed_conditional(
+                &client,
+                &url,
+                &FeedValidators::default(),
+            ))
+            .unwrap();
+        let FeedFetch::Fresh(feed) = first else {
+            panic!("the first fetch must return the feed");
+        };
+        assert_eq!(feed.validators.etag, "\"v1\"");
+        assert_eq!(
+            feed.validators.last_modified,
+            "Wed, 01 Jan 2025 00:00:00 GMT"
+        );
+        assert_eq!(feed.episodes.len(), 1);
+        assert_eq!(
+            feed.new_feed_url.as_deref(),
+            Some("https://new.example/rss")
+        );
+
+        let second = runtime
+            .block_on(fetch_feed_conditional(&client, &url, &feed.validators))
+            .unwrap();
+        assert!(matches!(second, FeedFetch::NotModified));
+    }
+
+    #[test]
+    fn only_an_http_new_feed_url_in_the_header_is_followed() {
+        assert_eq!(
+            announced_feed_url(b"<itunes:new-feed-url> http://a.example/f </itunes:new-feed-url>"),
+            Some("http://a.example/f".to_owned())
+        );
+        assert_eq!(
+            announced_feed_url(b"<itunes:new-feed-url>file:///etc/passwd</itunes:new-feed-url>"),
+            None
+        );
+        assert_eq!(announced_feed_url(b"<rss></rss>"), None);
+    }
+
+    #[test]
+    fn a_partial_download_resumes_with_a_range_request() {
+        let body: Vec<u8> = (0..=255u8).cycle().take(5000).collect();
+        let served = body.clone();
+        let port = serve(move |head| {
+            let range = head
+                .lines()
+                .find_map(|l| {
+                    l.to_ascii_lowercase()
+                        .strip_prefix("range: bytes=")
+                        .map(str::to_owned)
+                })
+                .and_then(|r| r.trim_end_matches('-').parse::<usize>().ok());
+            let mut out = match range {
+                Some(from) => format!(
+                    "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {from}-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    served.len() - 1,
+                    served.len(),
+                    served.len() - from
+                )
+                .into_bytes(),
+                None => format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    served.len()
+                )
+                .into_bytes(),
+            };
+            out.extend_from_slice(&served[range.unwrap_or(0)..]);
+            out
+        });
+        let dir = std::env::temp_dir().join(format!("aulos-resume-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let part = dir.join("1.mp3.part");
+        std::fs::write(&part, &body[..2000]).unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut last = (0, None);
+        download_to_part(
+            &format!("http://127.0.0.1:{port}/e.mp3"),
+            &part,
+            &cancel,
+            &mut |got, total| last = (got, total),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&part).unwrap(), body);
+        assert_eq!(last, (5000, Some(5000)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn episode_extensions_are_whitelisted() {
         assert_eq!(episode_file_extension("audio/mpeg; charset=x", "u"), "mp3");
@@ -798,6 +1084,7 @@ mod tests {
             position_ms,
             played,
             downloaded_path: downloaded_path.to_string(),
+            search_key: format!("{title}\n{description}").to_lowercase(),
         }
     }
 
@@ -1047,6 +1334,7 @@ mod tests {
         copy_with_progress(
             &mut &data[..],
             &mut out,
+            0,
             Some(data.len() as u64),
             &cancel,
             &mut |got, total| seen.push((got, total)),
@@ -1061,6 +1349,7 @@ mod tests {
         let result = copy_with_progress(
             &mut &data[..],
             &mut Vec::new(),
+            0,
             None,
             &cancel,
             &mut |_, _| {},

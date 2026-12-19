@@ -711,6 +711,7 @@ mod tests {
             position_ms,
             played,
             downloaded_path: String::new(),
+            search_key: String::new(),
         }
     }
 
