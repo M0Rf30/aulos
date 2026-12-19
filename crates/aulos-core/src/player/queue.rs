@@ -139,9 +139,9 @@ pub struct PlayQueue {
     shuffle: bool,
     repeat: RepeatMode,
     rng: Rng,
-    /// Bumped by every edit of the entries, the current position or the
-    /// shuffle mode, so a caller can tell cheaply whether the queue changed
-    /// since it last looked (see [`Self::revision`]).
+    /// Bumped by every edit of the entries, their order or the shuffle mode
+    /// (not by moving along the queue), so a caller can tell cheaply whether
+    /// the queue changed since it last looked (see [`Self::revision`]).
     revision: u64,
 }
 
@@ -273,8 +273,10 @@ impl PlayQueue {
         !self.order.is_empty()
     }
 
-    /// A counter that changes whenever the queue's entries, order, current
-    /// position or shuffle mode do; two equal readings mean nothing moved.
+    /// A counter that changes whenever the queue's entries, order or shuffle
+    /// mode do; two equal readings mean the same queue. The current position
+    /// moves without it (see [`Self::index`]): saving it must not mean
+    /// rewriting every entry.
     pub fn revision(&self) -> u64 {
         self.revision
     }
@@ -527,7 +529,6 @@ impl PlayQueue {
     /// Jump to a PLAY-order position directly (no reordering). Returns
     /// `false` if out of bounds.
     pub fn jump(&mut self, play_idx: usize) -> bool {
-        self.revision += 1;
         if play_idx >= self.order.len() {
             return false;
         }
@@ -548,7 +549,6 @@ impl PlayQueue {
     /// the start; [`RepeatMode::None`] returns `None` and rewinds the
     /// index to `0` so a later resume restarts the queue from the top.
     pub fn advance(&mut self, auto: bool) -> Option<Track> {
-        self.revision += 1;
         if self.order.is_empty() {
             return None;
         }
@@ -594,7 +594,6 @@ impl PlayQueue {
     /// no wraparound repeat, restart too (there's nothing "before" the
     /// first track).
     pub fn previous(&mut self, position: Duration) -> Option<PreviousAction> {
-        self.revision += 1;
         if self.order.is_empty() {
             return None;
         }
@@ -1474,7 +1473,10 @@ mod tests {
         q.append(tracks(&[4]));
         assert!(changed(&q));
         q.advance(false);
-        assert!(changed(&q));
+        assert!(!changed(&q), "moving along the queue keeps the entries");
+        assert!(q.jump(0));
+        q.previous(Duration::ZERO);
+        assert!(!changed(&q));
         q.move_item(0, 2);
         assert!(changed(&q));
         q.set_shuffle(true);

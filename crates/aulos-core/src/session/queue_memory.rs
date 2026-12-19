@@ -5,12 +5,14 @@
 //! position in it between runs (see [`crate::player::saved_queue`]) and puts
 //! them back, paused, once the library of the next launch has loaded.
 //!
-//! The queue is written when it changes (any edit, a track change, the
-//! shuffle toggle), the position alone when playback pauses or stops, after a
-//! seek and every [`POSITION_SAVE_INTERVAL`] while music plays: the user
-//! actions of the session ask for a save as they go, and the playback tick
-//! covers the time in between. The two go to different files, so a position
-//! update never rewrites the queue.
+//! The queue is written when its entries change (an edit, the shuffle
+//! toggle); the position alone — with the current track's index — when the
+//! track changes, when playback pauses or stops, after a seek and every
+//! [`POSITION_SAVE_INTERVAL`] while music plays: the user actions of the
+//! session ask for a save as they go, and the playback tick covers the time
+//! in between. The two go to different files, so a track change or a
+//! position update never rewrites the queue (which can hold tens of
+//! thousands of entries).
 //!
 //! The saved file is protected until this launch replaces it: while the
 //! player's queue is empty and nothing was ever put in it, an empty queue
@@ -38,10 +40,16 @@ use web_time::{Instant, SystemTime, UNIX_EPOCH};
 const POSITION_SAVE_INTERVAL: Duration = Duration::from_secs(30);
 
 /// What the store holds of the live queue.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Saved {
     /// The player's queue revision it was saved at.
     revision: u64,
+    /// The play-order position of the current track saved last.
+    index: usize,
+    /// For every play-order position of the queue as it was saved: where that
+    /// entry is in the stored queue (`None`: not stored). A move to another
+    /// track is saved as this index alone.
+    saved_index_of: Arc<[Option<usize>]>,
     /// The position saved last.
     position: Duration,
     /// The id the queue was written under; `None` when nothing in the queue
@@ -199,6 +207,9 @@ impl Session {
         memory.protected = false;
         memory.saved = complete.then(|| Saved {
             revision: player.queue_revision(),
+            index: player.queue_index(),
+            // Nothing was dropped: play positions are the saved ones.
+            saved_index_of: (0..saved_count).map(Some).collect(),
             position,
             queue_id: Some(queue_id),
         });
@@ -233,36 +244,62 @@ impl Session {
         let revision = player.queue_revision();
         let position = self.playback.position;
         let store = memory.store.clone();
-        let write = match memory.saved {
-            Some(saved) if saved.revision == revision => {
-                // Only the position can have moved.
-                let queue_id = saved.queue_id?;
-                let playing = player.state() == PlayerState::Playing;
-                let due = position != saved.position
+        let index = player.queue_index();
+        let mut write = None;
+        if let Some(saved) = memory
+            .saved
+            .as_mut()
+            .filter(|saved| saved.revision == revision)
+        {
+            // The entries are as stored: the track and the position can have
+            // moved.
+            let queue_id = saved.queue_id?;
+            let moved = index != saved.index;
+            let playing = player.state() == PlayerState::Playing;
+            let due = moved
+                || (position != saved.position
                     && (!playing
                         || after_seek
                         || memory
                             .saved_at
-                            .is_none_or(|t| t.elapsed() >= POSITION_SAVE_INTERVAL));
-                if !due {
-                    return None;
-                }
-                memory.saved = Some(Saved { position, ..saved });
-                Write::Position {
-                    ticket: store.position_ticket(),
-                    position: SavedPosition::new(queue_id, position),
-                }
+                            .is_none_or(|t| t.elapsed() >= POSITION_SAVE_INTERVAL)));
+            if !due {
+                return None;
             }
-            _ => {
+            match saved.saved_index_of.get(index).copied().flatten() {
+                Some(saved_index) => {
+                    saved.index = index;
+                    saved.position = position;
+                    write = Some(Write::Position {
+                        ticket: store.position_ticket(),
+                        position: SavedPosition::new(queue_id, position).at_index(saved_index),
+                    });
+                }
+                // The current track is not in the stored queue (it cannot be
+                // saved): its position means nothing, and a move onto it
+                // needs the queue rewritten around it.
+                None if !moved => return None,
+                None => {}
+            }
+        }
+        let write = match write {
+            Some(write) => write,
+            None => {
                 let registry = &self.providers.registry;
-                let queue = SavedQueue::capture(&player.queue_parts(), position, |id| {
+                let captured = SavedQueue::capture(&player.queue_parts(), position, |id| {
                     registry
                         .get(id)
                         .is_some_and(|p| p.provider_type() == ProviderType::Subsonic)
                 })
-                .map(|queue| queue.with_id(fresh_queue_id()));
+                .map(|(queue, saved_index_of)| (queue.with_id(fresh_queue_id()), saved_index_of));
+                let (queue, saved_index_of) = match captured {
+                    Some((queue, map)) => (Some(queue), map),
+                    None => (None, Vec::new()),
+                };
                 memory.saved = Some(Saved {
                     revision,
+                    index,
+                    saved_index_of: saved_index_of.into(),
                     position,
                     queue_id: queue.as_ref().map(SavedQueue::id),
                 });
@@ -329,7 +366,7 @@ mod tests {
         let mut queue = PlayQueue::new();
         queue.set(ids.iter().map(|&i| track(i)).collect(), index);
         let parts: QueueParts = queue.parts();
-        SavedQueue::capture(&parts, position, |_| false).unwrap()
+        SavedQueue::capture(&parts, position, |_| false).unwrap().0
     }
 
     /// A session with a player (the engine opens no device until it plays), the
@@ -370,6 +407,17 @@ mod tests {
             .map(|&i| parts.tracks[i].title.clone())
             .collect();
         Some((titles, parts.shuffled, position))
+    }
+
+    /// The title of the current track of the stored queue.
+    fn stored_current(store: &QueueStore, ids: &[i64]) -> Option<String> {
+        let (parts, _) = store.load()?.restore(|_, path| {
+            ids.iter()
+                .map(|&i| track(i))
+                .find(|t| t.path == path)
+                .map(Arc::new)
+        })?;
+        Some(parts.tracks[parts.order[parts.index]].title.clone())
     }
 
     /// A session whose queue holds `ids` (stopped), saved with `position`.
@@ -652,6 +700,43 @@ mod tests {
         assert!(session.save_queue_if_due().is_none());
         let marked = mark(&path);
         session.save_queue_now();
+        assert_eq!(std::fs::read(&path).unwrap(), marked);
+    }
+
+    #[test]
+    fn a_track_change_saves_the_index_and_not_the_queue_again() {
+        let (mut session, store, path) =
+            session_with_saved_queue("index", &[1, 2, 3], Duration::ZERO);
+        assert_eq!(stored_current(&store, &[1, 2, 3]).unwrap(), "title 1");
+        let marked = mark(&path);
+
+        // The engine has no device here, so the jump fails after moving.
+        let _ = session.playback.player.as_mut().unwrap().jump_to(2);
+        run(PlaybackUpdate::effect(session.save_queue_if_due()));
+
+        assert_eq!(stored_current(&store, &[1, 2, 3]).unwrap(), "title 3");
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            marked,
+            "queue file rewritten"
+        );
+        // Nothing moved since: nothing is written.
+        assert!(session.save_queue_if_due().is_none());
+    }
+
+    #[test]
+    fn a_big_queue_is_written_once_however_often_the_track_changes() {
+        let ids: Vec<i64> = (1..=2000).collect();
+        let (mut session, store, path) = session_with_saved_queue("big", &ids, Duration::ZERO);
+        let marked = mark(&path);
+        for to in [5, 900, 1999, 0] {
+            let _ = session.playback.player.as_mut().unwrap().jump_to(to);
+            run(PlaybackUpdate::effect(session.save_queue_if_due()));
+            assert_eq!(
+                stored_current(&store, &ids).unwrap(),
+                format!("title {}", to + 1)
+            );
+        }
         assert_eq!(std::fs::read(&path).unwrap(), marked);
     }
 }
