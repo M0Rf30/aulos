@@ -4,14 +4,16 @@
 //! Persistent offline scrobble queue.
 //!
 //! Every scrobble is queued per service and removed only after the service
-//! accepted it, so nothing is lost across offline periods or restarts. The
+//! accepted it, so nothing is lost across offline periods or restarts. Loves
+//! wait here too, so a love given offline still reaches the service. The
 //! queue is a small JSON file in the data dir (`scrobble_queue.json`).
 
 use super::{ScrobbleTrack, Service};
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
-/// Hard cap on queued listens; the oldest are dropped beyond it.
+/// Hard cap on queued listens per service; the oldest are dropped beyond it.
 pub const MAX_QUEUED: usize = 5000;
 /// Last.fm rejects listens older than 14 days; don't keep them forever. The
 /// other services take older ones, so only Last.fm's are dropped.
@@ -25,16 +27,69 @@ pub struct QueuedScrobble {
     pub track: ScrobbleTrack,
 }
 
-#[derive(Serialize, Deserialize)]
+/// A love or unlove waiting for delivery.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueuedLove {
+    pub service: Service,
+    pub artist: String,
+    pub title: String,
+    pub loved: bool,
+}
+
+#[derive(Deserialize)]
 struct FileFormat {
     version: u32,
     items: Vec<QueuedScrobble>,
+    #[serde(default)]
+    loves: Vec<QueuedLove>,
+}
+
+/// The queue as written: borrows the listens instead of cloning them all for
+/// every save.
+struct FileRef<'a>(&'a Queue);
+
+impl Serialize for FileRef<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct ItemRef<'a> {
+            service: Service,
+            track: &'a ScrobbleTrack,
+        }
+        struct Items<'a>(&'a Queue);
+        impl Serialize for Items<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.collect_seq(Service::ALL.into_iter().flat_map(|service| {
+                    self.0.listens[slot(service)]
+                        .iter()
+                        .map(move |track| ItemRef { service, track })
+                }))
+            }
+        }
+        use serde::ser::SerializeStruct;
+        let mut out = serializer.serialize_struct("FileFormat", 3)?;
+        out.serialize_field("version", &FILE_VERSION)?;
+        out.serialize_field("items", &Items(self.0))?;
+        out.serialize_field("loves", &self.0.loves)?;
+        out.end()
+    }
+}
+
+/// Index of `service`'s listens in [`Queue::listens`].
+fn slot(service: Service) -> usize {
+    match service {
+        Service::ListenBrainz => 0,
+        Service::LastFm => 1,
+        Service::LibreFm => 2,
+    }
 }
 
 #[derive(Debug, Default)]
 pub struct Queue {
     path: Option<PathBuf>,
-    items: Vec<QueuedScrobble>,
+    /// Oldest first, one queue per service.
+    listens: [VecDeque<ScrobbleTrack>; 3],
+    /// Oldest first; one entry per (service, artist, title).
+    loves: VecDeque<QueuedLove>,
 }
 
 /// Default location of the queue file.
@@ -65,22 +120,31 @@ impl Queue {
                     path.display()
                 ),
             }
-            Vec::new()
+            None
         };
-        let items = match std::fs::read(path) {
+        let file = match std::fs::read(path) {
             Ok(bytes) => match serde_json::from_slice::<FileFormat>(&bytes) {
-                Ok(f) if f.version == FILE_VERSION => f.items,
+                Ok(f) if f.version == FILE_VERSION => Some(f),
                 _ => aside("Unusable"),
             },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             // Unreadable now (permissions, I/O) is not the same as empty: the
             // next save would overwrite a queue that may be intact.
             Err(_) => aside("Unreadable"),
         };
-        Self {
+        let mut queue = Self {
             path: Some(path.to_path_buf()),
-            items,
+            ..Self::default()
+        };
+        if let Some(file) = file {
+            for item in file.items {
+                queue.listens[slot(item.service)].push_back(item.track);
+            }
+            for love in file.loves {
+                queue.push_love(love.service, love.artist, love.title, love.loved);
+            }
         }
+        queue
     }
 
     /// Write the queue to disk atomically (temp file + rename).
@@ -88,71 +152,91 @@ impl Queue {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        let data = serde_json::to_vec(&FileFormat {
-            version: FILE_VERSION,
-            items: self.items.clone(),
-        })
-        .map_err(std::io::Error::other)?;
+        let data = serde_json::to_vec(&FileRef(self)).map_err(std::io::Error::other)?;
         crate::fs_atomic::write(path, &data, false)
     }
 
     pub fn push(&mut self, service: Service, track: ScrobbleTrack) {
-        self.items.push(QueuedScrobble { service, track });
-        if self.items.len() > MAX_QUEUED {
-            let excess = self.items.len() - MAX_QUEUED;
-            self.items.drain(..excess);
+        let list = &mut self.listens[slot(service)];
+        list.push_back(track);
+        while list.len() > MAX_QUEUED {
+            list.pop_front();
         }
     }
 
     /// Up to `max` oldest queued listens for `service`.
     pub fn pending(&self, service: Service, max: usize) -> Vec<ScrobbleTrack> {
-        self.items
+        self.listens[slot(service)]
             .iter()
-            .filter(|q| q.service == service)
             .take(max)
-            .map(|q| q.track.clone())
+            .cloned()
             .collect()
     }
 
     /// Remove the `n` oldest listens of `service`.
     pub fn remove_front(&mut self, service: Service, n: usize) {
-        let mut left = n;
-        self.items.retain(|q| {
-            if left > 0 && q.service == service {
-                left -= 1;
-                false
-            } else {
-                true
-            }
+        let list = &mut self.listens[slot(service)];
+        list.drain(..n.min(list.len()));
+    }
+
+    /// Queue a love (or unlove) of `(artist, title)`. A newer one for the
+    /// same track replaces the older: only the last word counts.
+    pub fn push_love(&mut self, service: Service, artist: String, title: String, loved: bool) {
+        self.loves
+            .retain(|l| !(l.service == service && l.artist == artist && l.title == title));
+        self.loves.push_back(QueuedLove {
+            service,
+            artist,
+            title,
+            loved,
         });
+        while self.loves.len() > MAX_QUEUED {
+            self.loves.pop_front();
+        }
+    }
+
+    /// The oldest love waiting for `service`.
+    pub fn next_love(&self, service: Service) -> Option<QueuedLove> {
+        self.loves.iter().find(|l| l.service == service).cloned()
+    }
+
+    /// Remove `love` once the service has it.
+    pub fn remove_love(&mut self, love: &QueuedLove) {
+        self.loves.retain(|l| l != love);
+    }
+
+    /// Everything waiting for `service`: listens and loves.
+    pub fn waiting(&self, service: Service) -> usize {
+        self.count(service) + self.loves.iter().filter(|l| l.service == service).count()
     }
 
     /// Drop everything queued for `service`.
     pub fn purge(&mut self, service: Service) {
-        self.items.retain(|q| q.service != service);
+        self.listens[slot(service)].clear();
+        self.loves.retain(|l| l.service != service);
     }
 
-    /// Drop Last.fm listens older than [`MAX_AGE_SECS`]. Returns how many.
+    /// Drop listens that can never be accepted: those without a start time
+    /// and Last.fm's older than [`MAX_AGE_SECS`]. Returns how many.
     pub fn prune(&mut self, now: i64) -> usize {
-        let before = self.items.len();
-        self.items.retain(|q| {
-            q.service != Service::LastFm
-                || q.track.timestamp == 0
-                || now - q.track.timestamp <= MAX_AGE_SECS
-        });
-        before - self.items.len()
+        let before = self.len();
+        for list in &mut self.listens {
+            list.retain(|t| t.timestamp > 0);
+        }
+        self.listens[slot(Service::LastFm)].retain(|t| now - t.timestamp <= MAX_AGE_SECS);
+        before - self.len()
     }
 
     pub fn count(&self, service: Service) -> usize {
-        self.items.iter().filter(|q| q.service == service).count()
+        self.listens[slot(service)].len()
     }
 
     pub fn len(&self) -> usize {
-        self.items.len()
+        self.listens.iter().map(VecDeque::len).sum()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
+        self.listens.iter().all(VecDeque::is_empty) && self.loves.is_empty()
     }
 }
 
@@ -165,10 +249,10 @@ mod tests {
             artist: "Artist".into(),
             title: title.into(),
             album: "Album".into(),
-            album_artist: String::new(),
             duration_secs: 200,
             track_number: 1,
             timestamp: ts,
+            ..ScrobbleTrack::default()
         }
     }
 
@@ -262,12 +346,65 @@ mod tests {
     }
 
     #[test]
-    fn capacity_drops_oldest() {
+    fn prune_drops_listens_without_a_start_time() {
+        let mut q = Queue::in_memory();
+        q.push(Service::ListenBrainz, track("never started", 0));
+        q.push(Service::ListenBrainz, track("ok", 5));
+        assert_eq!(q.prune(100), 1);
+        assert_eq!(q.pending(Service::ListenBrainz, 10), vec![track("ok", 5)]);
+    }
+
+    #[test]
+    fn capacity_drops_oldest_per_service() {
         let mut q = Queue::in_memory();
         for i in 0..(MAX_QUEUED + 3) {
             q.push(Service::LastFm, track("t", i as i64 + 1));
         }
-        assert_eq!(q.len(), MAX_QUEUED);
+        q.push(Service::LibreFm, track("other", 1));
+        assert_eq!(q.count(Service::LastFm), MAX_QUEUED);
+        assert_eq!(q.count(Service::LibreFm), 1);
         assert_eq!(q.pending(Service::LastFm, 1)[0].timestamp, 4);
+    }
+
+    #[test]
+    fn a_newer_love_replaces_the_older_for_the_same_track() {
+        let mut q = Queue::in_memory();
+        q.push_love(Service::LastFm, "A".into(), "T".into(), true);
+        q.push_love(Service::LibreFm, "A".into(), "T".into(), true);
+        q.push_love(Service::LastFm, "A".into(), "T".into(), false);
+        let next = q.next_love(Service::LastFm).unwrap();
+        assert!(!next.loved);
+        assert_eq!(q.waiting(Service::LastFm), 1);
+        assert_eq!(q.waiting(Service::LibreFm), 1);
+        q.remove_love(&next);
+        assert!(q.next_love(Service::LastFm).is_none());
+        q.purge(Service::LibreFm);
+        assert!(q.is_empty());
+    }
+
+    #[test]
+    fn loves_and_ids_survive_a_restart_and_old_files_still_load() {
+        let dir = temp_path("loves");
+        let path = dir.join("queue.json");
+        let mut q = Queue::load(&path);
+        let mut t = track("one", 100);
+        t.recording_mbid = "rec".into();
+        t.artist_mbids = vec!["a1".into()];
+        q.push(Service::ListenBrainz, t.clone());
+        q.push_love(Service::LastFm, "A".into(), "T".into(), true);
+        q.save().unwrap();
+        let again = Queue::load(&path);
+        assert_eq!(again.pending(Service::ListenBrainz, 1), vec![t]);
+        assert_eq!(again.next_love(Service::LastFm).unwrap().title, "T");
+
+        // A file from before loves were queued has no `loves` key.
+        std::fs::write(
+            &path,
+            br#"{"version":1,"items":[{"service":"lastfm","track":{"artist":"A","title":"T"}}]}"#,
+        )
+        .unwrap();
+        let old = Queue::load(&path);
+        assert_eq!(old.count(Service::LastFm), 1);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

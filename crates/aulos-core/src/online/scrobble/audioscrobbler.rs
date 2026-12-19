@@ -7,7 +7,10 @@
 //! token in a browser → `auth.getSession` yields a permanent session key.
 
 use super::sign::api_sig;
-use super::{ScrobbleError, ScrobbleTrack, Scrobbler, Service, net_error};
+use super::{
+    ScrobbleError, ScrobbleTrack, Scrobbler, Service, net_error, requested_wait,
+    with_requested_wait,
+};
 use serde_json::Value;
 
 pub const LASTFM_ENDPOINT: &str = "https://ws.audioscrobbler.com/2.0/";
@@ -131,9 +134,10 @@ fn post(
         .send()
         .map_err(net_error)?;
     let status = resp.status().as_u16();
+    let wait = requested_wait(resp.headers());
     let body = crate::online::read_capped_text(resp, crate::online::API_MAX_BYTES)
         .map_err(ScrobbleError::Transient)?;
-    parse_response(status, &body)
+    parse_response(status, &body).map_err(|e| with_requested_wait(e, wait))
 }
 
 /// `application/x-www-form-urlencoded` encoding of `params`.
@@ -198,7 +202,7 @@ pub fn parse_response(status: u16, body: &str) -> Result<Value, ScrobbleError> {
             return Err(classify_error_code(code, "request failed"));
         }
     }
-    if status == 429 || status >= 500 {
+    if matches!(status, 408 | 429) || status >= 500 {
         return Err(ScrobbleError::Transient(format!("HTTP {status}")));
     }
     if status == 401 || status == 403 {
@@ -222,6 +226,9 @@ pub fn now_playing_params(t: &ScrobbleTrack) -> Vec<(String, String)> {
         ("track".to_string(), t.title.clone()),
     ];
     push_optional(&mut p, "", t);
+    if !t.recording_mbid.is_empty() {
+        p.push(("mbid".into(), t.recording_mbid.clone()));
+    }
     if t.duration_secs > 0 {
         p.push(("duration".into(), t.duration_secs.to_string()));
     }
@@ -247,6 +254,9 @@ pub fn scrobble_params(tracks: &[ScrobbleTrack]) -> Vec<(String, String)> {
         }
         if t.duration_secs > 0 {
             p.push((k("duration"), t.duration_secs.to_string()));
+        }
+        if !t.recording_mbid.is_empty() {
+            p.push((k("mbid"), t.recording_mbid.clone()));
         }
     }
     p
@@ -427,6 +437,7 @@ mod tests {
             duration_secs: 255,
             track_number: 3,
             timestamp: 1_700_000_000,
+            ..ScrobbleTrack::default()
         }
     }
 
@@ -465,6 +476,15 @@ mod tests {
         // album artist equal to artist / empty is omitted
         assert_eq!(get(&p, "albumArtist[0]"), None);
         assert_eq!(get(&p, "albumArtist[1]"), None);
+        // No MusicBrainz id, no `mbid` parameter.
+        assert_eq!(get(&p, "mbid[0]"), None);
+        let mut with_id = t();
+        with_id.recording_mbid = "rec-id".into();
+        assert_eq!(
+            get(&scrobble_params(&[with_id.clone()]), "mbid[0]"),
+            Some("rec-id")
+        );
+        assert_eq!(get(&now_playing_params(&with_id), "mbid"), Some("rec-id"));
     }
 
     #[test]

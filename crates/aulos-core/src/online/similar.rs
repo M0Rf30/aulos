@@ -576,7 +576,9 @@ impl SimilarArtists for LastFmSimilar {
         use crate::online::scrobble::ScrobbleError;
         match crate::online::scrobble::audioscrobbler::parse_response(status, &body) {
             Ok(v) => Ok(parse_lastfm_similar(&v)),
-            Err(ScrobbleError::Transient(e)) => Err(SimilarError::Network(e)),
+            Err(ScrobbleError::Transient(e) | ScrobbleError::Throttled(e, _)) => {
+                Err(SimilarError::Network(e))
+            }
             // Invalid / suspended key: this provider is out of the game.
             Err(ScrobbleError::Auth(_)) => Err(SimilarError::Unavailable),
             // "Artist not found" and friends.

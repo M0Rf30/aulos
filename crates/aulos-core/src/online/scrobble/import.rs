@@ -772,6 +772,8 @@ pub struct ImportRequest {
     pub user: String,
     /// Last.fm API key (ignored for the other services).
     pub lastfm_api_key: String,
+    /// Base URL of a self-hosted ListenBrainz (empty: listenbrainz.org).
+    pub listenbrainz_url: String,
     pub db_path: PathBuf,
 }
 
@@ -784,7 +786,7 @@ fn source_for(req: &ImportRequest) -> Result<Box<dyn ListenSource>, String> {
                 .ok()
                 .flatten();
             Ok(Box::new(ListenBrainzSource::new(
-                super::listenbrainz::DEFAULT_BASE_URL,
+                &super::listenbrainz::base_url_or_default(&req.listenbrainz_url),
                 &req.user,
                 token,
             )))

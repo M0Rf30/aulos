@@ -212,6 +212,7 @@ pub struct Fields {
     acoustid_app: InputField,
     display_name: InputField,
     lastfm_key: InputField,
+    lb_url: InputField,
     ed_name: InputField,
     ed_a: InputField,
     ed_b: InputField,
@@ -308,6 +309,7 @@ fn ensure_fields(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
         acoustid_app: InputField::new(cx),
         display_name: InputField::new(cx),
         lastfm_key: InputField::new(cx),
+        lb_url: InputField::new(cx),
         ed_name: InputField::new(cx),
         ed_a: InputField::new(cx),
         ed_b: InputField::new(cx),
@@ -337,6 +339,7 @@ fn ensure_fields(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     f.display_name.set_text(&cfg.user_name, cx);
     let sc = &app.session.playback.scrobble;
     f.lastfm_key.set_text(&sc.lastfm_key_input, cx);
+    f.lb_url.set_text(&sc.lb_url_input, cx);
     f.lastfm_secret.set_text(&sc.lastfm_secret_input, cx);
     f.lb_token.set_text(&sc.lb_token_input, cx);
 

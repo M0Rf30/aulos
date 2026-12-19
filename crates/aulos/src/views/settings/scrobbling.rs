@@ -41,11 +41,16 @@ pub fn view(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
     }
 
     let cfg = &app.session.config.config;
-    let (streams, love, on_connect, lastfm) = (
+    let (streams, love, on_connect, lastfm, love_service, sub_server, sub_direct) = (
         cfg.scrobble_streams,
         cfg.scrobble_lastfm_love_sync,
         cfg.scrobble_import_on_connect,
         is_connected(cfg, Service::LastFm),
+        Service::ALL
+            .iter()
+            .any(|s| s.supports_love() && is_connected(cfg, *s)),
+        cfg.scrobble_subsonic_server,
+        cfg.scrobble_subsonic_direct,
     );
     sec = sec.child(toggle_row(
         env,
@@ -56,38 +61,56 @@ pub fn view(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
         streams,
         |app, v, _, cx| scrobble_update(app, ScrobbleMessage::SetStreams(v), cx),
     ));
+    sec = sec
+        .child(toggle_row(
+            env,
+            "set-subsonic-server",
+            aulos_core::fl!("settings-scrobble-subsonic-server-title"),
+            aulos_core::fl!("settings-scrobble-subsonic-server-desc"),
+            true,
+            sub_server,
+            |app, v, _, cx| scrobble_update(app, ScrobbleMessage::SetSubsonicServer(v), cx),
+        ))
+        .child(toggle_row(
+            env,
+            "set-subsonic-direct",
+            aulos_core::fl!("settings-scrobble-subsonic-direct-title"),
+            aulos_core::fl!("settings-scrobble-subsonic-direct-desc"),
+            true,
+            sub_direct,
+            |app, v, _, cx| scrobble_update(app, ScrobbleMessage::SetSubsonicDirect(v), cx),
+        ));
+    if love_service {
+        sec = sec.child(toggle_row(
+            env,
+            "set-love-sync",
+            aulos_core::fl!("settings-love-title"),
+            aulos_core::fl!("settings-love-desc"),
+            true,
+            love,
+            |app, v, _, cx| scrobble_update(app, ScrobbleMessage::SetLoveSync(v), cx),
+        ));
+    }
     if lastfm {
         let busy = app.session.playback.scrobble.is_busy(Service::LastFm);
-        sec = sec
-            .child(toggle_row(
-                env,
-                "set-love-sync",
-                aulos_core::fl!("settings-love-title"),
-                aulos_core::fl!("settings-love-desc"),
-                true,
-                love,
-                |app, v, _, cx| scrobble_update(app, ScrobbleMessage::SetLoveSync(v), cx),
-            ))
-            .child(row(
-                env,
-                aulos_core::fl!("settings-sync-loved-title"),
-                aulos_core::fl!("settings-sync-loved-desc"),
-                true,
-                120.0,
-                Pill::new(
-                    "sync-loved",
-                    aulos_core::fl!("settings-sync-now"),
-                    PillKind::Secondary,
-                )
-                .icon(Icon::ArrowClockwise)
-                .height(28.0)
-                .enabled(!busy)
-                .on_click(
-                    cx.listener(|app, _, _, cx| {
-                        scrobble_update(app, ScrobbleMessage::SyncLoved, cx)
-                    }),
-                ),
-            ));
+        sec = sec.child(row(
+            env,
+            aulos_core::fl!("settings-sync-loved-title"),
+            aulos_core::fl!("settings-sync-loved-desc"),
+            true,
+            120.0,
+            Pill::new(
+                "sync-loved",
+                aulos_core::fl!("settings-sync-now"),
+                PillKind::Secondary,
+            )
+            .icon(Icon::ArrowClockwise)
+            .height(28.0)
+            .enabled(!busy)
+            .on_click(
+                cx.listener(|app, _, _, cx| scrobble_update(app, ScrobbleMessage::SyncLoved, cx)),
+            ),
+        ));
     }
     sec.child(toggle_row(
         env,
@@ -270,6 +293,7 @@ fn service_card(
     match service {
         Service::ListenBrainz => {
             let token = env.f.lb_token.clone();
+            let url = env.f.lb_url.clone();
             let token_set = !token.text().trim().is_empty();
             let connect = Pill::new(
                 "lb-connect",
@@ -283,7 +307,9 @@ fn service_card(
             .height(30.0)
             .enabled(token_set && !busy)
             .on_click(cx.listener(move |app, _, _, cx| {
-                app.session.playback.scrobble.lb_token_input = token.text();
+                let sc = &mut app.session.playback.scrobble;
+                sc.lb_token_input = token.text();
+                sc.lb_url_input = url.text(cx);
                 scrobble_update(app, ScrobbleMessage::LbConnect, cx);
             }));
             card = card
@@ -304,6 +330,12 @@ fn service_card(
                             ),
                         )
                         .child(connect),
+                )
+                .child(
+                    div().w_full().max_w(dp(320.0)).mt(dp(6.0)).child(
+                        TextField::new(&env.f.lb_url)
+                            .placeholder(aulos_core::fl!("settings-lb-server-hint")),
+                    ),
                 )
                 .child(note(env, aulos_core::fl!("settings-lb-token-help")).mt(dp(2.0)));
         }
