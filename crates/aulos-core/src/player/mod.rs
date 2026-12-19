@@ -515,6 +515,15 @@ impl Player {
         Some(track)
     }
 
+    /// Parks the queue's current track at `position` after the output failed
+    /// under it (device unplugged, stream lost): playing again resumes from
+    /// there instead of from the start. A no-op for an empty queue.
+    pub fn park_current(&mut self, position: Duration) {
+        if self.queue.current().is_some() {
+            self.parked = Some(position);
+        }
+    }
+
     /// Whether the queue was restored and nothing was started since: the
     /// player is stopped but shows (and resumes) the saved track and
     /// position, like a paused one.
@@ -1079,6 +1088,19 @@ mod stop_after_tests {
 
     /// A restored queue shows its track and position without loading
     /// anything, and any explicit stop or seek keeps that consistent.
+    #[test]
+    fn a_failed_output_parks_the_current_track_where_it_was() {
+        let mut p = Player::new(None).expect("player");
+        p.park_current(Duration::from_secs(9));
+        assert!(!p.is_parked(), "nothing to park in an empty queue");
+
+        p.queue.set(vec![track(1), track(2)], 1);
+        p.park_current(Duration::from_secs(9));
+        assert!(p.is_parked());
+        assert_eq!(p.queue_index(), 1);
+        assert_eq!(p.position(), Duration::from_secs(9));
+    }
+
     #[test]
     fn a_restored_queue_waits_parked_at_its_position() {
         let mut source = Player::new(None).expect("player");

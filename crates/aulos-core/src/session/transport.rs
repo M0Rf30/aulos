@@ -707,6 +707,16 @@ impl Session {
         }
 
         if let Some(reason) = failure {
+            // Keep the place: the user fixes the device or the connection and
+            // presses play. A live stream has no place to keep.
+            let live = self
+                .playback
+                .current_track
+                .as_ref()
+                .is_some_and(|t| &*t.provider_id == "radio");
+            if !live && let Some(player) = &mut self.playback.player {
+                player.park_current(self.playback.position);
+            }
             update.notice = Some(PlaybackNotice::PlayFailed(reason));
         }
 
