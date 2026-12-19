@@ -378,6 +378,21 @@ pub fn plan_release(
 /// The most common non-empty value, comparing case-insensitively; the first
 /// spelling met wins.
 fn most_common(values: impl Iterator<Item = String>) -> Option<String> {
+    tally(values).map(|(value, _, _)| value)
+}
+
+/// [`most_common`], but only when more than half of the values agree: the
+/// files of a compilation, each tagged with its own artist, have no artist
+/// to search by.
+fn majority(values: impl Iterator<Item = String>) -> Option<String> {
+    tally(values)
+        .filter(|(_, n, total)| n * 2 > *total)
+        .map(|(value, _, _)| value)
+}
+
+/// The most common non-empty value with how many values are it and how many
+/// there are in all.
+fn tally(values: impl Iterator<Item = String>) -> Option<(String, usize, usize)> {
     let mut counts: Vec<(String, String, usize)> = Vec::new();
     for value in values {
         let value = value.trim().to_owned();
@@ -390,12 +405,13 @@ fn most_common(values: impl Iterator<Item = String>) -> Option<String> {
             None => counts.push((lower, value, 1)),
         }
     }
+    let total = counts.iter().map(|(_, _, n)| n).sum();
     // `max_by_key` keeps the last maximum; reverse so the first one wins.
     counts
         .into_iter()
         .rev()
         .max_by_key(|(_, _, n)| *n)
-        .map(|(_, value, _)| value)
+        .map(|(_, value, n)| (value, n, total))
 }
 
 /// The most common value of `key` in the files' on-disk tags.
@@ -424,15 +440,16 @@ pub fn cluster_metadata(files: &[&TagFile], query: &LookupQuery) -> Metadata {
     cluster
 }
 
-/// What to search MusicBrainz for to find the release of `files`: the most
-/// common album artist (or artist) and album of their on-disk tags, the
+/// What to search MusicBrainz for to find the release of `files`: the album
+/// artist (or artist) most of them share (none for a compilation whose
+/// tracks each name their own) and the most common album of their on-disk tags, the
 /// track count when they say how many tracks the release has (single-disc
 /// only: `totaltracks` counts one disc), the identifiers they carry
 /// (release id, barcode, catalogue number) and, for a lone track with no
 /// album, its title.
 #[must_use]
 pub fn lookup_query(files: &[&TagFile]) -> LookupQuery {
-    let artist = most_common(files.iter().filter_map(|f| {
+    let artist = majority(files.iter().filter_map(|f| {
         f.original
             .get(keys::ALBUMARTIST)
             .or_else(|| f.original.get(keys::ARTIST))
@@ -715,6 +732,29 @@ mod tests {
         assert_eq!(q.artist, "Moderat");
         assert_eq!(q.album, "II");
         assert_eq!(q.tracks, None);
+    }
+
+    #[test]
+    fn a_compilation_has_no_artist_to_search_by() {
+        let files = [
+            track(1, "Ana", "Mix", 1, "a"),
+            track(2, "Bo", "Mix", 2, "b"),
+            track(3, "Cy", "Mix", 3, "c"),
+            track(4, "Ana", "Mix", 4, "d"),
+        ];
+        let refs: Vec<&TagFile> = files.iter().collect();
+        let q = lookup_query(&refs);
+        assert_eq!((q.artist.as_str(), q.album.as_str()), ("", "Mix"));
+        // A clear majority still names the artist: a few guests don't make
+        // a compilation.
+        let guests = [
+            track(1, "Ana", "Mix", 1, "a"),
+            track(2, "Ana", "Mix", 2, "b"),
+            track(3, "Ana", "Mix", 3, "c"),
+            track(4, "Bo", "Mix", 4, "d"),
+        ];
+        let refs: Vec<&TagFile> = guests.iter().collect();
+        assert_eq!(lookup_query(&refs).artist, "Ana");
     }
 
     #[test]
