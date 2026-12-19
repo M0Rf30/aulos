@@ -604,16 +604,28 @@ pub async fn resolve_stream_url(client: &reqwest::Client, url: &str) -> Result<S
     const MAX_PLAYLIST_RESPONSE_BYTES: u64 = 1024 * 1024;
 
     let mut current = url.to_string();
-    for _ in 0..MAX_PLAYLIST_HOPS {
-        let Some(extension_hint) = sniff_playlist_format(&current, None) else {
-            return Ok(current);
+    // One more round than the playlist cap: the round after the last allowed
+    // playlist only looks at the entry's Content-Type.
+    for _ in 0..=MAX_PLAYLIST_HOPS {
+        let extension_hint = sniff_playlist_format(&current, None);
+        let response = match client.get(&current).send().await {
+            Ok(response) => response,
+            // A URL without a playlist extension is probed only to look at
+            // its Content-Type; a server that cannot be probed (an old
+            // `ICY 200 OK` reply, say) is left for the player to open.
+            Err(_) if extension_hint.is_none() => return Ok(current),
+            Err(e) => {
+                return Err(super::request_error(
+                    "Failed to fetch playlist",
+                    &current,
+                    e,
+                ));
+            }
         };
-        let response = client
-            .get(&current)
-            .send()
-            .await
-            .map_err(|e| super::request_error("Failed to fetch playlist", &current, e))?;
         if !response.status().is_success() {
+            if extension_hint.is_none() {
+                return Ok(current);
+            }
             return Err(format!(
                 "Failed to fetch playlist: HTTP {}",
                 response.status()
@@ -624,8 +636,11 @@ pub async fn resolve_stream_url(client: &reqwest::Client, url: &str) -> Result<S
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
-        let format =
-            sniff_playlist_format(&current, content_type.as_deref()).unwrap_or(extension_hint);
+        // Not a playlist: dropping the response closes the (possibly endless)
+        // audio stream without reading it.
+        let Some(format) = sniff_playlist_format(&current, content_type.as_deref()) else {
+            return Ok(current);
+        };
         let bytes = super::read_capped_response(response, MAX_PLAYLIST_RESPONSE_BYTES).await?;
         // Legacy playlists are often Latin-1; only the URL lines matter.
         let body = crate::library::m3u::decode_text(&bytes);
@@ -638,19 +653,86 @@ pub async fn resolve_stream_url(client: &reqwest::Client, url: &str) -> Result<S
         current = url::Url::parse(&current)
             .and_then(|base| base.join(&entry))
             .map_or(entry, String::from);
+        // A hostile playlist must not hand `file:`/`rtsp:` URLs to the player.
+        super::validate_http_url(&current)
+            .map_err(|_| "Playlist entry is not an http(s) URL".to_string())?;
     }
-    if sniff_playlist_format(&current, None).is_some() {
-        Err(format!(
-            "Playlist resolution exceeded {MAX_PLAYLIST_HOPS} hops without reaching a stream URL"
-        ))
-    } else {
-        Ok(current)
-    }
+    // Every hop produced another playlist entry; the last one was never
+    // looked at, so the chain is as long as the cap allows.
+    Err(format!(
+        "Playlist resolution exceeded {MAX_PLAYLIST_HOPS} hops without reaching a stream URL"
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Serves `routes` (path -> (content type, body)) on a local port.
+    fn serve(routes: Vec<(&'static str, &'static str, String)>) -> u16 {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut request = String::new();
+                BufReader::new(stream.try_clone().unwrap())
+                    .read_line(&mut request)
+                    .unwrap();
+                let path = request.split_whitespace().nth(1).unwrap_or("/").to_owned();
+                let (ctype, body) = routes
+                    .iter()
+                    .find(|(p, _, _)| *p == path)
+                    .map_or(("text/plain", String::new()), |(_, c, b)| (*c, b.clone()));
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn an_extensionless_playlist_endpoint_is_resolved_by_content_type() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let port = serve(vec![
+            (
+                "/listen",
+                "audio/x-scpls",
+                "[playlist]\nFile1=http://stream.example/live.mp3\n".to_owned(),
+            ),
+            ("/direct", "audio/mpeg", "not really audio".to_owned()),
+            (
+                "/evil",
+                "audio/x-scpls",
+                "[playlist]\nFile1=file:///etc/passwd\n".to_owned(),
+            ),
+        ]);
+        let client = reqwest::Client::new();
+        let base = format!("http://127.0.0.1:{port}");
+        assert_eq!(
+            runtime
+                .block_on(resolve_stream_url(&client, &format!("{base}/listen")))
+                .unwrap(),
+            "http://stream.example/live.mp3"
+        );
+        let direct = format!("{base}/direct");
+        assert_eq!(
+            runtime
+                .block_on(resolve_stream_url(&client, &direct))
+                .unwrap(),
+            direct
+        );
+        assert!(
+            runtime
+                .block_on(resolve_stream_url(&client, &format!("{base}/evil")))
+                .is_err(),
+            "non-http entries are refused"
+        );
+    }
 
     #[test]
     fn sniff_playlist_format_from_extension() {
