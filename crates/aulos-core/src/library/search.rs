@@ -12,10 +12,44 @@
 
 use super::{Album, Artist, Track};
 use crate::online::scrobble::import::normalize_text;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 /// Delay between the last keystroke and the library filter pass.
 pub const SEARCH_DEBOUNCE_MS: u64 = 150;
+
+/// The normalised keys of one state of the library.
+struct Keys {
+    generation: u64,
+    albums: Vec<String>,
+    artists: Vec<String>,
+    tracks: Vec<String>,
+}
+
+impl Keys {
+    fn build(
+        generation: u64,
+        albums: &[Arc<Album>],
+        artists: impl Iterator<Item = impl AsRef<str>>,
+        tracks: &[Arc<Track>],
+    ) -> Self {
+        Self {
+            generation,
+            albums: albums
+                .iter()
+                .map(|a| normalize_text(&format!("{} {}", a.name, a.artist)))
+                .collect(),
+            artists: artists.map(|name| normalize_text(name.as_ref())).collect(),
+            tracks: tracks
+                .iter()
+                .map(|t| normalize_text(&format!("{} {} {}", t.title, t.artist, t.album)))
+                .collect(),
+        }
+    }
+}
+
+/// Keys built on a worker thread, waiting to be adopted.
+type Pending = Arc<Mutex<Option<Keys>>>;
 
 #[derive(Default)]
 pub struct SearchIndex {
@@ -23,10 +57,16 @@ pub struct SearchIndex {
     albums: Vec<String>,
     artists: Vec<String>,
     tracks: Vec<String>,
+    /// Where [`Self::prebuild`] leaves its keys.
+    pending: Pending,
+    /// A prebuild is running.
+    building: Arc<AtomicBool>,
 }
 
 impl SearchIndex {
-    /// Rebuild the keys if `generation` differs from the one they were built for.
+    /// Rebuild the keys if `generation` differs from the one they were built
+    /// for. Keys that [`Self::prebuild`] made for this state are adopted
+    /// as they are; otherwise they are built here.
     pub fn ensure(
         &mut self,
         generation: u64,
@@ -41,16 +81,70 @@ impl SearchIndex {
         {
             return;
         }
-        self.built_gen = Some(generation);
-        self.albums = albums
-            .iter()
-            .map(|a| normalize_text(&format!("{} {}", a.name, a.artist)))
-            .collect();
-        self.artists = artists.iter().map(|a| normalize_text(&a.name)).collect();
-        self.tracks = tracks
-            .iter()
-            .map(|t| normalize_text(&format!("{} {} {}", t.title, t.artist, t.album)))
-            .collect();
+        let ready = self
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        let keys = match ready {
+            Some(keys)
+                if keys.generation == generation
+                    && keys.albums.len() == albums.len()
+                    && keys.artists.len() == artists.len()
+                    && keys.tracks.len() == tracks.len() =>
+            {
+                keys
+            }
+            _ => Keys::build(generation, albums, artists.iter().map(|a| &a.name), tracks),
+        };
+        self.built_gen = Some(keys.generation);
+        self.albums = keys.albums;
+        self.artists = keys.artists;
+        self.tracks = keys.tracks;
+    }
+
+    /// Starts building the keys of the library as it is (`generation`) on a
+    /// worker thread, so the first search after a load does not pause the UI
+    /// to normalise every track. Does nothing when they are built or being
+    /// built, and in the browser (one thread: it would only move the work).
+    pub fn prebuild(
+        &self,
+        generation: u64,
+        albums: &[Arc<Album>],
+        artists: &[Artist],
+        tracks: &[Arc<Track>],
+    ) {
+        if cfg!(target_arch = "wasm32")
+            || self.built_gen == Some(generation)
+            || self
+                .pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .is_some_and(|keys| keys.generation == generation)
+            || self.building.swap(true, Ordering::AcqRel)
+        {
+            return;
+        }
+        let (albums, tracks) = (albums.to_vec(), tracks.to_vec());
+        let artists: Vec<String> = artists.iter().map(|a| a.name.clone()).collect();
+        let (pending, building) = (Arc::clone(&self.pending), Arc::clone(&self.building));
+        let build = move || {
+            let keys = Keys::build(generation, &albums, artists.iter(), &tracks);
+            *pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(keys);
+            building.store(false, Ordering::Release);
+        };
+        // A plain thread: the caller is the UI thread, with no async runtime.
+        #[cfg(not(target_arch = "wasm32"))]
+        if std::thread::Builder::new()
+            .name("search-index".to_owned())
+            .spawn(build)
+            .is_err()
+        {
+            self.building.store(false, Ordering::Release);
+        }
+        #[cfg(target_arch = "wasm32")]
+        build();
     }
 
     #[must_use]
@@ -98,6 +192,36 @@ mod tests {
     fn debounce_only_latest_generation_fires() {
         assert!(is_latest_generation(3, 3));
         assert!(!is_latest_generation(2, 3));
+    }
+
+    #[test]
+    fn prebuilt_keys_match_like_the_keys_built_on_demand() {
+        let album = |name: &str, artist: &str| {
+            Arc::new(Album::new(
+                name.into(),
+                artist.into(),
+                2000,
+                Vec::new(),
+                None,
+            ))
+        };
+        let albums = vec![
+            album("Thriller", "Michael Jackson"),
+            album("Halo", "Beyoncé"),
+        ];
+        let mut index = SearchIndex::default();
+        index.prebuild(7, &albums, &[], &[]);
+        // Wait for the worker (it is detached).
+        for _ in 0..500 {
+            if index.pending.lock().unwrap().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        index.ensure(7, &albums, &[], &[]);
+        assert!(index.album_matches(1, &query_tokens("beyonce")));
+        assert!(index.album_matches(0, &query_tokens("jackson thriller")));
+        assert!(!index.album_matches(0, &query_tokens("beyonce")));
     }
 
     #[test]

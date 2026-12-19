@@ -71,7 +71,18 @@ pub enum LibraryEvent {
         provider_id: String,
         favorites: Vec<(String, bool)>,
     },
-    /// The whole library of a database-backed provider, in one piece.
+    /// The covers of albums already on screen, checked or read from the
+    /// files after [`Self::Loaded`] showed the library with the persisted
+    /// thumbnails: `found` are new or changed, `none` have no cover (any
+    /// thumbnail shown for them is dropped).
+    CoversResolved {
+        generation: u64,
+        provider_id: String,
+        found: CoverSet,
+        none: Vec<String>,
+    },
+    /// The library of a database-backed provider, in one piece (its covers
+    /// follow as [`Self::CoversResolved`]).
     Loaded {
         generation: u64,
         provider_id: String,
@@ -526,11 +537,14 @@ impl Session {
         let provider_id = provider.id().to_string();
 
         match provider_type {
-            ProviderType::Local => Reload::effect(Effect::future(load_local(
-                provider,
-                generation,
-                provider_id,
-            ))),
+            ProviderType::Local => {
+                let stream = load_local(provider, generation, provider_id);
+                // The covers of a browser library are read through `web_fs`
+                // futures, which are not `Send`; the page has one thread.
+                #[cfg(target_arch = "wasm32")]
+                let stream = send_wrapper::SendWrapper::new(stream);
+                Reload::effect(Effect::stream(stream))
+            }
             ProviderType::Mpd | ProviderType::Subsonic | ProviderType::Soulseek => {
                 self.library.scanning = true;
                 // A library already showing stays visible while the
@@ -653,14 +667,39 @@ impl Session {
                 }
                 // Patch the loaded library in place; only what cannot be
                 // patched (new tracks or albums, folders) reloads it all.
-                if self
-                    .library
-                    .patch_tracks(&updated, &removed, &self.config.config)
+                if let Some(patched) =
+                    self.library
+                        .patch_tracks(&updated, &removed, &self.config.config)
                 {
                     self.refresh_search();
-                    return LibraryApplied::ScanComplete {
-                        reload: Reload::none(),
-                    };
+                    // The covers of albums that appeared or changed.
+                    let dropped = self.library.covers.remove(patched.gone);
+                    let generation = self.library.reload_generation();
+                    let provider_id = self.providers.registry.active_id().to_string();
+                    let mut reload = Reload::none();
+                    reload.covers = dropped;
+                    if !patched.touched.is_empty() {
+                        reload.effect = Effect::future(async move {
+                            let mut cached = std::collections::HashMap::new();
+                            let (mut found, mut none) = (CoverSet::new(), Vec::new());
+                            for (key, thumb, _) in album_covers(patched.touched, &mut cached).await
+                            {
+                                match thumb {
+                                    Some(thumb) => {
+                                        found.insert(key, thumb);
+                                    }
+                                    None => none.push(key),
+                                }
+                            }
+                            LibraryEvent::CoversResolved {
+                                generation,
+                                provider_id,
+                                found,
+                                none,
+                            }
+                        });
+                    }
+                    return LibraryApplied::ScanComplete { reload };
                 }
                 LibraryApplied::ScanComplete {
                     reload: self.reload_library(),
@@ -686,6 +725,23 @@ impl Session {
                 self.cover_bytes.clear();
                 self.refresh_search();
                 LibraryApplied::Loaded { covers }
+            }
+            LibraryEvent::CoversResolved {
+                generation,
+                provider_id,
+                found,
+                none,
+            } => {
+                if self.is_stale_reload(generation, &provider_id) {
+                    return LibraryApplied::Stale;
+                }
+                let mut covers = self.library.covers.merge(found);
+                covers.absorb(self.library.covers.remove(none));
+                // Full-size bytes of an album whose cover changed are stale.
+                LibraryApplied::Batch {
+                    covers,
+                    staged: false,
+                }
             }
             LibraryEvent::CacheSeeded {
                 generation,
@@ -1019,13 +1075,29 @@ async fn provider_cover(provider: &dyn MusicProvider, album: &Album) -> Option<C
         .flatten()
 }
 
-/// Single-shot reload of a database-backed provider, with covers extracted
-/// from the files in parallel.
-async fn load_local(
+/// Covers resolved per [`LibraryEvent::CoversResolved`] of a local load.
+const COVER_CHUNK: usize = 48;
+
+/// Reload of a database-backed provider: the library at once, with the
+/// persisted thumbnails as they were last launch, then its covers checked
+/// against the files (and read where they changed) a chunk at a time, so the
+/// UI never waits for covers.
+fn load_local(
     provider: Arc<dyn MusicProvider>,
     generation: u64,
     provider_id: String,
-) -> LibraryEvent {
+) -> impl futures::Stream<Item = LibraryEvent> {
+    channel_stream(4, move |tx| {
+        load_local_into(tx, provider, generation, provider_id)
+    })
+}
+
+async fn load_local_into(
+    mut tx: mpsc::Sender<LibraryEvent>,
+    provider: Arc<dyn MusicProvider>,
+    generation: u64,
+    provider_id: String,
+) {
     // One query: the flat track list is the albums' tracks (a second
     // `browse_tracks` would re-read and re-group the whole table).
     // A failed query must not read as an empty library: that would blank the
@@ -1034,12 +1106,15 @@ async fn load_local(
         Ok(albums) => albums.into_iter().map(Arc::new).collect(),
         Err(e) => {
             tracing::error!("browse_albums failed: {e}");
-            return LibraryEvent::LoadFailed {
-                generation,
-                provider_id,
-                reason: e.to_string(),
-                unauthorized: matches!(e, ProviderError::Unauthorized(_)),
-            };
+            _ = tx
+                .send(LibraryEvent::LoadFailed {
+                    generation,
+                    provider_id,
+                    reason: e.to_string(),
+                    unauthorized: matches!(e, ProviderError::Unauthorized(_)),
+                })
+                .await;
+            return;
         }
     };
     let tracks: Vec<Arc<Track>> = albums
@@ -1047,48 +1122,87 @@ async fn load_local(
         .flat_map(|a| a.tracks.iter().cloned())
         .collect();
 
-    // Thumbnails persisted by earlier launches: an album whose cover file
-    // is unchanged skips the full-size decode.
+    // Thumbnails persisted by earlier launches. They are shown at once; an
+    // album whose cover file is unchanged then skips the full-size decode,
+    // and one whose file changed is corrected by `CoversResolved`.
     let mut cached = {
         let provider = Arc::clone(&provider);
         crate::task::spawn_blocking(move || provider.cached_thumbs())
             .await
             .unwrap_or_default()
     };
-    let keep: std::collections::HashSet<String> = albums
+    let keys: Vec<String> = albums
         .iter()
         .map(|a| CoverArt::album_key(&a.artist, &a.name))
         .collect();
+    let keep: HashSet<String> = keys.iter().cloned().collect();
     let stale_cache = cached.keys().any(|k| !keep.contains(k));
+    let shown: CoverSet = keys
+        .iter()
+        .filter_map(|key| {
+            let thumb = cached.get(key)?.thumb.clone()?;
+            Some((key.clone(), thumb))
+        })
+        .collect();
 
     let first_tracks: Vec<(String, PathBuf)> = albums
         .iter()
-        .filter_map(|album| {
-            let key = CoverArt::album_key(&album.artist, &album.name);
-            album.tracks.first().map(|track| (key, track.path.clone()))
-        })
+        .zip(keys)
+        .filter_map(|(album, key)| album.tracks.first().map(|track| (key, track.path.clone())))
         .collect();
-    let results = album_covers(first_tracks, &mut cached).await;
-
-    let mut covers = CoverSet::new();
-    let mut fresh = Vec::new();
-    for (key, thumb, new) in results {
-        covers.extend(thumb.map(|t| (key, t)));
-        fresh.extend(new);
+    let loaded = LibraryEvent::Loaded {
+        generation,
+        provider_id: provider_id.clone(),
+        tracks,
+        albums,
+        covers: shown,
+    };
+    if tx.send(loaded).await.is_err() {
+        return;
     }
-    if !fresh.is_empty() || stale_cache {
-        // Not awaited: the library need not wait for the cache write.
+
+    let mut fresh = Vec::new();
+    let mut abandoned = false;
+    for chunk in first_tracks.chunks(COVER_CHUNK) {
+        let mut hits: std::collections::HashMap<String, CachedThumb> = chunk
+            .iter()
+            .filter_map(|(key, _)| cached.remove(key).map(|hit| (key.clone(), hit)))
+            .collect();
+        let results = album_covers(chunk.to_vec(), &mut hits).await;
+        let (mut found, mut none) = (CoverSet::new(), Vec::new());
+        for (key, thumb, new) in results {
+            match thumb {
+                Some(thumb) => {
+                    found.insert(key, thumb);
+                }
+                None => none.push(key),
+            }
+            fresh.extend(new);
+        }
+        let resolved = LibraryEvent::CoversResolved {
+            generation,
+            provider_id: provider_id.clone(),
+            found,
+            none,
+        };
+        if tx.send(resolved).await.is_err() {
+            abandoned = true;
+            break;
+        }
+    }
+    if !abandoned && (!fresh.is_empty() || stale_cache) {
+        // Not awaited: nothing waits for the cache write.
         crate::task::run_detached(move || {
             provider.store_thumbs(&fresh, &keep);
         });
-    }
-
-    LibraryEvent::Loaded {
-        generation,
-        provider_id,
-        tracks,
-        albums,
-        covers,
+    } else if !fresh.is_empty() {
+        // Superseded part-way: what was decoded is worth keeping, and the
+        // albums not reached must not be pruned from the cache.
+        crate::task::run_detached(move || {
+            let mut keep: HashSet<String> = provider.cached_thumbs().into_keys().collect();
+            keep.extend(fresh.iter().map(|(key, _)| key.clone()));
+            provider.store_thumbs(&fresh, &keep);
+        });
     }
 }
 
@@ -1790,6 +1904,36 @@ mod tests {
         assert_eq!(session.library.search_query(), "abbey");
     }
 
+    /// The covers a local load ends up with: the first paint (`Loaded`), then
+    /// every correction that follows.
+    /// The first event of a load, which is all a failed one has.
+    async fn first_event(stream: impl futures::Stream<Item = LibraryEvent>) -> LibraryEvent {
+        use futures::StreamExt;
+        Box::pin(stream)
+            .next()
+            .await
+            .expect("a load sends an event")
+    }
+
+    async fn final_covers(provider: Arc<dyn MusicProvider>) -> CoverSet {
+        use futures::StreamExt;
+        let mut events = Box::pin(load_local(provider, 1, "local".into()));
+        let mut covers = CoverSet::new();
+        while let Some(event) = events.next().await {
+            match event {
+                LibraryEvent::Loaded { covers: shown, .. } => covers = shown,
+                LibraryEvent::CoversResolved { found, none, .. } => {
+                    covers.extend(found);
+                    for key in none {
+                        covers.remove(&key);
+                    }
+                }
+                other => panic!("unexpected event {other:?}"),
+            }
+        }
+        covers
+    }
+
     #[test]
     fn local_load_reuses_persisted_thumbnails_until_the_file_changes() {
         use crate::provider::local::LocalProvider;
@@ -1830,14 +1974,7 @@ mod tests {
             .build()
             .unwrap();
         rt.block_on(async {
-            let load = || async {
-                let LibraryEvent::Loaded { covers, .. } =
-                    load_local(provider.clone(), 1, "local".into()).await
-                else {
-                    panic!("not a Loaded event");
-                };
-                covers
-            };
+            let load = || final_covers(provider.clone());
             // The write-back runs detached: wait for it.
             let persisted = || async {
                 for _ in 0..200 {
@@ -1901,14 +2038,7 @@ mod tests {
             .build()
             .unwrap();
         rt.block_on(async {
-            let load = || async {
-                let LibraryEvent::Loaded { covers, .. } =
-                    load_local(provider.clone(), 1, "local".into()).await
-                else {
-                    panic!("not a Loaded event");
-                };
-                covers
-            };
+            let load = || final_covers(provider.clone());
             assert!(load().await.is_empty());
             let mut stored = provider.cached_thumbs();
             for _ in 0..200 {
@@ -1939,6 +2069,79 @@ mod tests {
             std::fs::write(dir.join("cover.png"), png).unwrap();
             assert!(load().await.contains_key(&key));
         });
+    }
+
+    #[test]
+    fn local_load_shows_the_library_before_its_covers_are_resolved() {
+        use crate::provider::local::LocalProvider;
+        use futures::StreamExt;
+        let dir = super::super::test_support::scratch_dir("load-order");
+        let audio = dir.join("a.mp3");
+        std::fs::copy(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/tagio/plain.mp3"
+            ),
+            &audio,
+        )
+        .unwrap();
+        let db = LibraryDb::open_memory().unwrap();
+        let mut t = track(1);
+        t.path = audio.clone();
+        t.source_uri = audio.to_string_lossy().into_owned();
+        db.upsert_track(&t, 0).unwrap();
+        let provider = Arc::new(LocalProvider::new(db, Vec::new()));
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let events: Vec<LibraryEvent> =
+            rt.block_on(load_local(provider, 1, "local".into()).collect());
+        assert!(
+            matches!(&events[0], LibraryEvent::Loaded { tracks, albums, .. }
+                if tracks.len() == 1 && albums.len() == 1),
+            "the first event carries the whole library"
+        );
+        assert!(
+            events[1..]
+                .iter()
+                .all(|e| matches!(e, LibraryEvent::CoversResolved { .. })),
+            "only cover results follow"
+        );
+        assert!(!events[1..].is_empty(), "the albums' covers are checked");
+    }
+
+    #[test]
+    fn resolved_covers_replace_and_remove_the_shown_thumbnails() {
+        let mut session = test_session();
+        loaded(
+            &mut session,
+            vec![album("A", "x", 1), album("B", "x", 2)],
+            covers(&[("a", 1), ("b", 2)]),
+        );
+        let generation = session.library.reload_generation();
+        let provider_id = session.providers.registry.active_id().to_string();
+        let applied = session.apply_library_event(LibraryEvent::CoversResolved {
+            generation,
+            provider_id: provider_id.clone(),
+            found: covers(&[("b", 3), ("c", 4)]),
+            none: vec!["a".into()],
+        });
+        assert!(matches!(applied, LibraryApplied::Batch { .. }));
+        assert!(!session.library.covers.contains("a"));
+        assert!(session.library.covers.contains("b"));
+        assert!(session.library.covers.contains("c"));
+
+        // Results of a reload that has been superseded change nothing.
+        let applied = session.apply_library_event(LibraryEvent::CoversResolved {
+            generation: generation - 1,
+            provider_id,
+            found: CoverSet::new(),
+            none: vec!["b".into()],
+        });
+        assert!(matches!(applied, LibraryApplied::Stale));
+        assert!(session.library.covers.contains("b"));
     }
 
     #[test]
@@ -2353,11 +2556,11 @@ mod tests {
         loaded(&mut session, vec![album("A", "x", 1)], covers(&[("a", 1)]));
         let generation = session.library.begin_reload_generation();
         let id = session.providers.registry.active_id().to_string();
-        let event = load_local(
+        let event = first_event(load_local(
             Arc::new(FailingProvider(ProviderError::Database("disk I/O".into()))),
             generation,
             id,
-        )
+        ))
         .await;
         assert!(matches!(
             event,
@@ -2380,7 +2583,12 @@ mod tests {
         let generation = session.library.begin_reload_generation();
         let id = session.providers.registry.active_id().to_string();
         let rejected = ProviderError::Unauthorized("Wrong username or password".into());
-        let event = load_local(Arc::new(FailingProvider(rejected)), generation, id.clone()).await;
+        let event = first_event(load_local(
+            Arc::new(FailingProvider(rejected)),
+            generation,
+            id.clone(),
+        ))
+        .await;
         assert!(matches!(
             event,
             LibraryEvent::LoadFailed {
