@@ -547,8 +547,14 @@ fn renamed_files_keep_their_rows_even_when_swapped() {
         ])
         .unwrap();
     assert_eq!(moved, 2);
-    assert_eq!(db.track_by_path("/m/b.flac").unwrap().map(|t| t.id), Some(a));
-    assert_eq!(db.track_by_path("/m/a.flac").unwrap().map(|t| t.id), Some(b));
+    assert_eq!(
+        db.track_by_path("/m/b.flac").unwrap().map(|t| t.id),
+        Some(a)
+    );
+    assert_eq!(
+        db.track_by_path("/m/a.flac").unwrap().map(|t| t.id),
+        Some(b)
+    );
     assert!(db.track_by_path("/m/e.flac").unwrap().is_none());
 
     // A tombstone on the name a file moves to makes way for it.
@@ -558,7 +564,10 @@ fn renamed_files_keep_their_rows_even_when_swapped() {
             .unwrap(),
         1
     );
-    assert_eq!(db.track_by_path("/m/d.flac").unwrap().map(|t| t.id), Some(c));
+    assert_eq!(
+        db.track_by_path("/m/d.flac").unwrap().map(|t| t.id),
+        Some(c)
+    );
 }
 
 #[test]

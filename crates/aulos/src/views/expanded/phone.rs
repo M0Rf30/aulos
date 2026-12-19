@@ -81,7 +81,8 @@ pub(super) fn phone_header(
         .size(HIT, 26.0)
         .tip(aulos_core::fl!("expanded-more"))
         .on_click(cx.listener(move |app, _, window, cx| {
-            let mut menu = menus::track_menu(app, &menu_track, Some(app.session.stop_after_armed()));
+            let mut menu =
+                menus::track_menu(app, &menu_track, Some(app.session.stop_after_armed()));
             if crate::viz::SUPPORTED {
                 menu = menu.separator().action(
                     Icon::Waveform,
