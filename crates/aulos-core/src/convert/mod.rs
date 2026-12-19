@@ -545,6 +545,8 @@ pub async fn run_job(job: ConvertJob) -> JobReport {
     let id = job.id;
     #[cfg(target_arch = "wasm32")]
     let out_dir = job.settings.as_ref().map(|s| s.out_dir.clone());
+    #[cfg(target_arch = "wasm32")]
+    let _in_flight = web::InFlight::enter();
     #[cfg_attr(not(target_arch = "wasm32"), allow(unused_mut))]
     let (mut state, output_bytes) = crate::task::spawn_blocking(move || {
         let mut job = job;

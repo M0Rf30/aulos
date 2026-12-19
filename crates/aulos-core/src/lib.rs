@@ -37,6 +37,9 @@ pub mod visualizer;
 pub mod web_fs;
 #[cfg(target_arch = "wasm32")]
 pub mod web_storage;
+// Only the browser build zips, but the writer is plain Rust: tested natively.
+#[cfg(any(target_arch = "wasm32", test))]
+mod zip_store;
 
 /// Decodes a `file://` URI into a filesystem path (`file:///C:/Music/a.flac`
 /// becomes `C:\Music\a.flac` on Windows). Shared by `main`'s CLI-argument
