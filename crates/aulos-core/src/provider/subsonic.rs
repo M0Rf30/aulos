@@ -324,6 +324,9 @@ fn track_locator(provider_id: &str, song_id: &str) -> String {
     format!("subsonic://{provider_id}/{song_id}")
 }
 
+/// When the artist-name index was fetched, and the index (lower-cased name -> id).
+type ArtistIndex = (Instant, Arc<HashMap<String, String>>);
+
 /// Subsonic music provider backed by the `opensubsonic` crate.
 ///
 /// All API calls are async (via the opensubsonic `Client`), on whatever
@@ -338,7 +341,7 @@ pub struct SubsonicProvider {
     /// Finished listens the server has not accepted yet.
     pending: Arc<Mutex<scrobble::PendingListens>>,
     /// Artist name (lowercased) to id, read once per [`ARTIST_INDEX_TTL`].
-    artist_index: Mutex<Option<(Instant, Arc<HashMap<String, String>>)>>,
+    artist_index: Mutex<Option<ArtistIndex>>,
     /// Shared HTTP client for cover art fetches (avoids creating a new
     /// connection pool per request).
     http_client: reqwest::Client,

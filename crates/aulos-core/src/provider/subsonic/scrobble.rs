@@ -27,12 +27,14 @@ struct Listen {
     time_ms: i64,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Serialize, Deserialize)]
 struct FileFormat {
     version: u32,
     listens: Vec<Listen>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 const FILE_VERSION: u32 = 1;
 
 /// The undelivered listens of every Subsonic server, in one file.
