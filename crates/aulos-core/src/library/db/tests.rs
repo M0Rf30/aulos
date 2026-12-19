@@ -978,6 +978,7 @@ fn local_track(path: &str, title: &str) -> Track {
     t
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_damaged_database_is_set_aside_and_a_new_one_started() {
     let root = temp_root("recover");
@@ -995,6 +996,7 @@ fn a_damaged_database_is_set_aside_and_a_new_one_started() {
     fs::remove_dir_all(root).ok();
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_database_of_a_newer_version_is_never_moved() {
     let root = temp_root("newer");
@@ -1207,6 +1209,7 @@ fn a_moved_file_takes_over_the_row_of_the_missing_one() {
     ));
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_database_file_backup_imports_like_an_export() {
     let root = temp_root("db-import");

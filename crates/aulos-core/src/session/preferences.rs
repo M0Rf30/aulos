@@ -189,9 +189,12 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_support::{test_session, test_session_persisting, track};
+    #[cfg(not(target_arch = "wasm32"))]
+    use super::super::test_support::test_session_persisting;
+    use super::super::test_support::{test_session, track};
     use std::sync::Arc;
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn visualizer_prefs_are_clamped_stored_and_persisted() {
         let mut session = test_session_persisting();
@@ -206,6 +209,7 @@ mod tests {
         assert_eq!(saved.visualizer_preset.as_deref(), Some(preset));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn toggles_are_stored_and_persisted() {
         let mut session = test_session_persisting();

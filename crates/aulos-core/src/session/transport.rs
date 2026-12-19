@@ -1500,8 +1500,11 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::super::playback::OpenFilesBatch;
-    use super::super::test_support::{test_session, test_session_persisting, track};
+    #[cfg(not(target_arch = "wasm32"))]
+    use super::super::test_support::test_session_persisting;
+    use super::super::test_support::{test_session, track};
     use super::*;
+    #[cfg(not(target_arch = "wasm32"))]
     use crate::config::Config;
     use std::sync::Arc;
 
@@ -1638,6 +1641,7 @@ mod tests {
         assert!(session.playback.scrobble.is_love_suppressed("9"));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn shuffle_and_repeat_changes_are_saved() {
         let mut session = test_session_persisting();

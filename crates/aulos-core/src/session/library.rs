@@ -1060,7 +1060,7 @@ impl Session {
 mod covers;
 mod local_load;
 mod remote_load;
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 
 use covers::*;

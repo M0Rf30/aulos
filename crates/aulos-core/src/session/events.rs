@@ -898,6 +898,7 @@ mod tests {
     use super::super::test_support::{test_session, track};
     use super::*;
     use crate::provider::mpd_events::IdleSubsystem;
+    #[cfg(not(target_arch = "wasm32"))]
     use futures::StreamExt;
 
     #[test]
@@ -1142,12 +1143,14 @@ mod tests {
         assert_eq!(keys.len(), 6);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn an_idle_session_has_no_background_streams() {
         let session = test_session();
         assert!(session.background_streams().is_empty());
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
     async fn background_streams_follow_the_session_state() {
         let mut session = test_session();
@@ -1176,6 +1179,7 @@ mod tests {
         assert!(session.background_streams().is_empty());
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
     async fn the_convert_tick_stream_emits_convert_ticks() {
         let mut session = test_session();
@@ -1197,6 +1201,7 @@ mod tests {
         ));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
     async fn start_scans_and_checks_the_keyring_without_replaying_the_intro() {
         let mut session = test_session();

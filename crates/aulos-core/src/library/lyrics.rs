@@ -762,6 +762,7 @@ mod tests {
         assert!(!entry(None, None).is_fresh(8 * day));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     mod lrclib_server {
         use super::*;
         use std::sync::Arc;

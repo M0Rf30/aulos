@@ -258,7 +258,7 @@ fn new_filename(name: &str) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
 
@@ -287,7 +287,6 @@ mod tests {
         assert!(!manager.is_builtin_name("HD 650"));
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     mod custom_files {
         use super::*;
 

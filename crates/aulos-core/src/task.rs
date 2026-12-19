@@ -311,7 +311,7 @@ pub fn interval_stream(period: std::time::Duration) -> BoxStream<'static, ()> {
     .boxed()
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use futures::SinkExt;

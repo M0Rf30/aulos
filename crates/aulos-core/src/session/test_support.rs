@@ -53,9 +53,31 @@ pub(super) fn test_session() -> Session {
 /// A session whose settings are persisted into a scratch directory (so
 /// `config.save()` really queues a write; after `config.flush()` the file is
 /// at `config.path`).
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn test_session_persisting() -> Session {
     let path = scratch_dir("config").join("settings.ron");
     session_with(Some(path), Config::default())
+}
+
+// The browser keeps the presets and the settings in `localStorage`: no scratch files for them.
+#[cfg(not(target_arch = "wasm32"))]
+fn preset_manager(scratch: &std::path::Path) -> EqPresetManager {
+    EqPresetManager::new(scratch.join("eq_presets")).expect("eq presets dir")
+}
+
+#[cfg(target_arch = "wasm32")]
+fn preset_manager(_scratch: &std::path::Path) -> EqPresetManager {
+    EqPresetManager::in_browser()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn config_state(path: Option<PathBuf>, config: Config) -> ConfigState {
+    ConfigState::new(path, config)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn config_state(_path: Option<PathBuf>, config: Config) -> ConfigState {
+    ConfigState::new(config)
 }
 
 fn session_with(config_path: Option<PathBuf>, config: Config) -> Session {
@@ -63,7 +85,9 @@ fn session_with(config_path: Option<PathBuf>, config: Config) -> Session {
     Session {
         providers: ProvidersState {
             registry: ProviderRegistry::new(),
+            #[cfg(not(target_arch = "wasm32"))]
             mpd_providers: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
             mpd_generation: 0,
             #[cfg(not(target_arch = "wasm32"))]
             mpd_connections: 0,
@@ -112,8 +136,7 @@ fn session_with(config_path: Option<PathBuf>, config: Config) -> Session {
         radio: RadioState::new(),
         equalizer: EqualizerState {
             preset: None,
-            preset_manager: EqPresetManager::new(scratch.join("eq_presets"))
-                .expect("eq presets dir"),
+            preset_manager: preset_manager(&scratch),
             all_presets: Vec::new(),
             active_preset_name: None,
             dirty: false,
@@ -133,7 +156,7 @@ fn session_with(config_path: Option<PathBuf>, config: Config) -> Session {
         tagger: TaggerState::new(),
         properties: PropertiesState::default(),
         maintenance: MaintenanceState::default(),
-        config: ConfigState::new(config_path, config),
+        config: config_state(config_path, config),
     }
 }
 

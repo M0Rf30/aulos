@@ -811,6 +811,7 @@ mod tests {
         *HOSTS.lock() = initial_hosts();
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn clicks_are_only_registered_for_uuid_shaped_ids() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -820,6 +821,7 @@ mod tests {
     }
 
     /// Serves `routes` (path -> (content type, body)) on a local port.
+    #[cfg(not(target_arch = "wasm32"))]
     fn serve(routes: Vec<(&'static str, &'static str, String)>) -> u16 {
         use std::io::{BufRead, BufReader, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -846,6 +848,7 @@ mod tests {
         port
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn an_extensionless_playlist_endpoint_is_resolved_by_content_type() {
         let runtime = tokio::runtime::Runtime::new().unwrap();

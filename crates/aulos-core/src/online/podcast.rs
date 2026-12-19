@@ -898,11 +898,13 @@ mod tests {
         port
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     const FEED: &str = r#"<?xml version="1.0"?><rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
         <channel><title>S</title><itunes:new-feed-url><![CDATA[https://new.example/rss]]></itunes:new-feed-url>
         <item><title>E</title><guid>g</guid><enclosure url="https://h/e.mp3" type="audio/mpeg" length="1"/></item>
         </channel></rss>"#;
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn an_unchanged_feed_is_answered_with_304_and_costs_no_parse() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
