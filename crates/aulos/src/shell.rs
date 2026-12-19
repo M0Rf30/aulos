@@ -17,12 +17,13 @@
 //! again, as if it were one; [`AulosApp::notify_position`] and
 //! [`AulosApp::notify_toasts`] notify only the view whose content changed.
 
+#[cfg(not(target_arch = "wasm32"))]
+use gpui::AppContext;
+use gpui::context::AppContextEntity as _;
 use gpui::{
     AnyElement, App, Context, Entity, IntoElement, Render, StyleRefinement, Styled, WeakEntity,
     Window, div,
 };
-
-use gpui::context::AppContextEntity as _;
 
 use aulos_core::task::Spawner;
 

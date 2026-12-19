@@ -1,12 +1,13 @@
 # Build: flatpak-builder --user --install --force-clean build-dir packaging/io.github.m0rf30.aulos.yml
-# Needs the org.freedesktop.Sdk and the Sdk.Extension.rust-stable and .llvm21 25.08 flatpaks.
+# Needs the org.freedesktop.Sdk and the Sdk.Extension.llvm21 25.08 flatpaks. The Rust toolchain is
+# the upstream standalone release (module `rust`): the Sdk.Extension.rust-stable lags behind the
+# 1.100 that gpui-ce needs.
 # After changing Cargo.lock, run packaging/gen-sources.sh to refresh cargo-sources.json.
 app-id: io.github.m0rf30.aulos
 runtime: org.freedesktop.Platform
 runtime-version: '25.08'
 sdk: org.freedesktop.Sdk
 sdk-extensions:
-  - org.freedesktop.Sdk.Extension.rust-stable
   # libclang for pipewire-sys' bindgen (the visualizer's MPD capture).
   - org.freedesktop.Sdk.Extension.llvm21
 command: aulos
@@ -36,7 +37,7 @@ finish-args:
   - --filesystem=xdg-run/pipewire-0
 
 build-options:
-  append-path: /usr/lib/sdk/rust-stable/bin
+  append-path: /app/rust/bin
   env:
     CARGO_HOME: /run/build/aulos/cargo
     CARGO_NET_OFFLINE: 'true'
@@ -44,6 +45,18 @@ build-options:
     BINDGEN_EXTRA_CLANG_ARGS: -I/usr/lib/sdk/llvm21/lib/clang/21/include
 
 modules:
+  # The compiler: cargo and rustc 1.100 from the upstream standalone installer, kept out of the
+  # final app (cleanup removes it once everything is built).
+  - name: rust
+    buildsystem: simple
+    build-commands:
+      - ./install.sh --prefix=/app/rust --components=rustc,cargo,rust-std-x86_64-unknown-linux-gnu --disable-ldconfig
+    cleanup: ['*']
+    sources:
+      - type: archive
+        url: https://static.rust-lang.org/dist/rust-1.100.1-x86_64-unknown-linux-gnu.tar.xz
+        sha256: cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea
+
   # ffmpeg for the converter's MP3, AAC, Ogg Vorbis and ALAC output (it runs the `ffmpeg` binary on
   # $PATH, see convert/ffmpeg.rs): the runtime ships no ffmpeg program. LGPL build with libmp3lame
   # and libvorbis, no GPL parts, no network. Built statically so /app gets one binary and nothing
