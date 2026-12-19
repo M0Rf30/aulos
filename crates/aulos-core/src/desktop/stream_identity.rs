@@ -14,10 +14,14 @@ const NAME: &str = "Aulos";
 /// Makes the audio streams this process opens appear as "Aulos" with the app
 /// icon. Variables the user already set are left alone.
 ///
-/// Must run at startup, before any thread exists and before the first audio
-/// stream is opened (the plugins read the environment when a stream opens).
 /// A no-op outside Linux.
-pub fn apply() {
+///
+/// # Safety
+/// Writes the process environment, so no other thread may be running (or reading the
+/// environment) at the time: call it at startup, before the process spawns any thread, and
+/// before the first audio stream is opened (the plugins read the environment when a stream
+/// opens).
+pub unsafe fn apply() {
     #[cfg(target_os = "linux")]
     {
         let icon = crate::config::APP_ID;
@@ -40,8 +44,8 @@ pub fn apply() {
 #[cfg(target_os = "linux")]
 fn set_unless_present(key: &str, value: &str) {
     if std::env::var_os(key).is_none() {
-        // SAFETY: `apply` is documented to run before the process spawns
-        // threads, so nothing reads or writes the environment concurrently.
+        // SAFETY: the caller of `apply` promised no other thread exists, so nothing reads or
+        // writes the environment concurrently.
         unsafe { std::env::set_var(key, value) };
     }
 }
