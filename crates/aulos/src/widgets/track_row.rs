@@ -1,5 +1,10 @@
-//! The 36 dp track row shared by every track list (songs, album/artist/genre detail, playlists,
-//! folders...) and its 32 dp column header.
+//! The track row shared by every track list (songs, album/artist/genre detail, playlists, genre
+//! and artist pages, the queue...) and its 32 dp column header.
+//!
+//! A row has one of three layouts: the 36 dp table row ([`Columns`]), the two-line phone row
+//! ([`TrackRow::phone`]) and the 44 dp media row with a cover ([`TrackRow::media`]). Lists that
+//! need more (a reorder grip, a remove button, drag and drop) add it through
+//! [`TrackRow::leading`], [`TrackRow::trailing`] and [`TrackRow::decorate`].
 //!
 //! ```ignore
 //! TrackHeader::new(Columns::songs(app.class), "#", pal).sorted(Some(SortField::Title))
@@ -19,10 +24,12 @@ use aulos_core::library::state::SortField;
 use gpui::ColorExt as _;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Pixels, Point, RenderOnce, Rgba, SharedString,
+    MouseButton, ParentElement, Pixels, Point, RenderOnce, Rgba, Role, SharedString,
     StatefulInteractiveElement, Styled, Window, div,
 };
 
+use super::a11y::DescribeExt as _;
+use super::a11y::track_name;
 use super::badge::quality_badge;
 use super::gesture;
 use super::icon::{Icon, icon};
@@ -40,6 +47,11 @@ const RATING_W: f32 = 72.0;
 const TIME_W: f32 = 56.0;
 const GAP: f32 = 12.0;
 const PAD: f32 = 10.0;
+/// Height of the media row.
+pub const MEDIA_ROW_HEIGHT: f32 = 44.0;
+const MEDIA_THUMB: f32 = 36.0;
+/// Element ids of the five stars: a row's ids are made of its own id and one of these.
+const STARS: [&str; 5] = ["star-0", "star-1", "star-2", "star-3", "star-4"];
 
 /// Height of a track row for a layout class (two lines on compact/touch layouts).
 pub fn row_height(touch: bool) -> f32 {
@@ -75,6 +87,17 @@ impl Columns {
             album: class != WidthClass::Compact,
             quality: class != WidthClass::Compact,
             rating: class == WidthClass::Expanded,
+            phone: Phone::Cover,
+        }
+    }
+
+    /// The media row ([`TrackRow::media`]): the artist is part of its second line.
+    pub fn media(album: bool, rating: bool) -> Self {
+        Self {
+            artist: false,
+            album,
+            quality: true,
+            rating,
             phone: Phone::Cover,
         }
     }
@@ -256,6 +279,8 @@ impl RenderOnce for TrackHeader {
     }
 }
 
+type Decorate = Box<dyn FnOnce(gpui::Stateful<gpui::Div>) -> AnyElement + 'static>;
+
 /// One track row. Clicks: `on_click` gets every click (check `click_count()` for double-click
 /// play); the heart, stars and "..." have their own handlers; a right click calls
 /// `on_context_menu`.
@@ -276,18 +301,35 @@ pub struct TrackRow {
     height: f32,
     current: bool,
     selected: bool,
+    hover: Option<Rgba>,
+    layout: Layout,
+    leading: Option<AnyElement>,
+    trailing: Option<AnyElement>,
+    decorate: Option<Decorate>,
     on_click: Option<ClickHandler>,
     on_favorite: Option<ClickHandler>,
     on_rate: Option<RateHandler>,
     on_more: Option<ClickHandler>,
     on_context_menu: Option<PressHandler>,
-    phone: Option<PhoneRow>,
+}
+
+enum Layout {
+    Table,
+    Phone(PhoneRow),
+    Media(MediaRow),
 }
 
 /// The phone layout's content of a row: the lead (cover) and the second line.
 struct PhoneRow {
     thumb: Option<AnyElement>,
     subtitle: SharedString,
+}
+
+/// The media layout's content: the cover and the second line.
+struct MediaRow {
+    thumb: AnyElement,
+    subtitle: SharedString,
+    numbered: bool,
 }
 
 impl TrackRow {
@@ -299,12 +341,18 @@ impl TrackRow {
         pal: Palette,
         accent: Accent,
     ) -> Self {
+        // The album is only copied when the layout shows it.
+        let album = if cols.album {
+            track.album.clone().into()
+        } else {
+            SharedString::default()
+        };
         Self {
             id: id.into(),
             number: number.into(),
             title: track.title.clone().into(),
             artist: track.artist.clone().into(),
-            album: track.album.clone().into(),
+            album,
             quality: Quality::of(track),
             favorite: track.is_favorite,
             rating: track.rating.unwrap_or(0),
@@ -315,22 +363,47 @@ impl TrackRow {
             height: ROW_HEIGHT,
             current: false,
             selected: false,
+            hover: None,
+            layout: Layout::Table,
+            leading: None,
+            trailing: None,
+            decorate: None,
             on_click: None,
             on_favorite: None,
             on_rate: None,
             on_more: None,
             on_context_menu: None,
-            phone: None,
         }
     }
 
     /// The two-line phone row: `thumb` (or the track number when `None`) leads, `subtitle`
     /// is the second line, and a 48 dp "⋮" opens the track menu (`on_more`).
     pub fn phone(mut self, thumb: Option<AnyElement>, subtitle: impl Into<SharedString>) -> Self {
-        self.phone = Some(PhoneRow {
+        self.layout = Layout::Phone(PhoneRow {
             thumb,
             subtitle: subtitle.into(),
         });
+        self
+    }
+
+    /// The media row (44 dp unless [`height`](Self::height) says otherwise): the track number
+    /// (see [`numbered`](Self::numbered)), the `thumb` cover, the title over `subtitle`, then
+    /// the album, stars and quality the [`Columns`] ask for, the "…" and the duration.
+    pub fn media(mut self, thumb: AnyElement, subtitle: impl Into<SharedString>) -> Self {
+        self.height = MEDIA_ROW_HEIGHT;
+        self.layout = Layout::Media(MediaRow {
+            thumb,
+            subtitle: subtitle.into(),
+            numbered: true,
+        });
+        self
+    }
+
+    /// Whether a media row starts with the track number (the default) or with its cover.
+    pub fn numbered(mut self, numbered: bool) -> Self {
+        if let Layout::Media(media) = &mut self.layout {
+            media.numbered = numbered;
+        }
         self
     }
 
@@ -350,6 +423,33 @@ impl TrackRow {
         self
     }
 
+    /// The background of a hovered row, when it is not the page's `hover` colour.
+    pub fn hover_bg(mut self, color: Rgba) -> Self {
+        self.hover = Some(color);
+        self
+    }
+
+    /// What goes before the row's content (a reorder grip).
+    pub fn leading(mut self, element: impl IntoElement) -> Self {
+        self.leading = Some(element.into_any_element());
+        self
+    }
+
+    /// What goes after the row's content (a remove button).
+    pub fn trailing(mut self, element: impl IntoElement) -> Self {
+        self.trailing = Some(element.into_any_element());
+        self
+    }
+
+    /// Takes the finished row for what only the list knows how to add to it (drag and drop).
+    pub fn decorate(
+        mut self,
+        decorate: impl FnOnce(gpui::Stateful<gpui::Div>) -> AnyElement + 'static,
+    ) -> Self {
+        self.decorate = Some(Box::new(decorate));
+        self
+    }
+
     pub fn on_click(mut self, h: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Box::new(h));
         self
@@ -365,7 +465,7 @@ impl TrackRow {
         self
     }
 
-    /// The "..." trigger (shown on hover).
+    /// The "..." trigger (shown on hover, or always on a touch screen).
     pub fn on_more(mut self, h: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_more = Some(Box::new(h));
         self
@@ -395,9 +495,128 @@ fn hit(id: impl Into<ElementId>, width: f32) -> gpui::Stateful<gpui::Div> {
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
+/// The number that turns into a play glyph under the pointer, or the playing note.
+fn number_cell(number: SharedString, current: bool, (pal, accent): (Palette, Accent)) -> gpui::Div {
+    div()
+        .relative()
+        .flex()
+        .items_center()
+        .justify_end()
+        .child(if current {
+            icon(Icon::MusicNotesSimple, 13.0, true, accent.fill).into_any_element()
+        } else {
+            div()
+                .font_family(font_mono())
+                .text_size(dp(12.0))
+                .text_color(pal.text_3)
+                .group_hover("trk", |s| s.invisible())
+                .child(number)
+                .into_any_element()
+        })
+        .children((!current).then(|| {
+            div()
+                .absolute()
+                .right(dp(0.0))
+                .invisible()
+                .group_hover("trk", |s| s.visible())
+                .child(icon(Icon::Play, 12.0, true, pal.text))
+        }))
+}
+
+/// The heart of a row.
+fn heart(
+    rid: &ElementId,
+    window: &Window,
+    favorite: bool,
+    current: bool,
+    (pal, accent): (Palette, Accent),
+    on_click: Option<ClickHandler>,
+) -> gpui::Stateful<gpui::Div> {
+    let color = if favorite {
+        if current { accent.fill } else { pal.text }
+    } else {
+        pal.text_4
+    };
+    let el = hit((rid.clone(), "heart"), HEART_W + 6.0)
+        .mx(dp(-3.0))
+        .describe(window, Role::Button, || {
+            if favorite {
+                aulos_core::fl!("favorite-remove")
+            } else {
+                aulos_core::fl!("favorite-add")
+            }
+        })
+        .child(icon(Icon::Heart, 15.0, favorite, color));
+    match on_click {
+        Some(h) => el.on_click(h),
+        None => el,
+    }
+}
+
+/// The five stars of a row; clicking the star that is the rating clears it.
+fn stars(
+    rid: &ElementId,
+    window: &Window,
+    rating: u8,
+    pal: Palette,
+    on_rate: Option<RateHandler>,
+) -> gpui::Div {
+    let on_rate = std::rc::Rc::new(on_rate);
+    let mut row = fixed_cell(RATING_W).flex().items_center();
+    for (i, star) in (0..5u8).zip(STARS) {
+        let on = i < rating;
+        let on_rate = on_rate.clone();
+        row = row.child(
+            hit((rid.clone(), star), 13.0)
+                .describe(window, Role::Button, || {
+                    let stars = i64::from(i) + 1;
+                    aulos_core::fl!("track-rate", stars = stars)
+                })
+                .text_color(if on { pal.text } else { pal.text_5 })
+                .hover(move |s| if on { s } else { s.text_color(pal.text_2) })
+                .on_click(move |_, window, cx| {
+                    if let Some(h) = on_rate.as_ref() {
+                        h(if rating == i + 1 { 0 } else { i + 1 }, window, cx);
+                    }
+                })
+                .child(icon(
+                    Icon::Star,
+                    12.0,
+                    on,
+                    if on { pal.text } else { pal.text_5 },
+                )),
+        );
+    }
+    row
+}
+
+/// The "…" of a row: only under the pointer, except on a touch screen, which has no hover.
+fn more_button(
+    rid: &ElementId,
+    window: &Window,
+    pal: Palette,
+    touch: bool,
+    on_click: Option<ClickHandler>,
+) -> gpui::Stateful<gpui::Div> {
+    let mut el = hit((rid.clone(), "more"), 24.0)
+        .size(dp(24.0))
+        .rounded(dp(12.0))
+        .describe(window, Role::Button, || aulos_core::fl!("track-more"))
+        .text_color(pal.text_3)
+        .hover(move |s| s.bg(pal.text.opacity(0.1)))
+        .child(icon(Icon::DotsThree, 16.0, false, pal.text_3));
+    if !touch {
+        el = el.invisible().group_hover("trk", |s| s.visible());
+    }
+    match on_click {
+        Some(h) => el.on_click(h),
+        None => el,
+    }
+}
+
 impl TrackRow {
     /// The two-line phone row (no table columns, a visible "⋮").
-    fn render_phone(mut self, phone: PhoneRow) -> AnyElement {
+    fn render_phone(mut self, phone: PhoneRow, window: &Window) -> AnyElement {
         let (pal, accent) = (self.pal, self.accent);
         let current = self.current;
         let rid = self.id.clone();
@@ -421,6 +640,7 @@ impl TrackRow {
             let el = hit((rid.clone(), "more"), size::TOUCH)
                 .h(dp(size::TOUCH))
                 .rounded(dp(size::TOUCH / 2.0))
+                .describe(window, Role::Button, || aulos_core::fl!("track-more"))
                 .child(icon(Icon::DotsThreeVertical, 22.0, false, pal.text_2));
             match self.on_more.take() {
                 Some(h) => el.on_click(h),
@@ -441,6 +661,7 @@ impl TrackRow {
             .gap(dp(12.0))
             .rounded(dp(radius::SM))
             .cursor_pointer()
+            .children(self.leading.take())
             .child(lead)
             .child(
                 div()
@@ -477,34 +698,116 @@ impl TrackRow {
                     .figures(true)
                     .child(self.duration.clone()),
             )
-            .child(more);
-        Self::finish(
-            row,
-            (pal, accent),
-            current,
-            self.selected,
-            self.on_click,
-            self.on_context_menu,
-        )
+            .child(more)
+            .children(self.trailing.take());
+        self.finish(row, window)
     }
 
-    /// The row's state tint and its click and context-menu handlers.
-    #[allow(clippy::too_many_arguments)]
-    fn finish(
-        mut row: gpui::Stateful<gpui::Div>,
-        (pal, accent): (Palette, Accent),
-        current: bool,
-        selected: bool,
-        on_click: Option<ClickHandler>,
-        on_context_menu: Option<PressHandler>,
-    ) -> AnyElement {
+    /// The media row: the cover leads, the title sits over its second line.
+    fn render_media(mut self, media: MediaRow, touch: bool, window: &Window) -> AnyElement {
+        let (pal, accent) = (self.pal, self.accent);
+        let current = self.current;
+        let rid = self.id.clone();
+        let title_color: Rgba = if current { accent.text } else { pal.text };
+        let more = self
+            .on_more
+            .take()
+            .map(|h| more_button(&rid, window, pal, touch, Some(h)));
+        let rating = self
+            .cols
+            .rating
+            .then(|| stars(&rid, window, self.rating, pal, self.on_rate.take()));
+        let row = div()
+            .id(rid)
+            .group("trk")
+            .relative()
+            .flex()
+            .flex_row()
+            .items_center()
+            .flex_none()
+            .w_full()
+            .h(dp(self.height))
+            .px(dp(8.0))
+            .gap(dp(GAP))
+            .rounded(dp(radius::SM))
+            .cursor_pointer()
+            .children(self.leading.take())
+            .children(media.numbered.then(|| {
+                fixed_cell(24.0).child(number_cell(self.number.clone(), current, (pal, accent)))
+            }))
+            .child(div().flex_none().size(dp(MEDIA_THUMB)).child(media.thumb))
+            .child(
+                flex_cell(1.6)
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(dp(13.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(title_color)
+                            .child(self.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(dp(12.0))
+                            .text_color(pal.text_2)
+                            .child(media.subtitle),
+                    ),
+            )
+            .children(self.cols.album.then(|| {
+                flex_cell(1.0)
+                    .truncate()
+                    .text_size(dp(13.0))
+                    .text_color(pal.text_2)
+                    .child(self.album.clone())
+            }))
+            .children(rating)
+            .children(self.cols.quality.then(|| {
+                fixed_cell(QUALITY_W)
+                    .flex()
+                    .items_center()
+                    .children(self.quality.map(|q| quality_badge(q, pal)))
+            }))
+            .children(more)
+            .child(
+                fixed_cell(44.0)
+                    .flex()
+                    .justify_end()
+                    .font_family(font_mono())
+                    .text_size(dp(12.0))
+                    .text_color(pal.text_2)
+                    .child(self.duration.clone()),
+            )
+            .children(self.trailing.take());
+        self.finish(row, window)
+    }
+
+    /// The row's state tint, its click and context-menu handlers, its screen-reader name and
+    /// whatever the list decorates it with.
+    fn finish(mut self, mut row: gpui::Stateful<gpui::Div>, window: &Window) -> AnyElement {
+        let (pal, accent) = (self.pal, self.accent);
+        let (current, selected) = (self.current, self.selected);
+        let name = window
+            .is_a11y_active()
+            .then(|| track_name(&self.title, &self.artist, &self.duration));
+        let (on_click, on_context_menu) = (self.on_click.take(), self.on_context_menu.take());
+        let hover = self.hover;
+        let hover = hover.unwrap_or(pal.hover);
         row = if current {
             row.bg(accent.row_tint)
         } else if selected {
             row.bg(pal.row_sel)
         } else {
-            row.hover(move |s| s.bg(pal.hover))
+            row.hover(move |s| s.bg(hover))
         };
+        if let Some(name) = name {
+            row = row
+                .role(Role::ListItem)
+                .aria_label(name)
+                .aria_selected(selected || current);
+        }
         if let Some(h) = on_click {
             row = row.on_click(h);
         }
@@ -521,101 +824,33 @@ impl TrackRow {
                     move |at, window, cx| long(at, window, cx),
                 ));
         }
-        row.into_any_element()
-    }
-}
-
-impl RenderOnce for TrackRow {
-    fn render(mut self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        if let Some(phone) = self.phone.take() {
-            return self.render_phone(phone);
+        match self.decorate.take() {
+            Some(decorate) => decorate(row),
+            None => row.into_any_element(),
         }
+    }
+
+    /// The 36 dp table row.
+    fn render_table(mut self, touch: bool, window: &Window) -> AnyElement {
         let (pal, accent) = (self.pal, self.accent);
         let (g_title, g_artist, g_album) = column_grows(self.cols);
         let current = self.current;
         let rid = self.id.clone();
 
-        let number = div()
-            .relative()
-            .flex()
-            .items_center()
-            .justify_end()
-            .child(if current {
-                icon(Icon::MusicNotesSimple, 13.0, true, accent.fill).into_any_element()
-            } else {
-                div()
-                    .font_family(font_mono())
-                    .text_size(dp(12.0))
-                    .text_color(pal.text_3)
-                    .group_hover("trk", |s| s.invisible())
-                    .child(self.number)
-                    .into_any_element()
-            })
-            .children((!current).then(|| {
-                div()
-                    .absolute()
-                    .right(dp(0.0))
-                    .invisible()
-                    .group_hover("trk", |s| s.visible())
-                    .child(icon(Icon::Play, 12.0, true, pal.text))
-            }));
-
-        let favorite = {
-            let color = if self.favorite {
-                if current { accent.fill } else { pal.text }
-            } else {
-                pal.text_4
-            };
-            let el = hit((rid.clone(), "heart"), HEART_W + 6.0)
-                .mx(dp(-3.0))
-                .child(icon(Icon::Heart, 15.0, self.favorite, color));
-            match self.on_favorite {
-                Some(h) => el.on_click(h),
-                None => el,
-            }
-        };
-
-        let rating = self.cols.rating.then(|| {
-            let on_rate = std::rc::Rc::new(self.on_rate);
-            let mut row = fixed_cell(RATING_W).flex().items_center();
-            for i in 0..5u8 {
-                let on = i < self.rating;
-                let current_rating = self.rating;
-                let on_rate = on_rate.clone();
-                row = row.child(
-                    hit((rid.clone(), format!("star-{i}")), 13.0)
-                        .text_color(if on { pal.text } else { pal.text_5 })
-                        .hover(move |s| if on { s } else { s.text_color(pal.text_2) })
-                        .on_click(move |_, window, cx| {
-                            if let Some(h) = on_rate.as_ref() {
-                                h(if current_rating == i + 1 { 0 } else { i + 1 }, window, cx);
-                            }
-                        })
-                        .child(icon(
-                            Icon::Star,
-                            12.0,
-                            on,
-                            if on { pal.text } else { pal.text_5 },
-                        )),
-                );
-            }
-            row
-        });
-
-        let more = {
-            let el = hit((rid.clone(), "more"), 24.0)
-                .size(dp(24.0))
-                .rounded(dp(12.0))
-                .invisible()
-                .group_hover("trk", |s| s.visible())
-                .text_color(pal.text_3)
-                .hover(move |s| s.bg(pal.text.opacity(0.1)))
-                .child(icon(Icon::DotsThree, 16.0, false, pal.text_3));
-            match self.on_more {
-                Some(h) => el.on_click(h),
-                None => el,
-            }
-        };
+        let number = number_cell(self.number.clone(), current, (pal, accent));
+        let favorite = heart(
+            &rid,
+            window,
+            self.favorite,
+            current,
+            (pal, accent),
+            self.on_favorite.take(),
+        );
+        let rating = self
+            .cols
+            .rating
+            .then(|| stars(&rid, window, self.rating, pal, self.on_rate.take()));
+        let more = more_button(&rid, window, pal, touch, self.on_more.take());
 
         let title_color: Rgba = if current { accent.text } else { pal.text };
         let row = div()
@@ -632,6 +867,7 @@ impl RenderOnce for TrackRow {
             .rounded(dp(radius::SM))
             .cursor_pointer()
             .text_size(dp(13.0))
+            .children(self.leading.take())
             .child(fixed_cell(NUM_W).child(number))
             .child(
                 flex_cell(g_title)
@@ -642,19 +878,19 @@ impl RenderOnce for TrackRow {
                         FontWeight::MEDIUM
                     })
                     .text_color(title_color)
-                    .child(self.title),
+                    .child(self.title.clone()),
             )
             .children(self.cols.artist.then(|| {
                 flex_cell(g_artist)
                     .truncate()
                     .text_color(pal.text_15)
-                    .child(self.artist)
+                    .child(self.artist.clone())
             }))
             .children(self.cols.album.then(|| {
                 flex_cell(g_album)
                     .truncate()
                     .text_color(pal.text_2)
-                    .child(self.album)
+                    .child(self.album.clone())
             }))
             .children(self.cols.quality.then(|| {
                 fixed_cell(QUALITY_W)
@@ -676,16 +912,21 @@ impl RenderOnce for TrackRow {
                             .font_family(font_mono())
                             .text_size(dp(12.0))
                             .text_color(pal.text_2)
-                            .child(self.duration),
+                            .child(self.duration.clone()),
                     ),
-            );
-        Self::finish(
-            row,
-            (pal, accent),
-            current,
-            self.selected,
-            self.on_click,
-            self.on_context_menu,
-        )
+            )
+            .children(self.trailing.take());
+        self.finish(row, window)
+    }
+}
+
+impl RenderOnce for TrackRow {
+    fn render(mut self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let touch = gesture::touch_ui();
+        match std::mem::replace(&mut self.layout, Layout::Table) {
+            Layout::Phone(phone) => self.render_phone(phone, window),
+            Layout::Media(media) => self.render_media(media, touch, window),
+            Layout::Table => self.render_table(touch, window),
+        }
     }
 }

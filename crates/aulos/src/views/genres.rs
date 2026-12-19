@@ -21,8 +21,9 @@ use crate::app::AulosApp;
 use crate::route::Route;
 use crate::theme::{dp, font_mono, lerp_color, radius};
 use crate::widgets::{
-    ContextMenuExt, EmptyState, Icon, Pill, PillKind, avatar, cover_track_row, current_key,
-    diagonal, hero_gradient, icon, more_trigger, scanning_banner, skeleton, title_count,
+    Columns, ContextMenuExt, EmptyState, Icon, Pill, PillKind, avatar, cover_track_row,
+    current_key, diagonal, hero_gradient, icon, more_trigger, scanning_banner, skeleton,
+    title_count,
 };
 
 /// How long an in-flight load shows the loading state before the page concludes there is
@@ -657,7 +658,7 @@ fn detail(app: &mut AulosApp, name: &str, cx: &mut Context<AulosApp>) -> AnyElem
                     &track,
                     (i + 1).to_string(),
                     track.artist.clone(),
-                    true,
+                    Columns::media(true, false),
                     current.as_deref().is_some_and(|k| track.has_key(k)),
                     selected.as_deref().is_some_and(|k| track.has_key(k)),
                     move |app, _, _, cx| {

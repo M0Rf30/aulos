@@ -116,15 +116,6 @@ pub fn sheet_extent(app: &AulosApp, sheet: Sheet) -> (f32, f32, f32) {
     )
 }
 
-/// The index a dragged row ends up at when it is dropped into insert `slot`
-/// (the gap before row `slot`; `n` is the gap after the last row), or `None`
-/// when the drop leaves it where it was. Removing the row first shifts every
-/// later slot down by one.
-pub fn drop_target(from: usize, slot: usize) -> Option<usize> {
-    let to = if slot > from { slot - 1 } else { slot };
-    (to != from).then_some(to)
-}
-
 /// Starts whatever loading the page of `route` needs.
 pub fn enter(app: &mut AulosApp, route: &Route, cx: &mut Context<AulosApp>) {
     match route {
@@ -208,36 +199,5 @@ pub fn render_page(
         Route::Tagger => tagger::render(app, window, cx),
         Route::Converter => converter::render(app, window, cx),
         Route::Settings => settings::render(app, window, cx),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::drop_target;
-
-    /// Applies the move the way `Vec`-backed lists (queue, playlists) do.
-    fn dropped(rows: &[char], from: usize, slot: usize) -> Vec<char> {
-        let mut v = rows.to_vec();
-        if let Some(to) = drop_target(from, slot) {
-            let row = v.remove(from);
-            v.insert(to, row);
-        }
-        v
-    }
-
-    #[test]
-    fn dropping_into_a_slot_lands_the_row_there() {
-        let rows = ['a', 'b', 'c', 'd'];
-        assert_eq!(dropped(&rows, 0, 3), ['b', 'c', 'a', 'd']);
-        assert_eq!(dropped(&rows, 0, 4), ['b', 'c', 'd', 'a']);
-        assert_eq!(dropped(&rows, 3, 0), ['d', 'a', 'b', 'c']);
-        assert_eq!(dropped(&rows, 2, 1), ['a', 'c', 'b', 'd']);
-    }
-
-    #[test]
-    fn dropping_beside_itself_is_not_a_move() {
-        assert_eq!(drop_target(2, 2), None);
-        assert_eq!(drop_target(2, 3), None);
-        assert_eq!(drop_target(0, 0), None);
     }
 }

@@ -6,9 +6,9 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
+use std::sync::Arc;
 use web_time::{Duration, Instant};
 
-use aulos_core::format::format_duration;
 use aulos_core::library::playlist_io::ExportSource;
 use aulos_core::library::smart_playlist::{
     EditorState, MatchMode, OrderField, QualityTier, RuleField, RuleOp, SmartPlaylist,
@@ -17,31 +17,29 @@ use aulos_core::library::{Playlist, Track};
 use aulos_core::session::PlaylistEditing;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, Context, DragMoveEvent, FontWeight, HighlightStyle, InteractiveElement,
-    IntoElement, ListAlignment, ListState, MouseButton, ParentElement, StatefulInteractiveElement,
-    Styled, StyledText, Subscription, Window, div, list, px,
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ListAlignment, ListState,
+    MouseButton, ParentElement, Role, StatefulInteractiveElement, Styled, Subscription, Window,
+    div, list, px,
 };
 use gpui_ce_elements::editable_text::TextChanged;
 
-use super::{PageKey, home, menus};
+use super::{PageKey, home};
 use crate::app::AulosApp;
 use crate::dialogs::Filter;
 use crate::overlay::{CustomDialog, Menu};
 use crate::route::Route;
-use crate::theme::{Quality, dp, font_mono, radius};
+use crate::theme::{dp, radius};
 use crate::widgets::gesture;
 use crate::widgets::{
-    BackRow, ContextMenuExt, Dropdown, EmptyState, Icon, IconButton, InputField, Pill, PillKind,
-    RowDrag, Seg, Segmented, TextField, Toggle, TouchReorder, caps_label, cover, draggable, icon,
-    placeholder, quality_badge, skeleton, tip,
+    BackRow, Columns, ContextMenuExt, Dropdown, EmptyState, Icon, IconButton, InputField, Pill,
+    PillKind, Seg, Segmented, TextField, Toggle, TouchReorder, auto_scroll, caps_label, cover,
+    cover_track_row, drop_target, icon, placeholder, reorderable, skeleton, tip,
 };
 
 const ROW_H: f32 = 40.0;
 const ITEM_H: f32 = 48.0;
 const HEADER_H: f32 = 120.0;
 const DRAG_LIST: &str = "playlist";
-/// Width of one rating star in a track row.
-const STAR_STEP: f32 = 13.0;
 
 /// Header duration in the design's spaced style: `3 h 23 m`, `44 m`, `12 s`.
 fn duration_long(total_secs: u64) -> String {
@@ -1058,33 +1056,20 @@ fn right_column(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosA
     let reorder = st.reorder.clone();
     reorder.begin_frame();
     reorder.tick(window, |distance| scroller.scroll_by(distance));
-    let scroller = st.list.clone();
-    div()
-        .id("playlists-right")
-        .relative()
-        .size_full()
-        .child(reorder.viewport_probe())
-        .pr(dp(pad))
-        .pb(dp(24.0))
-        .on_drag_move::<RowDrag>(cx.listener(
-            move |_app, event: &DragMoveEvent<RowDrag>, window, cx| {
-                if event.drag(cx).list != DRAG_LIST {
-                    return;
-                }
-                // Edge auto-scroll while a row is dragged.
-                let edge = dp(36.0).to_pixels(window.rem_size());
-                let step = dp(12.0).to_pixels(window.rem_size());
-                let y = event.event.position.y;
-                if y < event.bounds.top() + edge {
-                    scroller.scroll_by(-step);
-                } else if y > event.bounds.bottom() - edge {
-                    scroller.scroll_by(step);
-                }
-                cx.notify();
-            },
-        ))
-        .child(rows)
-        .into_any_element()
+    auto_scroll(
+        div()
+            .id("playlists-right")
+            .relative()
+            .size_full()
+            .child(reorder.viewport_probe())
+            .pr(dp(pad))
+            .pb(dp(24.0)),
+        DRAG_LIST,
+        st.list.clone(),
+        cx,
+    )
+    .child(rows)
+    .into_any_element()
 }
 
 fn right_item(
@@ -1387,6 +1372,7 @@ fn track_row(app: &mut AulosApp, i: usize, cx: &mut Context<AulosApp>) -> AnyEle
     let Some(track) = shown_tracks(app).and_then(|t| t.get(i)).cloned() else {
         return div().into_any_element();
     };
+    let track = Arc::new(track);
     let plain_id = match &sel {
         Sel::Plain(id) => Some(id.clone()),
         Sel::Smart(_) => None,
@@ -1406,97 +1392,14 @@ fn track_row(app: &mut AulosApp, i: usize, cx: &mut Context<AulosApp>) -> AnyEle
         .as_ref()
         .is_some_and(|c| c.id == track.id && c.source_uri == track.source_uri);
     let selected = app.views.playlists.row_sel == Some(i);
-    let narrow = app.narrow();
-    let key = track.cover_key();
-    let image = app.covers.thumb(&key, &app.session.library.covers, cx);
+    let cols = Columns::media(false, !app.narrow());
     let this = cx.entity();
     let touch = app.compact() || gesture::touch_ui();
     let reorder = app.views.playlists.reorder.clone();
-    let lifted = reorder.from() == Some(i);
-    let target = reorder.over().filter(|_| !lifted);
-
-    // Number, play glyph on hover, or the playing note.
-    let num = div()
-        .relative()
-        .flex_none()
-        .w(dp(24.0))
-        .h(dp(ROW_H))
-        .flex()
-        .items_center()
-        .justify_end()
-        .child(if current {
-            div()
-                .pr(dp(4.0))
-                .child(icon(Icon::MusicNotesSimple, 13.0, true, accent.fill))
-                .into_any_element()
-        } else {
-            div()
-                .group_hover("playlist-row", |s| s.invisible())
-                .font_family(font_mono())
-                .text_size(dp(12.0))
-                .text_color(pal.text_3)
-                .child((i + 1).to_string())
-                .into_any_element()
-        })
-        .children((!current).then(|| {
-            div()
-                .absolute()
-                .right(dp(4.0))
-                .invisible()
-                .group_hover("playlist-row", |s| s.visible())
-                .child(icon(Icon::Play, 12.0, true, pal.text))
-        }));
-
-    let title_color = if current { accent.text } else { pal.text };
-    let mut text = track.title.clone();
-    let title_len = text.len();
-    if !track.artist.is_empty() {
-        text.push_str(" · ");
-        text.push_str(&track.artist);
-    }
-    let title = StyledText::new(text).with_highlights([(
-        0..title_len,
-        HighlightStyle {
-            color: Some(gpui::rgb_to_hsla(title_color)),
-            font_weight: Some(FontWeight::SEMIBOLD),
-            ..Default::default()
-        },
-    )]);
-
-    let rating = track.rating.unwrap_or(0);
-    let stars = (!narrow).then(|| {
-        let mut row = div().flex().flex_row().flex_none();
-        for n in 0..5u8 {
-            let on = n < rating;
-            let t = track.clone();
-            row = row.child(
-                div()
-                    .id(("pl-star", i * 5 + usize::from(n)))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(dp(STAR_STEP))
-                    .h(dp(ROW_H - 6.0))
-                    .cursor_pointer()
-                    .opacity(if on { 1.0 } else { 0.8 })
-                    .hover(|s| s.opacity(1.0))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.rate(&t, if rating == n + 1 { 0 } else { n + 1 }, cx);
-                    }))
-                    .child(icon(
-                        Icon::Star,
-                        12.0,
-                        on,
-                        if on { pal.text } else { pal.text_5 },
-                    )),
-            );
-        }
-        row
-    });
 
     let remove = (editing.remove && plain_id.is_some()).then(|| {
         let id = plain_id.clone().unwrap_or_default();
+        let remove_name = aulos_core::fl!("remove");
         div()
             .id(("pl-remove", i))
             .flex()
@@ -1506,6 +1409,9 @@ fn track_row(app: &mut AulosApp, i: usize, cx: &mut Context<AulosApp>) -> AnyEle
             .size(dp(if touch { 36.0 } else { 24.0 }))
             .rounded(dp(radius::SM))
             .cursor_pointer()
+            .tooltip(tip(remove_name.clone()))
+            .role(Role::Button)
+            .aria_label(remove_name)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |app, _, _, cx| {
                 if let Some(idx) = playlist_index(app, &id) {
@@ -1516,7 +1422,7 @@ fn track_row(app: &mut AulosApp, i: usize, cx: &mut Context<AulosApp>) -> AnyEle
             .child(
                 div()
                     .when(!touch, |d| {
-                        d.invisible().group_hover("playlist-row", |s| s.visible())
+                        d.invisible().group_hover("trk", |s| s.visible())
                     })
                     .child(icon(Icon::X, 13.0, false, pal.text_3)),
             )
@@ -1535,13 +1441,13 @@ fn track_row(app: &mut AulosApp, i: usize, cx: &mut Context<AulosApp>) -> AnyEle
             .child(
                 div()
                     .when(!touch, |d| {
-                        d.invisible().group_hover("playlist-row", |s| s.visible())
+                        d.invisible().group_hover("trk", |s| s.visible())
                     })
                     .child(icon(Icon::DotsSixVertical, 14.0, false, pal.text_3)),
             )
             .child(
                 reorder.handle("playlist-grip", i, move |from, slot, _, cx| {
-                    if let Some(to) = super::drop_target(from, slot) {
+                    if let Some(to) = drop_target(from, slot) {
                         this.update(cx, |app, cx| {
                             if let Some(idx) = playlist_index(app, &id) {
                                 let effect = app.session.move_playlist_track(idx, from, to);
@@ -1553,118 +1459,53 @@ fn track_row(app: &mut AulosApp, i: usize, cx: &mut Context<AulosApp>) -> AnyEle
             )
     });
 
-    let menu_track = track.clone();
     let click_sel = sel.clone();
-    let drop_id = plain_id.clone().unwrap_or_default();
-    let mut row = div()
-        .id(("playlist-row", i))
-        .group("playlist-row")
-        .relative()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(dp(12.0))
-        .h(dp(ROW_H))
-        .pl(dp(8.0))
-        .pr(dp(8.0))
-        .rounded(dp(6.0))
-        .cursor_pointer()
-        .on_context_menu(cx.entity(), move |app, _| {
-            menus::track_menu(app, &menu_track, None)
-        })
-        .on_click(cx.listener(move |app, _, _, cx| {
+    let mut row = cover_track_row(
+        app,
+        cx,
+        ("playlist-row", i),
+        &track,
+        (i + 1).to_string(),
+        track.artist.clone(),
+        cols,
+        current,
+        selected,
+        move |app, _, _, cx| {
             app.views.playlists.row_sel = Some(i);
             play(app, &click_sel, false, Some(i), cx);
-        }))
-        .children(grip)
-        .child(reorder.row_probe(i))
-        .child(num)
-        .child(cover(image, 32.0, 4.0, &key, pal))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(dp(13.0))
-                .text_color(pal.text_2)
-                .child(title),
-        )
-        .children(stars)
-        .child(
-            div()
-                .flex_none()
-                .w(dp(54.0))
-                .children(Quality::of(&track).map(|q| quality_badge(q, pal))),
-        )
-        .child(
-            div()
-                .flex_none()
-                .w(dp(44.0))
-                .flex()
-                .justify_end()
-                .font_family(font_mono())
-                .text_size(dp(12.0))
-                .text_color(pal.text_2)
-                .child(format_duration(track.duration.as_secs())),
-        )
-        .children(remove);
-    row = if current {
-        row.bg(accent.row_tint)
-    } else if selected {
-        row.bg(pal.row_sel)
-    } else {
-        row.hover(move |s| s.bg(pal.hover))
-    };
-
+        },
+    )
+    .height(ROW_H);
+    if let Some(grip) = grip {
+        row = row.leading(grip);
+    }
+    if let Some(remove) = remove {
+        row = row.trailing(remove);
+    }
     if !editing.reorder {
         return row.into_any_element();
     }
-    let row = row
-        .when(lifted, |d| d.opacity(0.45))
-        .when_some(target.filter(|over| *over == i), |d, _| {
-            // The finger is over this row: a line on the side the lifted row would land.
-            let d = d.border_color(accent.fill);
-            if reorder.from().is_some_and(|from| from > i) {
-                d.border_t_2()
-            } else {
-                d.border_b_2()
-            }
-        })
-        .drag_over::<RowDrag>(move |s, drag, _, _| {
-            if drag.list != DRAG_LIST || drag.from == i {
-                return s;
-            }
-            // The row lands where this one is: a line on the side it goes to.
-            let s = s.border_color(accent.fill);
-            if drag.from > i {
-                s.border_t_2()
-            } else {
-                s.border_b_2()
-            }
-        })
-        .on_drop::<RowDrag>(move |drag, _, cx| {
-            if drag.list != DRAG_LIST {
-                return;
-            }
-            let slot = if drag.from < i { i + 1 } else { i };
-            if let Some(to) = super::drop_target(drag.from, slot) {
-                let (from, id) = (drag.from, drop_id.clone());
+    let drop_id = plain_id.unwrap_or_default();
+    let label = track.title.clone().into();
+    row.decorate(move |row| {
+        reorderable(
+            row.child(reorder.row_probe(i)),
+            DRAG_LIST,
+            i,
+            label,
+            &reorder,
+            accent,
+            move |from, to, cx| {
                 this.update(cx, |app, cx| {
-                    if let Some(idx) = playlist_index(app, &id) {
+                    if let Some(idx) = playlist_index(app, &drop_id) {
                         let effect = app.session.move_playlist_track(idx, from, to);
                         app.run(effect, cx);
                     }
                 });
-            }
-        });
-    draggable(
-        row,
-        RowDrag {
-            list: DRAG_LIST,
-            from: i,
-            label: track.title.clone().into(),
-        },
-    )
+            },
+        )
+    })
+    .into_any_element()
 }
 
 // ---------------------------------------------------------------------------

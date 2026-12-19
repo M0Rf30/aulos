@@ -4,7 +4,6 @@
 
 use std::sync::Arc;
 
-use aulos_core::format::format_duration;
 use aulos_core::library::Track;
 use aulos_core::library::quality::AudioQuality;
 use gpui::ColorExt as _;
@@ -15,13 +14,11 @@ use gpui::{
     point, px,
 };
 
-use super::badge::quality_badge;
 use super::icon::{Icon, icon};
-use super::popup::ContextMenuExt;
 use super::track_row::{Columns, Phone, TrackRow};
 use crate::app::AulosApp;
 use crate::overlay::{Menu, MenuAnchor};
-use crate::theme::{Accent, FiguresExt, Palette, Quality, dp, font_mono, radius};
+use crate::theme::{FiguresExt, Palette, Quality, dp, font_mono, radius};
 use crate::views::menus;
 
 /// The tier badge of an album (`None` when unknown).
@@ -266,24 +263,31 @@ pub fn scanning_banner(app: &AulosApp, idle_text: &str) -> AnyElement {
                     .bg(pal.reed),
             )
             .into_any_element(),
-        None => track
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .h_full()
-                    .w(relative(0.25))
-                    .rounded(dp(2.0))
-                    .bg(pal.reed)
-                    .with_animation(
-                        "scan-sweep",
-                        Animation::new(std::time::Duration::from_millis(1250))
-                            .repeat()
-                            .with_easing(ease_in_out),
-                        |el, t| el.left(relative(-0.25 + 1.25 * t)),
-                    ),
-            )
-            .into_any_element(),
+        None => {
+            let sweep = div()
+                .absolute()
+                .top_0()
+                .h_full()
+                .w(relative(0.25))
+                .rounded(dp(2.0))
+                .bg(pal.reed);
+            // With motion reduced the block rests in the middle instead of sweeping.
+            if app.session.config.config.reduce_motion {
+                track.child(sweep.left(relative(0.375))).into_any_element()
+            } else {
+                track
+                    .child(
+                        sweep.with_animation(
+                            "scan-sweep",
+                            Animation::new(std::time::Duration::from_millis(1250))
+                                .repeat()
+                                .with_easing(ease_in_out),
+                            |el, t| el.left(relative(-0.25 + 1.25 * t)),
+                        ),
+                    )
+                    .into_any_element()
+            }
+        }
     };
     div()
         .flex()
@@ -346,21 +350,12 @@ pub fn current_key(app: &AulosApp) -> Option<String> {
     app.session.playback.current_track.as_ref().map(|t| t.key())
 }
 
-type RowClick = dyn Fn(&mut AulosApp, &ClickEvent, &mut Window, &mut Context<AulosApp>);
-
-/// A track row wired to the session: the heart, the stars, the "…" and right-click menu act on
-/// `track`; `on_click` decides what a click on the row does (usually select + play).
-#[allow(clippy::too_many_arguments)]
-pub fn track_row(
-    app: &mut AulosApp,
+/// Gives `row` the handlers of a library row: the heart, the stars, the "…" and the right-click
+/// menu act on `track`, and `on_click` decides what a click on the row does.
+fn wire(
+    row: TrackRow,
     cx: &mut Context<AulosApp>,
-    id: impl Into<ElementId>,
     track: &Arc<Track>,
-    number: String,
-    cols: Columns,
-    height: f32,
-    current: bool,
-    selected: bool,
     on_click: impl Fn(&mut AulosApp, &ClickEvent, &mut Window, &mut Context<AulosApp>) + 'static,
 ) -> TrackRow {
     let this = cx.entity();
@@ -396,10 +391,34 @@ pub fn track_row(
             cx.stop_propagation();
         }
     };
-    let on_click: Box<RowClick> = Box::new(on_click);
+    row.on_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
+        on_click(app, event, window, cx);
+    }))
+    .on_favorite(favorite)
+    .on_rate(rate)
+    .on_more(more)
+    .on_context_menu(context)
+}
+
+/// A track row wired to the session (see [`wire`]): the table row on desktop layouts, the
+/// two-line row on phones. `on_click` decides what a click on the row does (usually select +
+/// play).
+#[allow(clippy::too_many_arguments)]
+pub fn track_row(
+    app: &mut AulosApp,
+    cx: &mut Context<AulosApp>,
+    id: impl Into<ElementId>,
+    track: &Arc<Track>,
+    number: String,
+    cols: Columns,
+    height: f32,
+    current: bool,
+    selected: bool,
+    on_click: impl Fn(&mut AulosApp, &ClickEvent, &mut Window, &mut Context<AulosApp>) + 'static,
+) -> TrackRow {
     let phone = app.compact().then(|| {
         let pal = app.pal;
-        let (thumb, subtitle) = match cols.phone {
+        match cols.phone {
             Phone::Cover => {
                 let key = track.cover_key();
                 let image = app.covers.thumb(&key, &app.session.library.covers, cx);
@@ -410,36 +429,35 @@ pub fn track_row(
                     &key,
                     pal,
                 );
-                let subtitle = match (track.artist.is_empty(), track.album.is_empty()) {
-                    (false, false) => format!("{} \u{00B7} {}", track.artist, track.album),
-                    (true, _) => track.album.clone(),
-                    (_, true) => track.artist.clone(),
-                };
-                (Some(thumb.into_any_element()), subtitle)
+                (Some(thumb.into_any_element()), by_and_from(track))
             }
             Phone::Numbered => (None, track.artist.clone()),
-        };
-        (thumb, subtitle)
+        }
     });
     let row = TrackRow::new(id, track, number, cols, app.pal, app.accent);
     let row = match phone {
         Some((thumb, subtitle)) => row.phone(thumb, subtitle),
         None => row,
     };
-    row.height(height)
-        .current(current)
-        .selected(selected)
-        .on_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
-            on_click(app, event, window, cx);
-        }))
-        .on_favorite(favorite)
-        .on_rate(rate)
-        .on_more(more)
-        .on_context_menu(context)
+    wire(
+        row.height(height).current(current).selected(selected),
+        cx,
+        track,
+        on_click,
+    )
 }
 
-/// One 44 dp row with the cover (genre and artist detail): number, cover, title and subtitle,
-/// optionally the album, quality, "…" and duration.
+/// "Artist · Album", or whichever of the two the track has.
+fn by_and_from(track: &Track) -> String {
+    match (track.artist.is_empty(), track.album.is_empty()) {
+        (false, false) => format!("{} \u{00B7} {}", track.artist, track.album),
+        (true, _) => track.album.clone(),
+        (_, true) => track.artist.clone(),
+    }
+}
+
+/// A 44 dp row with the cover (genre and artist detail, see [`TrackRow::media`]): number, cover,
+/// title and `subtitle`, then what `cols` asks for (album, stars, quality), "…" and duration.
 #[allow(clippy::too_many_arguments)]
 pub fn cover_track_row(
     app: &mut AulosApp,
@@ -448,154 +466,19 @@ pub fn cover_track_row(
     track: &Arc<Track>,
     number: String,
     subtitle: String,
-    album_col: bool,
+    cols: Columns,
     current: bool,
     selected: bool,
     on_click: impl Fn(&mut AulosApp, &ClickEvent, &mut Window, &mut Context<AulosApp>) + 'static,
-) -> Stateful<Div> {
-    let (pal, accent): (Palette, Accent) = (app.pal, app.accent);
+) -> TrackRow {
     let key = track.cover_key();
     let image = app.covers.thumb(&key, &app.session.library.covers, cx);
-    let thumb = super::cover::cover(image, 36.0, radius::XS, &key, pal);
-    let this = cx.entity();
-    let menu_track = track.clone();
-    let more_track = track.clone();
-    let more_this = this.clone();
-
-    let lead = if current {
-        div()
-            .flex()
-            .justify_end()
-            .child(icon(Icon::MusicNotesSimple, 13.0, true, accent.fill))
-            .into_any_element()
-    } else {
-        div()
-            .relative()
-            .flex()
-            .justify_end()
-            .child(
-                div()
-                    .font_family(font_mono())
-                    .text_size(dp(12.0))
-                    .text_color(pal.text_3)
-                    .group_hover("crow", |s| s.invisible())
-                    .child(number),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .right_0()
-                    .invisible()
-                    .group_hover("crow", |s| s.visible())
-                    .child(icon(Icon::Play, 12.0, true, pal.text)),
-            )
-            .into_any_element()
-    };
-
-    let more = div()
-        .id("more")
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(dp(24.0))
-        .rounded(dp(12.0))
-        .invisible()
-        .group_hover("crow", |s| s.visible())
-        .cursor_pointer()
-        .hover(move |s| s.bg(pal.text.opacity(0.1)))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(move |event: &ClickEvent, window, cx| {
-            let at = event.position();
-            more_this.update(cx, |app, cx| {
-                let menu = menus::track_menu(app, &more_track, None);
-                app.open_menu(menu, MenuAnchor::At(at), window, cx);
-            });
-        })
-        .child(icon(Icon::DotsThree, 16.0, false, pal.text_3));
-
-    let mut row = div()
-        .id(id)
-        .group("crow")
-        .flex()
-        .flex_row()
-        .items_center()
-        .flex_none()
-        .w_full()
-        .h(dp(44.0))
-        .px(dp(8.0))
-        .gap(dp(if album_col { 12.0 } else { 10.0 }))
-        .rounded(dp(radius::SM))
-        .cursor_pointer()
-        .child(div().flex_none().w(dp(24.0)).child(lead))
-        .child(thumb)
-        .child(
-            div()
-                .flex_1()
-                .flex_basis(gpui::relative(0.0))
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(dp(13.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(if current { accent.text } else { pal.text })
-                        .child(track.title.clone()),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(dp(12.0))
-                        .text_color(pal.text_2)
-                        .child(subtitle),
-                ),
-        );
-    if album_col {
-        row = row.child(
-            div()
-                .flex_1()
-                .flex_basis(gpui::relative(0.0))
-                .min_w_0()
-                .truncate()
-                .text_size(dp(13.0))
-                .text_color(pal.text_2)
-                .child(track.album.clone()),
-        );
-    }
-    row = row
-        .child(
-            div()
-                .flex_none()
-                .w(dp(54.0))
-                .children(Quality::of(track).map(|q| quality_badge(q, pal))),
-        )
-        .child(more)
-        .child(
-            div()
-                .flex_none()
-                .w(dp(44.0))
-                .flex()
-                .justify_end()
-                .font_family(font_mono())
-                .text_size(dp(12.0))
-                .text_color(pal.text_2)
-                .child(format_duration(track.duration.as_secs())),
-        );
-    row = if current {
-        row.bg(accent.row_tint)
-    } else if selected {
-        row.bg(pal.row_sel)
-    } else {
-        row.hover(move |s| s.bg(pal.hover))
-    };
-    row.on_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
-        on_click(app, event, window, cx);
-    }))
-    .on_context_menu_rounded(this, radius::SM, move |app, _| {
-        menus::track_menu(app, &menu_track, None)
-    })
+    let thumb = super::cover::cover(image, 36.0, radius::XS, &key, app.pal);
+    let row = TrackRow::new(id, track, number, cols, app.pal, app.accent)
+        .media(thumb.into_any_element(), subtitle)
+        .current(current)
+        .selected(selected);
+    wire(row, cx, track, on_click)
 }
 
 /// A round artist picture: the photo when one is loaded, else the initial over its gradient.

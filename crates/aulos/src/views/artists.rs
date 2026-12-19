@@ -20,9 +20,9 @@ use crate::overlay::MenuAnchor;
 use crate::route::Route;
 use crate::theme::{dp, font_mono, lerp_color, radius};
 use crate::widgets::{
-    Chip, ContextMenuExt, EmptyState, Icon, IconButton, Pill, PillKind, avatar, cover, cover_scrim,
-    cover_track_row, current_key, hero_gradient, icon, more_trigger, phone_more, play_disc,
-    scanning_banner, section_title, seed_colors, skeleton, title_count,
+    Chip, Columns, ContextMenuExt, EmptyState, Icon, IconButton, Pill, PillKind, avatar, cover,
+    cover_scrim, cover_track_row, current_key, hero_gradient, icon, more_trigger, phone_more,
+    play_disc, scanning_banner, section_title, seed_colors, skeleton, title_count,
 };
 
 /// Height of the tinted hero gradient on detail pages.
@@ -970,7 +970,7 @@ fn top_tracks(app: &mut AulosApp, idx: usize, cx: &mut Context<AulosApp>) -> Any
             track,
             (i + 1).to_string(),
             track.album.clone(),
-            false,
+            Columns::media(false, false),
             current.as_deref().is_some_and(|k| track.has_key(k)),
             selected.as_deref().is_some_and(|k| track.has_key(k)),
             move |app, _, _, cx| {

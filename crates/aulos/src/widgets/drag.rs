@@ -10,18 +10,22 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, ElementId, IntoElement, ParentElement,
-    Pixels, Render, SharedString, StatefulInteractiveElement, Styled, TouchPhase, Window, canvas,
-    div, px,
+    AnyElement, App, AppContext as _, Bounds, Context, DragMoveEvent, ElementId,
+    InteractiveElement, IntoElement, ListState, ParentElement, Pixels, Render, SharedString,
+    StatefulInteractiveElement, Styled, TouchPhase, Window, canvas, div, px,
 };
 
 use super::gesture;
-use crate::theme::{ThemeExt, dp, font, radius};
+use crate::theme::{Accent, ThemeExt, dp, font, radius};
 
 /// How close to the list's top or bottom edge (dp) a dragged finger starts scrolling it.
 const EDGE: f32 = 56.0;
 /// The scroll step (dp per frame) with the finger at the very edge.
 const EDGE_STEP: f32 = 14.0;
+
+/// Edge zone (dp) and scroll step (dp per move event) of a mouse drag near a list's edge.
+const DRAG_EDGE: f32 = 36.0;
+const DRAG_STEP: f32 = 12.0;
 
 /// What travels while a row is dragged: where it came from and what to show.
 #[derive(Clone, Debug)]
@@ -66,10 +70,117 @@ where
     .into_any_element()
 }
 
-/// The insertion slot (for `views::drop_target`) of a row dragged from `from` and let go over
+/// The insertion slot (for [`drop_target`]) of a row dragged from `from` and let go over
 /// the row `over`: after it when moving down, before it when moving up.
 pub fn drop_slot(from: usize, over: usize) -> usize {
     if from < over { over + 1 } else { over }
+}
+
+/// The index a dragged row ends up at when it is dropped into insert `slot` (the gap before row
+/// `slot`; `n` is the gap after the last row), or `None` when the drop leaves it where it was.
+/// Removing the row first shifts every later slot down by one.
+pub fn drop_target(from: usize, slot: usize) -> Option<usize> {
+    let to = if slot > from { slot - 1 } else { slot };
+    (to != from).then_some(to)
+}
+
+/// Whether a row dragged from `from` and let go on row `over` lands below it (moving down) rather
+/// than above it: the side of `over` that gets the drop line.
+pub fn lands_below(from: usize, over: usize) -> bool {
+    from < over
+}
+
+/// Makes `row` (row `index` of the reorderable list `list`) draggable and a drop target, and
+/// marks the drop: the lifted row dims and a line in the accent colour shows on the side of the
+/// row it would land on, for a mouse drag ([`RowDrag`]) and for a touch reorder (`reorder`).
+/// `on_move(from, to)` is called with the indices of the move once a row is dropped (a drop that
+/// would not move it is not reported).
+pub fn reorderable<E>(
+    row: E,
+    list: &'static str,
+    index: usize,
+    label: SharedString,
+    reorder: &TouchReorder,
+    accent: Accent,
+    on_move: impl Fn(usize, usize, &mut App) + 'static,
+) -> AnyElement
+where
+    E: StatefulInteractiveElement + InteractiveElement + Styled + IntoElement + 'static,
+{
+    let lifted = reorder.from() == Some(index);
+    let touch_over = reorder.over().filter(|over| *over == index && !lifted);
+    let touch_from = reorder.from();
+    let fill = accent.fill;
+    let row = if lifted { row.opacity(0.45) } else { row };
+    let row = match (touch_over, touch_from) {
+        (Some(_), Some(from)) => {
+            let row = row.border_color(fill);
+            if lands_below(from, index) {
+                row.border_b_2()
+            } else {
+                row.border_t_2()
+            }
+        }
+        _ => row,
+    };
+    let row = row
+        .drag_over::<RowDrag>(move |style, drag, _, _| {
+            if drag.list != list || drag.from == index {
+                return style;
+            }
+            let style = style.border_color(fill);
+            if lands_below(drag.from, index) {
+                style.border_b_2()
+            } else {
+                style.border_t_2()
+            }
+        })
+        .on_drop::<RowDrag>(move |drag, _, cx| {
+            if drag.list != list {
+                return;
+            }
+            if let Some(to) = drop_target(drag.from, drop_slot(drag.from, index)) {
+                on_move(drag.from, to, cx);
+            }
+        });
+    draggable(
+        row,
+        RowDrag {
+            list,
+            from: index,
+            label,
+        },
+    )
+}
+
+/// Scrolls `list` while a row of `drag_list` is dragged near its top or bottom edge: set on the
+/// list's container.
+pub fn auto_scroll<T, E>(
+    container: E,
+    drag_list: &'static str,
+    list: ListState,
+    cx: &mut Context<T>,
+) -> E
+where
+    T: 'static,
+    E: InteractiveElement,
+{
+    container.on_drag_move::<RowDrag>(cx.listener(
+        move |_: &mut T, event: &DragMoveEvent<RowDrag>, window, cx| {
+            if event.drag(cx).list != drag_list {
+                return;
+            }
+            let edge = dp(DRAG_EDGE).to_pixels(window.rem_size());
+            let step = dp(DRAG_STEP).to_pixels(window.rem_size());
+            let y = event.event.position.y;
+            if y < event.bounds.top() + edge {
+                list.scroll_by(-step);
+            } else if y > event.bounds.bottom() - edge {
+                list.scroll_by(step);
+            }
+            cx.notify();
+        },
+    ))
 }
 
 #[derive(Default)]
@@ -199,7 +310,58 @@ impl TouchReorder {
 
 #[cfg(test)]
 mod tests {
-    use super::drop_slot;
+    use super::{drop_slot, drop_target, lands_below};
+
+    /// Applies the move the way `Vec`-backed lists (queue, playlists) do.
+    fn dropped(rows: &[char], from: usize, over: usize) -> Vec<char> {
+        let mut v = rows.to_vec();
+        if let Some(to) = drop_target(from, drop_slot(from, over)) {
+            let row = v.remove(from);
+            v.insert(to, row);
+        }
+        v
+    }
+
+    #[test]
+    fn dropping_on_a_row_lands_on_the_side_the_line_shows() {
+        let rows = ['a', 'b', 'c', 'd'];
+        // Down: after the row, and the line is below it.
+        assert_eq!(dropped(&rows, 0, 2), ['b', 'c', 'a', 'd']);
+        assert!(lands_below(0, 2));
+        // Up: before the row, and the line is above it.
+        assert_eq!(dropped(&rows, 3, 1), ['a', 'd', 'b', 'c']);
+        assert!(!lands_below(3, 1));
+        // The last row can be dropped past the end.
+        assert_eq!(dropped(&rows, 0, 3), ['b', 'c', 'd', 'a']);
+    }
+
+    #[test]
+    fn dropping_beside_itself_is_not_a_move() {
+        assert_eq!(drop_target(2, 2), None);
+        assert_eq!(drop_target(2, 3), None);
+        assert_eq!(drop_target(0, 0), None);
+        let rows = ['a', 'b', 'c'];
+        assert_eq!(dropped(&rows, 1, 1), rows);
+        // The next row's neighbour slot is the same place.
+        assert_eq!(dropped(&rows, 1, 2).first(), Some(&'a'));
+    }
+
+    #[test]
+    fn dropping_into_a_slot_lands_the_row_there() {
+        let rows = ['a', 'b', 'c', 'd'];
+        let at = |from, slot| {
+            let mut v = rows.to_vec();
+            if let Some(to) = drop_target(from, slot) {
+                let row = v.remove(from);
+                v.insert(to, row);
+            }
+            v
+        };
+        assert_eq!(at(0, 3), ['b', 'c', 'a', 'd']);
+        assert_eq!(at(0, 4), ['b', 'c', 'd', 'a']);
+        assert_eq!(at(3, 0), ['d', 'a', 'b', 'c']);
+        assert_eq!(at(2, 1), ['a', 'c', 'b', 'd']);
+    }
 
     #[test]
     fn dropping_down_lands_after_the_row() {
