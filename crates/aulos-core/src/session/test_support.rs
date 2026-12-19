@@ -8,7 +8,8 @@
 
 use super::{
     ARTIST_INFO_CONCURRENCY, ArtistInfoState, ConfigState, ConvertState, EqualizerState, IconState,
-    PlaybackState, PlaylistsState, ProvidersState, QueueMemory, RadioState, Session,
+    MaintenanceState, PlaybackState, PlaylistsState, ProvidersState, QueueMemory, RadioState,
+    Session,
 };
 use crate::config::Config;
 use crate::library::artist_info::ArtistInfoStore;
@@ -133,6 +134,7 @@ fn session_with(config_path: Option<PathBuf>, config: Config) -> Session {
         convert: ConvertState::new(),
         tagger: TaggerState::new(),
         properties: PropertiesState::default(),
+        maintenance: MaintenanceState::default(),
         config: ConfigState::new(config_path, config),
     }
 }

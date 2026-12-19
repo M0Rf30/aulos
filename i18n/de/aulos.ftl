@@ -1325,9 +1325,37 @@ settings-folder-tracks-repick =
        *[other] { $count } Titel · Ordner erneut auswählen, um sie abzuspielen
     }
 settings-folder-unavailable = Nicht verfügbar · offline übersprungen, nicht entfernt
+settings-folder-result-nested = Als Teil von { $parent } durchsucht
+settings-folder-result-empty = Keine Musikdateien gefunden, daher wurde nichts entfernt
+settings-folder-result-mostly-gone = { $gone } von { $known } Titeln wurden nicht gefunden. Noch wurde nichts entfernt: Zum Bestätigen erneut durchsuchen
+settings-folder-result-incomplete = Ein Teil dieses Ordners konnte nicht gelesen werden, daher wurde nichts entfernt
+settings-folder-result-unreadable = { $count } Dateien konnten nicht gelesen werden
+settings-folder-result-changes = Letzter Scan: { $added } neu, { $updated } geändert, { $moved } verschoben, { $missing } fehlend
 settings-folder-add = Ordner hinzufügen
 settings-folder-path-hint = …oder Pfad eingeben
 settings-folder-add-path = Hinzufügen
+settings-missing-title = Fehlende Dateien
+settings-missing-note = Titel, deren Datei nicht gefunden wird, sind ausgeblendet. Favoriten, Bewertungen und Playlist-Plätze bleiben erhalten, falls die Datei zurückkommt.
+settings-missing-count = Fehlende Titel: { $count }
+settings-missing-none = Es fehlen keine Titel
+settings-missing-more = …und { $count } weitere
+settings-missing-purge = Alle fehlenden entfernen
+settings-missing-purged = Fehlende Titel entfernt: { $count }
+settings-data-title = Deine Daten
+settings-data-note = Favoriten, Bewertungen, Wiedergaben und Playlists liegen in der Bibliotheksdatenbank.
+settings-data-backup = Bibliothek sichern…
+settings-data-backup-title = Bibliothek sichern
+settings-data-export = Favoriten und Playlists exportieren…
+settings-data-export-title = Favoriten und Playlists exportieren
+settings-data-import = Importieren…
+settings-data-import-title = Favoriten und Playlists importieren
+settings-data-filter-db = Bibliotheks-Backup
+settings-data-filter-json = Aulos-Daten
+settings-data-filter-any = Aulos-Daten oder Bibliotheks-Backup
+settings-data-backed-up = Bibliothek gesichert in { $path }
+settings-data-exported = { $tracks } Titel und { $playlists } Playlists exportiert nach { $path }
+settings-data-imported = { $favourites } Favoriten, { $ratings } Bewertungen, { $plays } Wiedergaben und { $playlists } Playlists importiert. Nicht in dieser Bibliothek: { $unmatched }
+settings-data-failed = { $reason }
 settings-watch-title = Auf Änderungen achten
 settings-watch-desc = Automatisch neu scannen, wenn sich Dateien in deinen Musikordnern ändern.
 settings-artist-tags-heading = Künstler-Tags
@@ -1663,6 +1691,8 @@ viz-search-presets =
 viz-no-match = Kein Preset gefunden
 
 # overlays
+library-database = Bibliotheksdatenbank
+library-database-recovered = Die Bibliotheksdatenbank war beschädigt ({ $reason }). Sie wurde als { $file } aufbewahrt und eine neue, leere wurde angelegt. Füge deine Ordner erneut hinzu und hole Favoriten, Bewertungen und Playlists dann aus dem letzten Backup in { $backups } zurück: Einstellungen › Bibliothek › Deine Daten › Importieren.
 overlays-connect-title = { $provider } ist nicht erreichbar
 overlays-connect-attempts =
     { $count ->

@@ -16,9 +16,9 @@
 
 use super::LibraryDb;
 use super::Track;
-use super::compilations;
+use super::db::track_columns;
 use rusqlite::{ToSql, params};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::time::Duration;
 
 /// Provider whose tracks live in the library database.
@@ -217,7 +217,7 @@ pub fn exclude_albums(picks: &mut Vec<AlbumRef>, exclude: &[AlbumRef], limit: us
 
 /// Leading columns every album query selects (the album identity and its
 /// year); the caller appends a play count and a timestamp column.
-const ALBUM_COLUMNS: &str = "t.album_artist, t.album, MAX(t.year)";
+const ALBUM_COLUMNS: &str = "t.group_artist, t.album, MAX(t.year)";
 
 impl LibraryDb {
     /// Record one play of `track_id` at `played_at` (Unix seconds).
@@ -279,12 +279,7 @@ impl LibraryDb {
         Ok(())
     }
 
-    fn query_albums(
-        &self,
-        provider: &str,
-        sql: &str,
-        params: &[&dyn ToSql],
-    ) -> Result<Vec<AlbumRef>, String> {
+    fn query_albums(&self, sql: &str, params: &[&dyn ToSql]) -> Result<Vec<AlbumRef>, String> {
         let mut stmt = self
             .conn
             .prepare(sql)
@@ -300,94 +295,24 @@ impl LibraryDb {
                 })
             })
             .map_err(|e| format!("Album query error: {e}"))?;
-        let mut albums = rows
+        let albums = rows
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| format!("Album row error: {e}"))?;
-        self.merge_compilations(provider, &mut albums)?;
         Ok(albums)
-    }
-
-    /// Re-keys `albums` the way the in-memory library does
-    /// ([`compilations::group_compilations`]): the SQL groups by the stored
-    /// `album_artist`, which splits a compilation into one card per artist.
-    /// Rows of one compilation collapse into a single "Various Artists"
-    /// entry, at the first one's position.
-    fn merge_compilations(&self, provider: &str, albums: &mut Vec<AlbumRef>) -> Result<(), String> {
-        let mut stmt = self
-            .conn
-            .prepare_cached(
-                "SELECT id, path, title, artist, album_artist, album, genre,
-                        track_number, disc_number, year, duration_ms, bitrate, sample_rate,
-                        provider, provider_track_id, is_favorite, rating, rg_track_gain,
-                        rg_album_gain, bit_depth, release_type, added_at, favorited_at, suffix
-                 FROM tracks
-                 WHERE provider = ?1 AND album IN (
-                     SELECT album FROM tracks WHERE provider = ?1 AND album != ''
-                     GROUP BY album HAVING COUNT(DISTINCT artist) >= ?2)",
-            )
-            .map_err(|e| format!("Compilation query error: {e}"))?;
-        let mut candidates = stmt
-            .query_map(
-                params![provider, compilations::MIN_COMPILATION_ARTISTS as i64],
-                Self::row_to_track,
-            )
-            .map_err(|e| format!("Compilation query error: {e}"))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| format!("Compilation row error: {e}"))?;
-        if candidates.is_empty() {
-            return Ok(());
-        }
-        compilations::group_compilations(&mut candidates);
-        let names: HashSet<&str> = candidates
-            .iter()
-            .filter(|t| compilations::is_various_artists(&t.album_artist))
-            .map(|t| t.album.as_str())
-            .collect();
-
-        let mut merged: Vec<AlbumRef> = Vec::with_capacity(albums.len());
-        for mut a in albums.drain(..) {
-            if names.contains(a.name.as_str()) {
-                a.artist = compilations::VARIOUS_ARTISTS.to_owned();
-            }
-            match merged
-                .iter_mut()
-                .find(|m| m.artist == a.artist && m.name == a.name)
-            {
-                Some(m) => {
-                    m.year = m.year.max(a.year);
-                    m.plays += a.plays;
-                    m.timestamp = m.timestamp.max(a.timestamp);
-                }
-                None => merged.push(a),
-            }
-        }
-        *albums = merged;
-        Ok(())
     }
 
     /// Distinct tracks, most recently played first.
     pub fn recently_played_tracks(&self, provider: &str, limit: u32) -> Result<Vec<Track>, String> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT t.id, t.path, t.title, t.artist, t.album_artist, t.album, t.genre,
-                        t.track_number, t.disc_number, t.year, t.duration_ms, t.bitrate,
-                        t.sample_rate, t.provider, t.provider_track_id, t.is_favorite,
-                        t.rating, t.rg_track_gain, t.rg_album_gain, t.bit_depth,
-                        t.release_type, t.added_at, t.favorited_at, t.suffix
-                 FROM tracks t
-                 JOIN (SELECT track_id, MAX(played_at) AS lp, MAX(id) AS mid
-                       FROM play_history GROUP BY track_id) h ON h.track_id = t.id
-                 WHERE t.provider = ?1
-                 ORDER BY h.lp DESC, h.mid DESC
-                 LIMIT ?2",
-            )
-            .map_err(|e| format!("Recent tracks query error: {e}"))?;
-        let rows = stmt
-            .query_map(params![provider, limit], Self::row_to_track)
-            .map_err(|e| format!("Recent tracks query error: {e}"))?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(|e| format!("Row decode error: {e}"))
+        let sql = format!(
+            "SELECT {} FROM tracks t
+             JOIN (SELECT track_id, MAX(played_at) AS lp, MAX(id) AS mid
+                   FROM play_history GROUP BY track_id) h ON h.track_id = t.id
+             WHERE t.provider = ?1 AND t.missing_since = 0
+             ORDER BY h.lp DESC, h.mid DESC
+             LIMIT ?2",
+            track_columns!("t.")
+        );
+        self.query_tracks(&sql, &[&provider, &limit], "Recent tracks query")
     }
 
     /// Albums ordered by their most recent play.
@@ -399,12 +324,12 @@ impl LibraryDb {
         let sql = format!(
             "SELECT {ALBUM_COLUMNS}, COUNT(h.id), MAX(h.played_at)
              FROM play_history h JOIN tracks t ON t.id = h.track_id
-             WHERE t.provider = ?1 AND t.album != ''
-             GROUP BY t.album_artist, t.album
+             WHERE t.provider = ?1 AND t.missing_since = 0 AND t.album != ''
+             GROUP BY t.group_artist, t.album
              ORDER BY MAX(h.played_at) DESC, MAX(h.id) DESC
              LIMIT ?2"
         );
-        self.query_albums(provider, &sql, &[&provider, &limit])
+        self.query_albums(&sql, &[&provider, &limit])
     }
 
     /// Albums ranked by how often they were played since `since` (Unix
@@ -420,16 +345,16 @@ impl LibraryDb {
         let sql = format!(
             "SELECT {ALBUM_COLUMNS}, COUNT(h.id), MAX(h.played_at)
              FROM play_history h JOIN tracks t ON t.id = h.track_id
-             WHERE t.provider = ?1 AND t.album != '' AND h.played_at >= ?2
-             GROUP BY t.album_artist, t.album
+             WHERE t.provider = ?1 AND t.missing_since = 0 AND t.album != '' AND h.played_at >= ?2
+             GROUP BY t.group_artist, t.album
              ORDER BY CAST(COUNT(h.id) AS REAL) /
                       (SELECT COUNT(*) FROM tracks t2
-                        WHERE t2.provider = t.provider
-                          AND t2.album_artist = t.album_artist AND t2.album = t.album) DESC,
+                        WHERE t2.provider = t.provider AND t2.missing_since = 0
+                          AND t2.group_artist = t.group_artist AND t2.album = t.album) DESC,
                       COUNT(h.id) DESC, MAX(h.played_at) DESC
              LIMIT ?3"
         );
-        self.query_albums(provider, &sql, &[&provider, &since, &limit])
+        self.query_albums(&sql, &[&provider, &since, &limit])
     }
 
     /// Artists ranked by play count since `since` (`0` for all time).
@@ -444,7 +369,7 @@ impl LibraryDb {
             .prepare(
                 "SELECT COALESCE(NULLIF(t.album_artist, ''), t.artist) AS name, COUNT(h.id)
                  FROM play_history h JOIN tracks t ON t.id = h.track_id
-                 WHERE t.provider = ?1 AND h.played_at >= ?2 AND name != ''
+                 WHERE t.provider = ?1 AND t.missing_since = 0 AND h.played_at >= ?2 AND name != ''
                  GROUP BY name
                  ORDER BY COUNT(h.id) DESC, MAX(h.played_at) DESC
                  LIMIT ?3",
@@ -471,12 +396,12 @@ impl LibraryDb {
         let sql = format!(
             "SELECT {ALBUM_COLUMNS}, 0, MAX(t.added_at)
              FROM tracks t
-             WHERE t.provider = ?1 AND t.album != ''
-             GROUP BY t.album_artist, t.album
-             ORDER BY MAX(t.added_at) DESC, t.album_artist, t.album
+             WHERE t.provider = ?1 AND t.missing_since = 0 AND t.album != ''
+             GROUP BY t.group_artist, t.album
+             ORDER BY MAX(t.added_at) DESC, t.group_artist, t.album
              LIMIT ?2"
         );
-        self.query_albums(provider, &sql, &[&provider, &limit])
+        self.query_albums(&sql, &[&provider, &limit])
     }
 
     /// Albums never played, or not played since `now - REDISCOVER_AFTER_SECS`
@@ -491,13 +416,13 @@ impl LibraryDb {
         let sql = format!(
             "SELECT {ALBUM_COLUMNS}, COUNT(h.id), COALESCE(MAX(h.played_at), 0)
              FROM tracks t LEFT JOIN play_history h ON h.track_id = t.id
-             WHERE t.provider = ?1 AND t.album != ''
-             GROUP BY t.album_artist, t.album
+             WHERE t.provider = ?1 AND t.missing_since = 0 AND t.album != ''
+             GROUP BY t.group_artist, t.album
              HAVING COALESCE(MAX(h.played_at), 0) < ?2
              ORDER BY CASE WHEN COUNT(h.id) = 0 THEN 0 ELSE 1 END, RANDOM()
              LIMIT ?3"
         );
-        self.query_albums(provider, &sql, &[&provider, &cutoff, &limit])
+        self.query_albums(&sql, &[&provider, &cutoff, &limit])
     }
 
     /// Random albums.
@@ -505,12 +430,12 @@ impl LibraryDb {
         let sql = format!(
             "SELECT {ALBUM_COLUMNS}, 0, 0
              FROM tracks t
-             WHERE t.provider = ?1 AND t.album != ''
-             GROUP BY t.album_artist, t.album
+             WHERE t.provider = ?1 AND t.missing_since = 0 AND t.album != ''
+             GROUP BY t.group_artist, t.album
              ORDER BY RANDOM()
              LIMIT ?2"
         );
-        self.query_albums(provider, &sql, &[&provider, &limit])
+        self.query_albums(&sql, &[&provider, &limit])
     }
 
     /// Decades (`1970`, `1980`, …) that have at least one dated album,
@@ -521,8 +446,8 @@ impl LibraryDb {
             .prepare(
                 "SELECT (y / 10) * 10 AS decade, COUNT(*)
                  FROM (SELECT MAX(year) AS y FROM tracks
-                       WHERE provider = ?1 AND album != ''
-                       GROUP BY album_artist, album
+                       WHERE provider = ?1 AND missing_since = 0 AND album != ''
+                       GROUP BY group_artist, album
                        HAVING MAX(year) >= 1900)
                  GROUP BY decade
                  ORDER BY decade",
@@ -548,12 +473,12 @@ impl LibraryDb {
         let sql = format!(
             "SELECT {ALBUM_COLUMNS}, 0, 0
              FROM tracks t
-             WHERE t.provider = ?1 AND t.album != ''
-             GROUP BY t.album_artist, t.album
+             WHERE t.provider = ?1 AND t.missing_since = 0 AND t.album != ''
+             GROUP BY t.group_artist, t.album
              HAVING MAX(t.year) BETWEEN ?2 AND ?3
-             ORDER BY MAX(t.year), t.album_artist, t.album"
+             ORDER BY MAX(t.year), t.group_artist, t.album"
         );
-        self.query_albums(provider, &sql, &[&provider, &from, &to])
+        self.query_albums(&sql, &[&provider, &from, &to])
     }
 
     /// Number of distinct albums for a provider.
@@ -561,8 +486,8 @@ impl LibraryDb {
         self.conn
             .query_row(
                 "SELECT COUNT(*) FROM (SELECT 1 FROM tracks
-                   WHERE provider = ?1 AND album != ''
-                   GROUP BY album_artist, album)",
+                   WHERE provider = ?1 AND missing_since = 0 AND album != ''
+                   GROUP BY group_artist, album)",
                 params![provider],
                 |row| row.get::<_, i64>(0),
             )
@@ -584,31 +509,21 @@ impl LibraryDb {
         since: i64,
         limit: u32,
     ) -> Result<Vec<Track>, String> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT id, path, title, artist, album_artist, album, genre,
-                        track_number, disc_number, year, duration_ms, bitrate, sample_rate,
-                        provider, provider_track_id, is_favorite, rating, rg_track_gain,
-                        rg_album_gain, bit_depth, release_type, added_at, favorited_at, suffix
-                 FROM tracks
-                 WHERE provider = ?1 AND is_favorite = 1 AND favorited_at >= ?2
-                 ORDER BY favorited_at DESC, title COLLATE NOCASE
-                 LIMIT ?3",
-            )
-            .map_err(|e| format!("Favourite tracks query error: {e}"))?;
-        let rows = stmt
-            .query_map(params![provider, since, limit], Self::row_to_track)
-            .map_err(|e| format!("Favourite tracks query error: {e}"))?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(|e| format!("Row decode error: {e}"))
+        let sql = format!(
+            "SELECT {} FROM tracks
+             WHERE provider = ?1 AND is_favorite = 1 AND missing_since = 0 AND favorited_at >= ?2
+             ORDER BY favorited_at DESC, title COLLATE NOCASE
+             LIMIT ?3",
+            track_columns!()
+        );
+        self.query_tracks(&sql, &[&provider, &since, &limit], "Favourite tracks query")
     }
 
     /// Number of favourite tracks of `provider`.
     pub fn favourite_count(&self, provider: &str) -> Result<u32, String> {
         self.conn
             .query_row(
-                "SELECT COUNT(*) FROM tracks WHERE provider = ?1 AND is_favorite = 1",
+                "SELECT COUNT(*) FROM tracks WHERE provider = ?1 AND is_favorite = 1 AND missing_since = 0",
                 params![provider],
                 |row| row.get::<_, i64>(0),
             )
@@ -623,9 +538,9 @@ impl LibraryDb {
         let last: Option<(i64, String, String)> = self
             .conn
             .query_row(
-                "SELECT t.id, t.album_artist, t.album
+                "SELECT t.id, t.group_artist, t.album
                  FROM play_history h JOIN tracks t ON t.id = h.track_id
-                 WHERE t.provider = ?1 AND t.album != ''
+                 WHERE t.provider = ?1 AND t.missing_since = 0 AND t.album != ''
                  ORDER BY h.played_at DESC, h.id DESC
                  LIMIT 1",
                 params![provider],
@@ -639,7 +554,7 @@ impl LibraryDb {
             .conn
             .prepare(
                 "SELECT id FROM tracks
-                 WHERE provider = ?1 AND album_artist = ?2 AND album = ?3
+                 WHERE provider = ?1 AND missing_since = 0 AND group_artist = ?2 AND album = ?3
                  ORDER BY disc_number, track_number, id",
             )
             .map_err(|e| format!("Resume query error: {e}"))?;
@@ -759,7 +674,7 @@ impl LibraryDb {
             .conn
             .prepare(
                 "SELECT id, title, artist, album_artist, album, duration_ms
-                 FROM tracks WHERE provider = ?1",
+                 FROM tracks WHERE provider = ?1 AND missing_since = 0",
             )
             .map_err(|e| format!("Import tracks query error: {e}"))?;
         let rows = stmt
@@ -841,7 +756,7 @@ impl LibraryDb {
     pub fn favorite_artists(&self, provider: &str, limit: u32) -> Result<Vec<String>, String> {
         let sql = format!(
             "SELECT {ARTIST_NAME_EXPR} AS name FROM tracks t
-             WHERE t.provider = ?1 AND t.is_favorite = 1 AND name != ''
+             WHERE t.provider = ?1 AND t.missing_since = 0 AND t.is_favorite = 1 AND name != ''
              GROUP BY name ORDER BY COUNT(*) DESC, name LIMIT ?2"
         );
         self.query_names(&sql, params![provider, limit])
@@ -851,7 +766,7 @@ impl LibraryDb {
     pub fn random_artists(&self, provider: &str, limit: u32) -> Result<Vec<String>, String> {
         let sql = format!(
             "SELECT {ARTIST_NAME_EXPR} AS name FROM tracks t
-             WHERE t.provider = ?1 AND name != ''
+             WHERE t.provider = ?1 AND t.missing_since = 0 AND name != ''
              GROUP BY name ORDER BY RANDOM() LIMIT ?2"
         );
         self.query_names(&sql, params![provider, limit])
@@ -861,7 +776,7 @@ impl LibraryDb {
     pub fn library_artists(&self, provider: &str) -> Result<Vec<String>, String> {
         let sql = format!(
             "SELECT {ARTIST_NAME_EXPR} AS name FROM tracks t
-             WHERE t.provider = ?1 AND name != '' GROUP BY name ORDER BY name"
+             WHERE t.provider = ?1 AND t.missing_since = 0 AND name != '' GROUP BY name ORDER BY name"
         );
         self.query_names(&sql, params![provider])
     }
@@ -882,7 +797,7 @@ impl LibraryDb {
     pub fn artist_profiles(&self, provider: &str) -> Result<Vec<ArtistProfile>, String> {
         let sql = format!(
             "SELECT {ARTIST_NAME_EXPR} AS name, t.genre, t.year FROM tracks t
-             WHERE t.provider = ?1 AND name != ''"
+             WHERE t.provider = ?1 AND t.missing_since = 0 AND name != ''"
         );
         let mut stmt = self
             .conn
@@ -1370,11 +1285,13 @@ mod tests {
     }
 
     #[test]
-    fn deleting_a_track_removes_its_history() {
+    fn a_missing_track_keeps_its_history_until_purged() {
         let (db, ids) = library();
         play_at(&db, ids[4], NOW);
         assert_eq!(db.total_plays().unwrap(), 1);
-        db.remove_track_by_path("/m/c1.flac").unwrap();
+        db.mark_missing_path("/m/c1.flac").unwrap();
+        assert_eq!(db.total_plays().unwrap(), 1);
+        db.purge_missing(None).unwrap();
         assert_eq!(db.total_plays().unwrap(), 0);
     }
 }

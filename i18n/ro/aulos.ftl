@@ -1399,9 +1399,37 @@ settings-folder-tracks-repick =
        *[other] { $count } de piese · alege din nou dosarul pentru a le reda
     }
 settings-folder-unavailable = Indisponibil · omis cât timp ești offline, nu eliminat
+settings-folder-result-nested = Scanat ca parte din { $parent }
+settings-folder-result-empty = Nu s-au găsit fișiere muzicale, deci nu s-a șters nimic
+settings-folder-result-mostly-gone = { $gone } din { $known } piese nu au fost găsite. Încă nu s-a șters nimic: scanează din nou pentru confirmare
+settings-folder-result-incomplete = O parte din acest dosar nu a putut fi citită, deci nu s-a șters nimic
+settings-folder-result-unreadable = { $count } fișiere nu au putut fi citite
+settings-folder-result-changes = Ultima scanare: { $added } noi, { $updated } modificate, { $moved } mutate, { $missing } lipsă
 settings-folder-add = Adaugă dosar
 settings-folder-path-hint = …sau scrie o cale
 settings-folder-add-path = Adaugă
+settings-missing-title = Fișiere lipsă
+settings-missing-note = Piesele al căror fișier nu se găsește sunt ascunse. Își păstrează favoritele, evaluările și locul în liste, în caz că fișierul revine.
+settings-missing-count = Piese lipsă: { $count }
+settings-missing-none = Nu lipsește nicio piesă
+settings-missing-more = …și încă { $count }
+settings-missing-purge = Elimină toate piesele lipsă
+settings-missing-purged = Piese lipsă eliminate: { $count }
+settings-data-title = Datele tale
+settings-data-note = Favoritele, evaluările, redările și listele de redare sunt păstrate în baza de date a bibliotecii.
+settings-data-backup = Fă o copie de siguranță a bibliotecii…
+settings-data-backup-title = Copie de siguranță a bibliotecii
+settings-data-export = Exportă favoritele și listele…
+settings-data-export-title = Exportă favoritele și listele de redare
+settings-data-import = Importă…
+settings-data-import-title = Importă favoritele și listele de redare
+settings-data-filter-db = Copie de siguranță a bibliotecii
+settings-data-filter-json = Date Aulos
+settings-data-filter-any = Date Aulos sau copie de siguranță a bibliotecii
+settings-data-backed-up = Biblioteca a fost salvată în { $path }
+settings-data-exported = Exportate { $tracks } piese și { $playlists } liste de redare în { $path }
+settings-data-imported = Importate: { $favourites } favorite, { $ratings } evaluări, { $plays } redări și { $playlists } liste de redare. Absente din această bibliotecă: { $unmatched }
+settings-data-failed = { $reason }
 settings-watch-title = Urmărește modificările
 settings-watch-desc = Rescanează automat când se schimbă fișierele din dosarele tale de muzică.
 settings-artist-tags-heading = Etichete de artist
@@ -1743,6 +1771,8 @@ viz-search-presets =
 viz-no-match = Nicio presetare potrivită
 
 # overlays
+library-database = Baza de date a bibliotecii
+library-database-recovered = Baza de date a bibliotecii era deteriorată ({ $reason }). A fost păstrată ca { $file } și a fost creată una nouă, goală. Adaugă din nou dosarele, apoi recuperează favoritele, evaluările și listele din ultima copie din { $backups }: Setări › Bibliotecă › Datele tale › Importă.
 overlays-connect-title = Nu se poate contacta { $provider }
 overlays-connect-attempts =
     { $count ->

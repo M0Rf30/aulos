@@ -7,11 +7,13 @@ pub mod album_filter;
 pub mod album_sort;
 pub mod artist_info;
 pub mod artist_tags;
+pub mod collate;
 pub mod compilations;
 mod cover_art;
 pub mod covers;
 mod db;
 pub mod display;
+pub mod editions;
 pub mod folder_tree;
 pub mod genre;
 pub mod history;
@@ -41,7 +43,12 @@ pub mod web_covers;
 pub mod web_scanner;
 
 pub use cover_art::{CoverArt, disc_parent, is_disc_folder_name, pick_cover_file};
-pub use db::LibraryDb;
+#[cfg(not(target_arch = "wasm32"))]
+pub use db::DAILY_BACKUPS_KEPT;
+pub use db::{
+    ExportSummary, LATEST_SCHEMA_VERSION, LibraryDb, MissingTrack, ProbeFailure, UserData,
+    UserDataSummary,
+};
 pub use lyrics::{LyricsProvider, find_current_line_index, parse_lrc};
 pub use scanner::LibraryScanner;
 
@@ -171,6 +178,34 @@ pub fn suffix_of(path: &str) -> String {
     }
 }
 
+/// A track key (see [`Track::key`]) prepared for comparing with many tracks:
+/// the numeric id of a local key is parsed once, not once per track.
+#[derive(Debug, Clone, Copy)]
+pub struct KeyMatcher<'a> {
+    key: &'a str,
+    id: Option<i64>,
+}
+
+impl<'a> KeyMatcher<'a> {
+    #[must_use]
+    pub fn new(key: &'a str) -> Self {
+        Self {
+            key,
+            id: key.parse().ok(),
+        }
+    }
+
+    /// Whether `track`'s [`Track::key`] is the key.
+    #[must_use]
+    pub fn matches(&self, track: &Track) -> bool {
+        if &*track.provider_id == "local" {
+            self.id == Some(track.id)
+        } else {
+            track.path.to_str() == Some(self.key)
+        }
+    }
+}
+
 impl Track {
     /// The identifier the active provider addresses this track by in
     /// favorite/rating calls: the database row id for local tracks, and
@@ -192,11 +227,7 @@ impl Track {
     /// Whether [`Self::key`] equals `key`, without allocating.
     #[must_use]
     pub fn has_key(&self, key: &str) -> bool {
-        if &*self.provider_id == "local" {
-            key.parse::<i64>() == Ok(self.id)
-        } else {
-            self.path.to_str() == Some(key)
-        }
+        KeyMatcher::new(key).matches(self)
     }
 
     /// Format duration as `H:MM:SS` when at least an hour, otherwise `M:SS`.
@@ -290,7 +321,11 @@ pub struct Album {
     pub year: u32,
     pub tracks: Vec<Arc<Track>>,
     pub cover_source: Option<CoverSource>,
+    /// The folder this edition of the album lives in, when the library holds
+    /// several of them (see [`editions`]); empty otherwise.
+    pub edition: String,
     /// `CoverArt::album_key(artist, name)`: key into the cover image maps.
+    /// Editions share it, as a track finds its cover by the same key.
     pub cover_key: String,
     /// Best audio quality tier among the tracks.
     pub quality: quality::AudioQuality,
@@ -318,6 +353,7 @@ impl Album {
             year,
             tracks: tracks.into_iter().map(Arc::new).collect(),
             cover_source,
+            edition: String::new(),
             cover_key: String::new(),
             quality: quality::AudioQuality::Unknown,
             total_secs: 0,
@@ -326,6 +362,17 @@ impl Album {
         };
         album.refresh_derived();
         album
+    }
+
+    /// The name to show: the album's, plus the folder of its edition when the
+    /// library holds several of the same album.
+    #[must_use]
+    pub fn title(&self) -> std::borrow::Cow<'_, str> {
+        if self.edition.is_empty() {
+            std::borrow::Cow::Borrowed(&self.name)
+        } else {
+            std::borrow::Cow::Owned(format!("{} ({})", self.name, self.edition))
+        }
     }
 
     /// Recompute `cover_key`, `quality`, `total_secs`, `kind` and
@@ -365,6 +412,7 @@ impl Album {
             year: self.year,
             tracks: self.tracks.first().cloned().into_iter().collect(),
             cover_source: self.cover_source.clone(),
+            edition: self.edition.clone(),
             cover_key: self.cover_key.clone(),
             quality: self.quality,
             total_secs: self.total_secs,

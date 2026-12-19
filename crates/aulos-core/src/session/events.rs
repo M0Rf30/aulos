@@ -28,10 +28,10 @@
 use super::artist_info::ArtistPhoto;
 use super::{
     ConfigEvent, ConvertEvent, ConvertNotice, ConvertUpdate, EqualizerEvent, HomeEvent,
-    LibraryApplied, LibraryEvent, MpdIdleOutcome, PlaybackEvent, PlaybackNotice, PlaybackUpdate,
-    PlaylistEvent, PlaylistOutcome, PlaylistUpdate, PodcastEvent, PodcastNotice, PodcastUpdate,
-    PropertiesEvent, ProviderEvent, ProviderInitError, ProviderReinit, RadioEvent, RadioNotice,
-    RadioUpdate, Reload, Session,
+    LibraryApplied, LibraryEvent, MaintenanceEvent, MaintenanceNotice, MpdIdleOutcome,
+    PlaybackEvent, PlaybackNotice, PlaybackUpdate, PlaylistEvent, PlaylistOutcome, PlaylistUpdate,
+    PodcastEvent, PodcastNotice, PodcastUpdate, PropertiesEvent, ProviderEvent, ProviderInitError,
+    ProviderReinit, RadioEvent, RadioNotice, RadioUpdate, Reload, Session,
 };
 use crate::config::Config;
 use crate::library::artist_info::ArtistInfoOutcome;
@@ -76,6 +76,8 @@ pub enum SessionEvent {
     Provider(ProviderEvent),
     /// Results of the conversion queue.
     Convert(ConvertEvent),
+    /// A library housekeeping operation ended.
+    Maintenance(MaintenanceEvent),
     /// An artist's bio/photo fetch ended.
     ArtistInfo(ArtistInfoOutcome),
     /// Full-size cover bytes (or `None`: the album has no art) for `key`,
@@ -121,6 +123,7 @@ session_event_from! {
     PlaybackEvent => Playback,
     PlaylistEvent => Playlist,
     ConfigEvent => Config,
+    MaintenanceEvent => Maintenance,
     HomeEvent => Home,
     PodcastEvent => Podcast,
     RadioEvent => Radio,
@@ -147,6 +150,7 @@ pub enum SessionNotice {
     Podcast(PodcastNotice),
     Radio(RadioNotice),
     Convert(ConvertNotice),
+    Maintenance(MaintenanceNotice),
     /// A provider action (favourite, rating, playlist mutation) failed; the
     /// session already rolled back what it had applied optimistically.
     ProviderActionFailed(String),
@@ -719,6 +723,7 @@ impl Session {
             }
             SessionEvent::Provider(event) => self.apply_provider_event(event),
             SessionEvent::Convert(event) => self.convert.apply_event(event).into(),
+            SessionEvent::Maintenance(event) => self.apply_maintenance_event(event),
             SessionEvent::ArtistInfo(outcome) => {
                 let mut update = SessionUpdate::none();
                 update
@@ -764,7 +769,15 @@ impl Session {
     fn apply_library_dispatch(&mut self, event: LibraryEvent) -> SessionUpdate {
         match self.apply_library_event(event) {
             LibraryApplied::Stale | LibraryApplied::Done => SessionUpdate::none(),
-            LibraryApplied::ScanComplete { reload } => reload.into(),
+            LibraryApplied::ScanComplete { reload } => {
+                let update = SessionUpdate::from(reload);
+                // The settings page lists the missing files once opened; a scan changes them.
+                if self.maintenance.missing.is_some() {
+                    update.also(self.refresh_missing_files())
+                } else {
+                    update
+                }
+            }
             LibraryApplied::Loaded { covers } => {
                 let mut update = SessionUpdate::from(self.load_home(true));
                 update.changes.covers = covers;

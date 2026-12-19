@@ -1283,9 +1283,37 @@ settings-folder-tracks-repick =
        *[other] { $count } 首曲目 · 重新选择文件夹以播放
     }
 settings-folder-unavailable = 不可用 · 离线时已跳过，未被移除
+settings-folder-result-nested = 已作为 { $parent } 的一部分扫描
+settings-folder-result-empty = 未找到音乐文件，因此没有移除任何内容
+settings-folder-result-mostly-gone = { $known } 首曲目中有 { $gone } 首未找到。尚未移除任何内容：请再扫描一次以确认
+settings-folder-result-incomplete = 此文件夹的一部分无法读取，因此没有移除任何内容
+settings-folder-result-unreadable = 有 { $count } 个文件无法读取
+settings-folder-result-changes = 上次扫描：新增 { $added }，更改 { $updated }，移动 { $moved }，缺失 { $missing }
 settings-folder-add = 添加文件夹
 settings-folder-path-hint = …或输入路径
 settings-folder-add-path = 添加
+settings-missing-title = 缺失的文件
+settings-missing-note = 找不到文件的曲目会被隐藏。若文件回来，它们仍保留收藏、评分和在播放列表中的位置。
+settings-missing-count = 缺失的曲目：{ $count }
+settings-missing-none = 没有缺失的曲目
+settings-missing-more = …还有 { $count } 首
+settings-missing-purge = 移除所有缺失项
+settings-missing-purged = 已移除缺失的曲目：{ $count }
+settings-data-title = 你的数据
+settings-data-note = 收藏、评分、播放记录和播放列表保存在曲库数据库中。
+settings-data-backup = 备份曲库…
+settings-data-backup-title = 备份曲库
+settings-data-export = 导出收藏和播放列表…
+settings-data-export-title = 导出收藏和播放列表
+settings-data-import = 导入…
+settings-data-import-title = 导入收藏和播放列表
+settings-data-filter-db = 曲库备份
+settings-data-filter-json = Aulos 数据
+settings-data-filter-any = Aulos 数据或曲库备份
+settings-data-backed-up = 曲库已备份到 { $path }
+settings-data-exported = 已将 { $tracks } 首曲目和 { $playlists } 个播放列表导出到 { $path }
+settings-data-imported = 已导入：收藏 { $favourites }，评分 { $ratings }，播放 { $plays }，播放列表 { $playlists }。不在此曲库中：{ $unmatched }
+settings-data-failed = { $reason }
 settings-watch-title = 监视更改
 settings-watch-desc = 音乐文件夹中的文件发生变化时自动重新扫描。
 settings-artist-tags-heading = 艺术家标签
@@ -1615,6 +1643,8 @@ viz-search-presets =
 viz-no-match = 没有匹配的预设
 
 # overlays
+library-database = 曲库数据库
+library-database-recovered = 曲库数据库已损坏（{ $reason }）。它已另存为 { $file }，并新建了一个空数据库。请重新添加文件夹，然后从 { $backups } 中最近的备份恢复收藏、评分和播放列表：设置 › 曲库 › 你的数据 › 导入。
 overlays-connect-title = 无法连接 { $provider }
 overlays-connect-attempts =
     { $count ->

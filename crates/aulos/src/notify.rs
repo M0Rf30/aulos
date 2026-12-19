@@ -1,7 +1,7 @@
 //! Turns the session's notices into toasts (and dialogs).
 
 use aulos_core::session::{
-    ConvertNotice, PlaybackNotice, PodcastNotice, RadioNotice, SessionNotice,
+    ConvertNotice, MaintenanceNotice, PlaybackNotice, PodcastNotice, RadioNotice, SessionNotice,
 };
 use gpui::Context;
 
@@ -53,6 +53,7 @@ impl AulosApp {
                 ),
                 cx,
             ),
+            SessionNotice::Maintenance(notice) => self.show_maintenance_notice(notice, cx),
             SessionNotice::Podcast(notice) => self.show_podcast_notice(notice, cx),
             SessionNotice::Radio(notice) => self.show_radio_notice(notice, cx),
             SessionNotice::Convert(ConvertNotice::QueueFinished { done, failed }) => {
@@ -69,6 +70,21 @@ impl AulosApp {
                     );
                 }
             }
+        }
+    }
+
+    fn show_maintenance_notice(&mut self, notice: &MaintenanceNotice, cx: &mut Context<Self>) {
+        match notice {
+            MaintenanceNotice::Purged(count) => {
+                self.toast(
+                    aulos_core::fl!("settings-missing-purged", count = (*count)),
+                    cx,
+                );
+            }
+            MaintenanceNotice::Failed(reason) => self.toast_error(
+                aulos_core::fl!("settings-data-failed", reason = reason.to_string()),
+                cx,
+            ),
         }
     }
 

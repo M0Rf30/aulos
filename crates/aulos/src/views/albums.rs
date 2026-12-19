@@ -205,7 +205,7 @@ pub fn album_card(
                 .text_size(dp(13.5))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(title_color)
-                .child(album_title(&album.name)),
+                .child(album_title(&album.title())),
         )
         .child(
             div()
@@ -974,7 +974,7 @@ fn album_row(
                         .text_size(dp(13.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(if playing { accent.text } else { pal.text })
-                        .child(album_title(&album.name)),
+                        .child(album_title(&album.title())),
                 )
                 .child(
                     div()
@@ -1260,7 +1260,7 @@ fn hero(
                 .line_height(dp(title_size + 8.0))
                 .font_weight(FontWeight::BOLD)
                 .text_color(pal.text)
-                .child(album_title(&album.name)),
+                .child(album_title(&album.title())),
         )
         .child(artist)
         .child(meta)

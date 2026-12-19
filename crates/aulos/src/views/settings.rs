@@ -424,6 +424,8 @@ pub fn enter(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     }
     let genres = app.session.load_genres();
     app.run(genres, cx);
+    let missing = app.session.refresh_missing_files();
+    app.run(missing, cx);
 }
 
 /// Opens the `n`-th section.

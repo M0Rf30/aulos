@@ -1457,9 +1457,37 @@ settings-folder-tracks-repick =
        *[other] { $count } композиції · виберіть теку знову, щоб відтворити їх
     }
 settings-folder-unavailable = Недоступно · пропускається в офлайні, не вилучається
+settings-folder-result-nested = Проскановано у складі { $parent }
+settings-folder-result-empty = Музичних файлів не знайдено, тому нічого не видалено
+settings-folder-result-mostly-gone = Не знайдено треків: { $gone } з { $known }. Поки нічого не видалено: проскануйте ще раз для підтвердження
+settings-folder-result-incomplete = Частину цієї теки не вдалося прочитати, тому нічого не видалено
+settings-folder-result-unreadable = Не вдалося прочитати файлів: { $count }
+settings-folder-result-changes = Останнє сканування: нових { $added }, змінених { $updated }, переміщених { $moved }, відсутніх { $missing }
 settings-folder-add = Додати теку
 settings-folder-path-hint = …або введіть шлях
 settings-folder-add-path = Додати
+settings-missing-title = Відсутні файли
+settings-missing-note = Треки, файлів яких не знайдено, приховані. Вибране, оцінки та місця в плейлистах зберігаються на випадок, якщо файл повернеться.
+settings-missing-count = Відсутніх треків: { $count }
+settings-missing-none = Відсутніх треків немає
+settings-missing-more = …і ще { $count }
+settings-missing-purge = Видалити всі відсутні
+settings-missing-purged = Видалено відсутніх треків: { $count }
+settings-data-title = Ваші дані
+settings-data-note = Вибране, оцінки, прослуховування та плейлисти зберігаються в базі даних медіатеки.
+settings-data-backup = Резервна копія медіатеки…
+settings-data-backup-title = Резервна копія медіатеки
+settings-data-export = Експорт вибраного й плейлистів…
+settings-data-export-title = Експорт вибраного й плейлистів
+settings-data-import = Імпорт…
+settings-data-import-title = Імпорт вибраного й плейлистів
+settings-data-filter-db = Резервна копія медіатеки
+settings-data-filter-json = Дані Aulos
+settings-data-filter-any = Дані Aulos або резервна копія медіатеки
+settings-data-backed-up = Резервну копію медіатеки збережено: { $path }
+settings-data-exported = Експортовано треків: { $tracks }, плейлистів: { $playlists } — { $path }
+settings-data-imported = Імпортовано: вибраного { $favourites }, оцінок { $ratings }, прослуховувань { $plays }, плейлистів { $playlists }. Немає в цій медіатеці: { $unmatched }
+settings-data-failed = { $reason }
 settings-watch-title = Стежити за змінами
 settings-watch-desc = Автоматично пересканувати, коли змінюються файли у ваших теках із музикою.
 settings-artist-tags-heading = Теги виконавців
@@ -1807,6 +1835,8 @@ viz-search-presets =
 viz-no-match = Відповідних пресетів немає
 
 # overlays
+library-database = База даних медіатеки
+library-database-recovered = База даних медіатеки була пошкоджена ({ $reason }). Її збережено як { $file }, створено нову порожню. Додайте теки знову й поверніть вибране, оцінки та плейлисти з останньої копії в { $backups }: Налаштування › Медіатека › Ваші дані › Імпорт.
 overlays-connect-title = Не вдалося зв’язатися з { $provider }
 overlays-connect-attempts =
     { $count ->

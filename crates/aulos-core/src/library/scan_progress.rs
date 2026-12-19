@@ -8,7 +8,7 @@
 //! [`ScanProgress`]; a UI reads [`ScanProgress::snapshot`] every frame while
 //! `LibraryState::scanning` is set, so no events cross threads per file.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -18,6 +18,136 @@ pub struct ScanProgress {
     done: AtomicUsize,
     total: AtomicUsize,
     root: Mutex<String>,
+    report: Mutex<Option<ScanReport>>,
+}
+
+/// How a music folder fared in a scan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RootStatus {
+    /// Walked completely; what is no longer there was marked missing.
+    Scanned,
+    /// The folder does not exist or cannot be read (an unplugged drive, a
+    /// share that is not mounted). Its tracks were left as they are.
+    Unavailable,
+    /// Part of another configured folder, which scanned it.
+    NestedIn(PathBuf),
+    /// No audio file at all: most likely not mounted. Its tracks were left
+    /// as they are.
+    Empty,
+    /// `gone` of the `known` tracks of the folder were not found, too many
+    /// to be deletions: they were left as they are. Scanning again confirms
+    /// that they are gone.
+    MostlyGone { gone: usize, known: usize },
+    /// Some part of the folder could not be read, so nothing was marked
+    /// missing.
+    Incomplete,
+}
+
+/// What a scan did within one music folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RootReport {
+    pub path: PathBuf,
+    pub status: RootStatus,
+    /// Audio files found.
+    pub files: usize,
+    /// Tracks new to the library.
+    pub added: usize,
+    /// Tracks read again because the file changed.
+    pub updated: usize,
+    /// Files that took over the entry of a moved or renamed one.
+    pub relocated: usize,
+    /// Missing tracks whose file came back.
+    pub revived: usize,
+    /// Tracks whose file is gone, now marked missing.
+    pub missing: usize,
+    /// Files that could not be read.
+    pub unreadable: usize,
+}
+
+impl RootReport {
+    /// A folder the scan has not done anything in (yet).
+    #[must_use]
+    pub fn new(path: PathBuf, status: RootStatus) -> Self {
+        Self {
+            path,
+            status,
+            files: 0,
+            added: 0,
+            updated: 0,
+            relocated: 0,
+            revived: 0,
+            missing: 0,
+            unreadable: 0,
+        }
+    }
+}
+
+/// The outcome of a library scan, per music folder.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScanReport {
+    pub roots: Vec<RootReport>,
+    /// Tracks marked missing because their folder is no longer in the
+    /// library.
+    pub removed_folders: usize,
+    /// Tracks deleted for good after being missing for a long time.
+    pub purged: usize,
+    /// Unix seconds the scan ended.
+    pub finished_at: i64,
+}
+
+impl ScanReport {
+    fn sum(&self, field: impl Fn(&RootReport) -> usize) -> usize {
+        self.roots.iter().map(field).sum()
+    }
+
+    #[must_use]
+    pub fn added(&self) -> usize {
+        self.sum(|r| r.added)
+    }
+
+    #[must_use]
+    pub fn updated(&self) -> usize {
+        self.sum(|r| r.updated)
+    }
+
+    #[must_use]
+    pub fn relocated(&self) -> usize {
+        self.sum(|r| r.relocated)
+    }
+
+    #[must_use]
+    pub fn revived(&self) -> usize {
+        self.sum(|r| r.revived)
+    }
+
+    /// Tracks marked missing, including those of removed folders.
+    #[must_use]
+    pub fn missing(&self) -> usize {
+        self.sum(|r| r.missing) + self.removed_folders
+    }
+
+    #[must_use]
+    pub fn unreadable(&self) -> usize {
+        self.sum(|r| r.unreadable)
+    }
+
+    /// How many tracks the scan added, changed, moved, brought back, hid or
+    /// deleted: `0` means what the library shows is unchanged.
+    #[must_use]
+    pub fn changed(&self) -> usize {
+        self.added()
+            + self.updated()
+            + self.relocated()
+            + self.revived()
+            + self.missing()
+            + self.purged
+    }
+
+    /// The report of folder `path`.
+    #[must_use]
+    pub fn root(&self, path: &Path) -> Option<&RootReport> {
+        self.roots.iter().find(|r| r.path == path)
+    }
 }
 
 /// A consistent-enough reading of a [`ScanProgress`].
@@ -60,7 +190,26 @@ impl ScanProgress {
 
     /// One more audio file was processed.
     pub fn advance(&self) {
-        self.done.fetch_add(1, Ordering::Relaxed);
+        self.advance_by(1);
+    }
+
+    /// `n` more audio files were processed.
+    pub fn advance_by(&self, n: usize) {
+        self.done.fetch_add(n, Ordering::Relaxed);
+    }
+
+    /// Keeps the outcome of the scan that just ended.
+    pub fn set_report(&self, report: ScanReport) {
+        *self.report.lock().unwrap_or_else(|e| e.into_inner()) = Some(report);
+    }
+
+    /// The outcome of the last scan that ended, if any.
+    #[must_use]
+    pub fn last_report(&self) -> Option<ScanReport> {
+        self.report
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// The current counters.

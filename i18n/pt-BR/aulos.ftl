@@ -1327,9 +1327,37 @@ settings-folder-tracks-repick =
        *[other] { $count } faixas · escolha a pasta novamente para tocá-las
     }
 settings-folder-unavailable = Indisponível · ignorada enquanto estiver offline, não removida
+settings-folder-result-nested = Verificada como parte de { $parent }
+settings-folder-result-empty = Nenhum arquivo de música encontrado, então nada foi removido
+settings-folder-result-mostly-gone = { $gone } de { $known } faixas não foram encontradas. Nada foi removido ainda: verifique de novo para confirmar
+settings-folder-result-incomplete = Parte desta pasta não pôde ser lida, então nada foi removido
+settings-folder-result-unreadable = { $count } arquivos não puderam ser lidos
+settings-folder-result-changes = Última verificação: { $added } novas, { $updated } alteradas, { $moved } movidas, { $missing } ausentes
 settings-folder-add = Adicionar pasta
 settings-folder-path-hint = …ou digite um caminho
 settings-folder-add-path = Adicionar
+settings-missing-title = Arquivos ausentes
+settings-missing-note = Faixas cujo arquivo não é encontrado ficam ocultas. Elas mantêm favoritos, avaliações e lugar nas playlists caso o arquivo volte.
+settings-missing-count = Faixas ausentes: { $count }
+settings-missing-none = Nenhuma faixa ausente
+settings-missing-more = …e mais { $count }
+settings-missing-purge = Remover todas as ausentes
+settings-missing-purged = Faixas ausentes removidas: { $count }
+settings-data-title = Seus dados
+settings-data-note = Favoritos, avaliações, reproduções e playlists ficam no banco de dados da biblioteca.
+settings-data-backup = Fazer backup da biblioteca…
+settings-data-backup-title = Fazer backup da biblioteca
+settings-data-export = Exportar favoritos e playlists…
+settings-data-export-title = Exportar favoritos e playlists
+settings-data-import = Importar…
+settings-data-import-title = Importar favoritos e playlists
+settings-data-filter-db = Backup da biblioteca
+settings-data-filter-json = Dados do Aulos
+settings-data-filter-any = Dados do Aulos ou backup da biblioteca
+settings-data-backed-up = Backup da biblioteca salvo em { $path }
+settings-data-exported = { $tracks } faixas e { $playlists } playlists exportadas para { $path }
+settings-data-imported = Importados: { $favourites } favoritos, { $ratings } avaliações, { $plays } reproduções e { $playlists } playlists. Fora desta biblioteca: { $unmatched }
+settings-data-failed = { $reason }
 settings-watch-title = Monitorar alterações
 settings-watch-desc = Reanalisar automaticamente quando os arquivos nas suas pastas de música mudarem.
 settings-artist-tags-heading = Tags de artista
@@ -1665,6 +1693,8 @@ viz-search-presets =
 viz-no-match = Nenhuma predefinição corresponde
 
 # overlays
+library-database = Banco de dados da biblioteca
+library-database-recovered = O banco de dados da biblioteca estava danificado ({ $reason }). Ele foi guardado como { $file } e um novo, vazio, foi criado. Adicione suas pastas de novo e recupere favoritos, avaliações e playlists do último backup em { $backups }: Configurações › Biblioteca › Seus dados › Importar.
 overlays-connect-title = Não foi possível acessar { $provider }
 overlays-connect-attempts =
     { $count ->

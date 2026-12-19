@@ -1325,9 +1325,37 @@ settings-folder-tracks-repick =
        *[other] { $count } κομμάτια · επιλέξτε ξανά τον φάκελο για αναπαραγωγή
     }
 settings-folder-unavailable = Μη διαθέσιμος · παραλείπεται όσο είστε εκτός σύνδεσης, δεν αφαιρείται
+settings-folder-result-nested = Σαρώθηκε ως μέρος του { $parent }
+settings-folder-result-empty = Δεν βρέθηκαν αρχεία μουσικής, οπότε δεν αφαιρέθηκε τίποτα
+settings-folder-result-mostly-gone = { $gone } από { $known } κομμάτια δεν βρέθηκαν. Δεν έχει αφαιρεθεί ακόμη τίποτα: σαρώστε ξανά για επιβεβαίωση
+settings-folder-result-incomplete = Ένα μέρος του φακέλου δεν μπόρεσε να διαβαστεί, οπότε δεν αφαιρέθηκε τίποτα
+settings-folder-result-unreadable = { $count } αρχεία δεν μπόρεσαν να διαβαστούν
+settings-folder-result-changes = Τελευταία σάρωση: { $added } νέα, { $updated } τροποποιημένα, { $moved } μετακινημένα, { $missing } που λείπουν
 settings-folder-add = Προσθήκη φακέλου
 settings-folder-path-hint = …ή πληκτρολογήστε μια διαδρομή
 settings-folder-add-path = Προσθήκη
+settings-missing-title = Αρχεία που λείπουν
+settings-missing-note = Τα κομμάτια των οποίων το αρχείο δεν βρίσκεται είναι κρυμμένα. Κρατούν τα αγαπημένα, τις βαθμολογίες και τη θέση τους στις λίστες, σε περίπτωση που το αρχείο επιστρέψει.
+settings-missing-count = Κομμάτια που λείπουν: { $count }
+settings-missing-none = Δεν λείπει κανένα κομμάτι
+settings-missing-more = …και { $count } ακόμη
+settings-missing-purge = Αφαίρεση όλων όσων λείπουν
+settings-missing-purged = Αφαιρέθηκαν κομμάτια που έλειπαν: { $count }
+settings-data-title = Τα δεδομένα σας
+settings-data-note = Τα αγαπημένα, οι βαθμολογίες, οι αναπαραγωγές και οι λίστες φυλάσσονται στη βάση δεδομένων της βιβλιοθήκης.
+settings-data-backup = Αντίγραφο ασφαλείας βιβλιοθήκης…
+settings-data-backup-title = Αντίγραφο ασφαλείας βιβλιοθήκης
+settings-data-export = Εξαγωγή αγαπημένων και λιστών…
+settings-data-export-title = Εξαγωγή αγαπημένων και λιστών
+settings-data-import = Εισαγωγή…
+settings-data-import-title = Εισαγωγή αγαπημένων και λιστών
+settings-data-filter-db = Αντίγραφο ασφαλείας βιβλιοθήκης
+settings-data-filter-json = Δεδομένα Aulos
+settings-data-filter-any = Δεδομένα Aulos ή αντίγραφο ασφαλείας βιβλιοθήκης
+settings-data-backed-up = Το αντίγραφο ασφαλείας της βιβλιοθήκης αποθηκεύτηκε στο { $path }
+settings-data-exported = Εξήχθησαν { $tracks } κομμάτια και { $playlists } λίστες στο { $path }
+settings-data-imported = Εισήχθησαν { $favourites } αγαπημένα, { $ratings } βαθμολογίες, { $plays } αναπαραγωγές και { $playlists } λίστες. Δεν υπάρχουν σε αυτή τη βιβλιοθήκη: { $unmatched }
+settings-data-failed = { $reason }
 settings-watch-title = Παρακολούθηση αλλαγών
 settings-watch-desc = Αυτόματη νέα σάρωση όταν αλλάζουν αρχεία στους φακέλους μουσικής σας.
 settings-artist-tags-heading = Ετικέτες καλλιτεχνών
@@ -1663,6 +1691,8 @@ viz-search-presets =
 viz-no-match = Καμία προεπιλογή δεν ταιριάζει
 
 # overlays
+library-database = Βάση δεδομένων βιβλιοθήκης
+library-database-recovered = Η βάση δεδομένων της βιβλιοθήκης ήταν κατεστραμμένη ({ $reason }). Διατηρήθηκε ως { $file } και δημιουργήθηκε νέα, κενή. Προσθέστε ξανά τους φακέλους και επαναφέρετε αγαπημένα, βαθμολογίες και λίστες από το τελευταίο αντίγραφο στο { $backups }: Ρυθμίσεις › Βιβλιοθήκη › Τα δεδομένα σας › Εισαγωγή.
 overlays-connect-title = Δεν είναι δυνατή η πρόσβαση στο { $provider }
 overlays-connect-attempts =
     { $count ->

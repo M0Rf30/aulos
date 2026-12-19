@@ -1457,9 +1457,37 @@ settings-folder-tracks-repick =
        *[other] { $count } skladeb · pro přehrání vyberte složku znovu
     }
 settings-folder-unavailable = Není k dispozici · při offline se přeskakuje, neodebírá se
+settings-folder-result-nested = Prohledáno jako součást { $parent }
+settings-folder-result-empty = Nenalezeny žádné hudební soubory, proto nebylo nic odstraněno
+settings-folder-result-mostly-gone = { $gone } z { $known } skladeb nebylo nalezeno. Zatím nebylo nic odstraněno: pro potvrzení prohledejte znovu
+settings-folder-result-incomplete = Část této složky se nepodařilo přečíst, proto nebylo nic odstraněno
+settings-folder-result-unreadable = Nepodařilo se přečíst soubory: { $count }
+settings-folder-result-changes = Poslední prohledání: nových { $added }, změněných { $updated }, přesunutých { $moved }, chybějících { $missing }
 settings-folder-add = Přidat složku
 settings-folder-path-hint = …nebo zadejte cestu
 settings-folder-add-path = Přidat
+settings-missing-title = Chybějící soubory
+settings-missing-note = Skladby, jejichž soubor nelze najít, jsou skryté. Zachovají si oblíbené, hodnocení a místo v playlistech pro případ, že se soubor vrátí.
+settings-missing-count = Chybějící skladby: { $count }
+settings-missing-none = Žádné skladby nechybí
+settings-missing-more = …a dalších { $count }
+settings-missing-purge = Odstranit všechny chybějící
+settings-missing-purged = Odstraněno chybějících skladeb: { $count }
+settings-data-title = Vaše data
+settings-data-note = Oblíbené, hodnocení, přehrání a playlisty jsou uloženy v databázi knihovny.
+settings-data-backup = Zálohovat knihovnu…
+settings-data-backup-title = Záloha knihovny
+settings-data-export = Exportovat oblíbené a playlisty…
+settings-data-export-title = Export oblíbených a playlistů
+settings-data-import = Importovat…
+settings-data-import-title = Import oblíbených a playlistů
+settings-data-filter-db = Záloha knihovny
+settings-data-filter-json = Data Aulos
+settings-data-filter-any = Data Aulos nebo záloha knihovny
+settings-data-backed-up = Knihovna zálohována do { $path }
+settings-data-exported = Exportováno skladeb: { $tracks }, playlistů: { $playlists } do { $path }
+settings-data-imported = Importováno: oblíbených { $favourites }, hodnocení { $ratings }, přehrání { $plays }, playlistů { $playlists }. Mimo tuto knihovnu: { $unmatched }
+settings-data-failed = { $reason }
 settings-watch-title = Sledovat změny
 settings-watch-desc = Automaticky prohledá znovu, když se změní soubory ve složkách s hudbou.
 settings-artist-tags-heading = Značky interpretů
@@ -1807,6 +1835,8 @@ viz-search-presets =
 viz-no-match = Žádná předvolba neodpovídá
 
 # overlays
+library-database = Databáze knihovny
+library-database-recovered = Databáze knihovny byla poškozená ({ $reason }). Byla zachována jako { $file } a vytvořila se nová, prázdná. Přidejte složky znovu a oblíbené, hodnocení a playlisty obnovte z poslední zálohy v { $backups }: Nastavení › Knihovna › Vaše data › Importovat.
 overlays-connect-title = Nelze se spojit s { $provider }
 overlays-connect-attempts =
     { $count ->

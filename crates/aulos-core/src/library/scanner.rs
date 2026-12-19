@@ -3,20 +3,42 @@
 
 //! Scans directories for audio files and extracts metadata via symphonia
 //! (see `super::tags`).
+//!
+//! Tags are read with Symphonia, the decoder the player already links,
+//! which gives the duration, bitrate and bit depth in the same pass; the
+//! tag editor reads and writes tags with tagcore, which the scanner does
+//! not need: it never writes, and a second tag parser would only be a second
+//! place for the two to disagree about a file.
+//!
+//! A scan never deletes: a file that is gone is marked missing in the
+//! database (see `db::missing`) and a moved one takes over its old entry.
 
-use super::scan_progress::ScanProgress;
+use super::Track;
+use super::db::Upserted;
+use super::db::{FileStamp, KnownFile, LibraryDb, MAX_AUTO_PURGE_SHARE, MISSING_RETENTION_SECS};
+use super::scan_progress::{RootReport, RootStatus, ScanProgress, ScanReport};
 use super::tags;
-use super::{Track, db::LibraryDb};
+use std::collections::{HashMap, HashSet};
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use walkdir::WalkDir;
 
 /// Scans music directories and populates the library database.
 pub struct LibraryScanner;
 
-/// Upserts per transaction during a full scan.
+/// Upserts per transaction.
 const UPSERT_BATCH: usize = 200;
+
+/// A folder with at least this many tracks is held to [`MASS_GONE_SHARE`].
+const MASS_GONE_MIN_TRACKS: usize = 20;
+
+/// When more than this share of a folder's tracks is not found at once, a
+/// scan does not believe it (a drive half mounted, a share that dropped
+/// out) and waits for a second scan to say the same.
+const MASS_GONE_SHARE: f64 = 0.5;
 
 /// A file's modification time as Unix milliseconds, `0` when the platform
 /// cannot say. This is the stamp stored with each track to tell whether the
@@ -31,165 +53,425 @@ fn modified_millis(metadata: &std::fs::Metadata) -> i64 {
         .unwrap_or(0)
 }
 
+fn stamp_of(metadata: &std::fs::Metadata) -> FileStamp {
+    FileStamp {
+        mtime: modified_millis(metadata),
+        size: i64::try_from(metadata.len()).unwrap_or(i64::MAX),
+    }
+}
+
+/// [`stamp_of`] for the metadata a directory walk read.
+fn walked_stamp(metadata: &walkdir::Metadata) -> FileStamp {
+    FileStamp {
+        mtime: metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|duration| i64::try_from(duration.as_millis()).ok())
+            .unwrap_or(0),
+        size: i64::try_from(metadata.len()).unwrap_or(i64::MAX),
+    }
+}
+
+/// What a file's stored entry says of it given what the file system says now.
+fn is_unchanged(known: &KnownFile, stamp: FileStamp) -> bool {
+    known.mtime == stamp.mtime && (known.size == stamp.size || known.size == 0)
+}
+
+/// Identity of a directory, so one reached twice (through symlinks) is
+/// walked once.
+#[cfg(unix)]
+type DirId = (u64, u64);
+#[cfg(not(unix))]
+type DirId = PathBuf;
+
+#[cfg(unix)]
+fn dir_id(entry: &walkdir::DirEntry) -> Option<DirId> {
+    use walkdir::os::unix::MetadataExt;
+    entry.metadata().ok().map(|m| (m.dev(), m.ino()))
+}
+
+#[cfg(not(unix))]
+fn dir_id(entry: &walkdir::DirEntry) -> Option<DirId> {
+    std::fs::canonicalize(entry.path()).ok()
+}
+
+/// The directories a scan has walked, each with the music folder that
+/// reached it first.
+type Visited = HashMap<DirId, PathBuf>;
+
+/// How a walk of a music folder ended.
+enum Walked {
+    /// Every directory could be read.
+    Complete,
+    /// Some part could not be read.
+    Incomplete,
+    /// The folder is one an earlier folder already walked (a symlink).
+    Within(PathBuf),
+}
+
+/// A file to read the tags of.
+struct Pending {
+    path: PathBuf,
+    stamp: FileStamp,
+    /// Index of the music folder it is in (`0` for a watcher's batch).
+    root: usize,
+}
+
+/// What reading a [`Pending`] came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    Added,
+    Updated,
+    Relocated(i64),
+    Unreadable,
+}
+
 impl LibraryScanner {
-    /// Scan the given directories and upsert tracks into the database.
-    /// Returns the number of new or updated tracks.
+    /// Scan the given directories and bring the database in line with them.
     ///
     /// `progress` is reset, then filled with the number of audio files found
-    /// (a first, cheap walk) and advanced as each one is processed.
+    /// and advanced as each one is processed; the outcome is left in it too
+    /// (see [`ScanProgress::last_report`]).
     #[tracing::instrument(skip(db, progress), level = "debug")]
     pub fn scan(
         db: &LibraryDb,
         dirs: &[PathBuf],
         progress: &ScanProgress,
-    ) -> Result<usize, String> {
-        let mut count = 0;
-        let mut complete_roots = Vec::new();
-        let known_mtimes = db.track_mtimes("local")?;
-
-        progress.reset();
-        let roots: Vec<&PathBuf> = dirs.iter().filter(|d| Self::is_usable_root(d)).collect();
-        for dir in &roots {
-            progress.set_root(dir);
-            let found = WalkDir::new(dir)
-                .follow_links(true)
-                .into_iter()
-                .filter_map(Result::ok)
-                .filter(|e| Self::is_audio_file(e.path()))
-                .count();
-            progress.add_total(found);
-        }
-
-        // Paths the walk reached; anything under a complete root that is
-        // not here is gone, with no second stat pass over the database.
-        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-        for dir in roots {
-            progress.set_root(dir);
-            let mut complete = true;
-            let mut found_audio = false;
-            // Files that are new or changed, probed in parallel below.
-            let mut todo: Vec<(PathBuf, i64)> = Vec::new();
-            for entry in WalkDir::new(dir).follow_links(true) {
-                let entry = match entry {
-                    Ok(entry) => entry,
-                    Err(error) => {
-                        tracing::warn!(
-                            "Failed to traverse music directory {}: {error}",
-                            dir.display()
-                        );
-                        complete = false;
-                        continue;
-                    }
-                };
-                let path = entry.path();
-                if !Self::is_audio_file(path) {
-                    continue;
-                }
-                found_audio = true;
-
-                let metadata = match std::fs::metadata(path) {
-                    Ok(metadata) => metadata,
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                        progress.advance();
-                        continue;
-                    }
-                    Err(error) => {
-                        tracing::warn!("Cannot access track {}: {error}", path.display());
-                        seen.insert(path.to_string_lossy().into_owned());
-                        complete = false;
-                        progress.advance();
-                        continue;
-                    }
-                };
-                let mtime = modified_millis(&metadata);
-
-                let path_str = path.to_string_lossy();
-                seen.insert(path_str.clone().into_owned());
-                if known_mtimes.get(path_str.as_ref()) == Some(&mtime) {
-                    progress.advance();
-                    continue;
-                }
-                todo.push((path.to_path_buf(), mtime));
-            }
-
-            for chunk in todo.chunks(UPSERT_BATCH) {
-                let probed = Self::probe_parallel(chunk, progress);
-                db.begin_batch()?;
-                for ((path, mtime), result) in chunk.iter().zip(probed) {
-                    match result {
-                        Ok(track) => match db.upsert_track(&track, *mtime) {
-                            Ok(()) => count += 1,
-                            Err(e) => {
-                                tracing::error!("Failed to insert track {}: {e}", path.display());
-                            }
-                        },
-                        Err(e) => {
-                            tracing::warn!("Failed to read metadata for {}: {e}", path.display());
-                        }
-                    }
-                }
-                db.commit_batch()?;
-            }
-            // An existing root with no audio at all is most likely an
-            // unmounted drive or share: pruning would cascade-delete
-            // playlists, history and favourites, so leave it alone.
-            if complete && !found_audio {
-                tracing::warn!(
-                    "Music root {} has no audio files; keeping its tracks",
-                    dir.display()
-                );
-            } else if complete {
-                complete_roots.push(dir.clone());
-            }
-        }
-
-        let removed = db.remove_local_tracks_beneath(&complete_roots, |path| {
-            !seen.contains(path.to_string_lossy().as_ref())
-        })?;
-        if removed > 0 {
-            tracing::info!("Removed {removed} missing tracks from library");
-        }
-        Ok(count)
+    ) -> Result<ScanReport, String> {
+        Self::scan_with(db, dirs, progress, &Self::read_metadata)
     }
 
-    /// Read the tags of `files` on a few worker threads (tag probing is
-    /// IO- and parse-bound and was strictly serial), in input order.
-    fn probe_parallel(
-        files: &[(PathBuf, i64)],
+    /// [`Self::scan`] reading tags with `probe`.
+    fn scan_with(
+        db: &LibraryDb,
+        dirs: &[PathBuf],
         progress: &ScanProgress,
-    ) -> Vec<Result<Track, String>> {
-        use std::sync::atomic::{AtomicUsize, Ordering};
+        probe: &(dyn Fn(&Path) -> Result<Track, String> + Sync),
+    ) -> Result<ScanReport, String> {
+        let previous = progress.last_report();
+        progress.reset();
+        let mut report = ScanReport::default();
+        let known = db.known_files()?;
+        let failures = db.probe_failures()?;
+
+        // Phase 1: walk every folder once, sorting each file into
+        // unchanged, to bring back, or to read.
+        let mut visited = Visited::new();
+        let mut seen: HashSet<i64> = HashSet::new();
+        let mut todo: Vec<Pending> = Vec::new();
+        let mut revive: Vec<(i64, usize)> = Vec::new();
+        let mut backfill: Vec<(i64, i64)> = Vec::new();
+        let mut failed_seen: HashSet<String> = HashSet::new();
+        // The folders whose files are all accounted for: only those may
+        // have tracks marked missing.
+        let mut complete: Vec<usize> = Vec::new();
+
+        for dir in dirs {
+            if let Some(parent) = dirs
+                .iter()
+                .find(|other| *other != dir && dir.starts_with(other))
+            {
+                let status = RootStatus::NestedIn(parent.clone());
+                report.roots.push(RootReport::new(dir.clone(), status));
+                continue;
+            }
+            if !Self::is_usable_root(dir) {
+                let status = RootStatus::Unavailable;
+                report.roots.push(RootReport::new(dir.clone(), status));
+                continue;
+            }
+            let index = report.roots.len();
+            report
+                .roots
+                .push(RootReport::new(dir.clone(), RootStatus::Scanned));
+            progress.set_root(dir);
+            let todo_before = todo.len();
+            let mut files = 0;
+            let walked = Self::walk(dir, &mut visited, |path, stamp| {
+                files += 1;
+                let key = path.to_string_lossy();
+                if let Some(known) = known.get(key.as_ref()) {
+                    seen.insert(known.id);
+                    if is_unchanged(known, stamp) {
+                        if known.missing {
+                            revive.push((known.id, index));
+                        } else if known.size == 0 && stamp.size != 0 {
+                            backfill.push((known.id, stamp.size));
+                        }
+                        return;
+                    }
+                }
+                if let Some(failure) = failures.get(key.as_ref()) {
+                    failed_seen.insert(key.into_owned());
+                    if failure.mtime == stamp.mtime && failure.size == stamp.size {
+                        report.roots[index].unreadable += 1;
+                        return;
+                    }
+                }
+                todo.push(Pending {
+                    path: path.to_path_buf(),
+                    stamp,
+                    root: index,
+                });
+            });
+            let root = &mut report.roots[index];
+            root.files = files;
+            match walked {
+                Walked::Within(owner) => root.status = RootStatus::NestedIn(owner),
+                Walked::Incomplete => root.status = RootStatus::Incomplete,
+                Walked::Complete if files == 0 => {
+                    // An existing root with no audio at all is most likely
+                    // an unmounted drive or share: leave its tracks alone.
+                    tracing::warn!(
+                        "Music root {} has no audio files; keeping its tracks",
+                        dir.display()
+                    );
+                    root.status = RootStatus::Empty;
+                }
+                Walked::Complete => complete.push(index),
+            }
+            progress.add_total(files);
+            // Files that need no reading are done already.
+            progress.advance_by(files - (todo.len() - todo_before));
+        }
+
+        // Phase 2: retire what is gone before reading what arrived, so a
+        // moved file finds the entry it takes over.
+        let mut marked: HashMap<i64, usize> = HashMap::new();
+        for &index in &complete {
+            let root = &mut report.roots[index];
+            let live: Vec<i64> = known
+                .iter()
+                .filter(|(path, k)| !k.missing && Path::new(path.as_str()).starts_with(&root.path))
+                .map(|(_, k)| k.id)
+                .collect();
+            let gone: Vec<i64> = live
+                .iter()
+                .copied()
+                .filter(|id| !seen.contains(id))
+                .collect();
+            if gone.is_empty() {
+                continue;
+            }
+            let confirmed = previous
+                .as_ref()
+                .and_then(|p| p.root(&root.path))
+                .is_some_and(|p| matches!(p.status, RootStatus::MostlyGone { .. }));
+            if live.len() >= MASS_GONE_MIN_TRACKS
+                && gone.len() as f64 > live.len() as f64 * MASS_GONE_SHARE
+                && !confirmed
+            {
+                tracing::warn!(
+                    "{} of {} tracks of {} were not found; keeping them until the next scan agrees",
+                    gone.len(),
+                    live.len(),
+                    root.path.display()
+                );
+                root.status = RootStatus::MostlyGone {
+                    gone: gone.len(),
+                    known: live.len(),
+                };
+                continue;
+            }
+            root.missing = db.mark_missing(&gone)?;
+            marked.extend(gone.iter().map(|&id| (id, index)));
+        }
+        for &(_, index) in &revive {
+            report.roots[index].revived += 1;
+        }
+        db.revive(&revive.iter().map(|&(id, _)| id).collect::<Vec<_>>())?;
+        db.backfill_sizes(&backfill)?;
+
+        // Phase 3: read what is new or changed.
+        let mut readable: HashSet<String> = HashSet::new();
+        Self::ingest(db, &todo, Some(progress), probe, |pending, outcome| {
+            let root = &mut report.roots[pending.root];
+            match outcome {
+                Outcome::Added => root.added += 1,
+                Outcome::Updated => root.updated += 1,
+                Outcome::Relocated(id) => {
+                    root.relocated += 1;
+                    // A row retired by this very scan and taken over again
+                    // is not a missing track.
+                    if let Some(from) = marked.remove(&id) {
+                        report.roots[from].missing -= 1;
+                    }
+                }
+                Outcome::Unreadable => {
+                    root.unreadable += 1;
+                    failed_seen.insert(pending.path.to_string_lossy().into_owned());
+                    return;
+                }
+            }
+            let key = pending.path.to_string_lossy();
+            if failures.contains_key(key.as_ref()) {
+                readable.insert(key.into_owned());
+            }
+        })?;
+
+        // Phase 4: tidy up.
+        report.removed_folders = db.mark_missing_outside(dirs)?;
+        report.purged = db.purge_stale_missing(MISSING_RETENTION_SECS, MAX_AUTO_PURGE_SHARE)?;
+        db.retain_probe_failures(&failed_seen, &readable)?;
+        report.finished_at = crate::unix_now();
+        if report.changed() > 0 {
+            db.optimize();
+        }
+        if report.missing() > 0 {
+            tracing::info!("Marked {} tracks missing", report.missing());
+        }
+        progress.set_report(report.clone());
+        Ok(report)
+    }
+
+    /// Walks `root` once, calling `each` with every audio file and its
+    /// metadata. A directory reached a second time (a symlink to one already
+    /// walked) is skipped, so its files are not indexed under two paths.
+    fn walk(root: &Path, visited: &mut Visited, mut each: impl FnMut(&Path, FileStamp)) -> Walked {
+        let mut complete = true;
+        let mut entries = WalkDir::new(root).follow_links(true).into_iter();
+        while let Some(entry) = entries.next() {
+            let entry = match entry {
+                Ok(entry) => entry,
+                // A symlink back to an ancestor: nothing to read there.
+                Err(error) if error.loop_ancestor().is_some() => continue,
+                Err(error) => {
+                    tracing::warn!(
+                        "Failed to traverse music directory {}: {error}",
+                        root.display()
+                    );
+                    complete = false;
+                    continue;
+                }
+            };
+            if entry.file_type().is_dir() {
+                let Some(id) = dir_id(&entry) else { continue };
+                match visited.get(&id) {
+                    Some(owner) if entry.depth() == 0 => return Walked::Within(owner.clone()),
+                    Some(_) => entries.skip_current_dir(),
+                    None => {
+                        visited.insert(id, root.to_path_buf());
+                    }
+                }
+            } else if Self::is_audio_file(entry.path()) {
+                match entry.metadata() {
+                    Ok(metadata) => each(entry.path(), walked_stamp(&metadata)),
+                    // Gone since the walk listed it.
+                    Err(error)
+                        if error
+                            .io_error()
+                            .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {}
+                    Err(error) => {
+                        tracing::warn!("Cannot access track {}: {error}", entry.path().display());
+                        complete = false;
+                    }
+                }
+            }
+        }
+        if complete {
+            Walked::Complete
+        } else {
+            Walked::Incomplete
+        }
+    }
+
+    /// Reads the tags of `todo` on a few worker threads (probing is IO- and
+    /// parse-bound) and stores each result as it arrives, committing every
+    /// [`UPSERT_BATCH`] files; `done` hears of every file's outcome. A file
+    /// that cannot be read (or whose reading panics) is remembered, so it is
+    /// not read again until it changes.
+    fn ingest(
+        db: &LibraryDb,
+        todo: &[Pending],
+        progress: Option<&ScanProgress>,
+        probe: &(dyn Fn(&Path) -> Result<Track, String> + Sync),
+        mut done: impl FnMut(&Pending, Outcome),
+    ) -> Result<(), String> {
+        if todo.is_empty() {
+            return Ok(());
+        }
         let workers = std::thread::available_parallelism()
             .map_or(2, std::num::NonZero::get)
             .clamp(1, 8)
-            .min(files.len().max(1));
+            .min(todo.len());
         let next = AtomicUsize::new(0);
-        let results = std::sync::Mutex::new(
-            std::iter::repeat_with(|| None)
-                .take(files.len())
-                .collect::<Vec<Option<Result<Track, String>>>>(),
-        );
+        let (sender, receiver) =
+            std::sync::mpsc::sync_channel::<(usize, Result<Track, String>)>(workers * 8);
         std::thread::scope(|scope| {
             for _ in 0..workers {
-                scope.spawn(|| {
+                let sender = sender.clone();
+                let next = &next;
+                scope.spawn(move || {
                     loop {
                         let i = next.fetch_add(1, Ordering::Relaxed);
-                        let Some((path, _)) = files.get(i) else { break };
-                        let result = Self::read_metadata(path);
-                        progress.advance();
-                        if let Ok(mut all) = results.lock() {
-                            all[i] = Some(result);
+                        let Some(pending) = todo.get(i) else { break };
+                        let result =
+                            std::panic::catch_unwind(AssertUnwindSafe(|| probe(&pending.path)))
+                                .unwrap_or_else(|panic| {
+                                    Err(format!(
+                                        "reading the tags panicked: {}",
+                                        panic_message(&panic)
+                                    ))
+                                });
+                        if sender.send((i, result)).is_err() {
+                            break;
                         }
                     }
                 });
             }
-        });
-        results
-            .into_inner()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|r| r.unwrap_or_else(|| Err("probe worker ended early".to_string())))
-            .collect()
+            drop(sender);
+
+            let mut in_batch = 0;
+            for (i, result) in receiver {
+                let pending = &todo[i];
+                if in_batch == 0 {
+                    db.begin_batch()?;
+                }
+                let outcome = match result {
+                    Ok(track) => match db.upsert_scanned(&track, pending.stamp) {
+                        Ok(Upserted::Inserted(_)) => Outcome::Added,
+                        Ok(Upserted::Updated(_)) => Outcome::Updated,
+                        Ok(Upserted::Relocated(id)) => Outcome::Relocated(id),
+                        Err(e) => {
+                            tracing::error!(
+                                "Failed to insert track {}: {e}",
+                                pending.path.display()
+                            );
+                            Outcome::Unreadable
+                        }
+                    },
+                    Err(e) => {
+                        tracing::warn!(
+                            "Failed to read metadata for {}: {e}",
+                            pending.path.display()
+                        );
+                        if let Err(e) = db.record_probe_failure(
+                            &pending.path.to_string_lossy(),
+                            pending.stamp.mtime,
+                            pending.stamp.size,
+                            &e,
+                        ) {
+                            tracing::error!("Failed to remember an unreadable file: {e}");
+                        }
+                        Outcome::Unreadable
+                    }
+                };
+                done(pending, outcome);
+                if let Some(progress) = progress {
+                    progress.advance();
+                }
+                in_batch += 1;
+                if in_batch >= UPSERT_BATCH {
+                    db.commit_batch()?;
+                    in_batch = 0;
+                }
+            }
+            if in_batch > 0 {
+                db.commit_batch()?;
+            }
+            Ok(())
+        })
     }
 
     /// Whether `dir` can be walked: it exists and is a directory.
@@ -217,7 +499,7 @@ impl LibraryScanner {
     /// only the given paths — typically received from a filesystem watcher.
     /// For each path:
     /// - If the file exists and is a supported audio file, upsert it (add/update).
-    /// - If the file no longer exists, remove it from the database.
+    /// - If the file no longer exists, mark it missing in the database.
     ///
     /// Returns the number of tracks added, updated, or removed.
     #[tracing::instrument(skip(db), level = "debug")]
@@ -228,48 +510,74 @@ impl LibraryScanner {
     /// [`Self::scan_paths`], returning the path of every track that was
     /// added, updated or removed.
     pub fn scan_paths_changed(db: &LibraryDb, paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+        Self::scan_paths_with(db, paths, &Self::read_metadata)
+    }
+
+    /// [`Self::scan_paths_changed`] reading tags with `probe`.
+    fn scan_paths_with(
+        db: &LibraryDb,
+        paths: &[PathBuf],
+        probe: &(dyn Fn(&Path) -> Result<Track, String> + Sync),
+    ) -> Result<Vec<PathBuf>, String> {
         let mut changed: Vec<PathBuf> = Vec::new();
 
         // A renamed folder arrives as a gone dir plus a new one: re-point the
         // tracks first so they keep their ids (playlists, favorites, history).
         changed.extend(Self::relocate_renamed(db, paths));
 
-        for path in paths {
-            if path.is_dir() {
-                // A created or moved-in folder: index the audio beneath it.
-                for entry in WalkDir::new(path)
-                    .follow_links(true)
-                    .into_iter()
-                    .filter_map(Result::ok)
-                {
-                    if entry.file_type().is_file() && Self::scan_file(db, entry.path()) > 0 {
-                        changed.push(entry.path().to_path_buf());
-                    }
-                }
-            } else if path.exists() {
-                if Self::scan_file(db, path) > 0 {
+        // What went away first, so a file that moved finds its old entry.
+        for path in paths.iter().filter(|p| !p.exists()) {
+            if Self::is_audio_file(path) {
+                let key = path.to_string_lossy();
+                if db.known_file(&key)?.is_some_and(|k| !k.missing) {
+                    db.mark_missing_path(&key)?;
                     changed.push(path.clone());
                 }
-            } else if Self::is_audio_file(path) {
-                // File was deleted — remove from database.
-                let path_str = path.to_string_lossy();
-                if db.get_track_mtime(&path_str).is_some() {
-                    if let Err(e) = db.remove_track_by_path(&path_str) {
-                        tracing::error!("Failed to remove track {}: {e}", path.display());
-                    } else {
-                        changed.push(path.clone());
-                    }
-                }
-            } else {
-                // A deleted or moved-away folder: drop what was beneath it.
-                match db.remove_local_tracks_under(path) {
-                    // The folder itself stands for the tracks beneath it.
-                    Ok(n) => changed.extend((n > 0).then(|| path.clone())),
-                    Err(e) => tracing::error!("Failed to remove {}: {e}", path.display()),
-                }
+            } else if db.mark_missing_under(path, &[])? > 0 {
+                // A deleted or moved-away folder; it stands for the tracks
+                // beneath it.
+                changed.push(path.clone());
             }
         }
 
+        // Then what arrived: files, and the audio beneath new folders.
+        let mut todo: Vec<Pending> = Vec::new();
+        let mut revive: Vec<i64> = Vec::new();
+        let mut backfill: Vec<(i64, i64)> = Vec::new();
+        let mut visited = Visited::new();
+        let mut consider =
+            |path: &Path, stamp: FileStamp| match db.known_file(&path.to_string_lossy()) {
+                Ok(Some(known)) if is_unchanged(&known, stamp) => {
+                    if known.missing {
+                        revive.push(known.id);
+                        changed.push(path.to_path_buf());
+                    } else if known.size == 0 && stamp.size != 0 {
+                        backfill.push((known.id, stamp.size));
+                    }
+                }
+                _ => todo.push(Pending {
+                    path: path.to_path_buf(),
+                    stamp,
+                    root: 0,
+                }),
+            };
+        for path in paths {
+            let Ok(metadata) = std::fs::metadata(path) else {
+                continue;
+            };
+            if metadata.is_dir() {
+                Self::walk(path, &mut visited, &mut consider);
+            } else if Self::is_audio_file(path) {
+                consider(path, stamp_of(&metadata));
+            }
+        }
+        db.revive(&revive)?;
+        db.backfill_sizes(&backfill)?;
+        Self::ingest(db, &todo, None, probe, |pending, outcome| {
+            if outcome != Outcome::Unreadable {
+                changed.push(pending.path.clone());
+            }
+        })?;
         Ok(changed)
     }
 
@@ -286,48 +594,19 @@ impl LibraryScanner {
             return Vec::new();
         }
         let mut arrived: Vec<(PathBuf, i64)> = Vec::new();
+        let mut visited = Visited::new();
         for dir in &arrived_dirs {
-            for entry in WalkDir::new(dir)
-                .follow_links(true)
-                .into_iter()
-                .filter_map(Result::ok)
-            {
-                let file = entry.path();
-                if entry.file_type().is_file()
-                    && Self::is_audio_file(file)
-                    && db.get_track_mtime(&file.to_string_lossy()).is_none()
-                {
-                    let mtime = std::fs::metadata(file).map_or(0, |m| modified_millis(&m));
-                    arrived.push((file.to_path_buf(), mtime));
+            Self::walk(dir, &mut visited, |file, stamp| {
+                if db.get_track_mtime(&file.to_string_lossy()).is_none() {
+                    arrived.push((file.to_path_buf(), stamp.mtime));
                 }
-            }
+            });
         }
         db.relocate_renamed_tracks(&gone, &arrived_dirs, &arrived)
             .unwrap_or_else(|e| {
                 tracing::error!("Failed to re-point renamed tracks: {e}");
                 Vec::new()
             })
-    }
-
-    /// Add or update one existing file; returns `1` when the library changed.
-    fn scan_file(db: &LibraryDb, path: &Path) -> usize {
-        if !Self::is_audio_file(path) {
-            return 0;
-        }
-        let mtime = std::fs::metadata(path).map_or(0, |m| modified_millis(&m));
-
-        let path_str = path.to_string_lossy();
-        if db.get_track_mtime(&path_str) == Some(mtime) {
-            return 0; // File hasn't changed
-        }
-        match Self::read_metadata(path) {
-            Ok(track) => match db.upsert_track(&track, mtime) {
-                Ok(()) => return 1,
-                Err(e) => tracing::error!("Failed to upsert track {}: {e}", path.display()),
-            },
-            Err(e) => tracing::warn!("Failed to read metadata for {}: {e}", path.display()),
-        }
-        0
     }
 
     /// Check if a path is a supported audio file.
@@ -436,10 +715,20 @@ impl LibraryScanner {
     }
 }
 
+/// The message a panic carried, when it was a string.
+fn panic_message(panic: &(dyn std::any::Any + Send)) -> &str {
+    panic
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("unknown cause")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     fn temp_root(label: &str) -> PathBuf {
@@ -524,6 +813,35 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    /// Reads a test file's "tags": `title|artist|album|seconds`; `panic`
+    /// panics, anything else that does not parse is unreadable.
+    fn fake_probe(path: &Path) -> Result<Track, String> {
+        let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+        if text == "panic" {
+            panic!("the decoder blew up");
+        }
+        let fields: Vec<&str> = text.split('|').collect();
+        let [title, artist, album, seconds] = fields[..] else {
+            return Err("not audio".to_string());
+        };
+        let mut track = local_track(path.to_path_buf());
+        track.title = title.into();
+        track.artist = artist.into();
+        track.album_artist = artist.into();
+        track.album = album.into();
+        track.duration = Duration::from_secs(seconds.parse().map_err(|_| "bad duration")?);
+        Ok(track)
+    }
+
+    fn write_track(path: &Path, title: &str, artist: &str, album: &str, secs: u64) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, format!("{title}|{artist}|{album}|{secs}")).unwrap();
+    }
+
+    fn scan(db: &LibraryDb, dirs: &[PathBuf], progress: &ScanProgress) -> ScanReport {
+        LibraryScanner::scan_with(db, dirs, progress, &fake_probe).unwrap()
+    }
+
     #[test]
     fn unavailable_root_preserves_existing_tracks() {
         let db = LibraryDb::open_memory().unwrap();
@@ -532,26 +850,12 @@ mod tests {
             .unwrap();
         fs::remove_dir_all(&root).unwrap();
 
-        assert_eq!(
-            LibraryScanner::scan(&db, &[root], &ScanProgress::default()).unwrap(),
-            0
-        );
+        let report =
+            LibraryScanner::scan(&db, std::slice::from_ref(&root), &ScanProgress::default())
+                .unwrap();
+        assert_eq!(report.changed(), 0);
+        assert_eq!(report.roots[0].status, RootStatus::Unavailable);
         assert_eq!(db.all_tracks(None).unwrap().len(), 1);
-    }
-
-    #[test]
-    fn successful_root_scan_removes_deleted_tracks() {
-        let db = LibraryDb::open_memory().unwrap();
-        let root = temp_root("deleted-track");
-        db.upsert_track(&local_track(root.join("gone.mp3")), 0)
-            .unwrap();
-        // Another audio file (unreadable, so never indexed) shows the root
-        // is really mounted.
-        fs::write(root.join("kept.mp3"), b"not audio").unwrap();
-
-        LibraryScanner::scan(&db, std::slice::from_ref(&root), &ScanProgress::default()).unwrap();
-        assert!(db.all_tracks(None).unwrap().is_empty());
-        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -561,8 +865,272 @@ mod tests {
         db.upsert_track(&local_track(root.join("gone.mp3")), 0)
             .unwrap();
 
-        LibraryScanner::scan(&db, std::slice::from_ref(&root), &ScanProgress::default()).unwrap();
+        let report = scan(&db, std::slice::from_ref(&root), &ScanProgress::default());
+        assert_eq!(report.roots[0].status, RootStatus::Empty);
         assert_eq!(db.all_tracks(None).unwrap().len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_deleted_file_is_marked_missing_not_deleted() {
+        let db = LibraryDb::open_memory().unwrap();
+        let root = temp_root("deleted-track");
+        write_track(&root.join("keep.mp3"), "Keep", "A", "Alb", 100);
+        write_track(&root.join("gone.mp3"), "Gone", "A", "Alb", 120);
+        let progress = ScanProgress::default();
+        let first = scan(&db, std::slice::from_ref(&root), &progress);
+        assert_eq!((first.added(), first.changed()), (2, 2));
+
+        fs::remove_file(root.join("gone.mp3")).unwrap();
+        let second = scan(&db, std::slice::from_ref(&root), &progress);
+        assert_eq!((second.missing(), second.changed()), (1, 1));
+        assert_eq!(db.all_tracks(None).unwrap().len(), 1);
+        assert_eq!(db.missing_count(), 1);
+        assert_eq!(progress.last_report(), Some(second));
+
+        // Nothing changes on a third scan.
+        let third = scan(&db, std::slice::from_ref(&root), &progress);
+        assert_eq!(third.changed(), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_moved_file_keeps_its_row_favourite_rating_and_playlists() {
+        let db = LibraryDb::open_memory().unwrap();
+        let root = temp_root("moved-track");
+        write_track(&root.join("a/song.mp3"), "Song", "Artist", "Album", 200);
+        write_track(&root.join("a/other.mp3"), "Other", "Artist", "Album", 210);
+        let progress = ScanProgress::default();
+        scan(&db, std::slice::from_ref(&root), &progress);
+        let original = db
+            .track_by_path(&root.join("a/song.mp3").to_string_lossy())
+            .unwrap()
+            .unwrap();
+        db.toggle_favorite(original.id).unwrap();
+        db.set_rating(original.id, 4).unwrap();
+        let playlist = db.create_playlist("mine").unwrap();
+        db.add_to_playlist(&playlist.id, &[original.id.to_string()])
+            .unwrap();
+        db.record_play(original.id, 1_700_000_000).unwrap();
+
+        // Moved to another folder under another name.
+        fs::create_dir_all(root.join("b")).unwrap();
+        fs::rename(root.join("a/song.mp3"), root.join("b/renamed.mp3")).unwrap();
+        let report = scan(&db, std::slice::from_ref(&root), &progress);
+
+        assert_eq!(
+            (report.relocated(), report.added(), report.missing()),
+            (1, 0, 0)
+        );
+        let moved = db
+            .track_by_path(&root.join("b/renamed.mp3").to_string_lossy())
+            .unwrap()
+            .unwrap();
+        assert_eq!(moved.id, original.id);
+        assert!(moved.is_favorite);
+        assert_eq!(moved.rating, Some(4));
+        assert_eq!(db.play_count(original.id).unwrap(), 1);
+        assert_eq!(db.get_playlist(&playlist.id).unwrap().tracks.len(), 1);
+        assert_eq!(db.track_count(Some("local")), 2);
+        assert_eq!(db.missing_count(), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_comes_back_revives_its_row() {
+        let db = LibraryDb::open_memory().unwrap();
+        let root = temp_root("revived-track");
+        write_track(&root.join("keep.mp3"), "Keep", "A", "Alb", 100);
+        write_track(&root.join("away.mp3"), "Away", "A", "Alb", 120);
+        let progress = ScanProgress::default();
+        scan(&db, std::slice::from_ref(&root), &progress);
+        let id = db
+            .track_by_path(&root.join("away.mp3").to_string_lossy())
+            .unwrap()
+            .unwrap()
+            .id;
+        db.toggle_favorite(id).unwrap();
+
+        let stash = root
+            .join("..")
+            .join(format!("stash-{}", std::process::id()));
+        fs::rename(root.join("away.mp3"), &stash).unwrap();
+        scan(&db, std::slice::from_ref(&root), &progress);
+        assert_eq!(db.track_count(Some("local")), 1);
+        fs::rename(&stash, root.join("away.mp3")).unwrap();
+        let report = scan(&db, std::slice::from_ref(&root), &progress);
+
+        assert_eq!(report.revived(), 1);
+        let back = db
+            .track_by_path(&root.join("away.mp3").to_string_lossy())
+            .unwrap()
+            .unwrap();
+        assert_eq!((back.id, back.is_favorite), (id, true));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_root_inside_another_is_scanned_once() {
+        let db = LibraryDb::open_memory().unwrap();
+        let root = temp_root("nested-roots");
+        let inner = root.join("inner");
+        write_track(&inner.join("x.mp3"), "X", "A", "Alb", 100);
+        write_track(&root.join("y.mp3"), "Y", "A", "Alb", 110);
+
+        let report = scan(
+            &db,
+            &[root.clone(), inner.clone()],
+            &ScanProgress::default(),
+        );
+        assert_eq!(report.added(), 2);
+        assert_eq!(report.roots[1].status, RootStatus::NestedIn(root.clone()));
+        // Dropping the outer folder keeps what the inner one still lists.
+        let report = scan(&db, std::slice::from_ref(&inner), &ScanProgress::default());
+        assert_eq!(report.missing(), 1);
+        assert_eq!(db.all_tracks(None).unwrap().len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_folder_no_longer_configured_has_its_tracks_marked_missing_and_back_on_re_adding() {
+        let db = LibraryDb::open_memory().unwrap();
+        let (one, two) = (temp_root("root-one"), temp_root("root-two"));
+        write_track(&one.join("a.mp3"), "A", "X", "Alb", 100);
+        write_track(&two.join("b.mp3"), "B", "Y", "Alb2", 100);
+        let progress = ScanProgress::default();
+        scan(&db, &[one.clone(), two.clone()], &progress);
+        let id = db
+            .track_by_path(&two.join("b.mp3").to_string_lossy())
+            .unwrap()
+            .unwrap()
+            .id;
+        db.toggle_favorite(id).unwrap();
+
+        let report = scan(&db, std::slice::from_ref(&one), &progress);
+        assert_eq!(report.removed_folders, 1);
+        assert_eq!(db.all_tracks(None).unwrap().len(), 1);
+
+        let report = scan(&db, &[one.clone(), two.clone()], &progress);
+        assert_eq!(report.revived(), 1);
+        assert!(db.is_favorite(id).unwrap());
+        fs::remove_dir_all(one).unwrap();
+        fs::remove_dir_all(two).unwrap();
+    }
+
+    #[test]
+    fn a_probe_that_panics_is_isolated_and_not_retried_until_the_file_changes() {
+        let db = LibraryDb::open_memory().unwrap();
+        let root = temp_root("panic-probe");
+        write_track(&root.join("good.mp3"), "Good", "A", "Alb", 100);
+        fs::write(root.join("boom.mp3"), "panic").unwrap();
+        let progress = ScanProgress::default();
+
+        let report = scan(&db, std::slice::from_ref(&root), &progress);
+        assert_eq!((report.added(), report.unreadable()), (1, 1));
+        assert_eq!(db.all_tracks(None).unwrap().len(), 1);
+        assert!(
+            db.probe_failures()
+                .unwrap()
+                .contains_key(root.join("boom.mp3").to_string_lossy().as_ref())
+        );
+
+        // The unchanged failure is not read again.
+        let calls = AtomicUsize::new(0);
+        let counting = |path: &Path| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            fake_probe(path)
+        };
+        let report =
+            LibraryScanner::scan_with(&db, std::slice::from_ref(&root), &progress, &counting)
+                .unwrap();
+        assert_eq!((calls.load(Ordering::Relaxed), report.unreadable()), (0, 1));
+
+        // Once it is fixed, it is read, and forgotten as a failure.
+        write_track(&root.join("boom.mp3"), "Fixed", "A", "Alb", 90);
+        let report = scan(&db, std::slice::from_ref(&root), &progress);
+        assert_eq!(report.added(), 1);
+        assert!(db.probe_failures().unwrap().is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_folder_that_mostly_vanishes_waits_for_a_second_scan_to_agree() {
+        let db = LibraryDb::open_memory().unwrap();
+        let root = temp_root("partial-mount");
+        for i in 0..30 {
+            write_track(
+                &root.join(format!("{i}.mp3")),
+                &format!("T{i}"),
+                "A",
+                "Alb",
+                100 + i,
+            );
+        }
+        let progress = ScanProgress::default();
+        scan(&db, std::slice::from_ref(&root), &progress);
+        for i in 0..20 {
+            fs::remove_file(root.join(format!("{i}.mp3"))).unwrap();
+        }
+
+        let first = scan(&db, std::slice::from_ref(&root), &progress);
+        assert_eq!(
+            first.roots[0].status,
+            RootStatus::MostlyGone {
+                gone: 20,
+                known: 30
+            }
+        );
+        assert_eq!(db.track_count(Some("local")), 30);
+        let second = scan(&db, std::slice::from_ref(&root), &progress);
+        assert_eq!(second.missing(), 20);
+        assert_eq!(db.track_count(Some("local")), 10);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_reached_through_a_symlink_is_not_indexed_twice() {
+        let db = LibraryDb::open_memory().unwrap();
+        let root = temp_root("symlinks");
+        write_track(&root.join("real/x.mp3"), "X", "A", "Alb", 100);
+        std::os::unix::fs::symlink(root.join("real"), root.join("alias")).unwrap();
+        // A link back up to the root must not make the walk look incomplete.
+        std::os::unix::fs::symlink(&root, root.join("real/up")).unwrap();
+
+        let report = scan(&db, std::slice::from_ref(&root), &ScanProgress::default());
+        assert_eq!(report.added(), 1);
+        assert_eq!(report.roots[0].status, RootStatus::Scanned);
+        assert_eq!(db.track_count(Some("local")), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn watcher_batches_keep_a_moved_files_row() {
+        let db = LibraryDb::open_memory().unwrap();
+        let root = temp_root("watcher-move");
+        write_track(&root.join("a/one.mp3"), "One", "A", "Alb", 100);
+        write_track(&root.join("a/two.mp3"), "Two", "A", "Alb", 110);
+        scan(&db, std::slice::from_ref(&root), &ScanProgress::default());
+        let id = db
+            .track_by_path(&root.join("a/one.mp3").to_string_lossy())
+            .unwrap()
+            .unwrap()
+            .id;
+
+        fs::rename(root.join("a/one.mp3"), root.join("a/uno.mp3")).unwrap();
+        let changed = LibraryScanner::scan_paths_with(
+            &db,
+            &[root.join("a/one.mp3"), root.join("a/uno.mp3")],
+            &fake_probe,
+        )
+        .unwrap();
+        assert_eq!(changed, [root.join("a/one.mp3"), root.join("a/uno.mp3")]);
+        let moved = db
+            .track_by_path(&root.join("a/uno.mp3").to_string_lossy())
+            .unwrap()
+            .unwrap();
+        assert_eq!(moved.id, id);
+        assert_eq!((db.track_count(Some("local")), db.missing_count()), (2, 0));
         fs::remove_dir_all(root).unwrap();
     }
 }

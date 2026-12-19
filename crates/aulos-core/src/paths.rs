@@ -81,6 +81,13 @@ pub fn cache_dir() -> PathBuf {
     }
 }
 
+/// Where the rolling daily copies of the library database are kept (see
+/// `LibraryDb::daily_backup`).
+#[must_use]
+pub fn backups_dir() -> PathBuf {
+    data_dir().join("backups")
+}
+
 /// The library database, shared by the library, the online store (podcasts,
 /// radio) and play history.
 #[must_use]

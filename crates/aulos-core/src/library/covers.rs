@@ -289,6 +289,18 @@ impl CoverStore {
         }
     }
 
+    /// Drop the visible covers of `keys` (albums found to have none).
+    pub fn remove(&mut self, keys: impl IntoIterator<Item = String>) -> CoverDelta {
+        let removed = keys
+            .into_iter()
+            .filter(|key| self.visible.remove(key).is_some())
+            .collect();
+        CoverDelta {
+            removed,
+            ..CoverDelta::default()
+        }
+    }
+
     /// Add `covers` to the visible ones (progressive load), keeping the
     /// existing thumbnail of each key whose fingerprint is unchanged.
     pub fn merge(&mut self, covers: CoverSet) -> CoverDelta {

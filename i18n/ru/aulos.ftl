@@ -1457,9 +1457,37 @@ settings-folder-tracks-repick =
        *[other] { $count } трека · выберите папку заново, чтобы воспроизвести их
     }
 settings-folder-unavailable = Недоступна · пропускается в офлайне, не удаляется
+settings-folder-result-nested = Просканировано в составе { $parent }
+settings-folder-result-empty = Музыкальных файлов не найдено, поэтому ничего не удалено
+settings-folder-result-mostly-gone = Не найдено треков: { $gone } из { $known }. Пока ничего не удалено: просканируйте ещё раз для подтверждения
+settings-folder-result-incomplete = Часть этой папки не удалось прочитать, поэтому ничего не удалено
+settings-folder-result-unreadable = Не удалось прочитать файлов: { $count }
+settings-folder-result-changes = Последнее сканирование: новых { $added }, изменённых { $updated }, перемещённых { $moved }, отсутствующих { $missing }
 settings-folder-add = Добавить папку
 settings-folder-path-hint = …или введите путь
 settings-folder-add-path = Добавить
+settings-missing-title = Отсутствующие файлы
+settings-missing-note = Треки, файлы которых не найдены, скрыты. Избранное, оценки и места в плейлистах сохраняются на случай, если файл вернётся.
+settings-missing-count = Отсутствующих треков: { $count }
+settings-missing-none = Отсутствующих треков нет
+settings-missing-more = …и ещё { $count }
+settings-missing-purge = Удалить все отсутствующие
+settings-missing-purged = Удалено отсутствующих треков: { $count }
+settings-data-title = Ваши данные
+settings-data-note = Избранное, оценки, прослушивания и плейлисты хранятся в базе данных медиатеки.
+settings-data-backup = Резервная копия медиатеки…
+settings-data-backup-title = Резервная копия медиатеки
+settings-data-export = Экспорт избранного и плейлистов…
+settings-data-export-title = Экспорт избранного и плейлистов
+settings-data-import = Импорт…
+settings-data-import-title = Импорт избранного и плейлистов
+settings-data-filter-db = Резервная копия медиатеки
+settings-data-filter-json = Данные Aulos
+settings-data-filter-any = Данные Aulos или резервная копия медиатеки
+settings-data-backed-up = Резервная копия медиатеки сохранена: { $path }
+settings-data-exported = Экспортировано треков: { $tracks }, плейлистов: { $playlists } — { $path }
+settings-data-imported = Импортировано: избранного { $favourites }, оценок { $ratings }, прослушиваний { $plays }, плейлистов { $playlists }. Нет в этой медиатеке: { $unmatched }
+settings-data-failed = { $reason }
 settings-watch-title = Отслеживать изменения
 settings-watch-desc = Автоматически пересканировать, когда файлы в папках с музыкой изменяются.
 settings-artist-tags-heading = Теги исполнителей
@@ -1807,6 +1835,8 @@ viz-search-presets =
 viz-no-match = Подходящих пресетов нет
 
 # overlays
+library-database = База данных медиатеки
+library-database-recovered = База данных медиатеки была повреждена ({ $reason }). Она сохранена как { $file }, создана новая пустая. Добавьте папки заново и верните избранное, оценки и плейлисты из последней копии в { $backups }: Настройки › Медиатека › Ваши данные › Импорт.
 overlays-connect-title = Не удаётся связаться с { $provider }
 overlays-connect-attempts =
     { $count ->

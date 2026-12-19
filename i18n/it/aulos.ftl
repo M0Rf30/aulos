@@ -1326,9 +1326,37 @@ settings-folder-tracks-repick =
        *[other] { $count } brani · scegli di nuovo la cartella per riprodurli
     }
 settings-folder-unavailable = Non disponibile · ignorata se offline, non rimossa
+settings-folder-result-nested = Analizzata come parte di { $parent }
+settings-folder-result-empty = Nessun file musicale trovato, quindi non è stato rimosso nulla
+settings-folder-result-mostly-gone = { $gone } brani su { $known } non sono stati trovati. Non è stato ancora rimosso nulla: analizza di nuovo per confermare
+settings-folder-result-incomplete = Una parte di questa cartella non è stata letta, quindi non è stato rimosso nulla
+settings-folder-result-unreadable = { $count } file non sono stati letti
+settings-folder-result-changes = Ultima analisi: { $added } nuovi, { $updated } modificati, { $moved } spostati, { $missing } mancanti
 settings-folder-add = Aggiungi cartella
 settings-folder-path-hint = …oppure digita un percorso
 settings-folder-add-path = Aggiungi
+settings-missing-title = File mancanti
+settings-missing-note = I brani il cui file non si trova sono nascosti. Conservano preferiti, valutazioni e posto nelle playlist nel caso il file torni.
+settings-missing-count = Brani mancanti: { $count }
+settings-missing-none = Nessun brano mancante
+settings-missing-more = …e altri { $count }
+settings-missing-purge = Rimuovi tutti i mancanti
+settings-missing-purged = Brani mancanti rimossi: { $count }
+settings-data-title = I tuoi dati
+settings-data-note = Preferiti, valutazioni, riproduzioni e playlist sono nel database della libreria.
+settings-data-backup = Backup della libreria…
+settings-data-backup-title = Backup della libreria
+settings-data-export = Esporta preferiti e playlist…
+settings-data-export-title = Esporta preferiti e playlist
+settings-data-import = Importa…
+settings-data-import-title = Importa preferiti e playlist
+settings-data-filter-db = Backup della libreria
+settings-data-filter-json = Dati di Aulos
+settings-data-filter-any = Dati di Aulos o backup della libreria
+settings-data-backed-up = Backup della libreria salvato in { $path }
+settings-data-exported = Esportati { $tracks } brani e { $playlists } playlist in { $path }
+settings-data-imported = Importati: { $favourites } preferiti, { $ratings } valutazioni, { $plays } riproduzioni e { $playlists } playlist. Non presenti in questa libreria: { $unmatched }
+settings-data-failed = { $reason }
 settings-watch-title = Controlla le modifiche
 settings-watch-desc = Ripete l'analisi automaticamente quando i file nelle cartelle musicali cambiano.
 settings-artist-tags-heading = Tag degli artisti
@@ -1664,6 +1692,8 @@ viz-search-presets =
 viz-no-match = Nessun preset corrispondente
 
 # overlays
+library-database = Database della libreria
+library-database-recovered = Il database della libreria era danneggiato ({ $reason }). È stato conservato come { $file } e ne è stato creato uno nuovo, vuoto. Aggiungi di nuovo le cartelle, poi recupera preferiti, valutazioni e playlist dall'ultimo backup in { $backups }: Impostazioni › Libreria › I tuoi dati › Importa.
 overlays-connect-title = Impossibile raggiungere { $provider }
 overlays-connect-attempts =
     { $count ->

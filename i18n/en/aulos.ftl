@@ -1325,9 +1325,37 @@ settings-folder-tracks-repick =
        *[other] { $count } tracks · pick the folder again to play them
     }
 settings-folder-unavailable = Not available · skipped while offline, not removed
+settings-folder-result-nested = Scanned as part of { $parent }
+settings-folder-result-empty = No music files found, so nothing was removed
+settings-folder-result-mostly-gone = { $gone } of { $known } tracks were not found. Nothing was removed yet: scan again to confirm
+settings-folder-result-incomplete = Part of this folder could not be read, so nothing was removed
+settings-folder-result-unreadable = { $count } files could not be read
+settings-folder-result-changes = Last scan: { $added } new, { $updated } changed, { $moved } moved, { $missing } missing
 settings-folder-add = Add folder
 settings-folder-path-hint = …or type a path
 settings-folder-add-path = Add
+settings-missing-title = Missing files
+settings-missing-note = Tracks whose file cannot be found are hidden. They keep their favourites, ratings and places in playlists in case the file comes back.
+settings-missing-count = Missing tracks: { $count }
+settings-missing-none = No tracks are missing
+settings-missing-more = …and { $count } more
+settings-missing-purge = Remove all missing
+settings-missing-purged = Removed missing tracks: { $count }
+settings-data-title = Your data
+settings-data-note = Favourites, ratings, plays and playlists are kept in the library database.
+settings-data-backup = Back up library…
+settings-data-backup-title = Back up the library
+settings-data-export = Export favourites and playlists…
+settings-data-export-title = Export favourites and playlists
+settings-data-import = Import…
+settings-data-import-title = Import favourites and playlists
+settings-data-filter-db = Library backup
+settings-data-filter-json = Aulos data
+settings-data-filter-any = Aulos data or library backup
+settings-data-backed-up = Library backed up to { $path }
+settings-data-exported = Exported { $tracks } tracks and { $playlists } playlists to { $path }
+settings-data-imported = Imported { $favourites } favourites, { $ratings } ratings, { $plays } plays and { $playlists } playlists. Not in this library: { $unmatched }
+settings-data-failed = { $reason }
 settings-watch-title = Watch for changes
 settings-watch-desc = Rescan automatically when files in your music folders change.
 settings-artist-tags-heading = Artist tags
@@ -1663,6 +1691,9 @@ viz-search-presets =
 viz-no-match = No preset matches
 
 # overlays
+# The library database, as the "source" that could not start
+library-database = Library database
+library-database-recovered = The library database was damaged ({ $reason }). It was kept as { $file } and a new, empty one was started. Add your folders again, then bring back your favourites, ratings and playlists from the latest backup in { $backups } with Settings › Library › Your data › Import.
 overlays-connect-title = Can't reach { $provider }
 overlays-connect-attempts =
     { $count ->

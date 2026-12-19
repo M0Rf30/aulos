@@ -149,6 +149,7 @@ impl MusicProvider for LocalProvider {
                     LibraryScanner::scan(&db, &shared.music_dirs, &progress)
                 }
             }
+            .map(|report| report.changed())
             .map_err(ProviderError::Database)
         })
         .await

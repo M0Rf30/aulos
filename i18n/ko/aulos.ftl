@@ -1262,9 +1262,37 @@ settings-folder-tracks-repick =
        *[other] 트랙 { $count }개 · 재생하려면 폴더를 다시 선택하세요
     }
 settings-folder-unavailable = 사용할 수 없음 · 오프라인 중에는 건너뛰며 제거되지 않음
+settings-folder-result-nested = { $parent }의 일부로 검색함
+settings-folder-result-empty = 음악 파일을 찾지 못해 아무것도 제거하지 않았습니다
+settings-folder-result-mostly-gone = { $known }곡 중 { $gone }곡을 찾지 못했습니다. 아직 아무것도 제거하지 않았습니다. 다시 검색해 확인하세요
+settings-folder-result-incomplete = 이 폴더의 일부를 읽을 수 없어 아무것도 제거하지 않았습니다
+settings-folder-result-unreadable = 파일 { $count }개를 읽을 수 없습니다
+settings-folder-result-changes = 마지막 검색: 새 항목 { $added }, 변경 { $updated }, 이동 { $moved }, 누락 { $missing }
 settings-folder-add = 폴더 추가
 settings-folder-path-hint = …또는 경로 입력
 settings-folder-add-path = 추가
+settings-missing-title = 누락된 파일
+settings-missing-note = 파일을 찾을 수 없는 곡은 숨겨집니다. 파일이 돌아올 경우를 대비해 즐겨찾기, 평점, 재생목록 위치는 그대로 유지됩니다.
+settings-missing-count = 누락된 곡: { $count }
+settings-missing-none = 누락된 곡이 없습니다
+settings-missing-more = …외 { $count }곡
+settings-missing-purge = 누락된 곡 모두 제거
+settings-missing-purged = 누락된 곡을 제거했습니다: { $count }
+settings-data-title = 내 데이터
+settings-data-note = 즐겨찾기, 평점, 재생 기록, 재생목록은 라이브러리 데이터베이스에 저장됩니다.
+settings-data-backup = 라이브러리 백업…
+settings-data-backup-title = 라이브러리 백업
+settings-data-export = 즐겨찾기와 재생목록 내보내기…
+settings-data-export-title = 즐겨찾기와 재생목록 내보내기
+settings-data-import = 가져오기…
+settings-data-import-title = 즐겨찾기와 재생목록 가져오기
+settings-data-filter-db = 라이브러리 백업
+settings-data-filter-json = Aulos 데이터
+settings-data-filter-any = Aulos 데이터 또는 라이브러리 백업
+settings-data-backed-up = 라이브러리를 { $path }에 백업했습니다
+settings-data-exported = { $tracks }곡과 재생목록 { $playlists }개를 { $path }(으)로 내보냈습니다
+settings-data-imported = 가져옴: 즐겨찾기 { $favourites }, 평점 { $ratings }, 재생 { $plays }, 재생목록 { $playlists }. 이 라이브러리에 없음: { $unmatched }
+settings-data-failed = { $reason }
 settings-watch-title = 변경 사항 감시
 settings-watch-desc = 음악 폴더의 파일이 변경되면 자동으로 다시 스캔합니다.
 settings-artist-tags-heading = 아티스트 태그
@@ -1591,6 +1619,8 @@ viz-search-presets =
 viz-no-match = 일치하는 프리셋 없음
 
 # overlays
+library-database = 라이브러리 데이터베이스
+library-database-recovered = 라이브러리 데이터베이스가 손상되었습니다({ $reason }). { $file }(으)로 보관하고 새 빈 데이터베이스를 만들었습니다. 폴더를 다시 추가한 뒤 { $backups }의 최신 백업에서 즐겨찾기, 평점, 재생목록을 복원하세요: 설정 › 라이브러리 › 내 데이터 › 가져오기.
 overlays-connect-title = { $provider }에 연결할 수 없습니다
 overlays-connect-attempts =
     { $count ->
