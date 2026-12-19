@@ -131,7 +131,11 @@ impl ReleasePlan {
     }
 }
 
-fn assignment_for(release: &Release, track: usize, score: f32) -> Option<TrackAssignment> {
+pub(crate) fn assignment_for(
+    release: &Release,
+    track: usize,
+    score: f32,
+) -> Option<TrackAssignment> {
     let md = &release.tracks.get(track)?.metadata;
     let position = md.get(keys::TRACKNUMBER).unwrap_or_default().trim();
     let position = match position.parse::<u32>() {

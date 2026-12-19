@@ -16,6 +16,7 @@ use super::edit::{self, FieldRow, PICTURE_KINDS, PictureRow};
 use super::file::{AcoustIdHit, FileId, FileStatus, SubmissionState, TagFile};
 use super::pick::{self, ReleaseChoice};
 use super::release::{self, ReleasePlan};
+use super::undo::{FileChange, UndoStack};
 use crate::library::CoverArt;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
@@ -26,6 +27,9 @@ use tagcore::fingerprint::Fingerprint;
 use tagcore::keys::{self, KNOWN_KEYS};
 use tagcore::release::{Artwork, CaaSummary};
 use tagcore::{CoverImage, ImageType, Metadata, Release, ReleaseCandidate, ReleaseQuery};
+
+mod workbench;
+pub use workbench::{EditPreview, FieldChange, MatchField, RenameJob, RenameSummary};
 
 /// A result that is still coming, has arrived, or failed.
 #[derive(Debug, Clone, Default)]
@@ -225,6 +229,9 @@ pub struct LookupState {
     pub acoustid_choice: Option<ReleaseChoice>,
     /// Whether the plan's cover is added to the matched files.
     pub use_cover: bool,
+    /// Fields of the release the user chose not to take: the files keep
+    /// their own values there.
+    pub keep: BTreeSet<String>,
 
     search_request: u64,
     release_request: u64,
@@ -395,6 +402,13 @@ pub struct TaggerState {
     add_field_error: Option<AddFieldError>,
     /// Index into [`PICTURE_KINDS`].
     new_picture_kind: usize,
+    /// Undo and redo of the edits to the tags being built.
+    undo: UndoStack,
+    /// Counts changes to the files' tags, selection and clusters, so views
+    /// can cache what they derive from them.
+    revision: u64,
+    /// Files are being renamed on disk.
+    renaming: bool,
 
     lookup: Option<LookupState>,
     scan: Option<ScanState>,
@@ -642,6 +656,7 @@ impl TaggerState {
     #[must_use]
     pub fn is_busy(&self) -> bool {
         self.is_saving()
+            || self.renaming
             || self.is_submitting()
             || self
                 .scan
@@ -652,14 +667,17 @@ impl TaggerState {
     // --- Derived data -------------------------------------------------------
 
     fn refresh_clusters(&mut self) {
+        self.revision += 1;
         self.clusters = cluster::group(&self.files);
     }
 
     fn refresh_rows(&mut self) {
+        self.revision += 1;
         self.rows = edit::field_rows(&self.table_files());
     }
 
     fn refresh_pictures(&mut self) {
+        self.revision += 1;
         self.pictures = edit::picture_rows(&self.table_files());
     }
 
@@ -774,6 +792,7 @@ impl TaggerState {
             .retain(|id| self.files.iter().any(|f| f.id == *id));
         self.edit_buffer = None;
         self.add_field_error = None;
+        self.undo.seal();
         self.refresh_rows();
         self.refresh_pictures();
     }
@@ -830,16 +849,36 @@ impl TaggerState {
 
     /// Applies `f` to every selected file that can be edited, then updates
     /// their status and the derived data.
-    fn edit_selection(&mut self, mut f: impl FnMut(&mut TagFile)) -> bool {
+    fn edit_selection(&mut self, f: impl FnMut(&mut TagFile)) -> bool {
+        self.edit_selection_merged(None, f)
+    }
+
+    /// [`Self::edit_selection`], recorded for undo. Typing into a field
+    /// passes its name as `merge`, so a whole typing session is one undo step.
+    fn edit_selection_merged(
+        &mut self,
+        merge: Option<&str>,
+        mut f: impl FnMut(&mut TagFile),
+    ) -> bool {
         let selection = &self.selection;
         let mut touched = false;
+        let mut changes = Vec::new();
         for file in self.files.iter_mut().filter(|file| {
             selection.contains(&file.id) && file.is_editable() && file.status != FileStatus::Saving
         }) {
+            let before = file.edited.clone();
             f(file);
             file.refresh_status();
             touched = true;
+            if file.edited != before {
+                changes.push(FileChange {
+                    file: file.id,
+                    before,
+                    after: file.edited.clone(),
+                });
+            }
         }
+        self.undo.push(changes, merge);
         touched
     }
 
@@ -850,7 +889,9 @@ impl TaggerState {
             .iter()
             .find(|r| r.key == key)
             .map_or(0, |r| r.max_values);
-        if self.edit_selection(|file| edit::apply_text(&mut file.edited, key, &text, current)) {
+        if self.edit_selection_merged(Some(key), |file| {
+            edit::apply_text(&mut file.edited, key, &text, current);
+        }) {
             self.refresh_rows();
             self.edit_buffer = Some(EditBuffer {
                 key: key.to_owned(),
@@ -888,6 +929,7 @@ impl TaggerState {
 
     /// Drops the edits of every file (those not being saved).
     pub fn revert_all(&mut self) {
+        let before = self.edited_snapshot(|f| f.status != FileStatus::Saving);
         for file in self
             .files
             .iter_mut()
@@ -897,6 +939,7 @@ impl TaggerState {
             file.assignment = None;
             file.refresh_status();
         }
+        self.record_since(before);
         self.after_bulk_edit();
     }
 
@@ -1089,6 +1132,7 @@ impl TaggerState {
         self.submit = None;
         self.confirm = None;
         self.edit_buffer = None;
+        self.undo.clear();
         self.refresh_all();
     }
 
@@ -1097,7 +1141,7 @@ impl TaggerState {
     /// Marks every file with unsaved edits as being written and returns what
     /// to write.
     pub fn begin_save(&mut self) -> Vec<SaveJob> {
-        if self.save.is_some() {
+        if self.save.is_some() || self.renaming {
             return Vec::new();
         }
         let mut batch = SaveBatch::default();
@@ -1228,6 +1272,7 @@ impl TaggerState {
             cover: Remote::Idle,
             acoustid_choice: None,
             use_cover: true,
+            keep: BTreeSet::new(),
             search_request: request,
             release_request: 0,
             cover_request: 0,
@@ -1342,6 +1387,13 @@ impl TaggerState {
             return;
         };
         let release = Arc::clone(&plan.release);
+        let before: Vec<(FileId, Metadata)> = plan
+            .entries
+            .iter()
+            .filter_map(|e| self.files.iter().find(|f| f.id == e.file))
+            .filter(|f| f.status != FileStatus::Saving)
+            .map(|f| (f.id, f.edited.clone()))
+            .collect();
         for entry in &plan.entries {
             let Some(file) = self.files.iter_mut().find(|f| f.id == entry.file) else {
                 continue;
@@ -1354,6 +1406,7 @@ impl TaggerState {
                 .entry(file.id)
                 .or_insert_with(|| file.edited.clone())
                 .clone();
+            let kept = base.clone();
             file.edited = match &entry.assignment {
                 Some(assignment) => {
                     release::tags_for(&base, &release, assignment, file.acoustid.as_ref())
@@ -1369,9 +1422,14 @@ impl TaggerState {
                     tags
                 }
             };
+            // Fields the user chose to keep stay as they were.
+            for key in &lookup.keep {
+                file.edited.set_all(key, kept.get_all(key).iter().cloned());
+            }
             file.assignment = entry.assignment.clone();
             file.refresh_status();
         }
+        self.record_since(before);
         self.edit_buffer = None;
         self.refresh_rows();
         self.refresh_pictures();
@@ -1474,6 +1532,8 @@ impl TaggerState {
                     .filter(|e| e.assignment.is_some())
                     .map(|e| e.file)
                     .collect();
+                let before = self
+                    .edited_snapshot(|f| matched.contains(&f.id) && f.status != FileStatus::Saving);
                 for file in self
                     .files
                     .iter_mut()
@@ -1482,6 +1542,7 @@ impl TaggerState {
                     edit::set_front_cover(&mut file.edited, picture);
                     file.refresh_status();
                 }
+                self.record_since(before);
             }
         }
         self.refresh_pictures();
@@ -1494,12 +1555,14 @@ impl TaggerState {
             return;
         };
         let baseline = std::mem::take(&mut lookup.baseline);
+        lookup.keep.clear();
         lookup.chosen = None;
         lookup.release = Remote::Idle;
         lookup.plan = None;
         lookup.cover = Remote::Idle;
         lookup.release_request = 0;
         lookup.cover_request = 0;
+        let before = self.edited_snapshot(|f| baseline.contains_key(&f.id));
         for (id, tags) in baseline {
             if let Some(file) = self.file_mut(id).filter(|f| f.status != FileStatus::Saving) {
                 file.edited = tags;
@@ -1507,6 +1570,7 @@ impl TaggerState {
                 file.refresh_status();
             }
         }
+        self.record_since(before);
         self.edit_buffer = None;
         self.refresh_rows();
         self.refresh_pictures();
@@ -1699,6 +1763,7 @@ impl TaggerState {
             cover: Remote::Idle,
             acoustid_choice: Some(choice.clone()),
             use_cover: true,
+            keep: BTreeSet::new(),
             search_request: 0,
             release_request: request,
             cover_request: 0,

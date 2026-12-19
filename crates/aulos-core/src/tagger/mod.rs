@@ -13,6 +13,7 @@
 //! in [`work`] as futures resolving to [`TaggerEvent`]s; the UI runs them,
 //! feeds the events back through [`TaggerState`] and renders it.
 
+pub mod batch;
 pub mod cluster;
 pub mod edit;
 pub mod facts;
@@ -20,10 +21,12 @@ pub mod file;
 pub mod jobs;
 pub mod labels;
 pub mod message;
+pub mod naming;
 pub mod pick;
 pub mod release;
 pub mod state;
 pub mod thumbs;
+pub mod undo;
 pub mod work;
 
 pub use cluster::{Cluster, ClusterKey};
@@ -32,9 +35,10 @@ pub use facts::Facts;
 pub use file::{AcoustIdHit, FileId, FileStatus, SubmissionState, TagFile, TrackAssignment};
 pub use message::{TaggerEvent, TaggerMessage};
 pub use state::{
-    AddFieldDraft, AddFieldError, Confirm, LoadRequest, LoadedFile, LookupSource, LookupState,
-    Notice, Remote, SaveJob, SaveSummary, ScanFileResult, ScanPhase, ScanStart, ScanState,
-    ScanStep, SeedFile, SubmitJob, SubmitResult, SubmitStart, TaggerState,
+    AddFieldDraft, AddFieldError, Confirm, EditPreview, FieldChange, LoadRequest, LoadedFile,
+    LookupSource, LookupState, MatchField, Notice, Remote, RenameJob, RenameSummary, SaveJob,
+    SaveSummary, ScanFileResult, ScanPhase, ScanStart, ScanState, ScanStep, SeedFile, SubmitJob,
+    SubmitResult, SubmitStart, TaggerState,
 };
 pub use tagcore::keys;
 

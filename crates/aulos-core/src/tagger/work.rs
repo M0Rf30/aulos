@@ -12,7 +12,8 @@
 //! state instead of landing on the wrong files.
 
 use super::jobs::{self, LOAD_CHUNK, LOOKUP_MIN_GAP};
-use super::state::{CoverRequest, ReleaseRequest, SearchRequest, SeedFile};
+use super::naming::{self, MoveOutcome, RenameOptions};
+use super::state::{CoverRequest, ReleaseRequest, RenameJob, SearchRequest, SeedFile};
 use super::{
     FileId, LoadRequest, LoadedFile, SaveJob, ScanFileResult, ScanStart, SubmitJob, SubmitResult,
     SubmitStart, TaggerEvent, edit, thumbs,
@@ -223,6 +224,28 @@ pub async fn open_seed(files: Vec<SeedFile>) -> TaggerEvent {
     TaggerEvent::SeedOpened(result)
 }
 
+/// Downloads the image at `url` as a picture of type `kind`.
+pub async fn fetch_image_url(url: String, kind: ImageType) -> TaggerEvent {
+    let result = blocking(move || {
+        let url = url.trim().to_owned();
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return Err(fl!("tagger-ui-image-url-invalid"));
+        }
+        let (data, _) = tagcore::http::get_bytes(&url, &[]).map_err(|e| e.to_string())?;
+        if data.len() as u64 > MAX_IMAGE_BYTES {
+            return Err(format!(
+                "{url} is too large to use as a picture (over {} MiB)",
+                MAX_IMAGE_BYTES / (1024 * 1024)
+            ));
+        }
+        let mut picture = edit::picture_from_bytes(data, kind)?;
+        picture.source = format!("URL: {url}");
+        Ok(picture)
+    })
+    .await;
+    TaggerEvent::ImagePicked(result)
+}
+
 // --- Saving ---------------------------------------------------------------------
 
 /// Writes one file's tags.
@@ -273,6 +296,54 @@ fn refresh_library_blocking(written: &[PathBuf], album_keys: &[String]) -> usize
         tracing::error!("scan_paths after saving tags failed: {e}");
         0
     })
+}
+
+// --- Renaming -------------------------------------------------------------------
+
+/// Renames the files of `job` (see [`naming::execute`]).
+pub async fn rename_files(job: RenameJob, options: RenameOptions) -> TaggerEvent {
+    let moves = job.moves.clone();
+    let outcomes = crate::task::spawn_blocking(move || naming::execute(&job.moves, &options)).await;
+    TaggerEvent::FilesRenamed(outcomes.unwrap_or_else(|e| {
+        moves
+            .into_iter()
+            .map(|m| MoveOutcome {
+                file: m.file,
+                from: m.from,
+                to: m.to,
+                result: Err(format!("background task failed: {e}")),
+                extras: 0,
+            })
+            .collect()
+    }))
+}
+
+/// Points the library's tracks at the files they were renamed to and
+/// re-reads them. Returns the number of tracks updated.
+pub async fn relocate_library(moves: Vec<(PathBuf, PathBuf)>) -> usize {
+    crate::task::spawn_blocking(move || relocate_library_blocking(&moves))
+        .await
+        .unwrap_or(0)
+}
+
+fn relocate_library_blocking(moves: &[(PathBuf, PathBuf)]) -> usize {
+    let db_path = crate::paths::library_db_path();
+    let db = match LibraryDb::open(&db_path) {
+        Ok(db) => db,
+        Err(e) => {
+            tracing::error!("Failed to open DB after renaming files: {e}");
+            return 0;
+        }
+    };
+    let moved = db.move_track_paths(moves).unwrap_or_else(|e| {
+        tracing::error!("could not move library tracks after renaming files: {e}");
+        0
+    });
+    let renamed: Vec<PathBuf> = moves.iter().map(|(_, new)| new.clone()).collect();
+    if let Err(e) = LibraryScanner::scan_paths(&db, &renamed) {
+        tracing::error!("scan_paths after renaming files failed: {e}");
+    }
+    moved
 }
 
 // --- AcoustID -------------------------------------------------------------------
