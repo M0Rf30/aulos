@@ -505,6 +505,7 @@ tagger-status-saving = Αποθήκευση…
 tagger-status-saved = Αποθηκεύτηκε
 tagger-status-error = Δεν ήταν δυνατή η αποθήκευση: { $error }
 tagger-save-cancelled = Η αποθήκευση ακυρώθηκε.
+tagger-cancelled = Ακυρώθηκε.
 tagger-save-changed-on-disk = Το αρχείο άλλαξε στον δίσκο μετά το άνοιγμά του. Φορτώστε το ξανά ή αποθηκεύστε ξανά για να το αντικαταστήσετε.
 tagger-save-readback-failed = Το αρχείο γράφτηκε, αλλά η επανανάγνωσή του για επαλήθευση απέτυχε: { $error }
 tagger-read-only-format = Αυτή η μορφή αρχείου δεν μπορεί να εγγραφεί.
@@ -666,6 +667,9 @@ tagger-field-replaygain-album-peak = Κορυφή άλμπουμ ReplayGain
 tagger-notice-no-audio = Δεν βρέθηκαν αρχεία ήχου σε αυτόν τον φάκελο.
 tagger-notice-no-user-key = Αποθηκεύστε το κλειδί API σας για το AcoustID στις Ρυθμίσεις για να υποβάλετε αποτυπώματα.
 tagger-notice-keyring-failed = Δεν ήταν δυνατή η ανάγνωση του κλειδιού AcoustID από το keyring: { $error }
+tagger-task-failed = Μια εργασία παρασκηνίου απέτυχε: { $error }
+tagger-fingerprint-failed = Η εργασία δημιουργίας αποτυπώματος απέτυχε.
+tagger-scan-no-key = Δεν έχει ρυθμιστεί κλειδί εφαρμογής AcoustID.
 
 language = Γλώσσα
 language-desc = Γλώσσα της διεπαφής. Οι αλλαγές εφαρμόζονται αμέσως.
@@ -1598,6 +1602,9 @@ widgets-column-rating = ΒΑΘΜΟΛΟΓΙΑ
 ## notices
 tagger-ui-add-files-failed = Δεν ήταν δυνατή η προσθήκη των αρχείων: { $error }
 tagger-ui-add-image-failed = Δεν ήταν δυνατή η προσθήκη της εικόνας: { $error }
+tagger-image-unreadable = Δεν ήταν δυνατή η ανάγνωση του { $path }: { $error }
+tagger-image-too-large = Το { $path } είναι πολύ μεγάλο για να χρησιμοποιηθεί ως εικόνα (πάνω από { $mib } MiB).
+tagger-image-unsupported = Το αρχείο δεν είναι υποστηριζόμενη εικόνα.
 tagger-ui-job-failed = Μια εργασία παρασκηνίου σταμάτησε απροσδόκητα. Δοκιμάστε ξανά.
 tagger-ui-scan-unrecognised = Το AcoustID δεν αναγνώρισε αρκετά από αυτά τα αρχεία για να επιλέξει κυκλοφορία.
 tagger-ui-submitted =

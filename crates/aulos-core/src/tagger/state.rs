@@ -82,6 +82,8 @@ pub struct LoadedFile {
 pub struct LoadRequest {
     pub generation: u64,
     pub paths: Vec<PathBuf>,
+    /// Fires when the load is stopped or the editor cleared.
+    pub cancel: CancelToken,
 }
 
 /// A release search to run.
@@ -89,6 +91,7 @@ pub struct LoadRequest {
 pub struct SearchRequest {
     pub request: u64,
     pub query: ReleaseQuery,
+    pub cancel: CancelToken,
 }
 
 /// A release to fetch.
@@ -96,6 +99,7 @@ pub struct SearchRequest {
 pub struct ReleaseRequest {
     pub request: u64,
     pub release_id: String,
+    pub cancel: CancelToken,
 }
 
 /// A Cover Art Archive front cover to fetch.
@@ -103,6 +107,7 @@ pub struct ReleaseRequest {
 pub struct CoverRequest {
     pub request: u64,
     pub release_id: String,
+    pub cancel: CancelToken,
 }
 
 /// A file to write.
@@ -160,6 +165,7 @@ pub struct SeedFile {
 pub struct ScanStart {
     pub generation: u64,
     pub files: Vec<(FileId, PathBuf)>,
+    pub cancel: CancelToken,
 }
 
 /// What came out of fingerprinting and looking up one file.
@@ -186,6 +192,7 @@ pub enum ScanStep {
 pub struct SubmitStart {
     pub generation: u64,
     pub jobs: Vec<SubmitJob>,
+    pub cancel: CancelToken,
 }
 
 #[derive(Debug, Clone)]
@@ -257,6 +264,10 @@ pub struct LookupState {
     search_request: u64,
     release_request: u64,
     cover_request: u64,
+    /// Stop the matching request when it is replaced or the lookup closed.
+    search_cancel: CancelToken,
+    release_cancel: CancelToken,
+    cover_cancel: CancelToken,
     cover_target: CoverTarget,
     /// The targets' edits before the first release was applied; every
     /// release applied afterwards starts from these, so switching release
@@ -264,6 +275,22 @@ pub struct LookupState {
     baseline: HashMap<FileId, Metadata>,
     /// Recording MBIDs AcoustID identified per file.
     hints: HashMap<FileId, Vec<String>>,
+}
+
+impl Drop for LookupState {
+    /// A lookup that goes away takes its requests with it.
+    fn drop(&mut self) {
+        self.search_cancel.cancel();
+        self.release_cancel.cancel();
+        self.cover_cancel.cancel();
+    }
+}
+
+/// Stops what `token` guards and hands out a fresh token for the next job.
+fn renew(token: &mut CancelToken) -> CancelToken {
+    token.cancel();
+    *token = CancelToken::new();
+    token.clone()
 }
 
 impl LookupState {
@@ -300,6 +327,13 @@ pub struct ScanState {
     pub phase: ScanPhase,
     generation: u64,
     hits: Vec<(FileId, LookupResult)>,
+    cancel: CancelToken,
+}
+
+impl Drop for ScanState {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
 }
 
 /// Fingerprint submission in progress.
@@ -307,6 +341,13 @@ pub struct ScanState {
 struct SubmitBatch {
     generation: u64,
     pending: usize,
+    cancel: CancelToken,
+}
+
+impl Drop for SubmitBatch {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
 }
 
 /// A question the user must answer before files with unsaved edits are
@@ -417,6 +458,7 @@ pub struct TaggerState {
     selection: BTreeSet<FileId>,
 
     load_generation: u64,
+    load_cancel: CancelToken,
     loading: usize,
     in_flight: HashSet<PathBuf>,
     /// Paths of the loads that should end up selected.
@@ -843,6 +885,7 @@ impl TaggerState {
         Some(LoadRequest {
             generation: self.load_generation,
             paths: fresh,
+            cancel: self.load_cancel.clone(),
         })
     }
 
@@ -1302,13 +1345,7 @@ impl TaggerState {
         self.reindex();
         self.selection.clear();
         self.anchor = None;
-        self.load_generation += 1;
-        self.loading = 0;
-        self.in_flight.clear();
-        self.select_paths.clear();
-        self.select_known.clear();
-        self.replace_selection = false;
-        self.pending_action = None;
+        self.cancel_load();
         self.lookup = None;
         self.scan = None;
         self.submit = None;
@@ -1318,6 +1355,19 @@ impl TaggerState {
     }
 
     // --- Saving ------------------------------------------------------------------------
+
+    /// Stops reading files: those still queued are never read and what is on
+    /// its way is dropped. Files already added stay.
+    pub fn cancel_load(&mut self) {
+        renew(&mut self.load_cancel);
+        self.load_generation += 1;
+        self.loading = 0;
+        self.in_flight.clear();
+        self.select_paths.clear();
+        self.select_known.clear();
+        self.replace_selection = false;
+        self.pending_action = None;
+    }
 
     /// Marks every file with unsaved edits as being written and returns what
     /// to write. A file that changed on disk since it was read is refused
@@ -1562,6 +1612,9 @@ impl TaggerState {
             search_request: request,
             release_request: 0,
             cover_request: 0,
+            search_cancel: CancelToken::new(),
+            release_cancel: CancelToken::new(),
+            cover_cancel: CancelToken::new(),
             cover_target: CoverTarget::Matched,
             baseline: HashMap::new(),
             hints: HashMap::new(),
@@ -1600,7 +1653,11 @@ impl TaggerState {
         }
         lookup.search_request = request;
         lookup.candidates = Remote::Loading;
-        Some(SearchRequest { request, query })
+        Some(SearchRequest {
+            request,
+            query,
+            cancel: renew(&mut lookup.search_cancel),
+        })
     }
 
     /// Records the candidates of a finished search.
@@ -1630,19 +1687,38 @@ impl TaggerState {
         Some(ReleaseRequest {
             request,
             release_id: release_id.to_owned(),
+            cancel: renew(&mut lookup.release_cancel),
         })
     }
 
     /// A fetched release: match the files to it and apply its tags to their
-    /// edits (the previous release's, if any, is replaced).
-    pub fn finish_release(&mut self, request: u64, result: Result<Release, String>) {
+    /// edits (the previous release's, if any, is replaced). Closes the scan
+    /// that asked for it, and returns the cover download the release wants
+    /// when `use_cover`. A release nobody is waiting for any more (replaced
+    /// or cancelled) changes nothing.
+    pub fn finish_release(
+        &mut self,
+        request: u64,
+        result: Result<Release, String>,
+        use_cover: bool,
+    ) -> Option<CoverRequest> {
+        let lookup = self.lookup.as_mut()?;
+        if lookup.release_request != request {
+            tracing::debug!(request, "dropping stale release");
+            return None;
+        }
+        let from_scan = lookup.source == LookupSource::AcoustId;
+        self.apply_fetched_release(result);
+        if from_scan {
+            self.finish_scan_release();
+        }
+        self.take_cover_request(use_cover)
+    }
+
+    fn apply_fetched_release(&mut self, result: Result<Release, String>) {
         let Some(lookup) = &mut self.lookup else {
             return;
         };
-        if lookup.release_request != request {
-            tracing::debug!(request, "dropping stale release");
-            return;
-        }
         match result {
             Err(error) => {
                 lookup.release = Remote::Failed(error);
@@ -1741,6 +1817,7 @@ impl TaggerState {
         Some(CoverRequest {
             request,
             release_id,
+            cancel: renew(&mut lookup.cover_cancel),
         })
     }
 
@@ -1769,6 +1846,7 @@ impl TaggerState {
         Some(CoverRequest {
             request,
             release_id,
+            cancel: renew(&mut lookup.cover_cancel),
         })
     }
 
@@ -1861,6 +1939,7 @@ impl TaggerState {
             return None;
         }
         let generation = self.request_id();
+        let cancel = CancelToken::new();
         let files: Vec<(FileId, PathBuf)> = targets
             .iter()
             .filter_map(|id| self.file(*id).map(|f| (f.id, f.path.clone())))
@@ -1873,22 +1952,20 @@ impl TaggerState {
             phase: ScanPhase::Running,
             generation,
             hits: Vec::new(),
+            cancel: cancel.clone(),
         });
-        Some(ScanStart { generation, files })
+        Some(ScanStart {
+            generation,
+            files,
+            cancel,
+        })
     }
 
     /// Resets every job in flight after a background job was lost (its
     /// result will never arrive) so the controls re-enable, and shows
     /// `error`. Results still on their way are dropped.
     pub fn abort_jobs(&mut self, error: &str) {
-        self.load_generation += 1;
-        self.loading = 0;
-        self.in_flight.clear();
-        self.select_paths.clear();
-        self.select_known.clear();
-        self.replace_selection = false;
-        self.pending_action = None;
-
+        self.cancel_load();
         self.cancel_scan();
 
         if self.submit.take().is_some() {
@@ -1899,7 +1976,8 @@ impl TaggerState {
             }
         }
 
-        if self.save.take().is_some() {
+        if let Some(batch) = self.save.take() {
+            batch.cancel.cancel();
             for file in &mut self.files {
                 if file.status == FileStatus::Saving {
                     file.status = FileStatus::Modified;
@@ -1912,6 +1990,9 @@ impl TaggerState {
             lookup.search_request = ids[0];
             lookup.release_request = ids[1];
             lookup.cover_request = ids[2];
+            renew(&mut lookup.search_cancel);
+            renew(&mut lookup.release_cancel);
+            renew(&mut lookup.cover_cancel);
             if lookup.candidates.is_loading() {
                 lookup.candidates = Remote::Failed(error.to_owned());
             }
@@ -1933,6 +2014,38 @@ impl TaggerState {
         {
             scan.phase = ScanPhase::Cancelled;
             scan.generation = 0;
+            scan.cancel.cancel();
+        }
+    }
+
+    /// Stops the lookup's requests that are still running (search, release
+    /// and cover): their results are dropped and what was loading becomes
+    /// idle, so the panel can be used again.
+    pub fn cancel_lookup(&mut self) {
+        let ids = [self.request_id(), self.request_id(), self.request_id()];
+        let Some(lookup) = &mut self.lookup else {
+            return;
+        };
+        if lookup.candidates.is_loading() {
+            lookup.search_request = ids[0];
+            renew(&mut lookup.search_cancel);
+            lookup.candidates = Remote::Idle;
+        }
+        if lookup.release.is_loading() {
+            lookup.release_request = ids[1];
+            renew(&mut lookup.release_cancel);
+            lookup.release = Remote::Idle;
+            lookup.chosen = None;
+        }
+        if lookup.cover.is_loading() {
+            lookup.cover_request = ids[2];
+            renew(&mut lookup.cover_cancel);
+            lookup.cover = Remote::Idle;
+        }
+        if let Some(scan) = &mut self.scan
+            && scan.phase == ScanPhase::Resolving
+        {
+            scan.phase = ScanPhase::Cancelled;
         }
     }
 
@@ -2020,6 +2133,7 @@ impl TaggerState {
             .collect();
 
         let query = release::lookup_query(&self.files_of(&targets));
+        let cancel = CancelToken::new();
         let request = self.request_id();
         self.lookup = Some(LookupState {
             source: LookupSource::AcoustId,
@@ -2037,6 +2151,9 @@ impl TaggerState {
             search_request: 0,
             release_request: request,
             cover_request: 0,
+            search_cancel: CancelToken::new(),
+            release_cancel: cancel.clone(),
+            cover_cancel: CancelToken::new(),
             cover_target: CoverTarget::Matched,
             baseline: HashMap::new(),
             hints,
@@ -2044,6 +2161,7 @@ impl TaggerState {
         ScanStep::FetchRelease(ReleaseRequest {
             request,
             release_id: choice.release_id,
+            cancel,
         })
     }
 
@@ -2118,11 +2236,17 @@ impl TaggerState {
                 fingerprint: file.fingerprint.clone(),
             });
         }
+        let cancel = CancelToken::new();
         self.submit = Some(SubmitBatch {
             generation,
             pending: jobs.len(),
+            cancel: cancel.clone(),
         });
-        Some(SubmitStart { generation, jobs })
+        Some(SubmitStart {
+            generation,
+            jobs,
+            cancel,
+        })
     }
 
     /// Records the outcome of a submission batch.
@@ -2152,6 +2276,18 @@ impl TaggerState {
         }
         if self.submit.as_ref().is_some_and(|b| b.pending == 0) {
             self.submit = None;
+        }
+    }
+
+    /// Stops the running submission: nothing more is fingerprinted or sent,
+    /// and the files that were waiting go back to "not submitted".
+    pub fn cancel_submit(&mut self) {
+        if self.submit.take().is_some() {
+            for file in &mut self.files {
+                if file.submission == SubmissionState::Pending {
+                    file.submission = SubmissionState::NotSubmitted;
+                }
+            }
         }
     }
 
@@ -2801,7 +2937,7 @@ mod tests {
         let req = state
             .choose_release("00398749-1816-4c98-8a39-377627740365")
             .unwrap();
-        state.finish_release(req.request, Ok(fixture_release()));
+        state.finish_release(req.request, Ok(fixture_release()), false);
 
         let lookup = state.lookup().unwrap();
         let plan = lookup.plan.as_ref().unwrap();
@@ -2833,7 +2969,7 @@ mod tests {
         let mut state = moderat_state();
         state.begin_lookup().unwrap();
         let req = state.choose_release("a").unwrap();
-        state.finish_release(req.request, Ok(fixture_release()));
+        state.finish_release(req.request, Ok(fixture_release()), false);
         // A second "release" that provides no label.
         let mut other = fixture_release();
         for track in &mut other.tracks {
@@ -2841,7 +2977,7 @@ mod tests {
             track.metadata.set(keys::ALBUM, "Other");
         }
         let req = state.choose_release("b").unwrap();
-        state.finish_release(req.request, Ok(other));
+        state.finish_release(req.request, Ok(other), false);
         assert!(
             state
                 .files()
@@ -2863,10 +2999,10 @@ mod tests {
         state.begin_lookup().unwrap();
         let first = state.choose_release("a").unwrap();
         let second = state.choose_release("b").unwrap();
-        state.finish_release(first.request, Ok(fixture_release()));
+        state.finish_release(first.request, Ok(fixture_release()), false);
         assert!(state.lookup().unwrap().plan.is_none());
         assert!(state.files().iter().all(|f| !f.is_dirty()));
-        state.finish_release(second.request, Ok(fixture_release()));
+        state.finish_release(second.request, Ok(fixture_release()), false);
         assert!(state.lookup().unwrap().plan.is_some());
     }
 
@@ -2879,7 +3015,7 @@ mod tests {
         state.select_all();
         state.begin_lookup().unwrap();
         let req = state.choose_release("a").unwrap();
-        state.finish_release(req.request, Ok(fixture_release()));
+        state.finish_release(req.request, Ok(fixture_release()), false);
         state.discard_release();
         assert!(state.lookup().unwrap().plan.is_none());
         assert_eq!(
@@ -2909,7 +3045,7 @@ mod tests {
             }),
             links: Vec::new(),
         };
-        state.finish_release(req.request, Ok(release));
+        state.finish_release(req.request, Ok(release), false);
         assert!(
             state.take_cover_request(false).is_none(),
             "setting off: no fetch"
@@ -2930,7 +3066,7 @@ mod tests {
         let req = state.choose_release("a").unwrap();
         let mut release = fixture_release();
         release.artwork = Artwork::None;
-        state.finish_release(req.request, Ok(release));
+        state.finish_release(req.request, Ok(release), false);
         assert!(state.take_cover_request(true).is_none());
         assert!(matches!(state.lookup().unwrap().cover, Remote::Ready(None)));
     }
@@ -2989,7 +3125,7 @@ mod tests {
         assert_eq!(state.scan().unwrap().identified, 3);
         assert_eq!(state.lookup().unwrap().source, LookupSource::AcoustId);
 
-        state.finish_release(req.request, Ok(fixture_release()));
+        state.finish_release(req.request, Ok(fixture_release()), false);
         state.finish_scan_release();
         assert_eq!(state.scan().unwrap().phase, ScanPhase::Done);
         for file in state.files() {

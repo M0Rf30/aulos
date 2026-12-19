@@ -505,6 +505,7 @@ tagger-status-saving = Enregistrement…
 tagger-status-saved = Enregistré
 tagger-status-error = Enregistrement impossible : { $error }
 tagger-save-cancelled = Enregistrement annulé.
+tagger-cancelled = Annulé.
 tagger-save-changed-on-disk = Le fichier a changé sur le disque après son ouverture. Rechargez-le ou enregistrez à nouveau pour l'écraser.
 tagger-save-readback-failed = Le fichier a été écrit, mais sa relecture pour vérification a échoué : { $error }
 tagger-read-only-format = Ce format de fichier ne peut pas être écrit.
@@ -666,6 +667,9 @@ tagger-field-replaygain-album-peak = Crête de l'album ReplayGain
 tagger-notice-no-audio = Aucun fichier audio trouvé dans ce dossier.
 tagger-notice-no-user-key = Enregistrez votre clé API AcoustID dans les Réglages pour soumettre des empreintes.
 tagger-notice-keyring-failed = Impossible de lire votre clé AcoustID dans le trousseau : { $error }
+tagger-task-failed = Une tâche en arrière-plan a échoué : { $error }
+tagger-fingerprint-failed = Le calcul de l'empreinte a échoué.
+tagger-scan-no-key = Aucune clé d'application AcoustID n'est configurée.
 
 language = Langue
 language-desc = Langue de l’interface. Les changements s’appliquent immédiatement.
@@ -1600,6 +1604,9 @@ widgets-column-rating = NOTE
 ## notices
 tagger-ui-add-files-failed = Impossible d’ajouter les fichiers : { $error }
 tagger-ui-add-image-failed = Impossible d’ajouter l’image : { $error }
+tagger-image-unreadable = Impossible de lire { $path } : { $error }
+tagger-image-too-large = { $path } est trop volumineux pour servir d'image (plus de { $mib } Mio).
+tagger-image-unsupported = Ce fichier n'est pas une image prise en charge.
 tagger-ui-job-failed = Une tâche en arrière-plan s’est arrêtée de façon inattendue. Réessayez.
 tagger-ui-scan-unrecognised = AcoustID n’a pas reconnu assez de ces fichiers pour choisir une sortie.
 tagger-ui-submitted =

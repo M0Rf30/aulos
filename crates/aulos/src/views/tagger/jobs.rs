@@ -8,8 +8,7 @@ use std::sync::Arc;
 use aulos_core::online::{acoustid, musicbrainz};
 use aulos_core::tagger::edit::PICTURE_KINDS;
 use aulos_core::tagger::{
-    ClusterKey, LookupSource, SaveSummary, ScanStep, TagAction, TaggerEvent, TaggerMessage,
-    is_taggable, work,
+    ClusterKey, SaveSummary, ScanStep, TagAction, TaggerEvent, TaggerMessage, is_taggable, work,
 };
 use gpui::Context;
 
@@ -169,6 +168,8 @@ pub(super) fn dispatch(app: &mut AulosApp, msg: TaggerMessage, cx: &mut Context<
 
         // Save / revert.
         M::Save => start_save(app, cx),
+        M::CancelSave => app.session.tagger.cancel_save(),
+        M::CancelLoad => app.session.tagger.cancel_load(),
         M::RevertSelected => app.session.tagger.revert_selected(),
         M::RevertAll => app.session.tagger.revert_all(),
 
@@ -203,10 +204,9 @@ pub(super) fn dispatch(app: &mut AulosApp, msg: TaggerMessage, cx: &mut Context<
             app.session.tagger.select_cluster(&key);
             start_scan(app, cx);
         }
-        M::CancelScan => {
-            work::cancel_scan();
-            app.session.tagger.cancel_scan();
-        }
+        M::CancelScan => app.session.tagger.cancel_scan(),
+        M::CancelSubmit => app.session.tagger.cancel_submit(),
+        M::CancelLookup => app.session.tagger.cancel_lookup(),
         M::SubmitAcoustIds => start_submit(app, cx),
 
         // Page chrome.
@@ -260,22 +260,12 @@ fn apply_event(app: &mut AulosApp, event: TaggerEvent, cx: &mut Context<AulosApp
         }
         E::SearchFinished { request, result } => app.session.tagger.finish_search(request, result),
         E::ReleaseFetched { request, result } => {
-            app.session
-                .tagger
-                .finish_release(request, result.map(|release| *release));
-            if app
-                .session
-                .tagger
-                .lookup()
-                .is_some_and(|l| l.source == LookupSource::AcoustId)
-            {
-                app.session.tagger.finish_scan_release();
-            }
-            if let Some(request) = app
-                .session
-                .tagger
-                .take_cover_request(app.session.config.config.tagger_use_caa_cover)
-            {
+            let use_cover = app.session.config.config.tagger_use_caa_cover;
+            if let Some(request) = app.session.tagger.finish_release(
+                request,
+                result.map(|release| *release),
+                use_cover,
+            ) {
                 spawn(app, cx, work::cover(request));
             }
         }

@@ -505,6 +505,7 @@ tagger-status-saving = Opslaan…
 tagger-status-saved = Opgeslagen
 tagger-status-error = Opslaan mislukt: { $error }
 tagger-save-cancelled = Opslaan geannuleerd.
+tagger-cancelled = Geannuleerd.
 tagger-save-changed-on-disk = Het bestand is na het openen op schijf gewijzigd. Laad het opnieuw of sla opnieuw op om het te overschrijven.
 tagger-save-readback-failed = Het bestand is geschreven, maar het teruglezen ter controle is mislukt: { $error }
 tagger-read-only-format = Dit bestandsformaat kan niet worden geschreven.
@@ -666,6 +667,9 @@ tagger-field-replaygain-album-peak = ReplayGain-albumpiek
 tagger-notice-no-audio = In die map zijn geen audiobestanden gevonden.
 tagger-notice-no-user-key = Sla je AcoustID API-sleutel op in de instellingen om vingerafdrukken in te dienen.
 tagger-notice-keyring-failed = Je AcoustID-sleutel kon niet uit de sleutelhanger worden gelezen: { $error }
+tagger-task-failed = Een achtergrondtaak is mislukt: { $error }
+tagger-fingerprint-failed = Het berekenen van de vingerafdruk is mislukt.
+tagger-scan-no-key = Er is geen AcoustID-toepassingssleutel ingesteld.
 
 language = Taal
 language-desc = Taal van de interface. Wijzigingen worden direct toegepast.
@@ -1598,6 +1602,9 @@ widgets-column-rating = BEOORDELING
 ## notices
 tagger-ui-add-files-failed = De bestanden konden niet worden toegevoegd: { $error }
 tagger-ui-add-image-failed = De afbeelding kon niet worden toegevoegd: { $error }
+tagger-image-unreadable = { $path } kon niet worden gelezen: { $error }
+tagger-image-too-large = { $path } is te groot om als afbeelding te gebruiken (meer dan { $mib } MiB).
+tagger-image-unsupported = Het bestand is geen ondersteunde afbeelding.
 tagger-ui-job-failed = Een achtergrondtaak is onverwacht gestopt. Probeer het opnieuw.
 tagger-ui-scan-unrecognised = AcoustID herkende te weinig van deze bestanden om een release te kiezen.
 tagger-ui-submitted =

@@ -30,6 +30,8 @@ pub enum TaggerMessage {
     ToggleCluster(ClusterKey),
     SelectAll,
     ClearSelection,
+    /// Stop reading the files being added (those already read stay).
+    CancelLoad,
     /// Remove the selected files (asks first when they have unsaved edits).
     RemoveSelected,
     /// Remove every file (asks first when some have unsaved edits).
@@ -82,6 +84,8 @@ pub enum TaggerMessage {
     // --- Save / revert ---
     /// Write every file with unsaved edits.
     Save,
+    /// Stop saving: files not written yet stay modified.
+    CancelSave,
     /// Drop the selected files' edits.
     RevertSelected,
     /// Drop every file's edits.
@@ -110,6 +114,8 @@ pub enum TaggerMessage {
     /// "Add cluster as release on MusicBrainz": the cluster, or the
     /// selection (every file when nothing is selected) for `None`.
     AddAsRelease(Option<ClusterKey>),
+    /// Stop the search, release or cover download in progress.
+    CancelLookup,
 
     // --- AcoustID ---
     /// Fingerprint and identify the selected files (every file when nothing
@@ -120,6 +126,8 @@ pub enum TaggerMessage {
     CancelScan,
     /// Submit the fingerprints of the files that have a recording id.
     SubmitAcoustIds,
+    /// Stop submitting fingerprints.
+    CancelSubmit,
 
     // --- Page chrome ---
     /// Open the Settings drawer (to set the AcoustID keys).

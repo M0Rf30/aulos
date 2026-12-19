@@ -489,6 +489,7 @@ tagger-status-saving = 저장 중…
 tagger-status-saved = 저장됨
 tagger-status-error = 저장할 수 없습니다: { $error }
 tagger-save-cancelled = 저장이 취소되었습니다.
+tagger-cancelled = 취소되었습니다.
 tagger-save-changed-on-disk = 파일을 연 후 디스크에서 파일이 변경되었습니다. 다시 불러오거나 다시 저장하여 덮어쓰세요.
 tagger-save-readback-failed = 파일은 기록되었지만 확인을 위해 다시 읽는 데 실패했습니다: { $error }
 tagger-read-only-format = 이 파일 형식은 기록할 수 없습니다.
@@ -646,6 +647,9 @@ tagger-field-replaygain-album-peak = ReplayGain 앨범 피크
 tagger-notice-no-audio = 해당 폴더에서 오디오 파일을 찾지 못했습니다.
 tagger-notice-no-user-key = 핑거프린트를 제출하려면 설정에서 AcoustID API 키를 저장하세요.
 tagger-notice-keyring-failed = 키링에서 AcoustID 키를 읽을 수 없습니다: { $error }
+tagger-task-failed = 백그라운드 작업이 실패했습니다: { $error }
+tagger-fingerprint-failed = 핑거프린트 계산에 실패했습니다.
+tagger-scan-no-key = AcoustID 애플리케이션 키가 설정되어 있지 않습니다.
 
 language = 언어
 language-desc = 인터페이스 언어입니다. 변경 사항은 즉시 적용됩니다.
@@ -1525,6 +1529,9 @@ widgets-column-rating = 평점
 ## notices
 tagger-ui-add-files-failed = 파일을 추가할 수 없습니다: { $error }
 tagger-ui-add-image-failed = 이미지를 추가할 수 없습니다: { $error }
+tagger-image-unreadable = { $path }을(를) 읽을 수 없습니다: { $error }
+tagger-image-too-large = { $path }은(는) 그림으로 사용하기에 너무 큽니다({ $mib } MiB 초과).
+tagger-image-unsupported = 이 파일은 지원되는 이미지가 아닙니다.
 tagger-ui-job-failed = 백그라운드 작업이 예기치 않게 중단되었습니다. 다시 시도하세요.
 tagger-ui-scan-unrecognised = AcoustID가 이 파일들 중 릴리스를 고를 만큼 충분히 인식하지 못했습니다.
 tagger-ui-submitted =

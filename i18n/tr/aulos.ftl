@@ -505,6 +505,7 @@ tagger-status-saving = Kaydediliyor…
 tagger-status-saved = Kaydedildi
 tagger-status-error = Kaydedilemedi: { $error }
 tagger-save-cancelled = Kaydetme iptal edildi.
+tagger-cancelled = İptal edildi.
 tagger-save-changed-on-disk = Dosya açıldıktan sonra diskte değişti. Yeniden yükleyin veya üzerine yazmak için yeniden kaydedin.
 tagger-save-readback-failed = Dosya yazıldı, ancak doğrulamak için geri okunması başarısız oldu: { $error }
 tagger-read-only-format = Bu dosya biçimine yazılamaz.
@@ -666,6 +667,9 @@ tagger-field-replaygain-album-peak = ReplayGain albüm tepesi
 tagger-notice-no-audio = Bu klasörde ses dosyası bulunamadı.
 tagger-notice-no-user-key = Parmak izlerini göndermek için AcoustID API anahtarınızı Ayarlar'a kaydedin.
 tagger-notice-keyring-failed = AcoustID anahtarınız anahtar zincirinden okunamadı: { $error }
+tagger-task-failed = Bir arka plan görevi başarısız oldu: { $error }
+tagger-fingerprint-failed = Parmak izi hesaplama görevi başarısız oldu.
+tagger-scan-no-key = Yapılandırılmış bir AcoustID uygulama anahtarı yok.
 
 language = Dil
 language-desc = Arayüz dili. Değişiklikler hemen uygulanır.
@@ -1598,6 +1602,9 @@ widgets-column-rating = PUAN
 ## notices
 tagger-ui-add-files-failed = Dosyalar eklenemedi: { $error }
 tagger-ui-add-image-failed = Resim eklenemedi: { $error }
+tagger-image-unreadable = { $path } okunamadı: { $error }
+tagger-image-too-large = { $path } resim olarak kullanılamayacak kadar büyük ({ $mib } MiB üzeri).
+tagger-image-unsupported = Dosya desteklenen bir resim değil.
 tagger-ui-job-failed = Bir arka plan görevi beklenmedik biçimde durdu. Tekrar deneyin.
 tagger-ui-scan-unrecognised = AcoustID, bir sürüm seçmeye yetecek kadar dosyayı tanıyamadı.
 tagger-ui-submitted =

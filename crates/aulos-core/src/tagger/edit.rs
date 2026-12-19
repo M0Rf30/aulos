@@ -415,7 +415,7 @@ pub fn picture_rows(files: &[&TagFile], hashes: &mut PictureHashes) -> Vec<Pictu
 pub fn picture_from_bytes(data: Vec<u8>, kind: ImageType) -> Result<CoverImage, String> {
     let mime = tagcore::image::mime_of("", &data);
     if !mime.starts_with("image/") {
-        return Err("The file is not a supported image".to_owned());
+        return Err(crate::fl!("tagger-image-unsupported"));
     }
     Ok(CoverImage::new(data, mime, kind, ""))
 }

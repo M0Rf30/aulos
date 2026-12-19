@@ -11,8 +11,9 @@
 //! after its files were removed or its lookup replaced is dropped by the
 //! state instead of landing on the wrong files.
 
+use super::cancel::CancelToken;
 use super::disk::{self, SaveError};
-use super::jobs::{self, LOAD_CHUNK, LOOKUP_MIN_GAP};
+use super::jobs::{self, LOAD_CHUNK};
 use super::state::{CoverRequest, ReleaseRequest, SearchRequest, SeedFile};
 use super::{
     FileId, LoadRequest, LoadedFile, SaveJob, ScanFileResult, ScanStart, SubmitJob, SubmitResult,
@@ -22,12 +23,10 @@ use crate::fl;
 use crate::library::{LibraryDb, LibraryScanner};
 use crate::online::musicbrainz::{self, SeedInput};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use tagcore::acoustid::submit::{Submission, SubmissionTags};
 use tagcore::fingerprint::{self, Fingerprint};
 use tagcore::{CoverImage, ImageType};
-use tokio::sync::{Mutex, Semaphore};
-use web_time::Instant;
+use tokio::sync::Semaphore;
 
 /// Files being read at once (in chunks of [`LOAD_CHUNK`]).
 static LOAD_PERMITS: Semaphore = Semaphore::const_new(4);
@@ -35,11 +34,10 @@ static LOAD_PERMITS: Semaphore = Semaphore::const_new(4);
 static SAVE_PERMITS: Semaphore = Semaphore::const_new(4);
 /// Files being fingerprinted at once.
 static FINGERPRINT_PERMITS: Semaphore = Semaphore::const_new(3);
-/// When the last AcoustID lookup started, shared by every scan.
-static LAST_LOOKUP: Mutex<Option<Instant>> = Mutex::const_new(None);
-/// The scan whose files may still be fingerprinted; `0` when none (a
-/// cancelled scan's queued files stop at their next checkpoint).
-static ACTIVE_SCAN: AtomicU64 = AtomicU64::new(0);
+/// AcoustID lookups in flight at once. tagcore spaces their starts (three
+/// per second); this keeps the waiting ones from each holding a blocking
+/// thread.
+static LOOKUP_PERMITS: Semaphore = Semaphore::const_new(2);
 
 /// Runs blocking work off the UI thread.
 async fn blocking<T, F>(work: F) -> Result<T, String>
@@ -49,17 +47,20 @@ where
 {
     crate::task::spawn_blocking(work)
         .await
-        .map_err(|e| format!("background task failed: {e}"))?
+        .map_err(|e| fl!("tagger-task-failed", error = e.to_string()))?
 }
 
-/// Waits until an AcoustID lookup may start, and claims the slot.
-async fn wait_for_lookup_slot() {
-    let mut last = LAST_LOOKUP.lock().await;
-    let wait = jobs::throttle_wait(*last, Instant::now(), LOOKUP_MIN_GAP);
-    if !wait.is_zero() {
-        crate::task::sleep(wait).await;
-    }
-    *last = Some(Instant::now());
+/// [`blocking`], unless `cancel` fires first (then the error says so; a
+/// blocking call already running finishes, its result is dropped).
+async fn blocking_unless<T, F>(cancel: &CancelToken, work: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    cancel
+        .run(blocking(work))
+        .await
+        .unwrap_or_else(|| Err(fl!("tagger-cancelled")))
 }
 
 // --- Pickers' follow-ups --------------------------------------------------------
@@ -77,21 +78,29 @@ pub async fn folder_files(dir: PathBuf) -> TaggerEvent {
 /// Largest image file the picture picker reads into memory (30 MiB).
 const MAX_IMAGE_BYTES: u64 = 30 * 1024 * 1024;
 
+fn unreadable(path: &std::path::Path, error: &std::io::Error) -> String {
+    fl!(
+        "tagger-image-unreadable",
+        path = path.display().to_string(),
+        error = error.to_string()
+    )
+}
+
 /// Reads a picked image file as a picture of type `kind`.
 pub async fn read_image(path: PathBuf, kind: ImageType) -> TaggerEvent {
     let result = blocking(move || {
         let len = std::fs::metadata(&path)
-            .map_err(|e| format!("Could not read {}: {e}", path.display()))?
+            .map_err(|e| unreadable(&path, &e))?
             .len();
         if len > MAX_IMAGE_BYTES {
-            return Err(format!(
-                "{} is too large to use as a picture (over {} MiB)",
-                path.display(),
-                MAX_IMAGE_BYTES / (1024 * 1024)
+            let mib: u64 = MAX_IMAGE_BYTES / (1024 * 1024);
+            return Err(fl!(
+                "tagger-image-too-large",
+                path = path.display().to_string(),
+                mib = mib
             ));
         }
-        let data =
-            std::fs::read(&path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+        let data = std::fs::read(&path).map_err(|e| unreadable(&path, &e))?;
         edit::picture_from_bytes(data, kind)
     })
     .await;
@@ -112,17 +121,32 @@ pub async fn decode_thumb(hash: u64, bytes: Vec<u8>) -> TaggerEvent {
 /// The jobs reading the files of one load request, in chunks of
 /// [`LOAD_CHUNK`], a few chunks at a time.
 pub fn load(request: LoadRequest) -> impl Iterator<Item = impl Future<Output = TaggerEvent>> {
-    let LoadRequest { generation, paths } = request;
+    let LoadRequest {
+        generation,
+        paths,
+        cancel,
+    } = request;
     jobs::split_batches(paths, LOAD_CHUNK)
         .into_iter()
-        .map(move |chunk| load_chunk(generation, chunk))
+        .map(move |chunk| load_chunk(generation, chunk, cancel.clone()))
 }
 
-async fn load_chunk(generation: u64, chunk: Vec<PathBuf>) -> TaggerEvent {
-    let permit = LOAD_PERMITS.acquire().await;
+/// Reads one chunk. A cancelled load answers with nothing: the state has
+/// dropped the generation, so nobody waits for these files.
+async fn load_chunk(generation: u64, chunk: Vec<PathBuf>, cancel: CancelToken) -> TaggerEvent {
+    let Some(permit) = cancel.run(LOAD_PERMITS.acquire()).await else {
+        return TaggerEvent::FilesLoaded {
+            generation,
+            files: Vec::new(),
+        };
+    };
     let paths = chunk.clone();
     let files = match crate::task::spawn_blocking(move || {
-        chunk.into_iter().map(disk::read_file).collect::<Vec<_>>()
+        chunk
+            .into_iter()
+            .take_while(|_| !cancel.is_cancelled())
+            .map(disk::read_file)
+            .collect::<Vec<_>>()
     })
     .await
     {
@@ -133,7 +157,7 @@ async fn load_chunk(generation: u64, chunk: Vec<PathBuf>) -> TaggerEvent {
             .into_iter()
             .map(|path| LoadedFile {
                 path,
-                read: Err(format!("background task failed: {e}")),
+                read: Err(fl!("tagger-task-failed", error = e.to_string())),
                 duration_secs: None,
                 stamp: None,
                 write_block: None,
@@ -148,9 +172,15 @@ async fn load_chunk(generation: u64, chunk: Vec<PathBuf>) -> TaggerEvent {
 
 /// Searches releases for a lookup.
 pub async fn search(request: SearchRequest) -> TaggerEvent {
-    let SearchRequest { request, query } = request;
-    let result =
-        blocking(move || jobs::search_with_retry(&query, musicbrainz::search_releases)).await;
+    let SearchRequest {
+        request,
+        query,
+        cancel,
+    } = request;
+    let result = blocking_unless(&cancel, move || {
+        jobs::search_with_retry(&query, musicbrainz::search_releases)
+    })
+    .await;
     TaggerEvent::SearchFinished { request, result }
 }
 
@@ -159,8 +189,9 @@ pub async fn release(request: ReleaseRequest) -> TaggerEvent {
     let ReleaseRequest {
         request,
         release_id,
+        cancel,
     } = request;
-    let result = blocking(move || musicbrainz::release(&release_id)).await;
+    let result = blocking_unless(&cancel, move || musicbrainz::release(&release_id)).await;
     TaggerEvent::ReleaseFetched {
         request,
         result: result.map(Box::new),
@@ -172,9 +203,10 @@ pub async fn cover(request: CoverRequest) -> TaggerEvent {
     let CoverRequest {
         request,
         release_id,
+        cancel,
     } = request;
     let result: Result<Option<CoverImage>, String> =
-        blocking(move || musicbrainz::fetch_front_cover(&release_id)).await;
+        blocking_unless(&cancel, move || musicbrainz::fetch_front_cover(&release_id)).await;
     TaggerEvent::CoverFetched { request, result }
 }
 
@@ -217,7 +249,10 @@ pub async fn save(job: SaveJob) -> TaggerEvent {
             .await
             {
                 Ok(result) => result,
-                Err(e) => Err(SaveError::Failed(format!("background task failed: {e}"))),
+                Err(e) => Err(SaveError::Failed(fl!(
+                    "tagger-task-failed",
+                    error = e.to_string()
+                ))),
             };
             drop(permit);
             result
@@ -265,18 +300,23 @@ fn refresh_library_blocking(written: &[PathBuf], album_keys: &[String]) -> usize
 
 // --- AcoustID -------------------------------------------------------------------
 
-/// Makes the scan of `start` the active one and returns one job per file:
-/// fingerprint it and look it up with the application key `key`.
+/// One job per file of `start`: fingerprint it and look it up with the
+/// application key `key`. Cancelling the scan's token stops the queued files
+/// at their next checkpoint.
 pub fn scan(
     start: ScanStart,
     key: String,
 ) -> impl Iterator<Item = impl Future<Output = TaggerEvent>> {
-    ACTIVE_SCAN.store(start.generation, Ordering::Relaxed);
-    let generation = start.generation;
-    start.files.into_iter().map(move |(file, path)| {
+    let ScanStart {
+        generation,
+        files,
+        cancel,
+    } = start;
+    files.into_iter().map(move |(file, path)| {
         let key = key.clone();
+        let cancel = cancel.clone();
         async move {
-            let result = scan_file(generation, path, key).await;
+            let result = scan_file(path, key, &cancel).await;
             TaggerEvent::FileScanned {
                 generation,
                 file,
@@ -286,21 +326,24 @@ pub fn scan(
     })
 }
 
-/// Stops the running scan: its queued files give up at their next
-/// checkpoint.
-pub fn cancel_scan() {
-    ACTIVE_SCAN.store(0, Ordering::Relaxed);
-}
-
-/// Fingerprints one file and looks it up. A scan that was cancelled (or
-/// replaced) while the file waited stops without doing the work.
-async fn scan_file(generation: u64, path: PathBuf, key: String) -> ScanFileResult {
+/// Fingerprints one file and looks it up. A scan that was cancelled while
+/// the file waited stops without doing the work. A missing key is reported
+/// before any audio is decoded.
+async fn scan_file(path: PathBuf, key: String, cancel: &CancelToken) -> ScanFileResult {
     let cancelled = || ScanFileResult {
-        fingerprint: Err("Scan cancelled".to_owned()),
+        fingerprint: Err(fl!("tagger-cancelled")),
         lookup: None,
     };
-    let permit = FINGERPRINT_PERMITS.acquire().await;
-    if ACTIVE_SCAN.load(Ordering::Relaxed) != generation {
+    if key.trim().is_empty() {
+        return ScanFileResult {
+            fingerprint: Err(fl!("tagger-scan-no-key")),
+            lookup: None,
+        };
+    }
+    let Some(permit) = cancel.run(FINGERPRINT_PERMITS.acquire()).await else {
+        return cancelled();
+    };
+    if cancel.is_cancelled() {
         return cancelled();
     }
     let fingerprint =
@@ -315,18 +358,16 @@ async fn scan_file(generation: u64, path: PathBuf, key: String) -> ScanFileResul
             };
         }
     };
-    wait_for_lookup_slot().await;
-    if ACTIVE_SCAN.load(Ordering::Relaxed) != generation {
+    let Some(permit) = cancel.run(LOOKUP_PERMITS.acquire()).await else {
+        return cancelled();
+    };
+    if cancel.is_cancelled() {
         return cancelled();
     }
     let sent = fingerprint.clone();
-    let lookup = blocking(move || {
-        if key.trim().is_empty() {
-            return Err("No AcoustID application key configured".to_owned());
-        }
-        tagcore::acoustid::lookup(&key, &sent).map_err(|e| e.to_string())
-    })
-    .await;
+    let lookup =
+        blocking(move || tagcore::acoustid::lookup(&key, &sent).map_err(|e| e.to_string())).await;
+    drop(permit);
     ScanFileResult {
         fingerprint: Ok(fingerprint),
         lookup: Some(lookup),
@@ -340,11 +381,16 @@ struct Prepared {
     submission: Result<Submission, String>,
 }
 
-async fn prepare_submission(job: SubmitJob) -> Prepared {
+async fn prepare_submission(job: SubmitJob, cancel: CancelToken) -> Prepared {
     let (fingerprint, computed) = match &job.fingerprint {
         Some(fp) => (Ok(Fingerprint::clone(fp)), None),
         None => {
-            let permit = FINGERPRINT_PERMITS.acquire().await;
+            let Some(permit) = cancel.run(FINGERPRINT_PERMITS.acquire()).await else {
+                return Prepared {
+                    computed: None,
+                    submission: Err(fl!("tagger-cancelled")),
+                };
+            };
             let path = job.path.clone();
             let result =
                 blocking(move || fingerprint::compute(&path).map_err(|e| e.to_string())).await;
@@ -375,7 +421,11 @@ async fn prepare_submission(job: SubmitJob) -> Prepared {
 
 /// Fingerprints what needs it, then sends everything to AcoustID in batches.
 pub async fn submit(start: SubmitStart, app_key: String) -> TaggerEvent {
-    let SubmitStart { generation, jobs } = start;
+    let SubmitStart {
+        generation,
+        jobs,
+        cancel,
+    } = start;
     let aborted = |error: String| TaggerEvent::SubmitAborted { generation, error };
 
     let user_key =
@@ -388,12 +438,14 @@ pub async fn submit(start: SubmitStart, app_key: String) -> TaggerEvent {
         };
 
     let files: Vec<FileId> = jobs.iter().map(|j| j.file).collect();
-    let prepared: Vec<Option<Prepared>> =
-        futures::future::join_all(jobs.into_iter().map(prepare_submission))
-            .await
-            .into_iter()
-            .map(Some)
-            .collect();
+    let prepared: Vec<Option<Prepared>> = futures::future::join_all(
+        jobs.into_iter()
+            .map(|job| prepare_submission(job, cancel.clone())),
+    )
+    .await
+    .into_iter()
+    .map(Some)
+    .collect();
 
     let mut results: Vec<SubmitResult> = Vec::with_capacity(files.len());
     let mut ready: Vec<(FileId, Option<Fingerprint>, Submission)> = Vec::new();
@@ -414,17 +466,20 @@ pub async fn submit(start: SubmitStart, app_key: String) -> TaggerEvent {
             None => results.push(SubmitResult {
                 file,
                 fingerprint: None,
-                outcome: Err("The fingerprinting task failed".to_owned()),
+                outcome: Err(fl!("tagger-fingerprint-failed")),
             }),
         }
     }
 
+    if cancel.is_cancelled() {
+        return aborted(fl!("tagger-cancelled"));
+    }
     let (meta, items): (Vec<_>, Vec<_>) = ready
         .into_iter()
         .map(|(file, computed, submission)| ((file, computed), (file, submission)))
         .unzip();
     if !items.is_empty() {
-        let sent = blocking(move || {
+        let sent = blocking_unless(&cancel, move || {
             Ok(tagcore::acoustid::submit::submit(
                 &app_key, &user_key, items,
             ))

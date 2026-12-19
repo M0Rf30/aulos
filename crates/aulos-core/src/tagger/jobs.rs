@@ -2,23 +2,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Pure helpers of the tag editor's background work: what the pickers
-//! return, how work is split up, how AcoustID calls are spaced, and how a
+//! return, how work is split up, and how a
 //! submission report maps back onto files.
 
 use super::{FileId, SubmitResult};
 use crate::fl;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 use tagcore::acoustid::submit::{Failure, Outcome, Report};
 use tagcore::fingerprint::Fingerprint;
 use tagcore::{ReleaseCandidate, ReleaseQuery};
-use web_time::Instant;
 
 /// Files read per background task.
 pub const LOAD_CHUNK: usize = 16;
-/// Least time between two AcoustID lookups (the service allows 3 per second).
-pub const LOOKUP_MIN_GAP: Duration = Duration::from_millis(350);
-
 /// Splits `items` into consecutive groups of at most `size` (at least 1).
 pub fn split_batches<T>(items: Vec<T>, size: usize) -> Vec<Vec<T>> {
     let size = size.max(1);
@@ -48,14 +43,6 @@ pub fn audio_files_under(root: &Path) -> Vec<PathBuf> {
         .collect();
     files.sort();
     files
-}
-
-/// How long to wait before the next AcoustID lookup so lookups start at
-/// least `min_gap` apart.
-pub fn throttle_wait(last: Option<Instant>, now: Instant, min_gap: Duration) -> Duration {
-    last.map_or(Duration::ZERO, |last| {
-        min_gap.saturating_sub(now.saturating_duration_since(last))
-    })
 }
 
 /// Searches with `search`; when a query that carried a track count finds
@@ -115,6 +102,7 @@ pub fn map_submit_report(
 mod tests {
     use super::*;
     use std::cell::RefCell;
+    use std::time::Duration;
     use tagcore::Metadata;
     use tagcore::release::{ReleaseId, Source};
 
@@ -165,22 +153,6 @@ mod tests {
             .collect();
         assert_eq!(names, ["0.opus", "a/1.flac", "b/2.mp3", "b/deep/3.ogg"]);
         std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
-    fn lookups_are_spaced_by_the_minimum_gap() {
-        let t0 = Instant::now();
-        let gap = Duration::from_millis(350);
-        assert_eq!(throttle_wait(None, t0, gap), Duration::ZERO);
-        assert_eq!(throttle_wait(Some(t0), t0, gap), gap);
-        assert_eq!(
-            throttle_wait(Some(t0), t0 + Duration::from_millis(100), gap),
-            Duration::from_millis(250)
-        );
-        assert_eq!(
-            throttle_wait(Some(t0), t0 + Duration::from_millis(400), gap),
-            Duration::ZERO
-        );
     }
 
     fn candidate(id: &str) -> ReleaseCandidate {

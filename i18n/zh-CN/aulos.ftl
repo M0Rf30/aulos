@@ -492,6 +492,7 @@ tagger-status-saving = 正在保存…
 tagger-status-saved = 已保存
 tagger-status-error = 无法保存：{ $error }
 tagger-save-cancelled = 已取消保存。
+tagger-cancelled = 已取消。
 tagger-save-changed-on-disk = 文件在打开后已在磁盘上发生更改。请重新加载，或再次保存以覆盖它。
 tagger-save-readback-failed = 文件已写入，但为验证而重新读取时失败：{ $error }
 tagger-read-only-format = 无法写入此文件格式。
@@ -649,6 +650,9 @@ tagger-field-replaygain-album-peak = ReplayGain 专辑峰值
 tagger-notice-no-audio = 在该文件夹中未找到音频文件。
 tagger-notice-no-user-key = 请在“设置”中保存你的 AcoustID API 密钥以提交指纹。
 tagger-notice-keyring-failed = 无法从密钥环读取你的 AcoustID 密钥：{ $error }
+tagger-task-failed = 后台任务失败：{ $error }
+tagger-fingerprint-failed = 指纹计算失败。
+tagger-scan-no-key = 未配置 AcoustID 应用密钥。
 
 language = 语言
 language-desc = 界面语言。更改立即生效。
@@ -1549,6 +1553,9 @@ widgets-column-rating = 评分
 ## notices
 tagger-ui-add-files-failed = 无法添加文件：{ $error }
 tagger-ui-add-image-failed = 无法添加图片：{ $error }
+tagger-image-unreadable = 无法读取 { $path }：{ $error }
+tagger-image-too-large = { $path } 太大，无法用作图片（超过 { $mib } MiB）。
+tagger-image-unsupported = 该文件不是受支持的图片。
 tagger-ui-job-failed = 后台任务意外停止。请重试。
 tagger-ui-scan-unrecognised = AcoustID 未能识别足够多的文件，无法选定发行版。
 tagger-ui-submitted =

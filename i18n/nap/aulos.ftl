@@ -505,6 +505,7 @@ tagger-status-saving = Sarvanno…
 tagger-status-saved = Sarvato
 tagger-status-error = Nun se putette sarvà: { $error }
 tagger-save-cancelled = Sarvataggio annullato.
+tagger-cancelled = Annullato.
 tagger-save-changed-on-disk = 'O file è cagnato ncopp' 'o disco ddoppo ch'è stato apierto. Ricarreca 'o file o sarvalo n'ata vota pe 'o sovrascrivere.
 tagger-save-readback-failed = 'O file è stato scritto, ma 'a riliggiuta pe 'o verificà nun è ghiuta: { $error }
 tagger-read-only-format = Stu furmato 'e file nun se po scrivere.
@@ -666,6 +667,9 @@ tagger-field-replaygain-album-peak = Piccio ReplayGain d' 'album
 tagger-notice-no-audio = Nun s'è truvato nisciun file audio dint' a chella cartella.
 tagger-notice-no-user-key = Sarva 'a chiave API AcoustID dint' ê mpostazione pe mannà 'e mpronte.
 tagger-notice-keyring-failed = Nun s'è pututa leggere 'a chiave AcoustID d' ô keyring: { $error }
+tagger-task-failed = 'Na tarea 'e background è fallita: { $error }
+tagger-fingerprint-failed = 'O calcolo 'e l'impronta è fallito.
+tagger-scan-no-key = Nun c'è nisciuna chiave 'e l'applicazione AcoustID configurata.
 
 language = Lengua
 language-desc = Lengua d' 'a nterfaccia. 'E cagne se appiccano subbeto.
@@ -1598,6 +1602,9 @@ widgets-column-rating = VOTO
 ## notices
 tagger-ui-add-files-failed = Nun s'è pututo aggiungere 'e file: { $error }
 tagger-ui-add-image-failed = Nun s'è pututa aggiungere 'a mmagine: { $error }
+tagger-image-unreadable = Nun se putette leggere { $path }: { $error }
+tagger-image-too-large = { $path } è troppo gruosso pe se serví comme immagine (cchiù 'e { $mib } MiB).
+tagger-image-unsupported = 'O file nun è n'immagine supportata.
 tagger-ui-job-failed = Nu cumpito 'n background s'è fermato 'e botto. Riprova.
 tagger-ui-scan-unrecognised = AcoustID nun ha ricanusciuto abbastanza file pe sceglie na release.
 tagger-ui-submitted =
