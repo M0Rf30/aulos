@@ -930,3 +930,49 @@ impl RenderOnce for TrackRow {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Wider windows never drop a column a narrower one shows.
+    #[test]
+    fn wider_windows_show_a_superset_of_columns() {
+        let shown = |c: Columns| [c.artist, c.album, c.quality, c.rating];
+        let layouts: [fn(WidthClass) -> Columns; 2] = [Columns::songs, Columns::album_detail];
+        for layout in layouts {
+            let classes = [
+                WidthClass::Compact,
+                WidthClass::Medium,
+                WidthClass::Expanded,
+            ];
+            for pair in classes.windows(2) {
+                let (narrow, wide) = (shown(layout(pair[0])), shown(layout(pair[1])));
+                for (n, w) in narrow.into_iter().zip(wide) {
+                    assert!(
+                        !n || w,
+                        "a column vanished going from {:?} to {:?}",
+                        pair[0],
+                        pair[1]
+                    );
+                }
+            }
+        }
+    }
+
+    /// The album detail repeats the album on every row, so it never has an album or artist
+    /// column; Songs has both on a wide window.
+    #[test]
+    fn album_detail_drops_what_the_page_already_says() {
+        for class in [
+            WidthClass::Compact,
+            WidthClass::Medium,
+            WidthClass::Expanded,
+        ] {
+            let c = Columns::album_detail(class);
+            assert!(!c.album && !c.artist);
+        }
+        let songs = Columns::songs(WidthClass::Expanded);
+        assert!(songs.album && songs.artist);
+    }
+}

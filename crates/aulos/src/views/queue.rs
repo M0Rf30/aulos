@@ -583,3 +583,84 @@ fn up_row(app: &mut AulosApp, abs: usize, cx: &mut Context<AulosApp>) -> AnyElem
         .child(row)
         .into_any_element()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn group(origin: QueueOrigin, start: usize, len: usize) -> QueueGroup {
+        QueueGroup {
+            origin,
+            start,
+            len,
+            wrapped: false,
+        }
+    }
+
+    fn plan(has_now: bool, groups: Vec<QueueGroup>) -> Plan {
+        Plan {
+            has_now,
+            up_start: usize::from(has_now),
+            groups,
+            context_label: None,
+        }
+    }
+
+    /// The virtual list's item at each index: the playing label and row, then a heading and the
+    /// rows of each group, in play order.
+    #[test]
+    fn items_walk_the_now_playing_row_and_each_group() {
+        let p = plan(
+            true,
+            vec![
+                group(QueueOrigin::PlayNext, 1, 2),
+                group(QueueOrigin::Context, 3, 1),
+            ],
+        );
+        assert_eq!(p.items(), 2 + (1 + 2) + (1 + 1));
+        let kinds: Vec<_> = (0..p.items()).map(|ix| p.item(ix)).collect();
+        assert!(matches!(
+            kinds.as_slice(),
+            [
+                Item::NowLabel,
+                Item::Now,
+                Item::Heading(0),
+                Item::Up(1),
+                Item::Up(2),
+                Item::Heading(1),
+                Item::Up(3)
+            ]
+        ));
+    }
+
+    #[test]
+    fn an_empty_queue_shows_one_nothing_next_row() {
+        let p = plan(false, Vec::new());
+        assert_eq!(p.items(), 1);
+        assert!(matches!(p.item(0), Item::NothingNext));
+        let p = plan(true, Vec::new());
+        assert_eq!(p.items(), 3);
+        assert!(matches!(p.item(2), Item::NothingNext));
+    }
+
+    /// A change of shape must change the signature (the list is rebuilt on it); the same shape
+    /// must not.
+    #[test]
+    fn the_signature_follows_the_shape() {
+        let a = plan(true, vec![group(QueueOrigin::Added, 1, 3)]);
+        let same = plan(true, vec![group(QueueOrigin::Added, 1, 3)]);
+        assert_eq!(a.signature(), same.signature());
+        assert_ne!(
+            a.signature(),
+            plan(true, vec![group(QueueOrigin::Added, 1, 4)]).signature()
+        );
+        assert_ne!(
+            a.signature(),
+            plan(true, vec![group(QueueOrigin::PlayNext, 1, 3)]).signature()
+        );
+        assert_ne!(
+            a.signature(),
+            plan(false, vec![group(QueueOrigin::Added, 1, 3)]).signature()
+        );
+    }
+}
