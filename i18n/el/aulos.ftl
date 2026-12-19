@@ -1284,6 +1284,9 @@ settings-server-saved = Ο διακομιστής αποθηκεύτηκε
 # Settings page: playback
 settings-off = Ανενεργό
 settings-seconds = { $value } δ.
+settings-output-device-title = Συσκευή εξόδου
+settings-output-device-desc = Η κάρτα ήχου ή το DAC για την αναπαραγωγή. Ισχύει από το επόμενο κομμάτι.
+settings-output-device-default = Προεπιλογή συστήματος
 settings-gapless-title = Αναπαραγωγή χωρίς κενά
 settings-gapless-desc = Προετοιμάζει το επόμενο κομμάτι ώστε τα διαδοχικά κομμάτια να ακολουθούν χωρίς παύση.
 settings-stop-after-title = Διακοπή μετά το τρέχον κομμάτι

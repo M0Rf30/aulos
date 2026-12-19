@@ -1284,6 +1284,9 @@ settings-server-saved = Server saved
 # Settings page: playback
 settings-off = Off
 settings-seconds = { $value } s
+settings-output-device-title = Output device
+settings-output-device-desc = The sound card or DAC to play through. Applies from the next track.
+settings-output-device-default = System default
 settings-gapless-title = Gapless playback
 settings-gapless-desc = Prepare the next track so consecutive tracks follow without a pause.
 settings-stop-after-title = Stop after current track

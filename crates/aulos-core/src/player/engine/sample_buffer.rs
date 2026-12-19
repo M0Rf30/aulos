@@ -11,6 +11,39 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::time::Duration;
+
+/// How much of what an output was given the device has played, so the
+/// controlling side can tell how far the speakers are behind the decoder.
+#[derive(Default)]
+pub struct OutputClock {
+    /// Samples the callback has taken from the queue, published once per
+    /// callback period.
+    consumed: AtomicU64,
+    /// The device's own delay from handing the callback its samples to
+    /// playing them, as last reported by the callback (nanoseconds).
+    latency_nanos: AtomicU64,
+}
+
+impl OutputClock {
+    /// Samples the device callback has consumed so far.
+    pub fn consumed(&self) -> u64 {
+        self.consumed.load(Ordering::Acquire)
+    }
+
+    /// Delay between the callback taking a sample and it being heard.
+    pub fn latency(&self) -> Duration {
+        Duration::from_nanos(self.latency_nanos.load(Ordering::Relaxed))
+    }
+
+    /// Record the device's delay (from the callback's timestamps).
+    pub fn set_latency(&self, latency: Duration) {
+        self.latency_nanos.store(
+            latency.as_nanos().min(u64::MAX as u128) as u64,
+            Ordering::Relaxed,
+        );
+    }
+}
 
 /// A bounded sample buffer fed from a `SyncSender`/`Receiver` channel.
 ///
@@ -30,6 +63,10 @@ pub struct SampleBuffer<T> {
     /// dropping DoP frames mid-stream would break the DAC's marker lock).
     flush_gen: Option<Arc<AtomicU64>>,
     seen_gen: u64,
+    /// Where consumed samples are counted (see [`OutputClock`]), with the
+    /// count not yet published.
+    clock: Option<Arc<OutputClock>>,
+    taken: u64,
 }
 
 /// The producer's end of a [`SampleBuffer`]'s recycle channel: chunks the
@@ -78,7 +115,17 @@ impl<T: Default + Copy> SampleBuffer<T> {
             recycle: None,
             flush_gen: None,
             seen_gen: 0,
+            clock: None,
+            taken: 0,
         }
+    }
+
+    /// Count the samples the callback consumes into `clock` (published by
+    /// [`Self::poll_flush`], once per period).
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<OutputClock>) -> Self {
+        self.clock = Some(clock);
+        self
     }
 
     /// Hand exhausted chunks back through `recycle` (see [`recycle_channel`])
@@ -103,6 +150,12 @@ impl<T: Default + Copy> SampleBuffer<T> {
     /// drain never blocks, and dropped chunks go to the recycle channel like
     /// spent ones.
     pub fn poll_flush(&mut self) {
+        if self.taken > 0
+            && let Some(clock) = &self.clock
+        {
+            clock.consumed.fetch_add(self.taken, Ordering::Release);
+            self.taken = 0;
+        }
         let Some(flush_gen) = &self.flush_gen else {
             return;
         };
@@ -142,6 +195,7 @@ impl<T: Default + Copy> SampleBuffer<T> {
         if self.pos < self.buffer.len() {
             let val = self.buffer[self.pos];
             self.pos += 1;
+            self.taken += 1;
             val
         } else {
             T::default()
@@ -153,6 +207,20 @@ impl<T: Default + Copy> SampleBuffer<T> {
 mod tests {
     use super::*;
     use std::sync::mpsc::sync_channel;
+
+    #[test]
+    fn the_clock_counts_samples_played_not_silence() {
+        let (tx, rx) = sync_channel::<Vec<f32>>(1);
+        let clock = Arc::new(OutputClock::default());
+        let mut buf = SampleBuffer::new(rx).with_clock(clock.clone());
+        tx.send(vec![1.0, 2.0, 3.0]).unwrap();
+        for _ in 0..5 {
+            buf.next_sample(); // three samples, then two underruns
+        }
+        assert_eq!(clock.consumed(), 0, "published only at the next period");
+        buf.poll_flush();
+        assert_eq!(clock.consumed(), 3);
+    }
 
     #[test]
     fn underrun_yields_silence() {

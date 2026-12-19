@@ -969,11 +969,7 @@ fn left_column(
                 .size(30.0, 22.0)
                 .tip(aulos_core::fl!("expanded-more"))
                 .on_click(cx.listener(move |app, _, window, cx| {
-                    let menu = menus::track_menu(
-                        app,
-                        &track,
-                        Some(aulos_core::player::party::stop_after_flag()),
-                    );
+                    let menu = menus::track_menu(app, &track, Some(app.session.stop_after_armed()));
                     app.open_menu(menu, MenuAnchor::Below(probe.bounds()), window, cx);
                 })),
         )
@@ -1228,11 +1224,8 @@ fn phone_header(app: &AulosApp, track: Option<&Track>, cx: &mut Context<AulosApp
         .size(HIT, 26.0)
         .tip(aulos_core::fl!("expanded-more"))
         .on_click(cx.listener(move |app, _, window, cx| {
-            let mut menu = menus::track_menu(
-                app,
-                &menu_track,
-                Some(aulos_core::player::party::stop_after_flag()),
-            );
+            let mut menu =
+                menus::track_menu(app, &menu_track, Some(app.session.stop_after_armed()));
             if crate::viz::SUPPORTED {
                 menu = menu.separator().action(
                     Icon::Waveform,

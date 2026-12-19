@@ -36,11 +36,27 @@ impl From<String> for PlayerError {
     }
 }
 
+/// What a backend reports about its playback, in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlaybackEvent {
+    /// Playback moved on, gaplessly, to the track queued with `token` (see
+    /// [`PlaybackBackend::queue_next`]) and is playing it now.
+    Advanced { token: u64 },
+    /// The playing track ended and nothing was queued behind it.
+    Ended,
+    /// Playback stopped because something went wrong after `play` had
+    /// returned (an output device that was lost, a stream cut off, a file
+    /// that cannot be decoded, a failed browser load). The backend is then
+    /// stopped, and the queue must not skip on: the next track would meet
+    /// the same fault.
+    Failed(String),
+}
+
 /// Trait for audio playback backends.
 ///
 /// Each backend handles playing audio from a [`TrackSource`].
-/// `LocalBackend` decodes audio locally via rodio.
-/// `MpdBackend` sends commands to an MPD server (future).
+/// `LocalBackend` decodes audio locally (symphonia + cpal, or the browser's
+/// audio context on wasm). `MpdBackend` sends commands to an MPD server.
 pub trait PlaybackBackend: Send {
     /// Start playing from the given source.
     fn play(&mut self, source: TrackSource) -> Result<(), PlayerError>;
@@ -72,20 +88,19 @@ pub trait PlaybackBackend: Send {
     /// Get total duration of the current track.
     fn duration(&self) -> Duration;
 
-    /// Check if the current track has finished playing.
-    fn is_finished(&self) -> Result<bool, PlayerError>;
-
-    /// Pre-queue the next track for gapless playback.
-    /// Default implementation is a no-op (backends that don't support gapless ignore this).
-    fn queue_next(&mut self, _source: crate::library::TrackSource) -> Result<(), PlayerError> {
-        Ok(())
+    /// The next thing the backend has to report, if anything; call until it
+    /// returns `None`. Backends that report every failure from `play` and
+    /// have no gapless queue keep the default.
+    fn poll_event(&mut self) -> Option<PlaybackEvent> {
+        None
     }
 
-    /// Takes the error of a play that failed after `play` had returned (the
-    /// browser loads and decodes asynchronously). `None` when there is none;
-    /// backends that report every failure from `play` keep the default.
-    fn take_error(&mut self) -> Option<String> {
-        None
+    /// Pre-queue the next track for gapless playback; `token` comes back in
+    /// [`PlaybackEvent::Advanced`] when playback moves on to it. Default
+    /// implementation is a no-op (backends that don't support gapless ignore
+    /// this).
+    fn queue_next(&mut self, _source: TrackSource, _token: u64) -> Result<(), PlayerError> {
+        Ok(())
     }
 }
 

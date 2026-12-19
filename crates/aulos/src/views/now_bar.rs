@@ -188,11 +188,7 @@ fn track_info(
         .gap(dp(12.0))
         .w(dp(width))
         .on_context_menu(cx.entity(), move |app, _| {
-            menus::track_menu(
-                app,
-                &menu_track,
-                Some(aulos_core::player::party::stop_after_flag()),
-            )
+            menus::track_menu(app, &menu_track, Some(app.session.stop_after_armed()))
         })
         .child(
             div()
@@ -642,11 +638,7 @@ pub fn render_compact(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElem
                 let this = cx.entity();
                 d.on_click(cx.listener(|app, _, _, cx| app.set_expanded(true, cx)))
                     .on_context_menu(this.clone(), move |app, _| {
-                        menus::track_menu(
-                            app,
-                            &track,
-                            Some(aulos_core::player::party::stop_after_flag()),
-                        )
+                        menus::track_menu(app, &track, Some(app.session.stop_after_armed()))
                     })
                     .child(gesture::pan_zone(
                         "bar-swipe",

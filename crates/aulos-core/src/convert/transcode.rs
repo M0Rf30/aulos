@@ -14,12 +14,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use playcore::resample::StreamResampler;
 
-use super::channels::Mixer;
 use super::dsp::{Limiter, LoudnessMeter, PeakStats, from_db};
 use super::encoder::{SampleSink, SinkSpec, create_sink};
 use super::report::WarningKind;
 use super::source_audio::{Facts, OpenOptions, ReadResult, SourceAudio};
 use super::{ConvertError, JobSettings, OutputFormat};
+use crate::channel_mix::Mixer;
 
 /// How often a paused job re-checks its pause/cancel flags.
 const PAUSE_POLL: std::time::Duration = std::time::Duration::from_millis(100);

@@ -9,6 +9,7 @@ pub mod eq_presets;
 pub mod eq_source;
 pub mod equalizer;
 pub mod extras;
+pub(crate) mod gain;
 #[cfg(not(target_arch = "wasm32"))]
 mod hls;
 #[cfg(not(target_arch = "wasm32"))]
@@ -52,11 +53,38 @@ pub enum PlaybackState {
     Paused,
 }
 
-/// The currently loaded track info (runtime state, not metadata).
-#[derive(Debug, Clone)]
-pub struct NowPlaying {
-    pub track: Track,
-    pub duration: Duration,
+/// An audio output device the user can pick.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputDevice {
+    /// The value to store and hand to [`set_output_device`] (the backend's
+    /// device id, e.g. the ALSA PCM name).
+    pub id: String,
+    /// What to show: the device's human-readable description.
+    pub description: String,
+}
+
+/// The output devices of the audio host. May take a moment (the backends
+/// probe every device): call it off the UI thread. The browser has no choice
+/// to offer.
+#[must_use]
+pub fn list_output_devices() -> Vec<OutputDevice> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        engine::cpal_utils::list_output_devices()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        Vec::new()
+    }
+}
+
+/// Plays through `device` (an id from [`list_output_devices`]) from the next
+/// track opened on; `None` follows the system default.
+pub fn set_output_device(device: Option<&str>) {
+    #[cfg(not(target_arch = "wasm32"))]
+    engine::cpal_utils::set_configured_device(device.map(str::to_owned));
+    #[cfg(target_arch = "wasm32")]
+    let _ = device;
 }
 
 /// Resolve a `Track` to its `TrackSource` based on the provider_id field.
@@ -129,6 +157,9 @@ pub enum QueueEditOutcome {
     /// The currently-playing entry changed; the backend is now playing
     /// this track.
     NowPlaying(Track),
+    /// The current entry was removed while nothing played: this track took
+    /// its place as the current one and nothing was started.
+    Selected(Track),
     /// The queue emptied out entirely; the backend is stopped.
     Stopped,
 }
@@ -152,13 +183,16 @@ pub struct Player {
     local_backend: LocalBackend,
     mpd_backend: Option<MpdBackend>,
     active_backend: ActiveBackend,
-    current_track: Option<NowPlaying>,
-    volume: f32,
     /// The play queue — the single source of truth for shuffle/repeat and
     /// "what plays next". See `queue::PlayQueue` for the actual logic.
     queue: PlayQueue,
-    /// Whether the next track has been pre-queued in the sink for gapless playback.
-    next_pre_queued: bool,
+    /// The token the next track was pre-queued with for gapless playback
+    /// (see [`backend::PlaybackBackend::queue_next`]); `None` when nothing
+    /// is queued in the backend. A gapless boundary is only taken for the
+    /// queued track when the backend names this token.
+    pre_queued: Option<u64>,
+    /// Source of the tokens handed to the backend with a pre-queued track.
+    next_token: u64,
     /// Replay gain mode for volume normalization.
     replay_gain_mode: ReplayGainMode,
     /// Stop (and park the queue on the next track) once the current track
@@ -189,10 +223,9 @@ impl Player {
             local_backend,
             mpd_backend,
             active_backend: ActiveBackend::Local,
-            current_track: None,
-            volume: 0.8,
             queue: PlayQueue::new(),
-            next_pre_queued: false,
+            pre_queued: None,
+            next_token: 0,
             replay_gain_mode: ReplayGainMode::Off,
             stop_after_current: false,
             stop_after_each: false,
@@ -246,7 +279,9 @@ impl Player {
     pub fn play_track(&mut self, track: &Track, source: TrackSource) -> Result<(), String> {
         // Any explicit start of a track supersedes a pending "stop after".
         self.set_stop_after_flag(false);
-        self.parked = None;
+        // A failed start leaves the queue waiting where it was.
+        let parked = self.parked.take();
+        let previous = self.active_backend;
         // Select the appropriate backend based on the track source.
         match &source {
             TrackSource::LocalFile(_)
@@ -259,21 +294,37 @@ impl Player {
             }
             TrackSource::MpdFile(_) => {
                 if self.mpd_backend.is_none() {
+                    self.parked = parked;
                     return Err("MPD backend not available for MpdFile source".into());
                 }
                 self.active_backend = ActiveBackend::Mpd;
             }
         }
 
-        self.active_mut().play(source).map_err(|e| e.to_string())?;
+        if let Err(e) = self.active_mut().play(source) {
+            self.active_backend = previous;
+            self.parked = parked;
+            return Err(e.to_string());
+        }
+        if previous != self.active_backend {
+            // Two sources must not play at once: the one left behind stops
+            // (the MPD server by a command the session sends).
+            match previous {
+                ActiveBackend::Local => {
+                    if let Err(e) = self.local_backend.stop() {
+                        tracing::warn!("Stopping the local output failed: {e}");
+                    }
+                }
+                ActiveBackend::Mpd => {
+                    if let Some(mpd) = self.mpd_backend.as_mut() {
+                        mpd.request_stop();
+                    }
+                }
+            }
+        }
         if self.stop_after_each && self.active_backend == ActiveBackend::Local {
             self.set_stop_after_flag(true);
         }
-        self.volume = self.active().volume();
-        self.current_track = Some(NowPlaying {
-            track: track.clone(),
-            duration: self.active().duration(),
-        });
         Ok(())
     }
 
@@ -286,6 +337,7 @@ impl Player {
             ReplayGainMode::Auto => {
                 // Use album gain when playing tracks sequentially from the same album
                 // (i.e. the queue appears to be an album playback), track gain otherwise.
+                // A shuffled queue never plays an album as recorded.
                 if self.is_playing_album_sequentially(track) {
                     track.rg_album_gain.or(track.rg_track_gain)
                 } else {
@@ -297,7 +349,7 @@ impl Player {
 
     /// Heuristic: check if we're playing tracks from the same album in order.
     fn is_playing_album_sequentially(&self, current: &Track) -> bool {
-        if self.queue.len() < 2 {
+        if self.queue.len() < 2 || self.queue.shuffle_enabled() {
             return false;
         }
         // Check if a majority of the queue is from the same album.
@@ -324,8 +376,8 @@ impl Player {
         }
     }
 
-    /// Stop playback entirely. Keeps the queue and `current_track` intact
-    /// (position 0, state `Stopped`) so a later `resume_queue()` picks up
+    /// Stop playback entirely. Keeps the queue intact (position 0, state
+    /// `Stopped`) so a later `resume_queue()` picks up
     /// exactly where the user left off — see the `Message::Stop` contract.
     pub fn stop(&mut self) -> Result<(), String> {
         self.parked = None;
@@ -339,13 +391,12 @@ impl Player {
         let clamped = volume.clamp(0.0, 1.0);
         self.active_mut()
             .set_volume(clamped)
-            .map_err(|e| e.to_string())?;
-        self.volume = clamped;
-        Ok(())
+            .map_err(|e| e.to_string())
     }
 
+    /// The active backend's volume (0.0 - 1.0).
     pub fn volume(&self) -> f32 {
-        self.volume
+        self.active().volume()
     }
 
     /// Seek to a position.
@@ -366,24 +417,18 @@ impl Player {
         self.active().position()
     }
 
-    /// Get the current track duration from the active backend.
-    pub fn duration(&self) -> Duration {
-        self.active().duration()
-    }
-
     /// Get the current playback state.
     pub fn state(&self) -> PlaybackState {
         self.active().state()
     }
 
-    /// Get current track info.
-    pub fn now_playing(&self) -> Option<&NowPlaying> {
-        self.current_track.as_ref()
-    }
-
-    /// Check if playback is finished (sink empty / track ended).
-    pub fn is_finished(&self) -> Result<bool, String> {
-        self.active().is_finished().map_err(|e| e.to_string())
+    /// The next thing the active backend reports (see
+    /// [`backend::PlaybackEvent`]), oldest first; call until `None`. A
+    /// gapless boundary or a natural end is answered with
+    /// [`Self::advance_on_finish`]; a failure leaves the backend stopped and
+    /// the queue where it is.
+    pub fn poll_event(&mut self) -> Option<backend::PlaybackEvent> {
+        self.active_mut().poll_event()
     }
 
     // -- Queue management --
@@ -392,7 +437,7 @@ impl Player {
     /// after ANY queue edit, shuffle/repeat toggle, or jump — the upcoming
     /// track may no longer be what was pre-queued.
     fn invalidate_pre_queue(&mut self) {
-        self.next_pre_queued = false;
+        self.pre_queued = None;
         self.local_backend.clear_pre_queued();
     }
 
@@ -434,8 +479,7 @@ impl Player {
         start_index: usize,
     ) -> Result<Option<Track>, String> {
         self.queue.set(tracks, start_index);
-        self.next_pre_queued = false;
-        self.local_backend.clear_pre_queued();
+        self.invalidate_pre_queue();
         self.play_current()
     }
 
@@ -467,12 +511,17 @@ impl Player {
         }
         self.invalidate_pre_queue();
         let track = self.queue.current().cloned()?;
-        self.current_track = Some(NowPlaying {
-            duration: track.duration,
-            track: track.clone(),
-        });
         self.parked = Some(position);
         Some(track)
+    }
+
+    /// Parks the queue's current track at `position` after the output failed
+    /// under it (device unplugged, stream lost): playing again resumes from
+    /// there instead of from the start. A no-op for an empty queue.
+    pub fn park_current(&mut self, position: Duration) {
+        if self.queue.current().is_some() {
+            self.parked = Some(position);
+        }
     }
 
     /// Whether the queue was restored and nothing was started since: the
@@ -539,6 +588,14 @@ impl Player {
             return Ok(QueueEditOutcome::Unchanged);
         }
         match outcome.new_current {
+            // Removing the current entry of a stopped (or parked) queue only
+            // moves the current track; playing is the user's call.
+            Some(track) if self.active().state() == PlaybackState::Stopped => {
+                if self.parked.is_some() {
+                    self.parked = Some(Duration::ZERO);
+                }
+                Ok(QueueEditOutcome::Selected(track))
+            }
             Some(track) => {
                 let source = resolve_track_source(&track);
                 self.play_track(&track, source)?;
@@ -547,7 +604,6 @@ impl Player {
             }
             None => {
                 self.active_mut().stop().map_err(|e| e.to_string())?;
-                self.current_track = None;
                 Ok(QueueEditOutcome::Stopped)
             }
         }
@@ -604,6 +660,12 @@ impl Player {
         self.queue.update_tracks(provider_id, track_id, f);
     }
 
+    /// Replaces queued tracks by the fresh copy `lookup` finds for them
+    /// (`None`: keep); see [`queue::PlayQueue::refresh_tracks`].
+    pub fn refresh_queue(&mut self, lookup: impl FnMut(&Track) -> Option<Arc<Track>>) {
+        self.queue.refresh_tracks(lookup);
+    }
+
     /// Current position in PLAY order.
     pub fn queue_index(&self) -> usize {
         self.queue.index()
@@ -654,11 +716,18 @@ impl Player {
 
     /// Advance the queue, either because the track ended naturally
     /// (`auto = true`) or because the user/MPRIS explicitly asked for the
-    /// next track (`auto = false`). Returns the new current track, or
-    /// `None` only when the queue itself is empty — reaching the end under
-    /// `RepeatMode::None` still returns `Some` (the backend stops, but
-    /// `current_track` is kept per the `Message::Stop`-style contract).
-    fn advance_track(&mut self, auto: bool) -> Result<Option<Track>, String> {
+    /// next track (`auto = false`). `boundary` is the token of a gapless
+    /// boundary the backend reported crossing (see
+    /// [`backend::PlaybackEvent::Advanced`]). Returns the new current
+    /// track, or `None` only when the queue itself is empty — reaching the
+    /// end under `RepeatMode::None` still returns `Some` (the backend
+    /// stops, but the queue keeps its current entry per the
+    /// `Message::Stop`-style contract).
+    fn advance_track(
+        &mut self,
+        auto: bool,
+        boundary: Option<u64>,
+    ) -> Result<Option<Track>, String> {
         if self.queue.is_empty() {
             return Ok(None);
         }
@@ -672,27 +741,20 @@ impl Player {
             self.invalidate_pre_queue();
             let _ = self.queue.advance(true);
             self.active_mut().stop().map_err(|e| e.to_string())?;
-            let kept = self.queue.current().cloned();
-            self.current_track = kept.clone().map(|t| NowPlaying {
-                duration: t.duration,
-                track: t,
-            });
-            return Ok(kept);
+            return Ok(self.queue.current().cloned());
         }
 
-        // Gapless fast path: the engine already has the predicted next
-        // track loaded in its look-ahead slot (see `pre_queue_next`, which
-        // always follows `peek_next_auto`) — on a natural end this is
-        // exactly what `advance(true)` selects, so just move the
-        // bookkeeping index/metadata instead of a full `play_track()`
-        // (which would restart audio that's already playing).
-        if auto && self.next_pre_queued {
-            self.next_pre_queued = false;
+        // Gapless fast path: the backend moved on to the very track
+        // `pre_queue_next` queued (it names that track's token) — on a
+        // natural end this is exactly what `advance(true)` selects, so just
+        // move the bookkeeping index/metadata instead of a full
+        // `play_track()` (which would restart audio that's already
+        // playing). A boundary with another token belongs to a prediction
+        // that was replaced since: the backend is playing a track the queue
+        // no longer expects, so it is started again properly below.
+        if auto && boundary.is_some() && boundary == self.pre_queued {
+            self.pre_queued = None;
             if let Some(next) = self.queue.advance(true) {
-                self.current_track = Some(NowPlaying {
-                    duration: next.duration,
-                    track: next.clone(),
-                });
                 self.pre_queue_next();
                 return Ok(Some(next));
             }
@@ -702,12 +764,7 @@ impl Player {
             // non-preloaded path below.
             self.local_backend.clear_pre_queued();
             self.active_mut().stop().map_err(|e| e.to_string())?;
-            let kept = self.queue.current().cloned();
-            self.current_track = kept.clone().map(|t| NowPlaying {
-                duration: t.duration,
-                track: t,
-            });
-            return Ok(kept);
+            return Ok(self.queue.current().cloned());
         }
 
         self.invalidate_pre_queue();
@@ -720,16 +777,11 @@ impl Player {
             }
             None => {
                 // `RepeatMode::None` reached the end of the queue: stop
-                // the backend but keep the queue and `current_track`
-                // intact (`queue.advance` already rewound its index to 0)
-                // so a later resume restarts the queue from the top.
+                // the backend but keep the queue intact
+                // (`queue.advance` already rewound its index to 0) so a
+                // later resume restarts the queue from the top.
                 self.active_mut().stop().map_err(|e| e.to_string())?;
-                let kept = self.queue.current().cloned();
-                self.current_track = kept.clone().map(|t| NowPlaying {
-                    duration: t.duration,
-                    track: t,
-                });
-                Ok(kept)
+                Ok(self.queue.current().cloned())
             }
         }
     }
@@ -738,14 +790,15 @@ impl Player {
     /// next / MPRIS `Next`). See `advance_track`'s `auto` parameter.
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Result<Option<Track>, String> {
-        self.advance_track(false)
+        self.advance_track(false, None)
     }
 
     /// Natural end-of-track advance: the active backend reports the track
-    /// finished on its own. `RepeatMode::One` replays here only; explicit
-    /// `next()` always moves on regardless of repeat mode.
-    pub fn advance_on_finish(&mut self) -> Result<Option<Track>, String> {
-        self.advance_track(true)
+    /// finished on its own. `boundary` is the token of the gapless boundary
+    /// it crossed, `None` for a plain end. `RepeatMode::One` replays here
+    /// only; explicit `next()` always moves on regardless of repeat mode.
+    pub fn advance_on_finish(&mut self, boundary: Option<u64>) -> Result<Option<Track>, String> {
+        self.advance_track(true, boundary)
     }
 
     /// Play the previous track, honoring the standard 3-second restart
@@ -796,13 +849,13 @@ impl Player {
         // `play_track` sets it again for whatever plays next explicitly.
         let gain = self.compute_replay_gain(&next_track);
         self.local_backend.set_replay_gain_db(gain);
-        match self.local_backend.queue_next(source) {
-            Ok(()) => {
-                self.next_pre_queued = true;
-            }
+        self.next_token += 1;
+        let token = self.next_token;
+        match self.local_backend.queue_next(source, token) {
+            Ok(()) => self.pre_queued = Some(token),
             Err(e) => {
                 tracing::warn!("Failed to pre-queue next track: {e}");
-                self.next_pre_queued = false;
+                self.pre_queued = None;
             }
         }
     }
@@ -825,16 +878,15 @@ impl Player {
     /// Adopt a track MPD is already playing without Aulos having started it
     /// itself — e.g. right after switching to an MPD backend whose server
     /// was already mid-playback. Makes the MPD backend the active one and
-    /// marks it as having been playing, so `is_finished()` doesn't
-    /// immediately report the freshly-adopted track as ended. No-op if
-    /// there is no MPD backend.
-    pub fn adopt_mpd_track(&mut self, track: Track, duration: Duration) {
+    /// marks it as having been playing, so the backend doesn't immediately
+    /// report the freshly-adopted track as ended. No-op if there is no MPD
+    /// backend.
+    pub fn adopt_mpd_track(&mut self) {
         let Some(mpd) = self.mpd_backend.as_mut() else {
             return;
         };
         mpd.mark_playing();
         self.active_backend = ActiveBackend::Mpd;
-        self.current_track = Some(NowPlaying { track, duration });
     }
 
     /// Get a reference to the local backend's EQ controller.
@@ -847,12 +899,6 @@ impl Player {
     /// that don't embed metadata.
     pub fn icy_title(&self) -> Option<String> {
         self.local_backend.icy_title()
-    }
-
-    /// The error of a local play that failed after it had started (the
-    /// browser reads and decodes in the background), taken once.
-    pub fn take_playback_error(&mut self) -> Option<String> {
-        self.local_backend.take_error()
     }
 
     /// Set crossfade duration on the local backend.
@@ -883,9 +929,7 @@ impl Player {
     pub fn set_stop_after_each(&mut self, on: bool) {
         self.stop_after_each = on;
         if on {
-            if self.active_backend == ActiveBackend::Local
-                && self.current_track.is_some()
-                && self.state() != PlaybackState::Stopped
+            if self.active_backend == ActiveBackend::Local && self.state() != PlaybackState::Stopped
             {
                 self.set_stop_after_current(true);
             }
@@ -922,7 +966,6 @@ impl Player {
 
     fn set_stop_after_flag(&mut self, on: bool) {
         self.stop_after_current = on;
-        party::publish_stop_after(on);
     }
 
     /// Number of queued tracks after the current one (play order).
@@ -1010,7 +1053,7 @@ mod stop_after_tests {
         }
     }
 
-    /// One test (the flag mirror is process-global) covering arming,
+    /// One test covering arming,
     /// disarming and the natural-end behaviour — no audio device involved:
     /// nothing is ever actually played.
     #[test]
@@ -1021,21 +1064,16 @@ mod stop_after_tests {
 
         p.set_stop_after_current(true);
         assert!(p.stop_after_current());
-        assert!(party::stop_after_flag());
         p.set_stop_after_current(false);
-        assert!(!party::stop_after_flag());
+        assert!(!p.stop_after_current());
 
         // Queue of three, "playing" the first (set directly: no engine).
         p.queue.set(vec![track(1), track(2), track(3)], 0);
-        p.current_track = Some(NowPlaying {
-            track: track(1),
-            duration: Duration::from_secs(10),
-        });
         assert_eq!(p.upcoming_len(), 2);
 
         p.set_stop_after_current(true);
         let parked = p
-            .advance_on_finish()
+            .advance_on_finish(None)
             .expect("advance ok")
             .expect("a track is returned");
         assert_eq!(
@@ -1045,13 +1083,24 @@ mod stop_after_tests {
         assert_eq!(p.queue_index(), 1);
         assert_eq!(p.state(), PlaybackState::Stopped);
         assert!(!p.stop_after_current(), "the request is one-shot");
-        assert!(!party::stop_after_flag());
-        assert_eq!(p.now_playing().map(|n| n.track.id), Some(2));
         assert_eq!(p.upcoming_len(), 1);
     }
 
     /// A restored queue shows its track and position without loading
     /// anything, and any explicit stop or seek keeps that consistent.
+    #[test]
+    fn a_failed_output_parks_the_current_track_where_it_was() {
+        let mut p = Player::new(None).expect("player");
+        p.park_current(Duration::from_secs(9));
+        assert!(!p.is_parked(), "nothing to park in an empty queue");
+
+        p.queue.set(vec![track(1), track(2)], 1);
+        p.park_current(Duration::from_secs(9));
+        assert!(p.is_parked());
+        assert_eq!(p.queue_index(), 1);
+        assert_eq!(p.position(), Duration::from_secs(9));
+    }
+
     #[test]
     fn a_restored_queue_waits_parked_at_its_position() {
         let mut source = Player::new(None).expect("player");
@@ -1066,7 +1115,6 @@ mod stop_after_tests {
         assert!(p.is_parked());
         assert_eq!(p.state(), PlaybackState::Stopped);
         assert_eq!(p.queue_index(), 1);
-        assert_eq!(p.now_playing().map(|n| n.track.id), Some(2));
         assert_eq!(p.position(), Duration::from_secs(7));
 
         // Seeking moves the parked position; nothing is loaded for it.
@@ -1091,5 +1139,42 @@ mod stop_after_tests {
         assert!(p.restore_queue(parts, Duration::ZERO).is_none());
         assert!(!p.is_parked());
         assert!(p.queue_is_empty());
+    }
+
+    #[test]
+    fn removing_the_current_entry_of_a_stopped_queue_does_not_start_it() {
+        let mut p = Player::new(None).expect("player");
+        p.queue.set(vec![track(1), track(2), track(3)], 1);
+        p.parked = Some(Duration::from_secs(40));
+        let outcome = p.queue_remove(1).expect("remove");
+        assert!(matches!(outcome, QueueEditOutcome::Selected(ref t) if t.id == 3));
+        assert_eq!(p.state(), PlaybackState::Stopped);
+        assert_eq!(p.position(), Duration::ZERO, "the old position is moot");
+        assert!(p.is_parked(), "still waiting, now on the next track");
+    }
+
+    #[test]
+    fn a_failed_start_keeps_the_parked_queue_and_the_backend() {
+        let mut p = Player::new(None).expect("player");
+        p.queue.set(vec![track(1), track(2)], 0);
+        p.parked = Some(Duration::from_secs(12));
+        let missing = track(9);
+        let result = p.play_track(&missing, TrackSource::MpdFile("nowhere/9.flac".into()));
+        assert!(result.is_err());
+        assert!(p.is_parked());
+        assert_eq!(p.position(), Duration::from_secs(12));
+    }
+
+    #[test]
+    fn auto_replay_gain_does_not_treat_a_shuffled_queue_as_an_album() {
+        let mut p = Player::new(None).expect("player");
+        p.queue.set(vec![track(1), track(2), track(3)], 0);
+        let mut t = track(1);
+        t.rg_track_gain = Some(-3.0);
+        t.rg_album_gain = Some(-6.0);
+        p.set_replay_gain_mode(ReplayGainMode::Auto);
+        assert_eq!(p.compute_replay_gain(&t), Some(-6.0), "an album in order");
+        p.queue.set_shuffle(true);
+        assert_eq!(p.compute_replay_gain(&t), Some(-3.0), "shuffled: per track");
     }
 }

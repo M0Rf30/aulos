@@ -1284,6 +1284,9 @@ settings-server-saved = Server gespeichert
 # Settings page: playback
 settings-off = Aus
 settings-seconds = { $value } s
+settings-output-device-title = Ausgabegerät
+settings-output-device-desc = Die Soundkarte oder der DAC für die Wiedergabe. Gilt ab dem nächsten Titel.
+settings-output-device-default = Systemstandard
 settings-gapless-title = Lückenlose Wiedergabe
 settings-gapless-desc = Den nächsten Titel vorbereiten, damit aufeinanderfolgende Titel ohne Pause folgen.
 settings-stop-after-title = Nach aktuellem Titel stoppen

@@ -15,7 +15,6 @@ use super::{ActiveBackend, PlaybackState, Player, party};
 use crate::config::Config;
 use crate::desktop::{inhibit, notify};
 use crate::library::Track;
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 use web_time::Instant;
@@ -62,9 +61,9 @@ pub struct PlaybackExtrasState {
     notification_id: u32,
     /// Key of the last track a notification was shown for.
     last_notified: Option<String>,
-    /// `(track id, upcoming)` a top-up already came up empty for, so an
+    /// `(track key, upcoming)` a top-up already came up empty for, so an
     /// unfillable queue doesn't rescan the library on every tick.
-    top_up_dry: Option<(i64, usize)>,
+    top_up_dry: Option<(String, usize)>,
 }
 
 impl Default for PlaybackExtrasState {
@@ -181,11 +180,15 @@ impl PlaybackExtrasState {
         ) else {
             return;
         };
-        if self.top_up_dry == Some((current.id, upcoming)) {
+        if self
+            .top_up_dry
+            .as_ref()
+            .is_some_and(|(key, dry)| *dry == upcoming && current.has_key(key))
+        {
             return;
         }
 
-        let exclude: HashSet<i64> = player.queue().iter().map(|t| t.id).collect();
+        let exclude = party::Excluded::of(player.queue().iter().map(|t| &**t));
         let picks = party::continuation(
             kind,
             Some(current),
@@ -195,7 +198,7 @@ impl PlaybackExtrasState {
             &mut self.rng,
         );
         if picks.is_empty() {
-            self.top_up_dry = Some((current.id, upcoming));
+            self.top_up_dry = Some((current.key(), upcoming));
             return;
         }
         self.top_up_dry = None;
@@ -241,7 +244,7 @@ impl PlaybackExtrasState {
                 None,
                 all_tracks,
                 &config.party_genres,
-                &HashSet::new(),
+                &party::Excluded::default(),
                 &mut self.rng,
             );
             return (!picks.is_empty()).then_some(picks);

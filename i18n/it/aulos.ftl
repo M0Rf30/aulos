@@ -1285,6 +1285,9 @@ settings-server-saved = Server salvato
 # Settings page: playback
 settings-off = No
 settings-seconds = { $value } s
+settings-output-device-title = Dispositivo di uscita
+settings-output-device-desc = La scheda audio o il DAC su cui riprodurre. Vale dal brano successivo.
+settings-output-device-default = Predefinito di sistema
 settings-gapless-title = Riproduzione gapless
 settings-gapless-desc = Prepara il brano successivo in modo che i brani consecutivi si seguano senza pause.
 settings-stop-after-title = Ferma dopo il brano corrente

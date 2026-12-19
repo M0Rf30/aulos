@@ -35,6 +35,7 @@
 //! reordering the shuffled play sequence shouldn't redefine what
 //! "unshuffled" means.
 
+use super::party::Rng;
 use crate::config::RepeatMode;
 use crate::fl;
 use crate::format::format_duration_coarse;
@@ -137,10 +138,10 @@ pub struct PlayQueue {
     index: usize,
     shuffle: bool,
     repeat: RepeatMode,
-    rng: XorShift64,
-    /// Bumped by every edit of the entries, the current position or the
-    /// shuffle mode, so a caller can tell cheaply whether the queue changed
-    /// since it last looked (see [`Self::revision`]).
+    rng: Rng,
+    /// Bumped by every edit of the entries, their order or the shuffle mode
+    /// (not by moving along the queue), so a caller can tell cheaply whether
+    /// the queue changed since it last looked (see [`Self::revision`]).
     revision: u64,
 }
 
@@ -162,7 +163,7 @@ impl PlayQueue {
             index: 0,
             shuffle: false,
             repeat: RepeatMode::None,
-            rng: XorShift64::seeded(),
+            rng: Rng::seeded(),
             revision: 0,
         }
     }
@@ -272,8 +273,10 @@ impl PlayQueue {
         !self.order.is_empty()
     }
 
-    /// A counter that changes whenever the queue's entries, order, current
-    /// position or shuffle mode do; two equal readings mean nothing moved.
+    /// A counter that changes whenever the queue's entries, order or shuffle
+    /// mode do; two equal readings mean the same queue. The current position
+    /// moves without it (see [`Self::index`]): saving it must not mean
+    /// rewriting every entry.
     pub fn revision(&self) -> u64 {
         self.revision
     }
@@ -350,11 +353,42 @@ impl PlayQueue {
         track_id: &str,
         mut f: impl FnMut(&mut Track),
     ) {
-        self.unshuffled
-            .iter_mut()
-            .chain(self.order.iter_mut())
-            .filter(|t| &*t.provider_id == provider_id && t.has_key(track_id))
-            .for_each(|t| f(Arc::make_mut(t)));
+        let mut touched = false;
+        for track in &mut self.unshuffled {
+            if &*track.provider_id == provider_id && track.has_key(track_id) {
+                f(Arc::make_mut(track));
+                touched = true;
+            }
+        }
+        if touched {
+            self.share_canonical_entries();
+        }
+    }
+
+    /// Replaces entries by the track `lookup` returns for them (`None`:
+    /// keep). The library's rescan or a tag edit hands the queue the fresh
+    /// copy, so Previous/Next do not bring back stale tags.
+    pub fn refresh_tracks(&mut self, mut lookup: impl FnMut(&Track) -> Option<Arc<Track>>) {
+        let mut touched = false;
+        for track in &mut self.unshuffled {
+            if let Some(fresh) = lookup(track)
+                && !Arc::ptr_eq(&fresh, track)
+            {
+                *track = fresh;
+                touched = true;
+            }
+        }
+        if touched {
+            self.share_canonical_entries();
+        }
+    }
+
+    /// Points every play-order entry at its canonical track again, so the
+    /// two lists share one allocation per track after an edit of either.
+    fn share_canonical_entries(&mut self) {
+        for (slot, &canonical) in self.order.iter_mut().zip(&self.origin) {
+            *slot = Arc::clone(&self.unshuffled[canonical]);
+        }
     }
 
     /// Replace the queue with `tracks`, positioned at `start` (clamped to
@@ -526,7 +560,6 @@ impl PlayQueue {
     /// Jump to a PLAY-order position directly (no reordering). Returns
     /// `false` if out of bounds.
     pub fn jump(&mut self, play_idx: usize) -> bool {
-        self.revision += 1;
         if play_idx >= self.order.len() {
             return false;
         }
@@ -547,7 +580,6 @@ impl PlayQueue {
     /// the start; [`RepeatMode::None`] returns `None` and rewinds the
     /// index to `0` so a later resume restarts the queue from the top.
     pub fn advance(&mut self, auto: bool) -> Option<Track> {
-        self.revision += 1;
         if self.order.is_empty() {
             return None;
         }
@@ -593,7 +625,6 @@ impl PlayQueue {
     /// no wraparound repeat, restart too (there's nothing "before" the
     /// first track).
     pub fn previous(&mut self, position: Duration) -> Option<PreviousAction> {
-        self.revision += 1;
         if self.order.is_empty() {
             return None;
         }
@@ -668,59 +699,15 @@ fn common_album(tracks: &[Arc<Track>]) -> Option<String> {
     (!first.is_empty() && tracks.iter().all(|t| t.album == first)).then(|| first.to_owned())
 }
 
-/// Tiny xorshift64* PRNG — avoids pulling in the `rand` crate for the one
-/// place aulos needs randomness (queue shuffling).
-#[derive(Debug, Clone)]
-struct XorShift64(u64);
-
-impl XorShift64 {
-    fn seeded() -> Self {
-        use std::collections::hash_map::RandomState;
-        use std::hash::{BuildHasher, Hasher};
-        use web_time::{SystemTime, UNIX_EPOCH};
-
-        let time_seed = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
-            .unwrap_or(0x9E37_79B9_7F4A_7C15);
-        // `RandomState` seeds itself from the OS RNG per-instance, so
-        // hashing anything through it gives a second, independent source
-        // of entropy without a `rand` dependency.
-        let hash_seed = RandomState::new().build_hasher().finish();
-        let seed = time_seed ^ hash_seed.rotate_left(17) ^ 0xD1B5_4A32_D192_ED03;
-        Self(if seed == 0 {
-            0x9E37_79B9_7F4A_7C15
-        } else {
-            seed
-        })
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        let mut x = self.0;
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        self.0 = x;
-        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
-    }
-
-    /// Uniform value in `0..bound`. `bound` must be > 0. Plain modulo is
-    /// fine here — playback queues top out in the low thousands, far below
-    /// where modulo bias would be observable.
-    fn next_below(&mut self, bound: usize) -> usize {
-        (self.next_u64() % bound as u64) as usize
-    }
-}
-
 /// Fisher-Yates shuffle of the half-open range `[lo, hi)`, applied in
 /// lockstep to two same-length slices (keeps `order`/`origin` in sync).
-fn fisher_yates_range<T, U>(a: &mut [T], b: &mut [U], lo: usize, hi: usize, rng: &mut XorShift64) {
+fn fisher_yates_range<T, U>(a: &mut [T], b: &mut [U], lo: usize, hi: usize, rng: &mut Rng) {
     if hi <= lo + 1 || hi > a.len() || hi > b.len() {
         return;
     }
     for i in (lo + 1..hi).rev() {
         let span = i - lo + 1;
-        let j = lo + rng.next_below(span);
+        let j = lo + rng.below(span);
         a.swap(i, j);
         b.swap(i, j);
     }
@@ -1517,7 +1504,10 @@ mod tests {
         q.append(tracks(&[4]));
         assert!(changed(&q));
         q.advance(false);
-        assert!(changed(&q));
+        assert!(!changed(&q), "moving along the queue keeps the entries");
+        assert!(q.jump(0));
+        q.previous(Duration::ZERO);
+        assert!(!changed(&q));
         q.move_item(0, 2);
         assert!(changed(&q));
         q.set_shuffle(true);
@@ -1525,5 +1515,39 @@ mod tests {
         q.remove(0);
         assert!(changed(&q));
         assert!(!changed(&q), "reading changes nothing");
+    }
+
+    #[test]
+    fn an_edit_of_a_queued_track_keeps_one_allocation_per_entry() {
+        let mut q = PlayQueue::new();
+        q.set(tracks(&[1, 2, 3]), 0);
+        q.set_shuffle(true);
+        q.update_tracks("local", "2", |t| t.rating = Some(5));
+        let edited: Vec<_> = q.order().iter().filter(|t| t.id == 2).collect();
+        assert_eq!(edited.len(), 1);
+        assert_eq!(edited[0].rating, Some(5));
+        q.set_shuffle(false);
+        let canonical = q.order().iter().find(|t| t.id == 2).unwrap();
+        assert_eq!(canonical.rating, Some(5), "both orders saw the edit");
+        assert_eq!(Arc::strong_count(canonical), 2, "queue lists share it");
+    }
+
+    #[test]
+    fn refresh_swaps_in_the_libraries_copies_in_both_orders() {
+        let mut q = PlayQueue::new();
+        q.set(tracks(&[1, 2, 3]), 0);
+        q.set_shuffle(true);
+        let mut fresh = track(2);
+        fresh.title = "Retagged".into();
+        let fresh = Arc::new(fresh);
+        q.refresh_tracks(|t| (t.id == 2).then(|| Arc::clone(&fresh)));
+        assert!(q.order().iter().any(|t| Arc::ptr_eq(t, &fresh)));
+        q.set_shuffle(false);
+        assert_eq!(play_titles(&q), ["Track 1", "Retagged", "Track 3"]);
+        // A lookup that finds nothing changes nothing.
+        let before = q.revision();
+        q.refresh_tracks(|_| None);
+        assert_eq!(play_titles(&q), ["Track 1", "Retagged", "Track 3"]);
+        assert_eq!(q.revision(), before);
     }
 }
