@@ -19,6 +19,7 @@
 
 use super::Track;
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 /// Canonical album-artist name given to detected compilations.
 pub const VARIOUS_ARTISTS: &str = "Various Artists";
@@ -70,40 +71,16 @@ pub fn decade_of(year: u32) -> Option<u32> {
 /// live in one directory (so unrelated "Greatest Hits" albums of different
 /// artists are not merged).
 pub fn group_compilations(tracks: &mut [Track]) {
-    let mut groups: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (i, t) in tracks.iter().enumerate() {
-        if !t.album.trim().is_empty() {
-            groups.entry(t.album.as_str()).or_default().push(i);
-        }
-    }
-
-    let mut to_rewrite: Vec<usize> = Vec::new();
-    for idxs in groups.values() {
-        if idxs.len() < MIN_COMPILATION_ARTISTS {
-            continue;
-        }
-        let mut artists: HashSet<&str> = HashSet::new();
-        let mut explicit_album_artist = false;
-        for &i in idxs {
-            let t = &tracks[i];
-            artists.insert(t.artist.as_str());
-            if t.album_artist != t.artist && !is_various_artists(&t.album_artist) {
-                explicit_album_artist = true;
-            }
-        }
-        if explicit_album_artist || artists.len() < MIN_COMPILATION_ARTISTS {
-            continue;
-        }
-        if !same_local_directory(idxs.iter().map(|&i| &tracks[i])) {
-            continue;
-        }
-        to_rewrite.extend(
-            idxs.iter()
-                .copied()
-                .filter(|&i| !is_various_artists(&tracks[i].album_artist)),
-        );
-    }
-
+    let rows: Vec<GroupRow<'_>> = tracks
+        .iter()
+        .map(|t| GroupRow {
+            album: &t.album,
+            artist: &t.artist,
+            album_artist: &t.album_artist,
+            path: &t.path,
+        })
+        .collect();
+    let to_rewrite = detect_compilations(&rows);
     if to_rewrite.is_empty() {
         return;
     }
@@ -119,17 +96,67 @@ pub fn group_compilations(tracks: &mut [Track]) {
     });
 }
 
-/// `true` unless the tracks have absolute paths spread over several
+/// The fields of a track [`detect_compilations`] judges by, so the library
+/// database can run the detection on rows it has not built [`Track`]s from.
+pub struct GroupRow<'a> {
+    pub album: &'a str,
+    pub artist: &'a str,
+    /// The album artist as tagged (the track artist when there is none).
+    pub album_artist: &'a str,
+    pub path: &'a Path,
+}
+
+/// Indexes into `rows` of the tracks that belong to a detected compilation
+/// and are not yet filed under "Various Artists"; see [`group_compilations`]
+/// for what makes an album a compilation.
+pub fn detect_compilations(rows: &[GroupRow<'_>]) -> Vec<usize> {
+    let mut groups: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, t) in rows.iter().enumerate() {
+        if !t.album.trim().is_empty() {
+            groups.entry(t.album).or_default().push(i);
+        }
+    }
+
+    let mut to_rewrite: Vec<usize> = Vec::new();
+    for idxs in groups.values() {
+        if idxs.len() < MIN_COMPILATION_ARTISTS {
+            continue;
+        }
+        let mut artists: HashSet<&str> = HashSet::new();
+        let mut explicit_album_artist = false;
+        for &i in idxs {
+            let t = &rows[i];
+            artists.insert(t.artist);
+            if t.album_artist != t.artist && !is_various_artists(t.album_artist) {
+                explicit_album_artist = true;
+            }
+        }
+        if explicit_album_artist || artists.len() < MIN_COMPILATION_ARTISTS {
+            continue;
+        }
+        if !same_local_directory(idxs.iter().map(|&i| rows[i].path)) {
+            continue;
+        }
+        to_rewrite.extend(
+            idxs.iter()
+                .copied()
+                .filter(|&i| !is_various_artists(rows[i].album_artist)),
+        );
+    }
+    to_rewrite
+}
+
+/// `true` unless the paths are absolute and spread over several
 /// directories (non-absolute paths — remote providers — are not checked).
-fn same_local_directory<'a>(mut tracks: impl Iterator<Item = &'a Track>) -> bool {
-    let Some(first) = tracks.next() else {
+fn same_local_directory<'a>(mut paths: impl Iterator<Item = &'a Path>) -> bool {
+    let Some(first) = paths.next() else {
         return true;
     };
-    if !first.path.is_absolute() {
+    if !first.is_absolute() {
         return true;
     }
-    let dir = first.path.parent();
-    tracks.all(|t| !t.path.is_absolute() || t.path.parent() == dir)
+    let dir = first.parent();
+    paths.all(|p| !p.is_absolute() || p.parent() == dir)
 }
 
 #[cfg(test)]

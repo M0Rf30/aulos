@@ -19,7 +19,7 @@ use crate::library::covers::{CachedThumb, CoverDelta, CoverSet, CoverThumb, Thum
 use crate::library::search::SEARCH_DEBOUNCE_MS;
 use crate::library::state::SortField;
 use crate::library::top_tracks::{ArtistTop, TOP_TRACKS_LEN, rank_top_tracks};
-use crate::library::{Album, CoverArt, LibraryDb, LibraryScanner, Track};
+use crate::library::{Album, CoverArt, KeyMatcher, LibraryDb, LibraryScanner, Track};
 use crate::provider::{MusicProvider, ProviderError, ProviderType};
 use crate::task::Effect;
 use crate::task::channel_stream;
@@ -196,24 +196,6 @@ pub enum LibraryApplied {
     Unauthorized { provider_id: String, reason: String },
 }
 
-/// Drops the tracks of music dirs that are no longer listed, off the async workers.
-#[cfg(not(target_arch = "wasm32"))]
-async fn drop_removed_dirs(dirs: Vec<PathBuf>) {
-    let work = tokio::task::spawn_blocking(move || {
-        let db = LibraryDb::open(&crate::paths::library_db_path())?;
-        for dir in &dirs {
-            let count = db.remove_local_tracks_under(dir)?;
-            tracing::info!("Removed {count} tracks of {}", dir.display());
-        }
-        Ok::<_, String>(())
-    });
-    match work.await {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => tracing::error!("Could not drop the tracks of removed music dirs: {e}"),
-        Err(e) => tracing::error!("Dropping the tracks of removed music dirs panicked: {e}"),
-    }
-}
-
 impl Session {
     /// True when an async library result tagged with `generation`/
     /// `provider_id` is stale: superseded by a later reload/scan or a
@@ -231,6 +213,7 @@ impl Session {
         if self.providers.registry.active_id() == provider_id {
             self.library.for_each_track(track_id, &mut f);
         }
+        let key = KeyMatcher::new(track_id);
         let playlists = &mut self.playlists;
         let copies = playlists
             .playlists
@@ -239,7 +222,7 @@ impl Session {
             .chain(playlists.smart_playlist_tracks.iter_mut())
             .chain(self.playback.current_track.as_mut());
         for track in copies {
-            if &*track.provider_id == provider_id && track.has_key(track_id) {
+            if &*track.provider_id == provider_id && key.matches(track) {
                 f(track);
             }
         }
@@ -267,14 +250,15 @@ impl Session {
     /// has none), else `track` itself.
     fn freshest<'a>(&'a self, track: &'a Track) -> &'a Track {
         let key = track.key();
+        let key = KeyMatcher::new(&key);
         let current = self
             .playback
             .current_track
             .as_ref()
-            .filter(|c| c.provider_id == track.provider_id && c.has_key(&key));
+            .filter(|c| c.provider_id == track.provider_id && key.matches(c));
         let listed = || {
             (self.providers.registry.active_id() == &*track.provider_id)
-                .then(|| self.library.tracks.iter().find(|t| t.has_key(&key)))
+                .then(|| self.library.tracks.iter().find(|t| key.matches(t)))
                 .flatten()
                 .map(|t| &**t)
         };
@@ -386,10 +370,10 @@ impl Session {
         match provider.provider_type() {
             ProviderType::Local => {
                 // A second scan racing the running one would supersede it
-                // and reset its progress; the running scan's completion
-                // already reloads the library.
+                // and reset its progress: it starts when the running one ends.
                 if self.library.scan_running {
-                    tracing::debug!("Library scan already running; not starting another");
+                    tracing::debug!("Library scan already running; another follows it");
+                    self.library.rescan_after_scan = true;
                     return Reload::none();
                 }
                 let progress = Arc::clone(&self.library.scan_progress);
@@ -415,18 +399,7 @@ impl Session {
                     })
                 };
                 #[cfg(not(target_arch = "wasm32"))]
-                let removed = {
-                    // A folder nested in one still listed keeps its tracks.
-                    let kept = &self.config.config.music_dirs;
-                    let mut removed = std::mem::take(&mut self.library.removed_dirs);
-                    removed.retain(|dir| !kept.iter().any(|k| dir.starts_with(k)));
-                    removed
-                };
-                #[cfg(not(target_arch = "wasm32"))]
                 let scan = async move {
-                    if !removed.is_empty() {
-                        drop_removed_dirs(removed).await;
-                    }
                     provider.sync_library(progress).await.unwrap_or_else(|e| {
                         tracing::error!("sync_library failed: {e}");
                         0
@@ -465,7 +438,9 @@ impl Session {
         work: impl Future<Output = usize> + Send + 'static,
     ) -> Effect<LibraryEvent> {
         if self.library.scan_running {
-            // Dropping `work` unpolled: the running scan's completion reloads.
+            // Dropping `work` unpolled: a full scan follows the running one
+            // and finds what `work` would have.
+            self.library.rescan_after_scan = true;
             return Effect::none();
         }
         self.library.scan_running = true;
@@ -623,6 +598,13 @@ impl Session {
                     self.library.scanning = false;
                     self.library.scan_progress.reset();
                     let pending = std::mem::take(&mut self.library.reload_after_scan);
+                    if self.library.rescan_after_scan {
+                        self.library.rescan_after_scan = false;
+                        self.library.reload_after_scan = true;
+                        return LibraryApplied::ScanComplete {
+                            reload: self.scan_library(),
+                        };
+                    }
                     if count == 0 && !pending {
                         return LibraryApplied::Stale;
                     }
@@ -636,6 +618,15 @@ impl Session {
                 // Only reload if tracks actually changed, to avoid
                 // unnecessary view rebuilds (which reset scroll position).
                 let pending = std::mem::take(&mut self.library.reload_after_scan);
+                if self.library.rescan_after_scan {
+                    // Asked for while this one ran: scan again, and show
+                    // both scans' changes once the second ends.
+                    self.library.rescan_after_scan = false;
+                    self.library.reload_after_scan = pending || count > 0;
+                    return LibraryApplied::ScanComplete {
+                        reload: self.scan_library(),
+                    };
+                }
                 let reload = if count > 0 || pending || self.library.tracks.is_empty() {
                     self.reload_library()
                 } else {

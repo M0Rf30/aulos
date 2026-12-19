@@ -12,12 +12,13 @@
 //! them from the same events.
 
 use super::album_sort::{sort_albums, sort_artists, sort_genres};
+use super::collate::sort_key;
 use super::compilations::is_various_artists;
 use super::covers::CoverStore;
 use super::scan_progress::ScanProgress;
 use super::search::{SearchIndex, contains_all, is_latest_generation, query_tokens};
 use super::top_tracks::ArtistTop;
-use super::{Album, Artist, Playlist, Track};
+use super::{Album, Artist, KeyMatcher, Playlist, Track};
 use crate::config::Config;
 use crate::online::scrobble::import::normalize_text;
 use std::collections::HashMap;
@@ -147,8 +148,13 @@ struct SharedEdits {
 }
 
 impl SharedEdits {
-    fn edit_track(&mut self, track: &mut Arc<Track>, id: &str, f: &mut impl FnMut(&mut Track)) {
-        if !track.has_key(id) {
+    fn edit_track(
+        &mut self,
+        track: &mut Arc<Track>,
+        id: KeyMatcher,
+        f: &mut impl FnMut(&mut Track),
+    ) {
+        if !id.matches(track) {
             return;
         }
         let original = Arc::as_ptr(track);
@@ -160,13 +166,18 @@ impl SharedEdits {
         self.tracks.insert(original, Arc::clone(track));
     }
 
-    fn edit_album(&mut self, album: &mut Arc<Album>, id: &str, f: &mut impl FnMut(&mut Track)) {
+    fn edit_album(
+        &mut self,
+        album: &mut Arc<Album>,
+        id: KeyMatcher,
+        f: &mut impl FnMut(&mut Track),
+    ) {
         let original = Arc::as_ptr(album);
         if let Some(edited) = self.albums.get(&original) {
             *album = Arc::clone(edited);
             return;
         }
-        if !album.tracks.iter().any(|t| t.has_key(id)) {
+        if !album.tracks.iter().any(|t| id.matches(t)) {
             return;
         }
         for track in &mut Arc::make_mut(album).tracks {
@@ -235,9 +246,9 @@ pub struct LibraryState {
     pub folder_tree_gen: Option<u64>,
     /// Whether any configured music dir exists (cached; avoids `stat` per frame).
     pub music_dirs_present: bool,
-    /// Music dirs removed since the last scan: the next one drops their tracks first (the scan
-    /// itself only prunes beneath the dirs still configured).
-    pub removed_dirs: Vec<std::path::PathBuf>,
+    /// A scan was asked for while one was running: start another when it ends
+    /// (it may have passed what changed since).
+    pub rescan_after_scan: bool,
 }
 
 impl LibraryState {
@@ -448,7 +459,7 @@ impl LibraryState {
             false
         };
 
-        self.tracks.sort_by(|a, b| a.title.cmp(&b.title));
+        self.tracks.sort_by_cached_key(|t| sort_key(&t.title));
         self.sort_browse(config);
         self.generation += 1;
         swapped
@@ -544,9 +555,9 @@ impl LibraryState {
     pub fn sort_tracks(&mut self, field: SortField) {
         self.generation += 1;
         match field {
-            SortField::Title => self.tracks.sort_by(|a, b| a.title.cmp(&b.title)),
-            SortField::Artist => self.tracks.sort_by(|a, b| a.artist.cmp(&b.artist)),
-            SortField::Album => self.tracks.sort_by(|a, b| a.album.cmp(&b.album)),
+            SortField::Title => self.tracks.sort_by_cached_key(|t| sort_key(&t.title)),
+            SortField::Artist => self.tracks.sort_by_cached_key(|t| sort_key(&t.artist)),
+            SortField::Album => self.tracks.sort_by_cached_key(|t| sort_key(&t.album)),
             SortField::Duration => self.tracks.sort_by_key(|a| a.duration),
         }
     }
@@ -854,6 +865,7 @@ impl LibraryState {
     /// copied on write once and the copy is shared again by every holder.
     pub fn for_each_track(&mut self, track_id: &str, mut f: impl FnMut(&mut Track)) {
         self.track_edits += 1;
+        let track_id = KeyMatcher::new(track_id);
         let mut memo = SharedEdits::default();
         for album in self.albums.iter_mut().chain(&mut self.filtered.albums) {
             memo.edit_album(album, track_id, &mut f);
@@ -871,14 +883,15 @@ impl LibraryState {
     /// playing track) wins over the library copy.
     #[must_use]
     pub fn favorite_state(&self, current: Option<&Track>, track_id: &str) -> Option<bool> {
+        let track_id = KeyMatcher::new(track_id);
         if let Some(ct) = current
-            && ct.has_key(track_id)
+            && track_id.matches(ct)
         {
             return Some(ct.is_favorite);
         }
         self.tracks
             .iter()
-            .find(|t| t.has_key(track_id))
+            .find(|t| track_id.matches(t))
             .map(|t| t.is_favorite)
     }
 
@@ -886,14 +899,15 @@ impl LibraryState {
     /// [`Self::favorite_state`].
     #[must_use]
     pub fn rating_state(&self, current: Option<&Track>, track_id: &str) -> Option<u8> {
+        let track_id = KeyMatcher::new(track_id);
         if let Some(ct) = current
-            && ct.has_key(track_id)
+            && track_id.matches(ct)
         {
             return ct.rating;
         }
         self.tracks
             .iter()
-            .find(|t| t.has_key(track_id))
+            .find(|t| track_id.matches(t))
             .and_then(|t| t.rating)
     }
 }

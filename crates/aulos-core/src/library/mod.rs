@@ -7,6 +7,7 @@ pub mod album_filter;
 pub mod album_sort;
 pub mod artist_info;
 pub mod artist_tags;
+pub mod collate;
 pub mod compilations;
 mod cover_art;
 pub mod covers;
@@ -41,7 +42,12 @@ pub mod web_covers;
 pub mod web_scanner;
 
 pub use cover_art::{CoverArt, disc_parent, is_disc_folder_name, pick_cover_file};
-pub use db::LibraryDb;
+#[cfg(not(target_arch = "wasm32"))]
+pub use db::DAILY_BACKUPS_KEPT;
+pub use db::{
+    ExportSummary, LATEST_SCHEMA_VERSION, LibraryDb, MissingTrack, ProbeFailure, UserData,
+    UserDataSummary,
+};
 pub use lyrics::{LyricsProvider, find_current_line_index, parse_lrc};
 pub use scanner::LibraryScanner;
 
@@ -171,6 +177,34 @@ pub fn suffix_of(path: &str) -> String {
     }
 }
 
+/// A track key (see [`Track::key`]) prepared for comparing with many tracks:
+/// the numeric id of a local key is parsed once, not once per track.
+#[derive(Debug, Clone, Copy)]
+pub struct KeyMatcher<'a> {
+    key: &'a str,
+    id: Option<i64>,
+}
+
+impl<'a> KeyMatcher<'a> {
+    #[must_use]
+    pub fn new(key: &'a str) -> Self {
+        Self {
+            key,
+            id: key.parse().ok(),
+        }
+    }
+
+    /// Whether `track`'s [`Track::key`] is the key.
+    #[must_use]
+    pub fn matches(&self, track: &Track) -> bool {
+        if &*track.provider_id == "local" {
+            self.id == Some(track.id)
+        } else {
+            track.path.to_str() == Some(self.key)
+        }
+    }
+}
+
 impl Track {
     /// The identifier the active provider addresses this track by in
     /// favorite/rating calls: the database row id for local tracks, and
@@ -192,11 +226,7 @@ impl Track {
     /// Whether [`Self::key`] equals `key`, without allocating.
     #[must_use]
     pub fn has_key(&self, key: &str) -> bool {
-        if &*self.provider_id == "local" {
-            key.parse::<i64>() == Ok(self.id)
-        } else {
-            self.path.to_str() == Some(key)
-        }
+        KeyMatcher::new(key).matches(self)
     }
 
     /// Format duration as `H:MM:SS` when at least an hour, otherwise `M:SS`.

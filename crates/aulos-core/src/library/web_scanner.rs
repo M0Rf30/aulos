@@ -14,6 +14,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use super::db::FileStamp;
 use super::scan_progress::ScanProgress;
 use super::sparse::SparseFile;
 use super::tags::{self, ProbedFile};
@@ -60,7 +61,7 @@ pub async fn probe_file(
 /// file vanished from a folder that was read completely. Folders that cannot
 /// be read now (no permission yet, not picked again after a reload) are
 /// skipped, leaving their tracks alone; the tracks of folders no longer listed
-/// are dropped. Returns the number of tracks added, updated or removed.
+/// are marked missing. Returns the number of tracks added, updated or removed.
 /// `progress` is reset, then filled and advanced as native scans do.
 ///
 /// # Errors
@@ -102,7 +103,7 @@ pub async fn scan(
         for listed in &listing.files {
             progress.advance();
             present.insert(listed.path.clone());
-            let mtime = listed.info().1;
+            let (size, mtime) = listed.info();
             let path_str = listed.path.to_string_lossy();
             if known_mtimes.get(path_str.as_ref()) == Some(&mtime) {
                 continue;
@@ -110,8 +111,12 @@ pub async fn scan(
             match probe_file(&listed.path, &listed.file, false).await {
                 Ok(probed) => {
                     let track = LibraryScanner::track_from_probed(&listed.path, probed);
-                    match db.upsert_track(&track, mtime) {
-                        Ok(()) => count += 1,
+                    let stamp = FileStamp {
+                        mtime,
+                        size: i64::try_from(size).unwrap_or(0),
+                    };
+                    match db.upsert_scanned(&track, stamp) {
+                        Ok(_) => count += 1,
                         Err(e) => {
                             tracing::error!("Failed to insert track {}: {e}", listed.path.display())
                         }
@@ -128,18 +133,17 @@ pub async fn scan(
         }
     }
 
-    let mut removed =
-        db.remove_local_tracks_beneath(&complete_roots, |path| !present.contains(path))?;
+    let mut removed = db.mark_missing_beneath(&complete_roots, |path| !present.contains(path))?;
     // Tracks of folders that are no longer listed cannot be read any more.
     let listed: HashSet<String> = dirs
         .iter()
         .filter_map(|dir| virtual_path::split(dir).map(|(root, _)| root))
         .collect();
-    removed += db.remove_local_tracks_beneath(&[PathBuf::from("/")], |path| {
+    removed += db.mark_missing_beneath(&[PathBuf::from("/")], |path| {
         virtual_path::split(path).is_none_or(|(root, _)| !listed.contains(&root))
     })?;
     if removed > 0 {
-        tracing::info!("Removed {removed} missing tracks from library");
+        tracing::info!("Marked {removed} tracks missing");
     }
     web_fs::persist::flush().await;
     Ok(count + removed)

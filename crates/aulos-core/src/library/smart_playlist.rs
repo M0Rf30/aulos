@@ -218,6 +218,17 @@ pub(crate) fn register_sql_functions(conn: &rusqlite::Connection) -> rusqlite::R
             let depth = depth.and_then(|d| u32::try_from(d).ok()).unwrap_or(0);
             Ok(QualityTier::of(classify(&suffix, rate, depth)).map(QualityTier::code))
         },
+    )?;
+    // The text as the in-memory search folds it (lower case, accents and
+    // punctuation gone), so SQL search and ordering agree with it.
+    conn.create_scalar_function(
+        "fold",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| {
+            let text: Option<String> = ctx.get(0)?;
+            Ok(text.map(|t| crate::online::scrobble::import::normalize_text(&t)))
+        },
     )
 }
 
@@ -260,9 +271,9 @@ impl OrderField {
     /// per-variant literal, never derived from user input.
     fn expr(self) -> &'static str {
         match self {
-            Self::Title => "title",
-            Self::Artist => "artist",
-            Self::Album => "album",
+            Self::Title => "fold(title)",
+            Self::Artist => "fold(artist)",
+            Self::Album => "fold(album)",
             Self::Year => "year",
             Self::Rating => "rating",
             Self::DurationSecs => "duration_ms",
@@ -547,11 +558,11 @@ impl SmartPlaylist {
         errors
     }
 
-    /// The ` WHERE (...)` text for the rules (empty for none), binding
-    /// their values onto `params`.
+    /// The ` WHERE ...` text: tracks whose file is present, and matching the
+    /// rules when there are any, binding their values onto `params`.
     fn where_clause(&self, params: &mut Vec<Box<dyn rusqlite::types::ToSql>>) -> String {
         if self.rules.is_empty() {
-            return String::new();
+            return " WHERE missing_since = 0".to_string();
         }
         let clauses: Vec<String> = self
             .rules
@@ -562,7 +573,7 @@ impl SmartPlaylist {
             MatchMode::All => " AND ",
             MatchMode::Any => " OR ",
         };
-        format!(" WHERE ({})", clauses.join(joiner))
+        format!(" WHERE missing_since = 0 AND ({})", clauses.join(joiner))
     }
 
     /// Compile a `SELECT COUNT(*)` of every track the rules match, ignoring
@@ -589,13 +600,7 @@ impl SmartPlaylist {
     /// empty rule list means "all tracks" (no `WHERE`); `Random` ordering
     /// ignores `order_desc`.
     pub fn to_sql(&self) -> (String, Vec<Box<dyn rusqlite::types::ToSql>>) {
-        let mut sql = String::from(
-            "SELECT id, path, title, artist, album_artist, album, genre, \
-             track_number, disc_number, year, duration_ms, bitrate, sample_rate, \
-             provider, provider_track_id, is_favorite, rating, rg_track_gain, rg_album_gain, \
-             bit_depth, release_type, added_at, favorited_at, suffix \
-             FROM tracks",
-        );
+        let mut sql = format!("SELECT {} FROM tracks", super::db::track_columns!());
         let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
         sql.push_str(&self.where_clause(&mut params));
 
@@ -1012,9 +1017,10 @@ mod tests {
     }
 
     #[test]
-    fn empty_rules_have_no_where_clause() {
+    fn empty_rules_only_keep_the_tracks_whose_file_is_present() {
         let (sql, params) = base().to_sql();
-        assert!(!sql.contains("WHERE"), "unexpected WHERE clause: {sql}");
+        assert!(sql.contains("WHERE missing_since = 0 ORDER BY"), "{sql}");
+        assert!(!sql.contains(" AND "), "unexpected condition: {sql}");
         assert!(params.is_empty());
     }
 
@@ -1079,7 +1085,12 @@ mod tests {
         });
         let (sql, _params) = playlist.to_sql();
         assert!(sql.contains(" OR "), "expected an OR joiner: {sql}");
-        assert!(!sql.contains(" AND "), "unexpected AND joiner: {sql}");
+        // The one AND is the present-files filter in front of the rules.
+        assert_eq!(
+            sql.matches(" AND ").count(),
+            1,
+            "unexpected AND joiner: {sql}"
+        );
     }
 
     #[test]
@@ -1465,7 +1476,7 @@ mod tests {
         let mut playlist = base();
         playlist.limit = Some(10);
         let (sql, params) = playlist.to_count_sql();
-        assert_eq!(sql, "SELECT COUNT(*) FROM tracks");
+        assert_eq!(sql, "SELECT COUNT(*) FROM tracks WHERE missing_since = 0");
         assert!(params.is_empty());
     }
 
