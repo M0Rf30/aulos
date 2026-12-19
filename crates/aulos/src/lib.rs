@@ -180,7 +180,7 @@ pub fn run() {
 #[cfg(target_arch = "wasm32")]
 pub fn run_web() {
     use aulos_core::task::Spawner;
-    use gpui::{App, AppContext, WindowOptions};
+    use gpui::{App, WindowOptions};
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
 

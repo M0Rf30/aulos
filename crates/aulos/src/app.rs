@@ -144,7 +144,7 @@ impl AulosApp {
         let pal = Palette::new(is_dark(config.theme_mode, window));
         let accent = Accent::from_cover(None, &pal);
         cx.set_global(Theme { pal, accent });
-        cx.set_global(crate::theme::ReduceMotion(config.reduce_motion));
+        cx.set_reduce_motion(config.reduce_motion);
         let start_route = Route::startup(
             &config.startup_page,
             &config.last_view,

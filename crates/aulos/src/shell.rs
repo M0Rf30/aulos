@@ -19,7 +19,7 @@
 
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, IntoElement, Render, StyleRefinement, Styled,
-    WeakEntity, Window, WindowHandle, div,
+    WeakEntity, Window, div,
 };
 
 use aulos_core::task::Spawner;
@@ -73,7 +73,9 @@ impl Render for Shell {
     }
 }
 
-/// Runs code against the model of a window opened with [`new_root`].
+/// Runs code against the model of a window opened with [`new_root`] (the web build has no
+/// callers: files and URIs only arrive from the desktop and Android shells).
+#[cfg(not(target_arch = "wasm32"))]
 pub trait WindowAppExt {
     fn update_app<R>(
         &self,
@@ -82,7 +84,8 @@ pub trait WindowAppExt {
     ) -> gpui::Result<R>;
 }
 
-impl WindowAppExt for WindowHandle<Shell> {
+#[cfg(not(target_arch = "wasm32"))]
+impl WindowAppExt for gpui::WindowHandle<Shell> {
     fn update_app<R>(
         &self,
         cx: &mut impl AppContext,

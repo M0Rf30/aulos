@@ -351,20 +351,10 @@ pub struct Theme {
 
 impl Global for Theme {}
 
-/// Whether the user asked for no non-essential motion (`Config::reduce_motion`), as a global so
-/// widgets that only have an `App` (a looping skeleton, a progress sweep) can honour it.
-/// `AulosApp` keeps it current.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ReduceMotion(pub bool);
-
-impl Global for ReduceMotion {}
-
 /// `cx.pal()` / `cx.accent()` anywhere an `App` (or a `Context`) is at hand.
 pub trait ThemeExt {
     fn pal(&self) -> Palette;
     fn accent(&self) -> Accent;
-    /// Whether looping and decorative animations are off.
-    fn reduce_motion(&self) -> bool;
 }
 
 impl ThemeExt for App {
@@ -374,10 +364,6 @@ impl ThemeExt for App {
 
     fn accent(&self) -> Accent {
         self.global::<Theme>().accent
-    }
-
-    fn reduce_motion(&self) -> bool {
-        self.try_global::<ReduceMotion>().is_some_and(|m| m.0)
     }
 }
 

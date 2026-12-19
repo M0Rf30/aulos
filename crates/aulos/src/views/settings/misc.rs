@@ -223,7 +223,7 @@ pub fn appearance(app: &mut AulosApp, env: &Env, _cx: &mut Context<AulosApp>) ->
             reduce,
             |app, on, _, cx| {
                 app.session.config.config.reduce_motion = on;
-                cx.set_global(crate::theme::ReduceMotion(on));
+                cx.set_reduce_motion(on);
                 app.session.config.save();
             },
         ))
