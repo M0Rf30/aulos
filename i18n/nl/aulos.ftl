@@ -504,6 +504,10 @@ tagger-status-modified = Niet-opgeslagen wijzigingen
 tagger-status-saving = Opslaan…
 tagger-status-saved = Opgeslagen
 tagger-status-error = Opslaan mislukt: { $error }
+tagger-save-cancelled = Opslaan geannuleerd.
+tagger-save-changed-on-disk = Het bestand is na het openen op schijf gewijzigd. Laad het opnieuw of sla opnieuw op om het te overschrijven.
+tagger-save-readback-failed = Het bestand is geschreven, maar het teruglezen ter controle is mislukt: { $error }
+tagger-read-only-format = Dit bestandsformaat kan niet worden geschreven.
 tagger-assignment = → { $number } { $title } { $score }%
 tagger-unmatched = Geen overeenkomend nummer op de release
 tagger-acoustid-open = Deze AcoustID openen op acoustid.org
@@ -1616,6 +1620,9 @@ tagger-ui-saved =
        *[other] { $count } bestanden opgeslagen.
     }
 tagger-ui-save-partial = { $saved } opgeslagen, { $failed } mislukt.
+tagger-ui-save-conflicts = { $saved } opgeslagen. { $conflicts } zijn na het openen op schijf gewijzigd en met rust gelaten.
+tagger-ui-save-stopped = Opslaan gestopt: { $saved } opgeslagen, { $remaining } niet geschreven.
+tagger-ui-save-altered = Opgeslagen, maar sommige velden zijn anders opgeslagen dan ingevoerd: { $fields }.
 
 ## file dialogs
 tagger-ui-filter-audio = Audiobestanden

@@ -452,6 +452,10 @@ tagger-status-modified = 未保存の変更あり
 tagger-status-saving = 保存中…
 tagger-status-saved = 保存しました
 tagger-status-error = 保存できませんでした: { $error }
+tagger-save-cancelled = 保存をキャンセルしました。
+tagger-save-changed-on-disk = ファイルは開いた後にディスク上で変更されました。再読み込みするか、もう一度保存して上書きしてください。
+tagger-save-readback-failed = ファイルは書き込まれましたが、確認のための再読み込みに失敗しました: { $error }
+tagger-read-only-format = このファイル形式には書き込めません。
 tagger-assignment = → { $number } { $title } { $score }%
 tagger-unmatched = リリースに一致するトラックがありません
 tagger-acoustid-open = この AcoustID を acoustid.org で開く
@@ -1427,6 +1431,9 @@ tagger-ui-no-recording-ids = これらのファイルには、送信できる Mu
 tagger-ui-no-changes = 保存する変更がありません。
 tagger-ui-saved = { $count } 個のファイルを保存しました。
 tagger-ui-save-partial = { $saved } 個を保存、{ $failed } 個は失敗しました。
+tagger-ui-save-conflicts = { $saved } 件を保存しました。{ $conflicts } 件は開いた後にディスク上で変更されていたため、そのままにしました。
+tagger-ui-save-stopped = 保存を中止しました: { $saved } 件保存済み、{ $remaining } 件は未書き込みです。
+tagger-ui-save-altered = 保存しましたが、一部のフィールドは入力と異なる形で保存されました: { $fields }。
 
 ## file dialogs
 tagger-ui-filter-audio = オーディオファイル

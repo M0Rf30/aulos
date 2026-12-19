@@ -14,6 +14,7 @@ pub mod config;
 pub mod convert;
 pub mod credentials;
 pub mod desktop;
+pub mod edit_staging;
 pub mod format;
 mod fs_atomic;
 pub mod http;

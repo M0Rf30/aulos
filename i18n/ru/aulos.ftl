@@ -578,6 +578,10 @@ tagger-status-modified = Несохранённые изменения
 tagger-status-saving = Сохранение…
 tagger-status-saved = Сохранено
 tagger-status-error = Не удалось сохранить: { $error }
+tagger-save-cancelled = Сохранение отменено.
+tagger-save-changed-on-disk = Файл изменился на диске после открытия. Перезагрузите его или сохраните ещё раз, чтобы перезаписать.
+tagger-save-readback-failed = Файл записан, но не удалось прочитать его обратно для проверки: { $error }
+tagger-read-only-format = Этот формат файла нельзя записать.
 tagger-assignment = → { $number } { $title } { $score }%
 tagger-unmatched = В релизе нет подходящего трека
 tagger-acoustid-open = Открыть этот AcoustID на acoustid.org
@@ -1766,6 +1770,9 @@ tagger-ui-saved =
        *[other] Сохранено { $count } файла.
     }
 tagger-ui-save-partial = Сохранено: { $saved }, ошибок: { $failed }.
+tagger-ui-save-conflicts = Сохранено: { $saved }. Файлы, изменившиеся на диске после открытия ({ $conflicts }), не тронуты.
+tagger-ui-save-stopped = Сохранение остановлено: сохранено { $saved }, не записано { $remaining }.
+tagger-ui-save-altered = Сохранено, но некоторые поля записаны не так, как были введены: { $fields }.
 
 ## file dialogs
 tagger-ui-filter-audio = Аудиофайлы

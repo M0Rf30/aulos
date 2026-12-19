@@ -504,6 +504,10 @@ tagger-status-modified = Cagne nun sarvate
 tagger-status-saving = Sarvanno…
 tagger-status-saved = Sarvato
 tagger-status-error = Nun se putette sarvà: { $error }
+tagger-save-cancelled = Sarvataggio annullato.
+tagger-save-changed-on-disk = 'O file è cagnato ncopp' 'o disco ddoppo ch'è stato apierto. Ricarreca 'o file o sarvalo n'ata vota pe 'o sovrascrivere.
+tagger-save-readback-failed = 'O file è stato scritto, ma 'a riliggiuta pe 'o verificà nun è ghiuta: { $error }
+tagger-read-only-format = Stu furmato 'e file nun se po scrivere.
 tagger-assignment = → { $number } { $title } { $score }%
 tagger-unmatched = Nisciuna traccia currispunnente dint' â release
 tagger-acoustid-open = Arape chist'AcoustID ncopp'a acoustid.org
@@ -1616,6 +1620,9 @@ tagger-ui-saved =
        *[other] Sarvate { $count } file.
     }
 tagger-ui-save-partial = { $saved } sarvate, { $failed } fallite.
+tagger-ui-save-conflicts = { $saved } sarvate. { $conflicts } so' cagnate ncopp' 'o disco ddoppo ch'so' state apierte e nun so' state tuccate.
+tagger-ui-save-stopped = Sarvataggio fermato: { $saved } sarvate, { $remaining } nun scritte.
+tagger-ui-save-altered = Sarvato, ma quacche campo è stato mmiso 'a n'ata manera 'e comme l'avite scritto: { $fields }.
 
 ## file dialogs
 tagger-ui-filter-audio = File audio

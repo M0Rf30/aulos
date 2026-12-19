@@ -6,6 +6,7 @@
 //! user does, [`TaggerEvent`] for results of work the page started.
 
 use super::cluster::ClusterKey;
+use super::disk::{SaveError, SavedFile};
 use super::file::FileId;
 use super::state::{LoadedFile, ScanFileResult, SubmitResult};
 use std::path::PathBuf;
@@ -168,7 +169,7 @@ pub enum TaggerEvent {
     /// One file was written.
     FileSaved {
         file: FileId,
-        result: Result<(), String>,
+        result: Result<SavedFile, SaveError>,
     },
     /// A fingerprint submission batch finished.
     Submitted {

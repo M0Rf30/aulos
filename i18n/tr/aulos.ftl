@@ -504,6 +504,10 @@ tagger-status-modified = Kaydedilmemiş değişiklikler
 tagger-status-saving = Kaydediliyor…
 tagger-status-saved = Kaydedildi
 tagger-status-error = Kaydedilemedi: { $error }
+tagger-save-cancelled = Kaydetme iptal edildi.
+tagger-save-changed-on-disk = Dosya açıldıktan sonra diskte değişti. Yeniden yükleyin veya üzerine yazmak için yeniden kaydedin.
+tagger-save-readback-failed = Dosya yazıldı, ancak doğrulamak için geri okunması başarısız oldu: { $error }
+tagger-read-only-format = Bu dosya biçimine yazılamaz.
 tagger-assignment = → { $number } { $title } %{ $score }
 tagger-unmatched = Sürümde eşleşen parça yok
 tagger-acoustid-open = Bu AcoustID'yi acoustid.org'da aç
@@ -1616,6 +1620,9 @@ tagger-ui-saved =
        *[other] { $count } dosya kaydedildi.
     }
 tagger-ui-save-partial = { $saved } kaydedildi, { $failed } başarısız.
+tagger-ui-save-conflicts = { $saved } kaydedildi. { $conflicts } dosya açıldıktan sonra diskte değiştiği için dokunulmadı.
+tagger-ui-save-stopped = Kaydetme durduruldu: { $saved } kaydedildi, { $remaining } yazılmadı.
+tagger-ui-save-altered = Kaydedildi, ancak bazı alanlar girildiğinden farklı biçimde saklandı: { $fields }.
 
 ## file dialogs
 tagger-ui-filter-audio = Ses dosyaları

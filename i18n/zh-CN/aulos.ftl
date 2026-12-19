@@ -491,6 +491,10 @@ tagger-status-modified = 有未保存的更改
 tagger-status-saving = 正在保存…
 tagger-status-saved = 已保存
 tagger-status-error = 无法保存：{ $error }
+tagger-save-cancelled = 已取消保存。
+tagger-save-changed-on-disk = 文件在打开后已在磁盘上发生更改。请重新加载，或再次保存以覆盖它。
+tagger-save-readback-failed = 文件已写入，但为验证而重新读取时失败：{ $error }
+tagger-read-only-format = 无法写入此文件格式。
 tagger-assignment = → { $number } { $title } { $score }%
 tagger-unmatched = 发行版中没有匹配的曲目
 tagger-acoustid-open = 在 acoustid.org 上打开此 AcoustID
@@ -1565,6 +1569,9 @@ tagger-ui-saved =
        *[other] 已保存 { $count } 个文件。
     }
 tagger-ui-save-partial = 已保存 { $saved } 个，失败 { $failed } 个。
+tagger-ui-save-conflicts = 已保存 { $saved } 个。{ $conflicts } 个在打开后已在磁盘上更改，已保持原样。
+tagger-ui-save-stopped = 保存已中止：已保存 { $saved } 个，{ $remaining } 个未写入。
+tagger-ui-save-altered = 已保存，但部分字段的存储方式与输入不同：{ $fields }。
 
 ## file dialogs
 tagger-ui-filter-audio = 音频文件

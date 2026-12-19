@@ -571,6 +571,10 @@ tagger-status-modified = Niezapisane zmiany
 tagger-status-saving = Zapisywanie…
 tagger-status-saved = Zapisano
 tagger-status-error = Nie udało się zapisać: { $error }
+tagger-save-cancelled = Zapisywanie anulowane.
+tagger-save-changed-on-disk = Plik zmienił się na dysku po jego otwarciu. Wczytaj go ponownie lub zapisz jeszcze raz, aby go nadpisać.
+tagger-save-readback-failed = Plik został zapisany, ale ponowny odczyt w celu weryfikacji nie powiódł się: { $error }
+tagger-read-only-format = Tego formatu pliku nie można zapisać.
 tagger-assignment = → { $number } { $title } { $score }%
 tagger-unmatched = Brak pasującego utworu w wydaniu
 tagger-acoustid-open = Otwórz to AcoustID na acoustid.org
@@ -1759,6 +1763,9 @@ tagger-ui-saved =
        *[other] Zapisano { $count } pliku.
     }
 tagger-ui-save-partial = Zapisano: { $saved }, niepowodzenia: { $failed }.
+tagger-ui-save-conflicts = Zapisano: { $saved }. Pliki zmienione na dysku od otwarcia ({ $conflicts }) pozostawiono bez zmian.
+tagger-ui-save-stopped = Zapisywanie zatrzymane: zapisano { $saved }, nie zapisano { $remaining }.
+tagger-ui-save-altered = Zapisano, ale niektóre pola zapisały się inaczej, niż je wpisano: { $fields }.
 
 ## file dialogs
 tagger-ui-filter-audio = Pliki audio

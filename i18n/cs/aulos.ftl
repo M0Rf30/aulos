@@ -578,6 +578,10 @@ tagger-status-modified = Neuložené změny
 tagger-status-saving = Ukládá se…
 tagger-status-saved = Uloženo
 tagger-status-error = Uložení se nezdařilo: { $error }
+tagger-save-cancelled = Ukládání zrušeno.
+tagger-save-changed-on-disk = Soubor se po otevření na disku změnil. Načtěte jej znovu, nebo jej uložte znovu a přepište.
+tagger-save-readback-failed = Soubor byl zapsán, ale jeho zpětné načtení pro ověření selhalo: { $error }
+tagger-read-only-format = Tento formát souboru nelze zapisovat.
 tagger-assignment = → { $number } { $title } { $score } %
 tagger-unmatched = Na vydání není odpovídající skladba
 tagger-acoustid-open = Otevřít toto AcoustID na acoustid.org
@@ -1766,6 +1770,9 @@ tagger-ui-saved =
        *[other] Uloženo { $count } souborů.
     }
 tagger-ui-save-partial = Uloženo: { $saved }, selhalo: { $failed }.
+tagger-ui-save-conflicts = Uloženo: { $saved }. Soubory změněné na disku od otevření ({ $conflicts }) zůstaly beze změny.
+tagger-ui-save-stopped = Ukládání zastaveno: uloženo { $saved }, nezapsáno { $remaining }.
+tagger-ui-save-altered = Uloženo, ale některá pole se uložila jinak, než byla zadána: { $fields }.
 
 ## file dialogs
 tagger-ui-filter-audio = Zvukové soubory

@@ -504,6 +504,10 @@ tagger-status-modified = Μη αποθηκευμένες αλλαγές
 tagger-status-saving = Αποθήκευση…
 tagger-status-saved = Αποθηκεύτηκε
 tagger-status-error = Δεν ήταν δυνατή η αποθήκευση: { $error }
+tagger-save-cancelled = Η αποθήκευση ακυρώθηκε.
+tagger-save-changed-on-disk = Το αρχείο άλλαξε στον δίσκο μετά το άνοιγμά του. Φορτώστε το ξανά ή αποθηκεύστε ξανά για να το αντικαταστήσετε.
+tagger-save-readback-failed = Το αρχείο γράφτηκε, αλλά η επανανάγνωσή του για επαλήθευση απέτυχε: { $error }
+tagger-read-only-format = Αυτή η μορφή αρχείου δεν μπορεί να εγγραφεί.
 tagger-assignment = → { $number } { $title } { $score }%
 tagger-unmatched = Δεν υπάρχει αντίστοιχο κομμάτι στην κυκλοφορία
 tagger-acoustid-open = Άνοιγμα αυτού του AcoustID στο acoustid.org
@@ -1616,6 +1620,9 @@ tagger-ui-saved =
        *[other] Αποθηκεύτηκαν { $count } αρχεία.
     }
 tagger-ui-save-partial = { $saved } αποθηκεύτηκαν, { $failed } απέτυχαν.
+tagger-ui-save-conflicts = Αποθηκεύτηκαν { $saved }. Τα { $conflicts } άλλαξαν στον δίσκο μετά το άνοιγμα και δεν τροποποιήθηκαν.
+tagger-ui-save-stopped = Η αποθήκευση σταμάτησε: αποθηκεύτηκαν { $saved }, δεν γράφτηκαν { $remaining }.
+tagger-ui-save-altered = Αποθηκεύτηκε, αλλά ορισμένα πεδία αποθηκεύτηκαν διαφορετικά από ό,τι πληκτρολογήθηκαν: { $fields }.
 
 ## file dialogs
 tagger-ui-filter-audio = Αρχεία ήχου

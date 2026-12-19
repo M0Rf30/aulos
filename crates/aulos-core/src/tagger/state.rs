@@ -11,11 +11,14 @@
 //! dropped instead of landing on the wrong files.
 
 use super::TagAction;
+use super::cancel::CancelToken;
 use super::cluster::{Cluster, ClusterIndex, ClusterKey};
+use super::disk::{DiskStamp, SaveError, SaveSpec, SavedFile};
 use super::edit::{self, FieldRow, PICTURE_KINDS, PictureHashes, PictureRow};
 use super::file::{AcoustIdHit, FileId, FileStatus, SubmissionState, TagFile};
 use super::pick::{self, ReleaseChoice};
 use super::release::{self, ReleasePlan};
+use super::settings::TaggerSettings;
 use crate::library::CoverArt;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
@@ -68,6 +71,10 @@ pub struct LoadedFile {
     pub path: PathBuf,
     pub read: Result<(Container, Metadata), String>,
     pub duration_secs: Option<f64>,
+    /// The file's size and modification time when it was read.
+    pub stamp: Option<DiskStamp>,
+    /// Why the platform will not let the app write this readable file.
+    pub write_block: Option<String>,
 }
 
 /// What to read, and which load it belongs to.
@@ -104,6 +111,20 @@ pub struct SaveJob {
     pub file: FileId,
     pub path: PathBuf,
     pub tags: Metadata,
+    /// How to write (shared by the jobs of a batch).
+    pub spec: Arc<SaveSpec>,
+    /// The stamp the file must still have; `None` writes regardless.
+    pub expected: Option<DiskStamp>,
+    pub cancel: CancelToken,
+}
+
+/// How a save treats a file that changed on disk since it was read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveMode {
+    /// Leave such files alone and report them.
+    Careful,
+    /// Write over them.
+    Overwrite,
 }
 
 /// Outcome of the last write of a save batch.
@@ -111,7 +132,14 @@ pub struct SaveJob {
 pub struct SaveSummary {
     /// Files written successfully.
     pub written: Vec<PathBuf>,
+    /// Files that failed for a reason other than the two below.
     pub failed: usize,
+    /// Files left alone because they changed on disk after they were read.
+    pub conflicts: usize,
+    /// Files that were never reached because the save was cancelled.
+    pub cancelled: usize,
+    /// Per written file, the fields that did not come back as written.
+    pub altered: Vec<(PathBuf, Vec<String>)>,
     /// Library cover keys (`CoverArt::album_key`) of the albums the written
     /// files belonged to before and after the edit.
     pub album_keys: Vec<String>,
@@ -346,7 +374,11 @@ struct SaveBatch {
     pending: usize,
     written: Vec<PathBuf>,
     failed: usize,
+    conflicts: usize,
+    cancelled: usize,
+    altered: Vec<(PathBuf, Vec<String>)>,
     album_keys: BTreeSet<String>,
+    cancel: CancelToken,
 }
 
 /// The library album key a file's tags put it under (see the scanner's
@@ -418,12 +450,27 @@ pub struct TaggerState {
     save: Option<SaveBatch>,
     confirm: Option<Confirm>,
     notice: Option<Notice>,
+    settings: TaggerSettings,
 }
 
 impl TaggerState {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The settings the editor writes and looks releases up with.
+    #[must_use]
+    pub fn settings(&self) -> &TaggerSettings {
+        &self.settings
+    }
+
+    /// Takes over the app's tag editor settings; jobs started from now on use
+    /// them. Cheap when nothing changed.
+    pub fn sync_settings(&mut self, settings: &TaggerSettings) {
+        if self.settings != *settings {
+            self.settings = settings.clone();
+        }
     }
 
     fn request_id(&mut self) -> u64 {
@@ -816,7 +863,9 @@ impl TaggerState {
             self.next_file_id += 1;
             let id = self.next_file_id;
             let selected = self.select_paths.remove(&item.path);
-            let file = TagFile::new(id, item.path, item.read, item.duration_secs);
+            let mut file = TagFile::new(id, item.path, item.read, item.duration_secs);
+            file.stamp = item.stamp;
+            file.write_block = item.write_block;
             self.cluster_index.add(&file);
             self.index.insert(id, self.files.len());
             self.paths.insert(file.path.clone(), id);
@@ -1271,11 +1320,23 @@ impl TaggerState {
     // --- Saving ------------------------------------------------------------------------
 
     /// Marks every file with unsaved edits as being written and returns what
-    /// to write.
+    /// to write. A file that changed on disk since it was read is refused
+    /// when the job runs; see [`Self::begin_save_with`].
     pub fn begin_save(&mut self) -> Vec<SaveJob> {
+        self.begin_save_with(SaveMode::Careful)
+    }
+
+    /// [`Self::begin_save`], choosing what happens to files that changed on
+    /// disk meanwhile.
+    pub fn begin_save_with(&mut self, mode: SaveMode) -> Vec<SaveJob> {
         if self.save.is_some() {
             return Vec::new();
         }
+        let spec = Arc::new(SaveSpec {
+            options: self.settings.write.to_options(),
+            preserve_timestamps: self.settings.preserve_timestamps,
+            verify: self.settings.verify_after_save,
+        });
         let mut batch = SaveBatch::default();
         let mut jobs = Vec::new();
         for file in self.files.iter_mut().filter(|f| Self::savable(f)) {
@@ -1286,6 +1347,12 @@ impl TaggerState {
                 file: file.id,
                 path: file.path.clone(),
                 tags: file.edited.clone(),
+                spec: Arc::clone(&spec),
+                expected: match mode {
+                    SaveMode::Careful => file.stamp,
+                    SaveMode::Overwrite => None,
+                },
+                cancel: batch.cancel.clone(),
             });
         }
         batch.pending = jobs.len();
@@ -1297,50 +1364,97 @@ impl TaggerState {
         jobs
     }
 
+    /// Stops the running save: files not written yet stay modified. A write
+    /// in progress finishes, so no file is left half-written.
+    pub fn cancel_save(&mut self) {
+        if let Some(batch) = &self.save {
+            batch.cancel.cancel();
+        }
+    }
+
+    /// Takes a written file's new state from the read-back (or the written
+    /// tags) and remembers what it was before, to undo the save.
+    fn record_saved(f: &mut TagFile, saved: SavedFile) {
+        let before = std::mem::replace(&mut f.original, saved.tags.clone());
+        f.before_save = Some(before);
+        f.edited = saved.tags;
+        f.stamp = saved.stamp.or(f.stamp);
+        f.duration_secs = saved.duration_secs.or(f.duration_secs);
+        f.altered = saved.altered;
+        f.conflict = false;
+        f.assignment = None;
+        f.status = FileStatus::Saved;
+    }
+
     /// Records the result of writing `file`. Returns the batch summary when
     /// that was the last write of the batch.
-    pub fn finish_save(&mut self, file: FileId, result: Result<(), String>) -> Option<SaveSummary> {
+    pub fn finish_save(
+        &mut self,
+        file: FileId,
+        result: Result<SavedFile, SaveError>,
+    ) -> Option<SaveSummary> {
         let Some(batch) = self.save.as_mut() else {
             // The batch was dropped by `abort_jobs`, but a write that still
             // finished is on disk: record it and let the library refresh.
-            if result.is_err() {
-                return None;
-            }
+            let saved = result.ok()?;
             let f = self.file_mut(file)?;
-            let album_keys: Vec<String> =
-                [library_album_key(&f.original), library_album_key(&f.edited)]
-                    .into_iter()
-                    .collect::<BTreeSet<_>>()
-                    .into_iter()
-                    .collect();
-            f.original = f.edited.clone();
-            f.status = FileStatus::Saved;
+            let album_keys: Vec<String> = [
+                library_album_key(&f.original),
+                library_album_key(&saved.tags),
+            ]
+            .into_iter()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+            let altered = vec![(f.path.clone(), saved.altered.clone())];
+            Self::record_saved(f, saved);
             let written = vec![f.path.clone()];
+            self.lookup_forget(&[file]);
             self.refresh_all();
             return Some(SaveSummary {
                 written,
                 failed: 0,
+                conflicts: 0,
+                cancelled: 0,
+                altered: altered.into_iter().filter(|(_, a)| !a.is_empty()).collect(),
                 album_keys,
             });
         };
         batch.pending = batch.pending.saturating_sub(1);
+        let mut saved_file = None;
         if let Some(f) = self.index.get(&file).and_then(|&i| self.files.get_mut(i)) {
             match result {
-                Ok(()) => {
-                    f.original = f.edited.clone();
-                    f.status = FileStatus::Saved;
+                Ok(saved) => {
+                    batch.album_keys.insert(library_album_key(&saved.tags));
+                    if !saved.altered.is_empty() {
+                        batch.altered.push((f.path.clone(), saved.altered.clone()));
+                    }
+                    Self::record_saved(f, saved);
                     batch.written.push(f.path.clone());
+                    saved_file = Some(f.id);
                 }
-                Err(message) => {
-                    f.status = FileStatus::Error(message);
+                Err(SaveError::Cancelled) => {
+                    f.status = FileStatus::Modified;
+                    batch.cancelled += 1;
+                }
+                Err(SaveError::ChangedOnDisk) => {
+                    f.conflict = true;
+                    f.status = FileStatus::Error(SaveError::ChangedOnDisk.to_string());
+                    batch.conflicts += 1;
+                }
+                Err(error) => {
+                    f.status = FileStatus::Error(error.to_string());
                     batch.failed += 1;
                 }
             }
         } else {
             batch.failed += 1;
         }
-        let batch = self.save.as_ref()?;
-        if batch.pending > 0 {
+        let pending = batch.pending;
+        if let Some(id) = saved_file {
+            self.lookup_forget(&[id]);
+        }
+        if pending > 0 {
             // The table is brought up to date once, when the batch is done.
             return None;
         }
@@ -1349,8 +1463,49 @@ impl TaggerState {
         Some(SaveSummary {
             written: batch.written,
             failed: batch.failed,
+            conflicts: batch.conflicts,
+            cancelled: batch.cancelled,
+            altered: batch.altered,
             album_keys: batch.album_keys.into_iter().collect(),
         })
+    }
+
+    /// Files whose last save can be undone.
+    #[must_use]
+    pub fn undoable_saves(&self) -> usize {
+        self.files
+            .iter()
+            .filter(|f| f.before_save.is_some() && f.status == FileStatus::Saved)
+            .count()
+    }
+
+    /// Puts the tags every file had before its last save back as edits and
+    /// returns the jobs writing them: the save of the files is undone. Files
+    /// edited since their save are left alone.
+    pub fn begin_undo_save(&mut self) -> Vec<SaveJob> {
+        if self.save.is_some() {
+            return Vec::new();
+        }
+        for file in &mut self.files {
+            if file.status == FileStatus::Saved
+                && let Some(before) = file.before_save.take()
+            {
+                file.edited = before;
+                file.refresh_status();
+            }
+        }
+        self.refresh_all();
+        self.begin_save()
+    }
+
+    /// Forgets the earlier tags of files that were just written: a release
+    /// applied before the save is not something to switch back from.
+    fn lookup_forget(&mut self, ids: &[FileId]) {
+        if let Some(lookup) = &mut self.lookup {
+            for id in ids {
+                lookup.baseline.remove(id);
+            }
+        }
     }
 
     // --- Lookup ------------------------------------------------------------------------
@@ -2053,7 +2208,19 @@ mod tests {
             path: PathBuf::from(path),
             read: Ok((Container::Flac, set)),
             duration_secs: Some(180.0),
+            stamp: None,
+            write_block: None,
         }
+    }
+
+    /// The result of a successful write of `job`.
+    fn written(job: &SaveJob) -> Result<SavedFile, SaveError> {
+        Ok(SavedFile {
+            tags: job.tags.clone(),
+            stamp: None,
+            duration_secs: None,
+            altered: Vec::new(),
+        })
     }
 
     /// A state with `n` files of one album, none selected.
@@ -2148,6 +2315,8 @@ mod tests {
                 path: "/a.xyz".into(),
                 read: Err("unsupported file".into()),
                 duration_secs: None,
+                stamp: None,
+                write_block: None,
             }],
         );
         let file = &state.files()[0];
@@ -2319,13 +2488,13 @@ mod tests {
                 .all(|f| f.edited.get(keys::TITLE) == Some("Same"))
         );
 
-        assert!(state.finish_save(jobs[0].file, Ok(())).is_none());
+        assert!(state.finish_save(jobs[0].file, written(&jobs[0])).is_none());
         assert!(
             state
-                .finish_save(jobs[1].file, Err("disk full".into()))
+                .finish_save(jobs[1].file, Err(SaveError::Failed("disk full".into())))
                 .is_none()
         );
-        let summary = state.finish_save(jobs[2].file, Ok(())).unwrap();
+        let summary = state.finish_save(jobs[2].file, written(&jobs[2])).unwrap();
         assert_eq!(summary.written.len(), 2);
         assert_eq!(summary.failed, 1);
         assert!(
@@ -2356,12 +2525,159 @@ mod tests {
         state.select_all();
         state.set_field_text(keys::TITLE, "A".into());
         let jobs = state.begin_save();
-        state.finish_save(jobs[0].file, Ok(()));
+        state.finish_save(jobs[0].file, written(&jobs[0]));
         assert_eq!(state.files()[0].status, FileStatus::Saved);
         state.set_field_text(keys::TITLE, "B".into());
         assert_eq!(state.files()[0].status, FileStatus::Modified);
         state.set_field_text(keys::TITLE, "A".into());
         assert_eq!(state.files()[0].status, FileStatus::Unchanged);
+    }
+
+    #[test]
+    fn files_changed_on_disk_are_refused_but_can_be_overwritten_on_purpose() {
+        let mut state = state_with_album(2);
+        state.select_all();
+        state.set_field_text(keys::TITLE, "T".into());
+        let stamp = DiskStamp {
+            modified: None,
+            len: 5,
+        };
+        for file in &mut state.files {
+            file.stamp = Some(stamp);
+        }
+        let jobs = state.begin_save();
+        assert!(jobs.iter().all(|j| j.expected == Some(stamp)));
+        state.finish_save(jobs[0].file, Err(SaveError::ChangedOnDisk));
+        let summary = state.finish_save(jobs[1].file, written(&jobs[1])).unwrap();
+        assert_eq!(
+            (summary.written.len(), summary.conflicts, summary.failed),
+            (1, 1, 0)
+        );
+        let stale = state.file(jobs[0].file).unwrap();
+        assert!(stale.conflict && stale.is_dirty());
+        assert!(matches!(stale.status, FileStatus::Error(_)));
+
+        let retry = state.begin_save_with(SaveMode::Overwrite);
+        assert_eq!(retry.len(), 1);
+        assert_eq!(retry[0].expected, None);
+        let fresh = DiskStamp {
+            modified: None,
+            len: 9,
+        };
+        state.finish_save(
+            retry[0].file,
+            Ok(SavedFile {
+                tags: retry[0].tags.clone(),
+                stamp: Some(fresh),
+                duration_secs: None,
+                altered: Vec::new(),
+            }),
+        );
+        let file = state.file(retry[0].file).unwrap();
+        assert!(!file.conflict);
+        assert_eq!(
+            file.stamp,
+            Some(fresh),
+            "the next save compares with the new stamp"
+        );
+    }
+
+    #[test]
+    fn cancelling_a_save_leaves_unwritten_files_modified() {
+        let mut state = state_with_album(2);
+        state.select_all();
+        state.set_field_text(keys::TITLE, "T".into());
+        let jobs = state.begin_save();
+        state.cancel_save();
+        assert!(jobs.iter().all(|j| j.cancel.is_cancelled()));
+        state.finish_save(jobs[0].file, written(&jobs[0]));
+        let summary = state
+            .finish_save(jobs[1].file, Err(SaveError::Cancelled))
+            .unwrap();
+        assert_eq!((summary.written.len(), summary.cancelled), (1, 1));
+        assert_eq!(
+            state.file(jobs[1].file).unwrap().status,
+            FileStatus::Modified
+        );
+        assert!(!state.is_saving());
+    }
+
+    #[test]
+    fn a_save_takes_the_files_state_from_the_read_back_and_reports_what_changed() {
+        let mut state = state_with_album(1);
+        state.select_all();
+        state.set_field_text(keys::GENRE, "Rock; Pop".into());
+        let jobs = state.begin_save();
+        let mut back = jobs[0].tags.clone();
+        back.set(keys::GENRE, "Rock/Pop");
+        let summary = state
+            .finish_save(
+                jobs[0].file,
+                Ok(SavedFile {
+                    tags: back,
+                    stamp: None,
+                    duration_secs: Some(200.0),
+                    altered: vec![keys::GENRE.to_owned()],
+                }),
+            )
+            .unwrap();
+        assert_eq!(summary.altered.len(), 1);
+        let file = &state.files()[0];
+        assert_eq!(file.edited.get(keys::GENRE), Some("Rock/Pop"));
+        assert_eq!(
+            file.status,
+            FileStatus::Saved,
+            "what is on disk is not edited"
+        );
+        assert_eq!(file.duration_secs, Some(200.0));
+        assert_eq!(file.altered, [keys::GENRE]);
+    }
+
+    #[test]
+    fn a_save_can_be_undone_by_writing_the_earlier_tags_back() {
+        let mut state = state_with_album(2);
+        state.select_all();
+        let before: Vec<_> = state.files().iter().map(|f| f.original.clone()).collect();
+        state.set_field_text(keys::TITLE, "New".into());
+        let jobs = state.begin_save();
+        for job in &jobs {
+            state.finish_save(job.file, written(job));
+        }
+        assert_eq!(state.undoable_saves(), 2);
+        // A file edited since is left alone.
+        state.select_only(jobs[0].file);
+        state.set_field_text(keys::TITLE, "Newer".into());
+        let undo = state.begin_undo_save();
+        assert_eq!(
+            undo.len(),
+            2,
+            "the edited file is saved as it is, the other is undone"
+        );
+        let undone = undo.iter().find(|j| j.file == jobs[1].file).unwrap();
+        assert_eq!(undone.tags, before[1]);
+        let kept = undo.iter().find(|j| j.file == jobs[0].file).unwrap();
+        assert_eq!(kept.tags.get(keys::TITLE), Some("Newer"));
+    }
+
+    #[test]
+    fn settings_reach_the_jobs_they_start() {
+        let mut state = state_with_album(1);
+        let settings = TaggerSettings {
+            preserve_timestamps: true,
+            verify_after_save: false,
+            write: super::super::settings::WriteSettings {
+                rating_email: String::new(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        state.sync_settings(&settings);
+        state.select_all();
+        state.set_field_text(keys::TITLE, "T".into());
+        let jobs = state.begin_save();
+        assert!(jobs[0].spec.preserve_timestamps);
+        assert!(!jobs[0].spec.verify);
+        assert_eq!(jobs[0].spec.options.rating_email, None);
     }
 
     #[test]
@@ -2373,7 +2689,7 @@ mod tests {
         state.set_field_text(keys::ALBUM, "Elsewhere".into());
         assert_eq!(state.clusters().len(), 1, "unsaved edits don't regroup");
         let jobs = state.begin_save();
-        state.finish_save(jobs[0].file, Ok(()));
+        state.finish_save(jobs[0].file, written(&jobs[0]));
         assert_eq!(state.clusters().len(), 2);
     }
 

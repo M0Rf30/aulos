@@ -504,6 +504,10 @@ tagger-status-modified = Unsaved changes
 tagger-status-saving = Saving…
 tagger-status-saved = Saved
 tagger-status-error = Could not save: { $error }
+tagger-save-cancelled = Save cancelled.
+tagger-save-changed-on-disk = The file changed on disk after it was opened. Reload it, or save again to overwrite it.
+tagger-save-readback-failed = The file was written, but reading it back to verify it failed: { $error }
+tagger-read-only-format = This file format can't be written.
 tagger-assignment = → { $number } { $title } { $score }%
 tagger-unmatched = No matching track on the release
 tagger-acoustid-open = Open this AcoustID on acoustid.org
@@ -1616,6 +1620,9 @@ tagger-ui-saved =
        *[other] Saved { $count } files.
     }
 tagger-ui-save-partial = { $saved } saved, { $failed } failed.
+tagger-ui-save-conflicts = { $saved } saved. { $conflicts } changed on disk since they were opened and were left alone.
+tagger-ui-save-stopped = Save stopped: { $saved } saved, { $remaining } not written.
+tagger-ui-save-altered = Saved, but some fields were stored differently than typed: { $fields }.
 
 ## file dialogs
 tagger-ui-filter-audio = Audio files

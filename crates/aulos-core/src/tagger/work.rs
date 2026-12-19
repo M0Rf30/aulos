@@ -11,6 +11,7 @@
 //! after its files were removed or its lookup replaced is dropped by the
 //! state instead of landing on the wrong files.
 
+use super::disk::{self, SaveError};
 use super::jobs::{self, LOAD_CHUNK, LOOKUP_MIN_GAP};
 use super::state::{CoverRequest, ReleaseRequest, SearchRequest, SeedFile};
 use super::{
@@ -23,7 +24,6 @@ use crate::online::musicbrainz::{self, SeedInput};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tagcore::acoustid::submit::{Submission, SubmissionTags};
-use tagcore::file::WriteOptions;
 use tagcore::fingerprint::{self, Fingerprint};
 use tagcore::{CoverImage, ImageType};
 use tokio::sync::{Mutex, Semaphore};
@@ -122,7 +122,7 @@ async fn load_chunk(generation: u64, chunk: Vec<PathBuf>) -> TaggerEvent {
     let permit = LOAD_PERMITS.acquire().await;
     let paths = chunk.clone();
     let files = match crate::task::spawn_blocking(move || {
-        chunk.into_iter().map(read_file).collect::<Vec<_>>()
+        chunk.into_iter().map(disk::read_file).collect::<Vec<_>>()
     })
     .await
     {
@@ -135,40 +135,13 @@ async fn load_chunk(generation: u64, chunk: Vec<PathBuf>) -> TaggerEvent {
                 path,
                 read: Err(format!("background task failed: {e}")),
                 duration_secs: None,
+                stamp: None,
+                write_block: None,
             })
             .collect(),
     };
     drop(permit);
     TaggerEvent::FilesLoaded { generation, files }
-}
-
-/// Reads one file's tags, container and duration. The hidden `~length` that
-/// `tagcore::file::load` adds is dropped: the editor only works on what is
-/// stored in the file.
-fn read_file(path: PathBuf) -> LoadedFile {
-    let loaded = tagcore::file::sniff(&path)
-        .and_then(|container| tagcore::file::load(&path).map(|file| (container, file)));
-    match loaded {
-        Ok((container, file)) => {
-            let duration_secs = file
-                .properties
-                .duration
-                .map(|d| d.as_secs_f64())
-                .filter(|d| *d > 0.0);
-            let mut tags = file.metadata;
-            tags.remove(tagcore::metadata::LENGTH);
-            LoadedFile {
-                path,
-                read: Ok((container, tags)),
-                duration_secs,
-            }
-        }
-        Err(e) => LoadedFile {
-            path,
-            read: Err(e.to_string()),
-            duration_secs: None,
-        },
-    }
 }
 
 // --- MusicBrainz ----------------------------------------------------------------
@@ -227,14 +200,29 @@ pub async fn open_seed(files: Vec<SeedFile>) -> TaggerEvent {
 
 /// Writes one file's tags.
 pub async fn save(job: SaveJob) -> TaggerEvent {
-    let SaveJob { file, path, tags } = job;
-    let permit = SAVE_PERMITS.acquire().await;
-    let result = blocking(move || {
-        tagcore::file::save(&path, &tags, &WriteOptions::default(), false)
-            .map_err(|e| e.to_string())
-    })
-    .await;
-    drop(permit);
+    let SaveJob {
+        file,
+        path,
+        tags,
+        spec,
+        expected,
+        cancel,
+    } = job;
+    let result = match cancel.run(SAVE_PERMITS.acquire()).await {
+        None => Err(SaveError::Cancelled),
+        Some(permit) => {
+            let result = match crate::task::spawn_blocking(move || {
+                disk::write_file(&path, &tags, &spec, expected, &cancel)
+            })
+            .await
+            {
+                Ok(result) => result,
+                Err(e) => Err(SaveError::Failed(format!("background task failed: {e}"))),
+            };
+            drop(permit);
+            result
+        }
+    };
     TaggerEvent::FileSaved { file, result }
 }
 
