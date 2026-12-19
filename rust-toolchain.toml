@@ -1,0 +1,6 @@
+# Contributors and CI build with the current stable compiler (edition 2024 needs at least the
+# `rust-version` in Cargo.toml); this file only makes rustup fetch rustfmt and clippy with it.
+[toolchain]
+channel = "stable"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
