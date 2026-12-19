@@ -359,10 +359,18 @@ fn lookup_card(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosAp
     };
     let searching = lookup.candidates.is_loading();
     let (artist, album) = (lookup.artist.clone(), lookup.album.clone());
+    let (barcode, catno, relid) = (
+        lookup.barcode.clone(),
+        lookup.catalog_number.clone(),
+        lookup.release_id.clone(),
+    );
     let candidates = candidates_body(lookup, &pal, cx);
     let release = release_state(app, lookup, cx);
     let artist_field = input(app, window, "q-artist", artist, cx);
     let album_field = input(app, window, "q-album", album, cx);
+    let barcode_field = input(app, window, "q-barcode", barcode, cx);
+    let catno_field = input(app, window, "q-catno", catno, cx);
+    let relid_field = input(app, window, "q-relid", relid, cx);
     let entity = cx.entity();
     let submit = move |_: &mut Window, cx: &mut gpui::App| {
         entity.update(cx, |app, cx| {
@@ -402,6 +410,21 @@ fn lookup_card(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosAp
         .child(
             TagInput::new("q-album", &album_field)
                 .placeholder(aulos_core::fl!("tagger-lookup-album"))
+                .on_submit(submit.clone()),
+        )
+        .child(
+            TagInput::new("q-barcode", &barcode_field)
+                .placeholder(aulos_core::fl!("tagger-lookup-barcode"))
+                .on_submit(submit.clone()),
+        )
+        .child(
+            TagInput::new("q-catno", &catno_field)
+                .placeholder(aulos_core::fl!("tagger-lookup-catalog-number"))
+                .on_submit(submit.clone()),
+        )
+        .child(
+            TagInput::new("q-relid", &relid_field)
+                .placeholder(aulos_core::fl!("tagger-lookup-release-id"))
                 .on_submit(submit),
         )
         .child(
@@ -422,6 +445,18 @@ fn lookup_card(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosAp
         .into_any_element()
 }
 
+/// A busy line with a button that stops the lookup's search, release or
+/// cover download.
+fn cancellable(line: Div, id: &'static str, cx: &mut Context<AulosApp>) -> AnyElement {
+    line.child(
+        IconButton::ghost(id, Icon::X, cx)
+            .size(20.0, 12.0)
+            .tip(aulos_core::fl!("tagger-cancel"))
+            .on_click(act(cx, TaggerMessage::CancelLookup)),
+    )
+    .into_any_element()
+}
+
 fn candidates_body(
     lookup: &LookupState,
     pal: &crate::theme::Palette,
@@ -429,12 +464,15 @@ fn candidates_body(
 ) -> AnyElement {
     match &lookup.candidates {
         Remote::Idle => hint(aulos_core::fl!("tagger-lookup-idle"), pal).into_any_element(),
-        Remote::Loading => busy_line(
-            "tag-searching",
-            aulos_core::fl!("tagger-lookup-searching"),
-            pal,
-        )
-        .into_any_element(),
+        Remote::Loading => cancellable(
+            busy_line(
+                "tag-searching",
+                aulos_core::fl!("tagger-lookup-searching"),
+                pal,
+            ),
+            "tag-search-cancel",
+            cx,
+        ),
         Remote::Failed(error) => tone_hint(
             aulos_core::fl!("tagger-lookup-failed", error = error.to_string()),
             Tone::Danger,
@@ -540,12 +578,15 @@ fn release_state(app: &AulosApp, lookup: &LookupState, cx: &mut Context<AulosApp
     match &lookup.release {
         Remote::Idle => return col.into_any_element(),
         Remote::Loading => {
-            return busy_line(
-                "tag-release-loading",
-                aulos_core::fl!("tagger-lookup-loading-release"),
-                &pal,
-            )
-            .into_any_element();
+            return cancellable(
+                busy_line(
+                    "tag-release-loading",
+                    aulos_core::fl!("tagger-lookup-loading-release"),
+                    &pal,
+                ),
+                "tag-release-cancel",
+                cx,
+            );
         }
         Remote::Failed(error) => {
             return tone_hint(
@@ -599,12 +640,15 @@ fn release_state(app: &AulosApp, lookup: &LookupState, cx: &mut Context<AulosApp
                         hint(aulos_core::fl!("tagger-ui-lookup-cover-off"), &pal).into_any_element()
                     }
                     Remote::Idle => div().into_any_element(),
-                    Remote::Loading => busy_line(
-                        "tag-cover-loading",
-                        aulos_core::fl!("tagger-lookup-cover-loading"),
-                        &pal,
-                    )
-                    .into_any_element(),
+                    Remote::Loading => cancellable(
+                        busy_line(
+                            "tag-cover-loading",
+                            aulos_core::fl!("tagger-lookup-cover-loading"),
+                            &pal,
+                        ),
+                        "tag-cover-cancel",
+                        cx,
+                    ),
                     Remote::Failed(error) => tone_hint(
                         aulos_core::fl!("tagger-lookup-cover-failed", error = error.to_string()),
                         Tone::Warning,

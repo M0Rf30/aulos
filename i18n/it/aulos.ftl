@@ -592,6 +592,9 @@ tagger-lookup-files =
     }
 tagger-lookup-artist = Artista
 tagger-lookup-album = Album o titolo della release
+tagger-lookup-barcode = Codice a barre
+tagger-lookup-catalog-number = Numero di catalogo
+tagger-lookup-release-id = ID della release o URL di MusicBrainz
 tagger-lookup-search = Cerca
 tagger-lookup-idle = Digita un artista e un album, poi cerca.
 tagger-lookup-searching = Ricerca su MusicBrainz…
@@ -652,6 +655,7 @@ tagger-rename-summary = { $ready } da rinominare, { $unchanged } invariati, { $c
 tagger-rename-apply = Rinomina i file ({ $count })
 tagger-rename-conflict-duplicate = Un altro file avrebbe lo stesso nome
 tagger-rename-conflict-exists = Esiste già un file con questo nome
+tagger-rename-copy-only = Questo file è solo una copia di un documento; rinominalo dove ha origine.
 tagger-ui-renamed = { $count } file rinominati.
 tagger-ui-rename-partial = { $moved } file rinominati, { $failed } non riusciti: { $error }
 tagger-filename-pattern = Modello
@@ -1922,6 +1926,11 @@ tagger-ui-discard-banner =
         [one] Scartare le modifiche non salvate? 1 file perderà le sue modifiche.
        *[other] Scartare le modifiche non salvate? { $count } file perderanno le loro modifiche.
     }
+tagger-ui-reload = Ricarica dal disco
+tagger-ui-overwrite = Sovrascrivi
+tagger-ui-conflict-banner = I file modificati sul disco dopo l'apertura non sono stati salvati ({ $count }). Sovrascrivili o ricaricali dal disco.
+tagger-ui-undo-save = Annulla salvataggio
+tagger-ui-undo-save-hover = Riscrivi nei file i tag che avevano prima dell'ultimo salvataggio
 tagger-ui-album-artist-mismatch =
     { $count ->
         [one] 1 file ha un artista dell'album diverso dal resto della selezione.

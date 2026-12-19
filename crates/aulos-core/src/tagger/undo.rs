@@ -15,6 +15,7 @@
 //! (the field lost focus, another edit happened, …).
 
 use super::file::FileId;
+use std::collections::HashSet;
 use tagcore::Metadata;
 
 /// The most edits kept for undo.
@@ -123,6 +124,17 @@ impl UndoStack {
         Some(entry)
     }
 
+    /// Forgets what the history did to `files` (they were removed from the
+    /// editor); entries that only touched those files go.
+    pub fn forget(&mut self, files: &HashSet<FileId>) {
+        for stack in [&mut self.undo, &mut self.redo] {
+            for entry in stack.iter_mut() {
+                entry.changes.retain(|c| !files.contains(&c.file));
+            }
+            stack.retain(|entry| !entry.changes.is_empty());
+        }
+    }
+
     /// Drops the history (the editor was cleared).
     pub fn clear(&mut self) {
         self.undo.clear();
@@ -212,6 +224,20 @@ mod tests {
         stack.push(vec![change(1, "b", "c")], Some("album"));
         stack.push(vec![change(2, "b", "c")], Some("album"));
         assert_eq!(stack.undo_len(), 3);
+    }
+
+    #[test]
+    fn removing_files_takes_their_changes_out_of_the_history() {
+        let mut stack = UndoStack::default();
+        stack.push(vec![change(1, "a", "b"), change(2, "a", "b")], None);
+        stack.push(vec![change(1, "b", "c")], None);
+        stack.undo().unwrap();
+        stack.forget(&HashSet::from([1]));
+        assert_eq!(stack.undo_len(), 1);
+        assert!(!stack.can_redo());
+        let rest = stack.undo().unwrap();
+        assert_eq!(rest.changes.len(), 1);
+        assert_eq!(rest.changes[0].file, 2);
     }
 
     #[test]

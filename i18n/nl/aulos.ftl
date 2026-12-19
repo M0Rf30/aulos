@@ -592,6 +592,9 @@ tagger-lookup-files =
     }
 tagger-lookup-artist = Artiest
 tagger-lookup-album = Album of releasetitel
+tagger-lookup-barcode = Streepjescode
+tagger-lookup-catalog-number = Catalogusnummer
+tagger-lookup-release-id = Release-id of MusicBrainz-URL
 tagger-lookup-search = Zoeken
 tagger-lookup-idle = Typ een artiest en een album en zoek dan.
 tagger-lookup-searching = MusicBrainz doorzoeken…
@@ -652,6 +655,7 @@ tagger-rename-summary = { $ready } te hernoemen, { $unchanged } ongewijzigd, { $
 tagger-rename-apply = Bestanden hernoemen ({ $count })
 tagger-rename-conflict-duplicate = Een ander bestand zou dezelfde naam krijgen
 tagger-rename-conflict-exists = Er bestaat al een bestand met deze naam
+tagger-rename-copy-only = Dit bestand is slechts een kopie van een document; hernoem het waar het vandaan komt.
 tagger-ui-renamed = { $count } bestanden hernoemd.
 tagger-ui-rename-partial = { $moved } bestanden hernoemd, { $failed } mislukt: { $error }
 tagger-filename-pattern = Patroon
@@ -1921,6 +1925,11 @@ tagger-ui-discard-banner =
         [one] Niet-opgeslagen bewerkingen verwerpen? 1 bestand verliest zijn wijzigingen.
        *[other] Niet-opgeslagen bewerkingen verwerpen? { $count } bestanden verliezen hun wijzigingen.
     }
+tagger-ui-reload = Opnieuw laden van schijf
+tagger-ui-overwrite = Overschrijven
+tagger-ui-conflict-banner = Bestanden die sinds het openen op schijf zijn gewijzigd, zijn niet opgeslagen ({ $count }). Overschrijf ze of laad ze opnieuw van schijf.
+tagger-ui-undo-save = Opslaan ongedaan maken
+tagger-ui-undo-save-hover = Schrijf de tags die de bestanden vóór de laatste opslag hadden terug
 tagger-ui-album-artist-mismatch =
     { $count ->
         [one] 1 bestand heeft een andere albumartiest dan de rest van de selectie.

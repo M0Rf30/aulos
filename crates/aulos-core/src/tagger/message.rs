@@ -117,6 +117,13 @@ pub enum TaggerMessage {
     Save,
     /// Stop saving: files not written yet stay modified.
     CancelSave,
+    /// Write the files that changed on disk since they were read anyway.
+    SaveOverwrite,
+    /// Put back the tags the files had before their last save and write them.
+    UndoSave,
+    /// Read the selected files (every file when nothing is selected) from disk
+    /// again, dropping their edits (asks first when they have unsaved edits).
+    Reload,
     /// Drop the selected files' edits.
     RevertSelected,
     /// Drop every file's edits.

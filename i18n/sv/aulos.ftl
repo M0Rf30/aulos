@@ -592,6 +592,9 @@ tagger-lookup-files =
     }
 tagger-lookup-artist = Artist
 tagger-lookup-album = Album- eller utgåvetitel
+tagger-lookup-barcode = Streckkod
+tagger-lookup-catalog-number = Katalognummer
+tagger-lookup-release-id = Utgåve-id eller MusicBrainz-URL
 tagger-lookup-search = Sök
 tagger-lookup-idle = Skriv en artist och ett album och sök sedan.
 tagger-lookup-searching = Söker på MusicBrainz…
@@ -652,6 +655,7 @@ tagger-rename-summary = { $ready } att byta namn på, { $unchanged } oförändra
 tagger-rename-apply = Byt namn på filer ({ $count })
 tagger-rename-conflict-duplicate = En annan fil skulle få samma namn
 tagger-rename-conflict-exists = Det finns redan en fil med det namnet
+tagger-rename-copy-only = Den här filen är bara en kopia av ett dokument; byt namn på den där den kommer ifrån.
 tagger-ui-renamed = Bytte namn på { $count } filer.
 tagger-ui-rename-partial = Bytte namn på { $moved } filer, { $failed } misslyckades: { $error }
 tagger-filename-pattern = Mönster
@@ -1921,6 +1925,11 @@ tagger-ui-discard-banner =
         [one] Kasta osparade ändringar? 1 fil förlorar sina ändringar.
        *[other] Kasta osparade ändringar? { $count } filer förlorar sina ändringar.
     }
+tagger-ui-reload = Läs om från disken
+tagger-ui-overwrite = Skriv över
+tagger-ui-conflict-banner = Filer som ändrats på disken sedan de öppnades sparades inte ({ $count }). Skriv över dem eller läs om dem från disken.
+tagger-ui-undo-save = Ångra sparning
+tagger-ui-undo-save-hover = Skriv tillbaka taggarna som filerna hade före den senaste sparningen
 tagger-ui-album-artist-mismatch =
     { $count ->
         [one] 1 fil har en annan albumartist än resten av markeringen.

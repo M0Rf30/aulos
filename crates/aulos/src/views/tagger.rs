@@ -235,6 +235,9 @@ fn wanted(app: &AulosApp, id: &str) -> Option<String> {
         "add-value" => Some(st.add_field().value.clone()),
         "q-artist" => st.lookup().map(|l| l.artist.clone()),
         "q-album" => st.lookup().map(|l| l.album.clone()),
+        "q-barcode" => st.lookup().map(|l| l.barcode.clone()),
+        "q-catno" => st.lookup().map(|l| l.catalog_number.clone()),
+        "q-relid" => st.lookup().map(|l| l.release_id.clone()),
         _ => None,
     }
 }
@@ -264,6 +267,9 @@ fn on_input(app: &mut AulosApp, id: &str, cx: &mut Context<AulosApp>) {
                 "add-value" => st.set_add_value(text),
                 "q-artist" => st.set_query_artist(text),
                 "q-album" => st.set_query_album(text),
+                "q-barcode" => st.set_query_barcode(text),
+                "q-catno" => st.set_query_catalog_number(text),
+                "q-relid" => st.set_query_release_id(text),
                 _ => {}
             }
         }
@@ -623,6 +629,14 @@ fn header(app: &AulosApp, facts: &Facts, cx: &mut Context<AulosApp>) -> Div {
             &pal,
             act(cx, TaggerMessage::AddAsRelease(None)),
         ))
+        .child(tool_icon(
+            "tagger-reload",
+            Icon::DownloadSimple,
+            aulos_core::fl!("tagger-ui-reload"),
+            !facts.busy && !st.is_empty(),
+            &pal,
+            act(cx, TaggerMessage::Reload),
+        ))
         .when(st.loading() > 0, |d| {
             d.child(spinner("tagger-loading-spin", 15.0, pal.text_2))
         })
@@ -664,6 +678,18 @@ fn header(app: &AulosApp, facts: &Facts, cx: &mut Context<AulosApp>) -> Div {
             &pal,
             act(cx, TaggerMessage::SubmitAcoustIds),
         ))
+        .when(st.undoable_saves() > 0, |d| {
+            d.child(tool_button(
+                "tagger-undo-save",
+                aulos_core::fl!("tagger-ui-undo-save"),
+                Icon::ArrowCounterClockwise,
+                Look::Ghost,
+                !facts.busy,
+                Some(aulos_core::fl!("tagger-ui-undo-save-hover")),
+                &pal,
+                act(cx, TaggerMessage::UndoSave),
+            ))
+        })
         .child(tool_button(
             "tagger-revert",
             aulos_core::fl!("tagger-revert"),
@@ -749,7 +775,7 @@ fn banners(app: &AulosApp, facts: &Facts, cx: &mut Context<AulosApp>) -> Vec<Div
     if let Some(confirm) = st.confirm() {
         let unsaved = match confirm {
             Confirm::ClearAll => facts.unsaved,
-            Confirm::Remove(ids) => ids
+            Confirm::Remove(ids) | Confirm::Reload(ids) => ids
                 .iter()
                 .filter_map(|id| st.file(*id))
                 .filter(|f| f.has_unsaved_edits())
@@ -769,6 +795,41 @@ fn banners(app: &AulosApp, facts: &Facts, cx: &mut Context<AulosApp>) -> Vec<Div
                 (
                     aulos_core::fl!("tagger-cancel"),
                     boxed(act(cx, TaggerMessage::CancelDiscard)),
+                ),
+            ],
+            &pal,
+        ));
+    }
+    if st.loading() > 0 {
+        out.push(banner(
+            "tagger-loading-banner",
+            pal.reed,
+            Icon::FilePlus,
+            aulos_core::fl!("tagger-loading", count = st.loading()),
+            Bar::Busy,
+            vec![(
+                aulos_core::fl!("tagger-cancel"),
+                boxed(act(cx, TaggerMessage::CancelLoad)),
+            )],
+            &pal,
+        ));
+    }
+    let conflicts = st.conflict_count();
+    if conflicts > 0 && !st.is_saving() {
+        out.push(banner(
+            "tagger-conflicts",
+            pal.warn,
+            Icon::Warning,
+            aulos_core::fl!("tagger-ui-conflict-banner", count = conflicts),
+            Bar::None,
+            vec![
+                (
+                    aulos_core::fl!("tagger-ui-overwrite"),
+                    boxed(act(cx, TaggerMessage::SaveOverwrite)),
+                ),
+                (
+                    aulos_core::fl!("tagger-ui-reload"),
+                    boxed(act(cx, TaggerMessage::Reload)),
                 ),
             ],
             &pal,
@@ -886,7 +947,10 @@ fn banners(app: &AulosApp, facts: &Facts, cx: &mut Context<AulosApp>) -> Vec<Div
             Icon::PaperPlaneTilt,
             aulos_core::fl!("tagger-submitting"),
             Bar::Busy,
-            Vec::new(),
+            vec![(
+                aulos_core::fl!("tagger-cancel"),
+                boxed(act(cx, TaggerMessage::CancelSubmit)),
+            )],
             &pal,
         ));
     }
@@ -902,7 +966,10 @@ fn banners(app: &AulosApp, facts: &Facts, cx: &mut Context<AulosApp>) -> Vec<Div
             Icon::FloppyDisk,
             aulos_core::fl!("tagger-saving", done = done, total = total),
             Bar::Fraction(frac),
-            Vec::new(),
+            vec![(
+                aulos_core::fl!("tagger-cancel"),
+                boxed(act(cx, TaggerMessage::CancelSave)),
+            )],
             &pal,
         ));
     }

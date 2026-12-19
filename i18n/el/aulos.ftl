@@ -592,6 +592,9 @@ tagger-lookup-files =
     }
 tagger-lookup-artist = Καλλιτέχνης
 tagger-lookup-album = Τίτλος άλμπουμ ή κυκλοφορίας
+tagger-lookup-barcode = Barcode
+tagger-lookup-catalog-number = Αριθμός καταλόγου
+tagger-lookup-release-id = Αναγνωριστικό κυκλοφορίας ή URL MusicBrainz
 tagger-lookup-search = Αναζήτηση
 tagger-lookup-idle = Πληκτρολογήστε έναν καλλιτέχνη και ένα άλμπουμ και κάντε αναζήτηση.
 tagger-lookup-searching = Αναζήτηση στο MusicBrainz…
@@ -652,6 +655,7 @@ tagger-rename-summary = { $ready } προς μετονομασία, { $unchanged
 tagger-rename-apply = Μετονομασία αρχείων ({ $count })
 tagger-rename-conflict-duplicate = Άλλο αρχείο θα έπαιρνε το ίδιο όνομα
 tagger-rename-conflict-exists = Υπάρχει ήδη αρχείο με αυτό το όνομα
+tagger-rename-copy-only = Αυτό το αρχείο είναι μόνο αντίγραφο ενός εγγράφου· μετονομάστε το εκεί από όπου προήλθε.
 tagger-ui-renamed = Μετονομάστηκαν { $count } αρχεία.
 tagger-ui-rename-partial = Μετονομάστηκαν { $moved } αρχεία, απέτυχαν { $failed }: { $error }
 tagger-filename-pattern = Μοτίβο
@@ -1921,6 +1925,11 @@ tagger-ui-discard-banner =
         [one] Απόρριψη μη αποθηκευμένων αλλαγών; 1 αρχείο θα χάσει τις αλλαγές του.
        *[other] Απόρριψη μη αποθηκευμένων αλλαγών; { $count } αρχεία θα χάσουν τις αλλαγές τους.
     }
+tagger-ui-reload = Επαναφόρτωση από τον δίσκο
+tagger-ui-overwrite = Αντικατάσταση
+tagger-ui-conflict-banner = Τα αρχεία που άλλαξαν στον δίσκο μετά το άνοιγμά τους δεν αποθηκεύτηκαν ({ $count }). Αντικαταστήστε τα ή φορτώστε τα ξανά από τον δίσκο.
+tagger-ui-undo-save = Αναίρεση αποθήκευσης
+tagger-ui-undo-save-hover = Εγγραφή στα αρχεία των ετικετών που είχαν πριν από την τελευταία αποθήκευση
 tagger-ui-album-artist-mismatch =
     { $count ->
         [one] 1 αρχείο έχει διαφορετικό καλλιτέχνη άλμπουμ από τα υπόλοιπα της επιλογής.

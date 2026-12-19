@@ -670,6 +670,9 @@ tagger-lookup-files =
     }
 tagger-lookup-artist = Виконавець
 tagger-lookup-album = Альбом або назва релізу
+tagger-lookup-barcode = Штрихкод
+tagger-lookup-catalog-number = Номер за каталогом
+tagger-lookup-release-id = ID випуску або посилання MusicBrainz
 tagger-lookup-search = Знайти
 tagger-lookup-idle = Введіть виконавця й альбом, потім натисніть «Знайти».
 tagger-lookup-searching = Пошук у MusicBrainz…
@@ -734,6 +737,7 @@ tagger-rename-summary = До перейменування: { $ready }, без з
 tagger-rename-apply = Перейменувати файли ({ $count })
 tagger-rename-conflict-duplicate = Інший файл отримав би те саме ім'я
 tagger-rename-conflict-exists = Файл з таким ім'ям уже існує
+tagger-rename-copy-only = Цей файл — лише копія документа; перейменуйте його там, звідки він узятий.
 tagger-ui-renamed = Перейменовано файлів: { $count }.
 tagger-ui-rename-partial = Перейменовано файлів: { $moved }, невдало: { $failed }: { $error }
 tagger-filename-pattern = Шаблон
@@ -2075,6 +2079,11 @@ tagger-ui-discard-banner =
         [many] Відхилити незбережені зміни? { $count } файлів втратять свої зміни.
        *[other] Відхилити незбережені зміни? { $count } файлу втратять свої зміни.
     }
+tagger-ui-reload = Перечитати з диска
+tagger-ui-overwrite = Перезаписати
+tagger-ui-conflict-banner = Файли, змінені на диску після відкриття, не збережено ({ $count }). Перезапишіть їх або перечитайте з диска.
+tagger-ui-undo-save = Скасувати збереження
+tagger-ui-undo-save-hover = Записати у файли назад теги, які вони мали до останнього збереження
 tagger-ui-album-artist-mismatch =
     { $count ->
         [one] 1 файл має іншого виконавця альбому, ніж решта вибраних.

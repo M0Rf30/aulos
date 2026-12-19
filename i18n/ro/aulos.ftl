@@ -639,6 +639,9 @@ tagger-lookup-files =
     }
 tagger-lookup-artist = Artist
 tagger-lookup-album = Titlul albumului sau al ediției
+tagger-lookup-barcode = Cod de bare
+tagger-lookup-catalog-number = Număr de catalog
+tagger-lookup-release-id = ID-ul ediției sau URL MusicBrainz
 tagger-lookup-search = Caută
 tagger-lookup-idle = Scrie un artist și un album, apoi caută.
 tagger-lookup-searching = Se caută pe MusicBrainz…
@@ -701,6 +704,7 @@ tagger-rename-summary = { $ready } de redenumit, { $unchanged } neschimbate, { $
 tagger-rename-apply = Redenumește fișierele ({ $count })
 tagger-rename-conflict-duplicate = Alt fișier ar primi același nume
 tagger-rename-conflict-exists = Există deja un fișier cu acest nume
+tagger-rename-copy-only = Acest fișier este doar o copie a unui document; redenumește-l acolo de unde provine.
 tagger-ui-renamed = Au fost redenumite { $count } fișiere.
 tagger-ui-rename-partial = Au fost redenumite { $moved } fișiere, { $failed } au eșuat: { $error }
 tagger-filename-pattern = Model
@@ -2006,6 +2010,11 @@ tagger-ui-discard-banner =
         [few] Renunți la modificările nesalvate? { $count } fișiere își vor pierde modificările.
        *[other] Renunți la modificările nesalvate? { $count } de fișiere își vor pierde modificările.
     }
+tagger-ui-reload = Reîncarcă de pe disc
+tagger-ui-overwrite = Suprascrie
+tagger-ui-conflict-banner = Fișierele modificate pe disc de la deschidere nu au fost salvate ({ $count }). Suprascrie-le sau reîncarcă-le de pe disc.
+tagger-ui-undo-save = Anulează salvarea
+tagger-ui-undo-save-hover = Scrie înapoi în fișiere etichetele pe care le aveau înainte de ultima salvare
 tagger-ui-album-artist-mismatch =
     { $count ->
         [one] 1 fișier are un alt artist de album decât restul selecției.

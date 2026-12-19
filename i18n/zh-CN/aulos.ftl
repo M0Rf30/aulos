@@ -577,6 +577,9 @@ tagger-lookup-files =
     }
 tagger-lookup-artist = 艺术家
 tagger-lookup-album = 专辑或发行版标题
+tagger-lookup-barcode = 条形码
+tagger-lookup-catalog-number = 目录编号
+tagger-lookup-release-id = 发行版 ID 或 MusicBrainz 网址
 tagger-lookup-search = 搜索
 tagger-lookup-idle = 输入艺术家和专辑，然后搜索。
 tagger-lookup-searching = 正在搜索 MusicBrainz…
@@ -635,6 +638,7 @@ tagger-rename-summary = 待重命名 { $ready } 个，未变化 { $unchanged } �
 tagger-rename-apply = 重命名文件（{ $count }）
 tagger-rename-conflict-duplicate = 另一个文件会得到相同的名称
 tagger-rename-conflict-exists = 已存在同名文件
+tagger-rename-copy-only = 此文件只是文档的副本；请在其来源位置重命名。
 tagger-ui-renamed = 已重命名 { $count } 个文件。
 tagger-ui-rename-partial = 已重命名 { $moved } 个文件，{ $failed } 个失败：{ $error }
 tagger-filename-pattern = 模式
@@ -1868,6 +1872,11 @@ tagger-ui-discard-banner =
     { $count ->
        *[other] 放弃未保存的编辑？{ $count } 个文件将丢失其更改。
     }
+tagger-ui-reload = 从磁盘重新载入
+tagger-ui-overwrite = 覆盖
+tagger-ui-conflict-banner = 打开后在磁盘上被修改过的文件未保存（{ $count } 个）。请覆盖它们，或从磁盘重新载入。
+tagger-ui-undo-save = 撤销保存
+tagger-ui-undo-save-hover = 把文件在上次保存前的标签写回去
 tagger-ui-album-artist-mismatch =
     { $count ->
        *[other] 有 { $count } 个文件的专辑艺术家与所选的其余文件不同。

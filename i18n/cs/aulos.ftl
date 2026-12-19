@@ -670,6 +670,9 @@ tagger-lookup-files =
     }
 tagger-lookup-artist = Interpret
 tagger-lookup-album = Album nebo název vydání
+tagger-lookup-barcode = Čárový kód
+tagger-lookup-catalog-number = Katalogové číslo
+tagger-lookup-release-id = ID vydání nebo adresa MusicBrainz
 tagger-lookup-search = Hledat
 tagger-lookup-idle = Zadejte interpreta a album a spusťte hledání.
 tagger-lookup-searching = Hledá se na MusicBrainz…
@@ -734,6 +737,7 @@ tagger-rename-summary = { $ready } k přejmenování, { $unchanged } beze změny
 tagger-rename-apply = Přejmenovat soubory ({ $count })
 tagger-rename-conflict-duplicate = Jiný soubor by dostal stejný název
 tagger-rename-conflict-exists = Soubor s tímto názvem už existuje
+tagger-rename-copy-only = Tento soubor je jen kopie dokumentu; přejmenujte ho tam, odkud pochází.
 tagger-ui-renamed = Přejmenováno souborů: { $count }.
 tagger-ui-rename-partial = Přejmenováno souborů: { $moved }, selhalo: { $failed }: { $error }
 tagger-filename-pattern = Vzor
@@ -2075,6 +2079,11 @@ tagger-ui-discard-banner =
         [many] Zahodit neuložené úpravy? { $count } souboru přijde o své změny.
        *[other] Zahodit neuložené úpravy? { $count } souborů přijde o své změny.
     }
+tagger-ui-reload = Znovu načíst z disku
+tagger-ui-overwrite = Přepsat
+tagger-ui-conflict-banner = Soubory změněné na disku od jejich otevření nebyly uloženy ({ $count }). Přepište je, nebo je znovu načtěte z disku.
+tagger-ui-undo-save = Vrátit uložení
+tagger-ui-undo-save-hover = Zapsat do souborů znovu značky, které měly před posledním uložením
 tagger-ui-album-artist-mismatch =
     { $count ->
         [one] 1 soubor má jiného interpreta alba než zbytek výběru.

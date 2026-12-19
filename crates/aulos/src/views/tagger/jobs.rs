@@ -8,7 +8,8 @@ use std::sync::Arc;
 use aulos_core::online::{acoustid, musicbrainz};
 use aulos_core::tagger::edit::PICTURE_KINDS;
 use aulos_core::tagger::{
-    ClusterKey, SaveSummary, ScanStep, TagAction, TaggerEvent, TaggerMessage, is_taggable, work,
+    ClusterKey, SaveMode, SaveSummary, ScanStep, TagAction, TaggerEvent, TaggerMessage,
+    is_taggable, work,
 };
 use gpui::Context;
 
@@ -132,7 +133,16 @@ pub(super) fn dispatch(app: &mut AulosApp, msg: TaggerMessage, cx: &mut Context<
         M::ClearAll => {
             app.session.tagger.request_clear();
         }
-        M::ConfirmDiscard => app.session.tagger.accept_confirm(),
+        M::ConfirmDiscard => {
+            if let Some(request) = app.session.tagger.accept_confirm() {
+                spawn_all(app, cx, work::load(request));
+            }
+        }
+        M::Reload => {
+            if let Some(request) = app.session.tagger.request_reload() {
+                spawn_all(app, cx, work::load(request));
+            }
+        }
         M::CancelDiscard => app.session.tagger.cancel_confirm(),
 
         // Metadata table.
@@ -224,6 +234,14 @@ pub(super) fn dispatch(app: &mut AulosApp, msg: TaggerMessage, cx: &mut Context<
         // Save / revert.
         M::Save => start_save(app, cx),
         M::CancelSave => app.session.tagger.cancel_save(),
+        M::SaveOverwrite => {
+            let jobs = app.session.tagger.begin_save_with(SaveMode::Overwrite);
+            spawn_all(app, cx, jobs.into_iter().map(work::save));
+        }
+        M::UndoSave => {
+            let jobs = app.session.tagger.begin_undo_save();
+            spawn_all(app, cx, jobs.into_iter().map(work::save));
+        }
         M::CancelLoad => app.session.tagger.cancel_load(),
         M::RevertSelected => app.session.tagger.revert_selected(),
         M::RevertAll => app.session.tagger.revert_all(),

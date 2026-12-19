@@ -592,6 +592,9 @@ tagger-lookup-files =
     }
 tagger-lookup-artist = Künstler
 tagger-lookup-album = Album- oder Release-Titel
+tagger-lookup-barcode = Barcode
+tagger-lookup-catalog-number = Katalognummer
+tagger-lookup-release-id = Release-ID oder MusicBrainz-URL
 tagger-lookup-search = Suchen
 tagger-lookup-idle = Künstler und Album eingeben, dann suchen.
 tagger-lookup-searching = MusicBrainz wird durchsucht…
@@ -652,6 +655,7 @@ tagger-rename-summary = { $ready } umzubenennen, { $unchanged } unverändert, { 
 tagger-rename-apply = Dateien umbenennen ({ $count })
 tagger-rename-conflict-duplicate = Eine andere Datei bekäme denselben Namen
 tagger-rename-conflict-exists = Eine Datei mit diesem Namen existiert bereits
+tagger-rename-copy-only = Diese Datei ist nur eine Kopie eines Dokuments; benenne sie dort um, wo sie herkommt.
 tagger-ui-renamed = { $count } Dateien umbenannt.
 tagger-ui-rename-partial = { $moved } Dateien umbenannt, { $failed } fehlgeschlagen: { $error }
 tagger-filename-pattern = Muster
@@ -1921,6 +1925,11 @@ tagger-ui-discard-banner =
         [one] Ungespeicherte Änderungen verwerfen? 1 Datei verliert ihre Änderungen.
        *[other] Ungespeicherte Änderungen verwerfen? { $count } Dateien verlieren ihre Änderungen.
     }
+tagger-ui-reload = Von der Festplatte neu laden
+tagger-ui-overwrite = Überschreiben
+tagger-ui-conflict-banner = Dateien, die sich seit dem Öffnen auf der Festplatte geändert haben, wurden nicht gespeichert ({ $count }). Überschreibe sie oder lade sie neu von der Festplatte.
+tagger-ui-undo-save = Speichern rückgängig
+tagger-ui-undo-save-hover = Die Tags, die die Dateien vor dem letzten Speichern hatten, wieder in sie schreiben
 tagger-ui-album-artist-mismatch =
     { $count ->
         [one] 1 Datei hat einen anderen Album-Künstler als der Rest der Auswahl.

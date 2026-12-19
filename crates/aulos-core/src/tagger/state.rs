@@ -142,7 +142,8 @@ pub struct SaveJob {
 pub enum SaveMode {
     /// Leave such files alone and report them.
     Careful,
-    /// Write over them.
+    /// Write over the files that were reported as changed on disk (and only
+    /// those), whatever the disk has now.
     Overwrite,
 }
 
@@ -386,6 +387,8 @@ impl Drop for SubmitBatch {
 pub enum Confirm {
     ClearAll,
     Remove(Vec<FileId>),
+    /// Read these files from disk again, dropping their edits.
+    Reload(Vec<FileId>),
 }
 
 /// A message under the toolbar.
@@ -779,6 +782,12 @@ impl TaggerState {
     #[must_use]
     pub fn savable_count(&self) -> usize {
         self.files.iter().filter(|f| Self::savable(f)).count()
+    }
+
+    /// Files whose last save was refused because they changed on disk.
+    #[must_use]
+    pub fn conflict_count(&self) -> usize {
+        self.files.iter().filter(|f| f.conflict).count()
     }
 
     fn savable(file: &TagFile) -> bool {
@@ -1342,13 +1351,57 @@ impl TaggerState {
         true
     }
 
-    /// The user agreed to lose the unsaved edits.
-    pub fn accept_confirm(&mut self) {
+    /// Reads the selected files (every file when nothing is selected) from
+    /// disk again and drops their edits, as when they are added anew.
+    /// Returns the read to run; `None` when [`Confirm`] was raised because
+    /// some of them have unsaved edits, or there is nothing to reload.
+    pub fn request_reload(&mut self) -> Option<LoadRequest> {
+        if self.is_busy() {
+            return None;
+        }
+        let ids: Vec<FileId> = if self.selection.is_empty() {
+            self.display.clone()
+        } else {
+            self.selected_order.clone()
+        }
+        .into_iter()
+        .filter(|id| {
+            self.file(*id)
+                .is_some_and(|f| f.status != FileStatus::Saving)
+        })
+        .collect();
+        if ids.is_empty() {
+            return None;
+        }
+        if ids
+            .iter()
+            .any(|id| self.file(*id).is_some_and(TagFile::has_unsaved_edits))
+        {
+            self.confirm = Some(Confirm::Reload(ids));
+            return None;
+        }
+        self.reload_files(&ids)
+    }
+
+    fn reload_files(&mut self, ids: &[FileId]) -> Option<LoadRequest> {
+        let paths: Vec<PathBuf> = ids
+            .iter()
+            .filter_map(|id| self.file(*id).map(|f| f.path.clone()))
+            .collect();
+        self.remove_files(ids);
+        self.begin_load(paths, true, None)
+    }
+
+    /// The user agreed to lose the unsaved edits. Returns the read of files
+    /// to reload, when that is what was asked.
+    pub fn accept_confirm(&mut self) -> Option<LoadRequest> {
         match self.confirm.take() {
             Some(Confirm::ClearAll) if !self.is_busy() => self.clear(),
             Some(Confirm::Remove(ids)) => self.remove_files(&ids),
+            Some(Confirm::Reload(ids)) if !self.is_busy() => return self.reload_files(&ids),
             _ => {}
         }
+        None
     }
 
     pub fn cancel_confirm(&mut self) {
@@ -1360,6 +1413,7 @@ impl TaggerState {
         self.files
             .retain(|f| !doomed.contains(&f.id) || f.status == FileStatus::Saving);
         self.reindex();
+        self.undo.forget(&doomed);
         for id in ids {
             self.selection.remove(id);
         }
@@ -1417,6 +1471,7 @@ impl TaggerState {
         if self.save.is_some() {
             return Vec::new();
         }
+        self.undo.seal();
         let spec = Arc::new(SaveSpec {
             options: self.settings.write.to_options(),
             preserve_timestamps: self.settings.preserve_timestamps,
@@ -1424,7 +1479,11 @@ impl TaggerState {
         });
         let mut batch = SaveBatch::default();
         let mut jobs = Vec::new();
-        for file in self.files.iter_mut().filter(|f| Self::savable(f)) {
+        for file in self
+            .files
+            .iter_mut()
+            .filter(|f| Self::savable(f) && (mode == SaveMode::Careful || f.conflict))
+        {
             file.status = FileStatus::Saving;
             batch.album_keys.insert(library_album_key(&file.original));
             batch.album_keys.insert(library_album_key(&file.edited));
@@ -1571,14 +1630,18 @@ impl TaggerState {
         if self.save.is_some() {
             return Vec::new();
         }
+        let before = self.edited_snapshot(|f| f.status == FileStatus::Saved);
         for file in &mut self.files {
             if file.status == FileStatus::Saved
-                && let Some(before) = file.before_save.take()
+                && let Some(previous) = file.before_save.take()
             {
-                file.edited = before;
+                file.edited = previous;
                 file.refresh_status();
             }
         }
+        // The restored tags are an edit like any other: undoing the undo
+        // brings the saved tags back (and they are written again on save).
+        self.record_since(before);
         self.refresh_all();
         self.begin_save()
     }
@@ -2963,6 +3026,74 @@ mod tests {
         assert_eq!(undone.tags, before[1]);
         let kept = undo.iter().find(|j| j.file == jobs[0].file).unwrap();
         assert_eq!(kept.tags.get(keys::TITLE), Some("Newer"));
+    }
+
+    #[test]
+    fn undoing_a_save_is_one_step_of_the_edit_history() {
+        let mut state = state_with_album(1);
+        state.select_all();
+        state.set_field_text(keys::TITLE, "New".into());
+        let jobs = state.begin_save();
+        state.finish_save(jobs[0].file, written(&jobs[0]));
+        state.seal_edit();
+        let undo = state.begin_undo_save();
+        assert_eq!(undo.len(), 1);
+        assert_ne!(undo[0].tags.get(keys::TITLE), Some("New"));
+        // Ctrl+Z while the restoring write is not running takes the restore
+        // back as an edit: the saved tags return.
+        state.finish_save(undo[0].file, written(&undo[0]));
+        assert!(state.undo());
+        assert_eq!(state.files()[0].edited.get(keys::TITLE), Some("New"));
+    }
+
+    #[test]
+    fn reloading_asks_before_dropping_edits_and_reads_the_files_again() {
+        let mut state = state_with_album(3);
+        state.select_only(state.files()[1].id);
+        state.set_field_text(keys::TITLE, "Edited".into());
+        assert!(state.request_reload().is_none());
+        assert!(matches!(state.confirm(), Some(Confirm::Reload(ids)) if ids.len() == 1));
+        assert_eq!(
+            state.files().len(),
+            3,
+            "nothing is dropped before the answer"
+        );
+
+        let request = state.accept_confirm().expect("a read of the file");
+        assert_eq!(request.paths, [PathBuf::from("/m/02.flac")]);
+        assert_eq!(state.files().len(), 2);
+        assert!(!state.can_undo(), "the dropped file leaves the history");
+        state.finish_load(
+            request.generation,
+            vec![loaded("/m/02.flac", &[(keys::TITLE, "Song 2")])],
+        );
+        assert_eq!(state.files().len(), 3);
+        assert_eq!(state.unsaved_count(), 0);
+        assert_eq!(
+            state.selected_ids().len(),
+            1,
+            "the reloaded file is selected"
+        );
+
+        // Clean files reload without asking; nothing selected means all.
+        state.clear_selection();
+        let request = state.request_reload().expect("every file is read again");
+        assert_eq!(request.paths.len(), 3);
+        assert!(state.confirm().is_none());
+    }
+
+    #[test]
+    fn overwriting_writes_only_the_files_reported_as_changed() {
+        let mut state = state_with_album(2);
+        state.select_all();
+        state.set_field_text(keys::TITLE, "T".into());
+        let jobs = state.begin_save();
+        state.finish_save(jobs[0].file, Err(SaveError::ChangedOnDisk));
+        state.finish_save(jobs[1].file, Err(SaveError::Failed("read-only".to_owned())));
+        assert_eq!(state.conflict_count(), 1);
+        let retry = state.begin_save_with(SaveMode::Overwrite);
+        assert_eq!(retry.len(), 1);
+        assert_eq!(retry[0].file, jobs[0].file);
     }
 
     #[test]

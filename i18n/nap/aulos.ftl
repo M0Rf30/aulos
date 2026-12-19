@@ -592,6 +592,9 @@ tagger-lookup-files =
     }
 tagger-lookup-artist = Artista
 tagger-lookup-album = Album o titulo d' 'a release
+tagger-lookup-barcode = Codice a barre
+tagger-lookup-catalog-number = Nummero 'e catalogo
+tagger-lookup-release-id = ID d' 'a release o URL 'e MusicBrainz
 tagger-lookup-search = Cerca
 tagger-lookup-idle = Scrive n'artista e n'album, doppo cerca.
 tagger-lookup-searching = Cercanno ncopp'a MusicBrainz…
@@ -652,6 +655,7 @@ tagger-rename-summary = { $ready } 'e rinuminà, { $unchanged } senza cagne, { $
 tagger-rename-apply = Rinomina 'e file ({ $count })
 tagger-rename-conflict-duplicate = N'ato file piglierria 'o stesso nomme
 tagger-rename-conflict-exists = Ce sta già nu file cu chistu nomme
+tagger-rename-copy-only = Stu file è sulo 'na copia 'e nu documento; cagnale 'o nomme addò vene.
 tagger-ui-renamed = Rinumenate { $count } file.
 tagger-ui-rename-partial = Rinumenate { $moved } file, { $failed } fallute: { $error }
 tagger-filename-pattern = Modello
@@ -1921,6 +1925,11 @@ tagger-ui-discard-banner =
         [one] Scarti 'e cagne nun sarvate? 1 file perde 'e cagne soje.
        *[other] Scarti 'e cagne nun sarvate? { $count } file perdono 'e cagne lloro.
     }
+tagger-ui-reload = Ricarreca d''o disco
+tagger-ui-overwrite = Sovrascrive
+tagger-ui-conflict-banner = 'E file cagnate ncopp' 'o disco ampressa ch'ê state arape nun songo sarvate ({ $count }). Sovrascrivile o ricarrecale d''o disco.
+tagger-ui-undo-save = Annulla 'o sarvamiento
+tagger-ui-undo-save-hover = Riscrive int' 'e file 'e tag ch'avevano apprimma ll'urdemo sarvamiento
 tagger-ui-album-artist-mismatch =
     { $count ->
         [one] 1 file tene n'artista d' 'album diverso d' ê ate d' â selezione.

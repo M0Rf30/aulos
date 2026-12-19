@@ -15,6 +15,7 @@
 
 use super::edit;
 use super::file::FileId;
+use crate::fl;
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -275,6 +276,17 @@ fn companions_of(from: &Path, files: &HashMap<String, PathBuf>) -> Vec<(PathBuf,
         .collect()
 }
 
+/// Why `file` cannot be renamed here, when it cannot: a platform that lets
+/// the app rewrite it only through a copy (Android's scoped storage) has
+/// nothing to rename, and renaming the copy would cut it from the original.
+fn not_renamable(file: &Path) -> Option<String> {
+    match crate::edit_staging::plan(file) {
+        crate::edit_staging::EditPlan::InPlace => None,
+        crate::edit_staging::EditPlan::Staged { .. } => Some(fl!("tagger-rename-copy-only")),
+        crate::edit_staging::EditPlan::Unavailable(reason) => Some(reason),
+    }
+}
+
 /// Carries out `moves` and returns how each went, in the same order. Files
 /// that would take another's name in the same batch (swaps, shifts by one)
 /// go through a temporary name so nothing is ever overwritten; a move whose
@@ -286,8 +298,9 @@ pub fn execute(moves: &[Move], options: &RenameOptions) -> Vec<MoveOutcome> {
     let sources: HashSet<String> = moves.iter().map(|m| key_of(&m.from)).collect();
     let mut current: Vec<PathBuf> = moves.iter().map(|m| m.from.clone()).collect();
     let mut aside: Vec<Option<io::Error>> = moves.iter().map(|_| None).collect();
+    let mut blocked: Vec<Option<String>> = moves.iter().map(|m| not_renamable(&m.from)).collect();
     for (i, m) in moves.iter().enumerate() {
-        if sources.contains(&key_of(&m.to)) {
+        if blocked[i].is_none() && sources.contains(&key_of(&m.to)) {
             let temp = temp_name(&m.from, i);
             match std::fs::rename(&m.from, &temp) {
                 Ok(()) => current[i] = temp,
@@ -301,7 +314,9 @@ pub fn execute(moves: &[Move], options: &RenameOptions) -> Vec<MoveOutcome> {
     let mut companion_dirs: HashMap<PathBuf, HashMap<String, PathBuf>> = HashMap::new();
     for (i, m) in moves.iter().enumerate() {
         let mut extras = 0;
-        let result = if let Some(e) = aside[i].take() {
+        let result = if let Some(reason) = blocked[i].take() {
+            Err(reason)
+        } else if let Some(e) = aside[i].take() {
             Err(e.to_string())
         } else {
             let placed =

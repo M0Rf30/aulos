@@ -663,6 +663,9 @@ tagger-lookup-files =
     }
 tagger-lookup-artist = Wykonawca
 tagger-lookup-album = Album lub tytuł wydania
+tagger-lookup-barcode = Kod kreskowy
+tagger-lookup-catalog-number = Numer katalogowy
+tagger-lookup-release-id = Identyfikator wydania lub adres MusicBrainz
 tagger-lookup-search = Szukaj
 tagger-lookup-idle = Wpisz wykonawcę i album, a następnie wyszukaj.
 tagger-lookup-searching = Przeszukiwanie MusicBrainz…
@@ -727,6 +730,7 @@ tagger-rename-summary = { $ready } do zmiany, { $unchanged } bez zmian, { $confl
 tagger-rename-apply = Zmień nazwy plików ({ $count })
 tagger-rename-conflict-duplicate = Inny plik dostałby tę samą nazwę
 tagger-rename-conflict-exists = Plik o tej nazwie już istnieje
+tagger-rename-copy-only = Ten plik to tylko kopia dokumentu; zmień jego nazwę tam, skąd pochodzi.
 tagger-ui-renamed = Zmieniono nazwy plików: { $count }.
 tagger-ui-rename-partial = Zmieniono nazwy plików: { $moved }, niepowodzenia: { $failed }: { $error }
 tagger-filename-pattern = Wzorzec
@@ -2068,6 +2072,11 @@ tagger-ui-discard-banner =
         [many] Odrzucić niezapisane zmiany? { $count } plików straci swoje zmiany.
        *[other] Odrzucić niezapisane zmiany? { $count } pliku straci swoje zmiany.
     }
+tagger-ui-reload = Wczytaj ponownie z dysku
+tagger-ui-overwrite = Nadpisz
+tagger-ui-conflict-banner = Pliki zmienione na dysku od czasu otwarcia nie zostały zapisane ({ $count }). Nadpisz je albo wczytaj ponownie z dysku.
+tagger-ui-undo-save = Cofnij zapis
+tagger-ui-undo-save-hover = Zapisz w plikach z powrotem znaczniki, które miały przed ostatnim zapisem
 tagger-ui-album-artist-mismatch =
     { $count ->
         [one] { $count } plik ma innego wykonawcę albumu niż reszta zaznaczenia.

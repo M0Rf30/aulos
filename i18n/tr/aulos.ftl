@@ -592,6 +592,9 @@ tagger-lookup-files =
     }
 tagger-lookup-artist = Sanatçı
 tagger-lookup-album = Albüm veya sürüm başlığı
+tagger-lookup-barcode = Barkod
+tagger-lookup-catalog-number = Katalog numarası
+tagger-lookup-release-id = Yayın kimliği veya MusicBrainz URL'si
 tagger-lookup-search = Ara
 tagger-lookup-idle = Bir sanatçı ve albüm yazın, sonra arayın.
 tagger-lookup-searching = MusicBrainz'de aranıyor…
@@ -652,6 +655,7 @@ tagger-rename-summary = { $ready } yeniden adlandırılacak, { $unchanged } değ
 tagger-rename-apply = Dosyaları yeniden adlandır ({ $count })
 tagger-rename-conflict-duplicate = Başka bir dosya aynı adı alırdı
 tagger-rename-conflict-exists = Bu adda bir dosya zaten var
+tagger-rename-copy-only = Bu dosya bir belgenin yalnızca kopyasıdır; geldiği yerde yeniden adlandırın.
 tagger-ui-renamed = { $count } dosya yeniden adlandırıldı.
 tagger-ui-rename-partial = { $moved } dosya yeniden adlandırıldı, { $failed } başarısız: { $error }
 tagger-filename-pattern = Desen
@@ -1921,6 +1925,11 @@ tagger-ui-discard-banner =
         [one] Kaydedilmemiş düzenlemeler atılsın mı? 1 dosya değişikliklerini kaybedecek.
        *[other] Kaydedilmemiş düzenlemeler atılsın mı? { $count } dosya değişikliklerini kaybedecek.
     }
+tagger-ui-reload = Diskten yeniden yükle
+tagger-ui-overwrite = Üzerine yaz
+tagger-ui-conflict-banner = Açıldıktan sonra diskte değişen dosyalar kaydedilmedi ({ $count }). Üzerine yazın veya diskten yeniden yükleyin.
+tagger-ui-undo-save = Kaydı geri al
+tagger-ui-undo-save-hover = Dosyaların son kayıttan önceki etiketlerini geri yaz
 tagger-ui-album-artist-mismatch =
     { $count ->
         [one] 1 dosyanın Albüm sanatçısı seçimin geri kalanından farklı.

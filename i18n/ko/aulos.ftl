@@ -574,6 +574,9 @@ tagger-lookup-files =
     }
 tagger-lookup-artist = 아티스트
 tagger-lookup-album = 앨범 또는 릴리스 제목
+tagger-lookup-barcode = 바코드
+tagger-lookup-catalog-number = 카탈로그 번호
+tagger-lookup-release-id = 릴리스 ID 또는 MusicBrainz URL
 tagger-lookup-search = 검색
 tagger-lookup-idle = 아티스트와 앨범을 입력한 다음 검색하세요.
 tagger-lookup-searching = MusicBrainz에서 검색 중…
@@ -632,6 +635,7 @@ tagger-rename-summary = 변경 { $ready }개, 그대로 { $unchanged }개, 충�
 tagger-rename-apply = 파일 이름 바꾸기 ({ $count })
 tagger-rename-conflict-duplicate = 다른 파일과 이름이 같아집니다
 tagger-rename-conflict-exists = 같은 이름의 파일이 이미 있습니다
+tagger-rename-copy-only = 이 파일은 문서의 사본일 뿐입니다. 원본이 있는 곳에서 이름을 바꾸세요.
 tagger-ui-renamed = 파일 { $count }개의 이름을 바꿨습니다.
 tagger-ui-rename-partial = 파일 { $moved }개의 이름을 바꿨고 { $failed }개는 실패했습니다: { $error }
 tagger-filename-pattern = 패턴
@@ -1844,6 +1848,11 @@ tagger-ui-discard-banner =
     { $count ->
        *[other] 저장하지 않은 편집 내용을 버릴까요? 파일 { $count }개의 변경 사항이 사라집니다.
     }
+tagger-ui-reload = 디스크에서 다시 불러오기
+tagger-ui-overwrite = 덮어쓰기
+tagger-ui-conflict-banner = 열린 뒤에 디스크에서 바뀐 파일은 저장되지 않았습니다({ $count }개). 덮어쓰거나 디스크에서 다시 불러오세요.
+tagger-ui-undo-save = 저장 되돌리기
+tagger-ui-undo-save-hover = 마지막 저장 전에 파일이 가지고 있던 태그를 다시 기록합니다
 tagger-ui-album-artist-mismatch =
     { $count ->
        *[other] 파일 { $count }개의 앨범 아티스트가 선택한 나머지 파일과 다릅니다.
