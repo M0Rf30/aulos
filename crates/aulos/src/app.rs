@@ -21,8 +21,8 @@ use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    MouseButton, NavigationDirection, ParentElement, Render, RenderImage, Styled, Subscription,
-    Task, Window,
+    MouseButton, NavigationDirection, ParentElement, RenderImage, Styled, Subscription, Task,
+    Window,
 };
 
 use crate::art::is_dark;
@@ -31,7 +31,9 @@ use crate::route::{History, Route};
 use crate::theme::{Accent, Palette, Theme, ThemeExt, WidthClass, dp, font};
 use crate::views::visualizer::{VisualizerEvent, VisualizerView};
 use crate::viz::Settings as VizSettings;
-use crate::widgets::{CoverCache, InputField, Slider, SliderEvent, bind_input_keys, render_menu};
+use crate::widgets::{
+    CoverCache, InputField, Slider, SliderEvent, bind_input_keys, bind_slider_keys, render_menu,
+};
 use crate::{fonts, shortcuts, views};
 
 /// What the UI thread receives: session results, and results of the app's own off-thread work.
@@ -104,6 +106,8 @@ pub struct AulosApp {
     pub seek: Entity<Slider>,
     pub volume: Entity<Slider>,
     pub visualizer: Entity<VisualizerView>,
+    /// The window's views other than the root; see `shell.rs`.
+    pub(crate) frame: crate::shell::Frame,
     /// Downloadable preset packs; not in the browser, which has no folder to unpack into.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) packs: crate::packs::Packs,
@@ -140,10 +144,21 @@ impl AulosApp {
         let pal = Palette::new(is_dark(config.theme_mode, window));
         let accent = Accent::from_cover(None, &pal);
         cx.set_global(Theme { pal, accent });
-        let start_route = Route::startup(&config.startup_page, &config.last_view);
+        cx.set_global(crate::theme::ReduceMotion(config.reduce_motion));
+        let start_route = Route::startup(
+            &config.startup_page,
+            &config.last_view,
+            config.experimental_converter,
+        );
 
-        let seek = cx.new(|_| Slider::new("seek", 4.0, accent.fill, pal.track));
-        let volume = cx.new(|_| Slider::new("volume", 4.0, accent.fill, pal.track));
+        let seek = cx.new(|_| {
+            Slider::new("seek", 4.0, accent.fill, pal.track)
+                .label(aulos_core::fl!("seek"))
+                .step(0.02)
+        });
+        let volume = cx.new(|_| {
+            Slider::new("volume", 4.0, accent.fill, pal.track).label(aulos_core::fl!("volume"))
+        });
         let visualizer = {
             let settings = VizSettings::from_config(&session.config.config);
             cx.new(|cx| VisualizerView::new(settings, pal, cx))
@@ -235,6 +250,7 @@ impl AulosApp {
             seek,
             volume,
             visualizer,
+            frame: crate::shell::Frame::new(&cx.entity().downgrade(), cx),
             #[cfg(not(target_arch = "wasm32"))]
             packs: crate::packs::Packs::new(),
             backdrop: None,
@@ -310,16 +326,31 @@ impl AulosApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A batch of nothing but position ticks that changed nothing else only moves the
+        // position: the rest of the window need not render.
+        let mut quiet = true;
+        let playing = self.session.playback.is_playing();
         for incoming in batch {
             match incoming {
                 Incoming::Session(event) => {
+                    let tick = matches!(event, SessionEvent::PlaybackTick);
                     let update = self.session.apply_session_event(event);
-                    self.run(update, cx);
+                    quiet &= tick && is_quiet(&update);
+                    self.present(update, cx);
                 }
-                Incoming::App(event) => self.apply_art(event, window, cx),
+                Incoming::App(event) => {
+                    quiet = false;
+                    self.apply_art(event, window, cx);
+                }
                 #[cfg(target_os = "linux")]
-                Incoming::Look(look) => self.apply_system_look(look, window, cx),
-                event => self.host_event(event, window, cx),
+                Incoming::Look(look) => {
+                    quiet = false;
+                    self.apply_system_look(look, window, cx);
+                }
+                event => {
+                    quiet = false;
+                    self.host_event(event, window, cx);
+                }
             }
         }
         self.sync_tray_stop_after();
@@ -328,7 +359,19 @@ impl AulosApp {
         views::tagger::pump(self, cx);
         self.sync_streams();
         self.sync_position_driver(cx);
-        cx.notify();
+        let live = self
+            .session
+            .playback
+            .current_track
+            .as_ref()
+            .is_some_and(|t| t.is_live_stream());
+        // The tag editor's thumbnail decoding is pumped above and may have changed its page.
+        let quiet = quiet && !live && self.route != Route::Tagger;
+        if quiet && playing == self.session.playback.is_playing() {
+            self.notify_position(cx);
+        } else {
+            cx.notify();
+        }
     }
 
     /// Plays audio files handed over by another app ("Open With", the command line).
@@ -350,6 +393,12 @@ impl AulosApp {
     /// Handles what the session answered with: runs the effect, takes note of the notices and
     /// refreshes what the changes touched. Every action and every event goes through here.
     pub fn run(&mut self, update: impl Into<SessionUpdate>, cx: &mut Context<Self>) {
+        self.present(update, cx);
+        cx.notify();
+    }
+
+    /// [`Self::run`] without the redraw: the caller notifies (or knows nothing needs it).
+    fn present(&mut self, update: impl Into<SessionUpdate>, cx: &mut Context<Self>) {
         let SessionUpdate {
             effect,
             notices,
@@ -402,7 +451,6 @@ impl AulosApp {
             })
             .detach();
         }
-        cx.notify();
     }
 
     /// Starts the background streams whose key appeared and stops those whose key went away.
@@ -515,13 +563,19 @@ impl Focusable for AulosApp {
     }
 }
 
-impl Render for AulosApp {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl AulosApp {
+    /// The window's root element: what the [`crate::shell::Shell`] renders.
+    pub(crate) fn render_root(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let timed = crate::framestats::enabled();
         if timed {
             crate::framestats::begin_render();
         }
         self.note_viewport(window);
+        self.release_dialog_focus(window, cx);
         for old in self
             .covers
             .take_stale()
@@ -587,7 +641,12 @@ impl Render for AulosApp {
             .child(body)
             .children(views::overlays::render(self, window, cx))
             .children(render_menu(self, window, cx))
-            .child(views::toasts::render(self, window, cx))
+            .child(
+                self.frame
+                    .toasts
+                    .clone()
+                    .cached(crate::shell::Toasts::style()),
+            )
             .into_any_element();
         if timed {
             let expanded = if self.views.expanded.open {
@@ -603,10 +662,28 @@ impl Render for AulosApp {
     }
 }
 
+/// Whether the session's answer to a tick asks for nothing: no follow-up, no notice and no
+/// change for the UI to present.
+fn is_quiet(update: &SessionUpdate) -> bool {
+    let changes = &update.changes;
+    update.effect.is_none()
+        && update.notices.is_empty()
+        && changes.covers.is_empty()
+        && !(changes.library_loaded
+            || changes.track_changed
+            || changes.cover_bytes_loaded
+            || changes.artist_photos_cleared
+            || changes.playlist_created
+            || changes.playlist_deleted)
+        && changes.artist_photos.is_empty()
+        && changes.online_icons.is_empty()
+}
+
 /// Registers the fonts and key bindings the window needs.
 pub fn setup(cx: &mut App) {
     fonts::install(cx);
     cx.set_global(crate::system_look::SystemLook::default());
     bind_input_keys(cx);
+    bind_slider_keys(cx);
     shortcuts::bind(cx);
 }
