@@ -81,6 +81,10 @@ pub struct ConvertState {
     pub dir_error: Option<String>,
     /// Queue-wide pause switch, shared with every job.
     pause: Arc<AtomicBool>,
+    /// Where the job list is kept between runs (`None`: nowhere).
+    store: Option<PathBuf>,
+    /// What the store holds, to skip writes that would change nothing.
+    saved: String,
 }
 
 impl ConvertState {
@@ -90,7 +94,69 @@ impl ConvertState {
             next_id: 0,
             dir_error: None,
             pause: Arc::new(AtomicBool::new(false)),
+            store: None,
+            saved: String::new(),
         }
+    }
+
+    /// A state that keeps its jobs in the file `path` across runs, starting
+    /// with whatever it holds: finished jobs with their results, unfinished
+    /// ones queued again (see [`Self::probe_missing`] for their sources).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn with_store(path: PathBuf) -> Self {
+        let mut state = Self::new();
+        if let Some((next_id, jobs)) = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|json| convert::queue_store::restore(&json))
+        {
+            state.next_id = next_id;
+            state.jobs = jobs
+                .into_iter()
+                .map(|job| job.with_pause_flag(Arc::clone(&state.pause)))
+                .collect();
+        }
+        state.store = Some(path);
+        state.saved = convert::queue_store::snapshot(state.next_id, &state.jobs);
+        state
+    }
+
+    /// Writes the job list to the store when it changed.
+    fn persist(&mut self) {
+        let Some(path) = &self.store else {
+            return;
+        };
+        let json = convert::queue_store::snapshot(self.next_id, &self.jobs);
+        if json == self.saved {
+            return;
+        }
+        if let Err(e) = crate::fs_atomic::write(path, json.as_bytes(), false) {
+            tracing::warn!("Could not save the converter queue: {e}");
+        }
+        self.saved = json;
+    }
+
+    /// Saves the job list now; for shutdown.
+    pub fn save_now(&mut self) {
+        self.persist();
+    }
+
+    /// Probes the jobs restored without facts about their source (the
+    /// converter page shows them in the queue).
+    pub fn probe_missing(&mut self) -> Effect<ConvertEvent> {
+        let mut probes = Vec::new();
+        for job in &self.jobs {
+            if job.state != JobState::Queued || job.source_info.is_some() {
+                continue;
+            }
+            let (id, path, kind) = (job.id, job.source.clone(), job.kind);
+            probes.push(Effect::future(async move {
+                let info = crate::task::spawn_blocking(move || SourceInfo::probe(&path, kind))
+                    .await
+                    .unwrap_or(None);
+                ConvertEvent::SourceProbed(id, info)
+            }));
+        }
+        Effect::batch(probes)
     }
 
     /// Queues one job per path (kind inferred from the file) and probes each
@@ -176,12 +242,14 @@ impl ConvertState {
             job.cancel();
         }
         self.release_idle_pause();
+        self.persist();
     }
 
     /// Drops every finished job, keeping the queued and running ones.
     pub fn clear_finished(&mut self) {
         self.jobs.retain(|j| j.state.is_active());
         convert::release_unused_sources(&self.jobs);
+        self.persist();
     }
 
     pub fn cancel(&mut self, id: JobId) {
@@ -195,6 +263,7 @@ impl ConvertState {
         if let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) {
             job.retry();
         }
+        self.persist();
     }
 
     /// Removes a job; a running one is kept (cancel it first).
@@ -203,6 +272,7 @@ impl ConvertState {
             .retain(|j| j.id != id || j.state == JobState::Running);
         convert::release_unused_sources(&self.jobs);
         self.release_idle_pause();
+        self.persist();
     }
 
     fn has_active_jobs(&self) -> bool {
@@ -256,6 +326,12 @@ impl ConvertState {
 
     /// Applies an async result.
     pub fn apply_event(&mut self, event: ConvertEvent) -> ConvertUpdate {
+        let update = self.apply_event_inner(event);
+        self.persist();
+        update
+    }
+
+    fn apply_event_inner(&mut self, event: ConvertEvent) -> ConvertUpdate {
         match event {
             ConvertEvent::ReadyToStart(Ok(settings)) => {
                 // Each job keeps the snapshot of the Start that scheduled it:

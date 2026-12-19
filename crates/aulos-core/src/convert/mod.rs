@@ -34,6 +34,7 @@ pub mod naming;
 pub mod options;
 mod output;
 pub mod pipeline;
+pub(crate) mod queue_store;
 pub mod report;
 pub mod settings;
 pub mod source;
@@ -43,6 +44,7 @@ mod transcode;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -62,7 +64,7 @@ pub use source::SourceInfo;
 pub type JobId = u64;
 
 /// What a job does with its source file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum JobKind {
     /// Straight format/sample-rate transcode of the whole source file.
     Convert,
@@ -108,7 +110,7 @@ pub enum ConvertError {
 /// no `JobSettings` at all and the UI previews it against whatever the
 /// dropdowns currently say; only a running/finished job's row reflects
 /// what it actually used.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JobSettings {
     pub format: OutputFormat,
     pub target_rate: Option<u32>,

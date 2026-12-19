@@ -214,6 +214,134 @@ impl ConvertPreset {
     }
 }
 
+/// A ready-made recipe offered next to the user's own presets. It sets the
+/// format and its quality, the rate and the channels, and leaves the other
+/// options as they are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuiltinPreset {
+    /// FLAC at the strongest compression, nothing else changed.
+    FlacArchive,
+    /// CD-compatible FLAC: 44.1 kHz, 16-bit.
+    FlacCd,
+    /// Opus 24 kbps mono: speech, audiobooks, podcasts.
+    OpusSpeech,
+    /// Opus 64 kbps: small files for a phone.
+    OpusPhone,
+    /// Opus 128 kbps: transparent for most music.
+    OpusMusic,
+    /// MP3 VBR V2 at 44.1 kHz for old players.
+    Mp3Portable,
+}
+
+impl BuiltinPreset {
+    pub const ALL: [Self; 6] = [
+        Self::FlacArchive,
+        Self::FlacCd,
+        Self::OpusSpeech,
+        Self::OpusPhone,
+        Self::OpusMusic,
+        Self::Mp3Portable,
+    ];
+
+    /// Applies the recipe to `config`.
+    pub fn apply(self, config: &mut crate::config::Config) {
+        use super::encoder::{FlacBitDepth, Mp3Mode};
+        config.convert_sample_rate = None;
+        config.convert_channels = ChannelMode::Source;
+        match self {
+            Self::FlacArchive => {
+                config.convert_format = OutputFormat::Flac;
+                config.flac_options.compression_level = 8;
+                config.flac_options.bit_depth = FlacBitDepth::Auto;
+            }
+            Self::FlacCd => {
+                config.convert_format = OutputFormat::Flac;
+                config.convert_sample_rate = Some(44_100);
+                config.flac_options.bit_depth = FlacBitDepth::Bits16;
+            }
+            Self::OpusSpeech => {
+                config.convert_format = OutputFormat::Opus;
+                config.convert_channels = ChannelMode::Mono;
+                config.lossy_options.opus_bitrate_kbps = 24;
+            }
+            Self::OpusPhone => {
+                config.convert_format = OutputFormat::Opus;
+                config.lossy_options.opus_bitrate_kbps = 64;
+            }
+            Self::OpusMusic => {
+                config.convert_format = OutputFormat::Opus;
+                config.lossy_options.opus_bitrate_kbps = 128;
+            }
+            Self::Mp3Portable => {
+                config.convert_format = OutputFormat::Mp3;
+                config.convert_sample_rate = Some(44_100);
+                config.lossy_options.mp3_mode = Mp3Mode::Vbr(2);
+            }
+        }
+    }
+}
+
+/// Why a preset list change was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PresetError {
+    /// The name is empty or only spaces.
+    EmptyName,
+    /// Another preset already has the name.
+    NameTaken,
+    /// There is no preset at that position.
+    Missing,
+}
+
+/// Saves `preset` into `list`: replaces the preset of the same name, or adds
+/// it at the end. Returns its position.
+pub fn save_preset(
+    list: &mut Vec<ConvertPreset>,
+    mut preset: ConvertPreset,
+) -> Result<usize, PresetError> {
+    preset.name = preset.name.trim().to_owned();
+    if preset.name.is_empty() {
+        return Err(PresetError::EmptyName);
+    }
+    if let Some(at) = list.iter().position(|p| p.name == preset.name) {
+        list[at] = preset;
+        Ok(at)
+    } else {
+        list.push(preset);
+        Ok(list.len() - 1)
+    }
+}
+
+/// Renames the preset at `index`.
+pub fn rename_preset(
+    list: &mut [ConvertPreset],
+    index: usize,
+    name: &str,
+) -> Result<(), PresetError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(PresetError::EmptyName);
+    }
+    if list
+        .iter()
+        .enumerate()
+        .any(|(i, p)| i != index && p.name == name)
+    {
+        return Err(PresetError::NameTaken);
+    }
+    let preset = list.get_mut(index).ok_or(PresetError::Missing)?;
+    name.clone_into(&mut preset.name);
+    Ok(())
+}
+
+/// Removes the preset at `index`.
+pub fn delete_preset(list: &mut Vec<ConvertPreset>, index: usize) -> Result<(), PresetError> {
+    if index >= list.len() {
+        return Err(PresetError::Missing);
+    }
+    list.remove(index);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,5 +382,61 @@ mod tests {
         assert_eq!(options.gain, GainMode::Scan);
         assert_eq!(options.resampler, ResamplerSetting::Best);
         assert!(options.gapless);
+    }
+
+    fn named(name: &str) -> ConvertPreset {
+        ConvertPreset::capture(name, &Config::default())
+    }
+
+    #[test]
+    fn presets_are_saved_by_name_renamed_and_deleted() {
+        let mut list = Vec::new();
+        assert_eq!(save_preset(&mut list, named(" Phone ")), Ok(0));
+        assert_eq!(list[0].name, "Phone");
+        assert_eq!(save_preset(&mut list, named("Archive")), Ok(1));
+        let mut changed = named("Phone");
+        changed.format = OutputFormat::Opus;
+        assert_eq!(save_preset(&mut list, changed), Ok(0), "same name replaces");
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].format, OutputFormat::Opus);
+        assert_eq!(
+            save_preset(&mut list, named("  ")),
+            Err(PresetError::EmptyName)
+        );
+
+        assert_eq!(
+            rename_preset(&mut list, 1, "Phone"),
+            Err(PresetError::NameTaken)
+        );
+        assert_eq!(rename_preset(&mut list, 1, "Vault"), Ok(()));
+        assert_eq!(
+            rename_preset(&mut list, 1, "Vault"),
+            Ok(()),
+            "keeping its own name is fine"
+        );
+        assert_eq!(rename_preset(&mut list, 5, "X"), Err(PresetError::Missing));
+        assert_eq!(delete_preset(&mut list, 0), Ok(()));
+        assert_eq!(list[0].name, "Vault");
+        assert_eq!(delete_preset(&mut list, 3), Err(PresetError::Missing));
+    }
+
+    #[test]
+    fn builtin_presets_set_the_quality_and_leave_the_other_options() {
+        let mut config = Config::default();
+        config.convert_options.gain = GainMode::Scan;
+        config.convert_name_pattern = "{title}".into();
+        BuiltinPreset::OpusSpeech.apply(&mut config);
+        assert_eq!(config.convert_format, OutputFormat::Opus);
+        assert_eq!(config.lossy_options.opus_bitrate_kbps, 24);
+        assert_eq!(config.convert_channels, ChannelMode::Mono);
+        assert_eq!(config.convert_options.gain, GainMode::Scan);
+        assert_eq!(config.convert_name_pattern, "{title}");
+        BuiltinPreset::FlacCd.apply(&mut config);
+        assert_eq!(config.convert_sample_rate, Some(44_100));
+        assert_eq!(
+            config.convert_channels,
+            ChannelMode::Source,
+            "earlier recipes do not linger"
+        );
     }
 }

@@ -126,6 +126,9 @@ impl Session {
             equalizer: EqualizerState::new(&config),
             artist_info: ArtistInfoState::new(),
             icons: IconState::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            convert: ConvertState::with_store(crate::paths::data_dir().join("convert-queue.json")),
+            #[cfg(target_arch = "wasm32")]
             convert: ConvertState::new(),
             tagger: TaggerState::new(),
             properties: PropertiesState::default(),
