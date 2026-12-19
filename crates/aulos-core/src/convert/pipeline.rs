@@ -312,6 +312,7 @@ fn transcode(
         flac: settings(job).flac_options,
         lossy: settings(job).lossy_options,
         dither: false,
+        ffmpeg: None,
     })?;
 
     // Frame budget for the `[start, end)` window, in source-domain frames.
@@ -940,6 +941,7 @@ mod tests {
             flac: encoder::FlacOptions::default(),
             lossy: encoder::LossyOptions::default(),
             dither: false,
+            ffmpeg: None,
         })
         .unwrap();
         let samples: Vec<f32> = (0..num_frames)
@@ -1535,7 +1537,7 @@ mod tests {
     /// `$PATH`, since CI/dev environments aren't guaranteed to have it.
     #[test]
     fn run_encodes_mp3_via_ffmpeg_when_available() {
-        if !crate::convert::ffmpeg::detect() {
+        if crate::convert::ffmpeg::detect(None).is_none() {
             eprintln!("skipping: ffmpeg not found on $PATH");
             return;
         }

@@ -245,7 +245,7 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
         ));
     }
     if config.convert_format.requires_ffmpeg() {
-        match convert::ffmpeg::cached() {
+        match convert::ffmpeg::cached(None).map(|caps| caps.is_some()) {
             Some(true) => {}
             Some(false) => {
                 let text = aulos_core::fl!(
@@ -1565,7 +1565,7 @@ fn output_card(app: &AulosApp, env: &Env, field: &InputField, full: bool) -> Div
 
     let counts = JobCounts::compute(jobs);
     let ffmpeg_blocked =
-        config.convert_format.requires_ffmpeg() && convert::ffmpeg::cached() != Some(true);
+        config.convert_format.requires_ffmpeg() && convert::ffmpeg::cached(None).is_none_or(|caps| caps.is_none());
     let ready = counts.queued > 0 && !ffmpeg_blocked;
     let summary = if counts.queued == 0 {
         aulos_core::fl!("converter-nothing-queued")

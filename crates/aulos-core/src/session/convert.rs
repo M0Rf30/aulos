@@ -249,13 +249,13 @@ impl ConvertState {
     /// is cached, and where no `ffmpeg` can run (see
     /// [`convert::ffmpeg::SUPPORTED`]).
     pub fn detect_ffmpeg() -> Effect<ConvertEvent> {
-        if !convert::ffmpeg::SUPPORTED || convert::ffmpeg::cached().is_some() {
+        if !convert::ffmpeg::SUPPORTED || convert::ffmpeg::cached(None).is_some() {
             return Effect::none();
         }
         Effect::future(async {
-            let available = crate::task::spawn_blocking(convert::ffmpeg::detect)
+            let available = crate::task::spawn_blocking(|| convert::ffmpeg::detect(None))
                 .await
-                .unwrap_or(false);
+                .is_ok_and(|caps| caps.is_some());
             ConvertEvent::FfmpegDetected(available)
         })
     }

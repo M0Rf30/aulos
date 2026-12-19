@@ -95,8 +95,8 @@ impl OutputFormat {
     }
 
     /// True for the formats with no usable pure-Rust encoder (see the
-    /// module docs) — these need `ffmpeg` on `$PATH`, checked once and
-    /// cached by [`super::ffmpeg::detect`].
+    /// module docs) — these need an `ffmpeg`, probed once and cached by
+    /// [`super::ffmpeg::detect`].
     pub fn requires_ffmpeg(self) -> bool {
         matches!(self, Self::Mp3 | Self::Aac | Self::OggVorbis | Self::Alac)
     }
@@ -333,6 +333,8 @@ pub struct SinkSpec<'a> {
     pub lossy: LossyOptions,
     /// Add TPDF dither when quantizing to a fixed-point depth.
     pub dither: bool,
+    /// The ffmpeg binary the user configured (`None`: search for one).
+    pub ffmpeg: Option<&'a Path>,
 }
 
 /// Creates the [`SampleSink`] for `spec.format` at `spec.path`.
@@ -345,7 +347,7 @@ pub fn create_sink(spec: &SinkSpec<'_>) -> Result<Box<dyn SampleSink>, ConvertEr
         ..
     } = *spec;
     if format.requires_ffmpeg() {
-        let sink = super::ffmpeg::spawn_encoder(format, path, channels, sample_rate, &spec.lossy)?;
+        let sink = super::ffmpeg::spawn_encoder(spec)?;
         return Ok(Box::new(sink));
     }
 
@@ -566,6 +568,7 @@ mod tests {
             flac: FlacOptions::default(),
             lossy: LossyOptions::default(),
             dither: false,
+            ffmpeg: None,
         }
     }
 
