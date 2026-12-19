@@ -42,6 +42,10 @@ impl AulosApp {
                 reason,
                 unauthorized,
             } => views::overlays::on_connect_failed(self, provider, reason, *unauthorized, cx),
+            SessionNotice::SubsonicScanStarted(server) => self.toast(
+                aulos_core::fl!("app-toast-scan-started", server = server.to_string()),
+                cx,
+            ),
             SessionNotice::PlaylistsImported(files) => self.toast(
                 aulos_core::fl!("app-toast-playlists-imported", count = files.len()),
                 cx,

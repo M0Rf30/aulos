@@ -1376,6 +1376,8 @@ settings-stream-bitrate-kbps = { $kbps } kb/s
 settings-stream-note = Původní přehrává každou skladbu tak, jak je uložena na serveru. S formátem nebo omezením datového toku server skladby při streamování převádí, což šetří data na pomalých nebo měřených připojeních. Při samotném omezení datového toku vybere formát server.
 settings-testing-connection = Testuje se připojení…
 settings-test-connection = Otestovat připojení
+settings-start-scan = Spustit prohledání serveru
+settings-scan-unsaved = Nejprve server uložte a připojte.
 settings-cancel = Zrušit
 settings-err-name-host = Zadejte serveru název a hostitele.
 settings-err-port = Port musí být číslo od 1 do 65535.
@@ -1569,6 +1571,7 @@ app-toast-queued =
 app-toast-open-files-failed = Tyto soubory se nepodařilo otevřít
 app-toast-playback-failed = Přehrávání se nezdařilo: { $reason }
 app-toast-action-failed = Akce se nezdařila: { $reason }
+app-toast-scan-started = { $server } prohledává své hudební složky
 app-toast-playlists-imported =
     { $count ->
         [one] Importován 1 soubor seznamu skladeb

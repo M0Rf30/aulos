@@ -242,6 +242,8 @@ pub enum ProviderEvent {
     /// The keyring password of a card reset by
     /// [`Session::reset_mpd_card`] / [`Session::reset_subsonic_card`] was read.
     CardPasswordRead(KeyringPasswords),
+    /// A server scan was requested: the server's name, or why it was not.
+    SubsonicScanRequested(Result<String, String>),
     /// An MPD server was saved or removed and its password handled in the
     /// keyring: `servers` is the new list, to adopt and re-register.
     MpdServersChanged {
@@ -322,7 +324,7 @@ impl ProvidersState {
         // is a D-Bus round trip that must not delay the first frame.
         state.register_mpd(config, None);
         let init_errors = state.register_subsonic(config, None);
-        state.register_soulseek(config);
+        state.register_soulseek(config, None);
         state.rebuild_edit_states(config, &KeyringPasswords::default());
 
         // Restore the provider that was active when the app last exited,
@@ -403,16 +405,24 @@ impl ProvidersState {
 
     /// Registers one Soulseek provider per configured orfd daemon (the browser cannot play
     /// them: it has no blocking requests to ask the daemon for a stream).
-    fn register_soulseek(&mut self, config: &Config) {
+    ///
+    /// A daemon whose API key is in the keyring waits for `keyring` (`None`
+    /// while it is still being read), as in [`Self::register_mpd`].
+    fn register_soulseek(&mut self, config: &Config, keyring: Option<&KeyringPasswords>) {
         #[cfg(not(target_arch = "wasm32"))]
         for entry in &config.soulseek_servers {
+            let mut entry = entry.clone();
+            if entry.api_key_in_keyring {
+                let Some(keyring) = keyring else { continue };
+                entry.api_key = keyring.get(&entry.id).map(str::to_owned);
+            }
             self.registry
                 .register(Arc::new(crate::provider::soulseek::SoulseekProvider::new(
-                    entry.clone(),
+                    entry,
                 )));
         }
         #[cfg(target_arch = "wasm32")]
-        let _ = config;
+        let _ = (config, keyring);
     }
 
     /// Rebuilds the settings cards' editing state (and clears their
@@ -577,6 +587,35 @@ impl ProvidersState {
         })
     }
 
+    /// Asks the server of Subsonic card `i` to rescan its music folders (the
+    /// card must be a saved, connected server; an administrator right is
+    /// usually needed). Reported as [`ProviderEvent::SubsonicScanRequested`].
+    pub fn start_subsonic_scan(&self, i: usize) -> Effect<ProviderEvent> {
+        let Some(id) = self.subsonic_edit_states.get(i).map(|s| s.id.clone()) else {
+            return Effect::none();
+        };
+        let Some(provider) = self
+            .subsonic_providers
+            .iter()
+            .find(|p| p.id() == id)
+            .map(Arc::clone)
+        else {
+            return Effect::future(async move {
+                ProviderEvent::SubsonicScanRequested(Err(crate::fl!("settings-scan-unsaved")))
+            });
+        };
+        Effect::future(async move {
+            let name = provider.name().to_owned();
+            ProviderEvent::SubsonicScanRequested(
+                provider
+                    .start_scan()
+                    .await
+                    .map(|()| name)
+                    .map_err(|e| e.to_string()),
+            )
+        })
+    }
+
     /// Show a connection-test result on its card. Returns `(name, reason)`
     /// of a Subsonic server that rejected the credentials, for the UI to
     /// ask for new ones.
@@ -600,7 +639,8 @@ impl ProvidersState {
             ProviderEvent::PasswordsResolved(_)
             | ProviderEvent::CardPasswordRead(_)
             | ProviderEvent::MpdServersChanged { .. }
-            | ProviderEvent::SubsonicServersChanged { .. } => {
+            | ProviderEvent::SubsonicServersChanged { .. }
+            | ProviderEvent::SubsonicScanRequested(_) => {
                 unreachable!("handled by Session::apply_provider_event")
             }
             ProviderEvent::SubsonicTestResult(i, result) => {
@@ -853,6 +893,13 @@ impl Session {
                     .iter()
                     .map(|e| (e.password_in_keyring, &e.id)),
             )
+            .chain(
+                self.config
+                    .config
+                    .soulseek_servers
+                    .iter()
+                    .map(|e| (e.api_key_in_keyring, &e.id)),
+            )
             .filter(|(in_keyring, _)| *in_keyring)
             .map(|(_, id)| id.clone())
             .collect();
@@ -907,6 +954,10 @@ impl Session {
                 self.config.save();
                 self.reinit_subsonic_providers(&passwords).into()
             }
+            ProviderEvent::SubsonicScanRequested(result) => SessionUpdate::notice(match result {
+                Ok(server) => super::SessionNotice::SubsonicScanStarted(server),
+                Err(reason) => super::SessionNotice::ProviderActionFailed(reason),
+            }),
             event @ (ProviderEvent::MpdTestResult(..) | ProviderEvent::SubsonicTestResult(..)) => {
                 match self.providers.apply_event(event) {
                     Some((provider, reason)) => {
@@ -927,6 +978,20 @@ impl Session {
     /// them (an MPD one is restored when it connects).
     fn passwords_resolved(&mut self, passwords: &KeyringPasswords) -> SessionUpdate {
         let mut update = SessionUpdate::none();
+        if self
+            .config
+            .config
+            .soulseek_servers
+            .iter()
+            .any(|e| e.api_key_in_keyring)
+        {
+            self.providers
+                .registry
+                .remove_by_type(ProviderType::Soulseek);
+            self.providers
+                .register_soulseek(&self.config.config, Some(passwords));
+            self.providers.rebuild_list();
+        }
         if self
             .config
             .config

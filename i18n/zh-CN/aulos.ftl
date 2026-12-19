@@ -1202,6 +1202,8 @@ settings-stream-bitrate-kbps = { $kbps } kbps
 settings-stream-note = “原始”会按服务器上存储的原样播放每首歌曲。设置格式或比特率上限后，服务器会在串流时转换歌曲，从而在慢速或计费网络下节省流量。仅设置比特率上限时，由服务器选择格式。
 settings-testing-connection = 正在测试连接…
 settings-test-connection = 测试连接
+settings-start-scan = 开始服务器扫描
+settings-scan-unsaved = 请先保存并连接服务器。
 settings-cancel = 取消
 settings-err-name-host = 请为服务器填写名称和主机。
 settings-err-port = 端口必须是 1 到 65535 之间的数字。
@@ -1389,6 +1391,7 @@ app-toast-queued =
 app-toast-open-files-failed = 无法打开这些文件
 app-toast-playback-failed = 播放失败：{ $reason }
 app-toast-action-failed = 操作失败：{ $reason }
+app-toast-scan-started = { $server } 正在扫描其音乐文件夹
 app-toast-playlists-imported =
     { $count ->
        *[other] 已导入 { $count } 个播放列表文件

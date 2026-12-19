@@ -2286,6 +2286,7 @@ mod tests {
             name: "fixture".into(),
             url: var("ORF_FIXTURE_URL"),
             api_key: Some(var("ORF_FIXTURE_KEY")),
+            api_key_in_keyring: false,
             users: vec![var("ORF_FIXTURE_USER")],
         });
         let tracks = tokio::runtime::Builder::new_current_thread()

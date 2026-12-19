@@ -1244,6 +1244,8 @@ settings-stream-bitrate-kbps = { $kbps } kbps
 settings-stream-note = „Original“ spielt jeden Titel so ab, wie er auf dem Server liegt. Mit einem Format oder einer Bitratengrenze wandelt der Server die Titel beim Streamen um, was bei langsamen oder getakteten Verbindungen Daten spart. Allein mit einer Bitratengrenze wählt der Server das Format selbst.
 settings-testing-connection = Verbindung wird getestet…
 settings-test-connection = Verbindung testen
+settings-start-scan = Serverscan starten
+settings-scan-unsaved = Speichere den Server zuerst und verbinde ihn.
 settings-cancel = Abbrechen
 settings-err-name-host = Gib dem Server einen Namen und einen Host.
 settings-err-port = Der Port muss eine Zahl zwischen 1 und 65535 sein.
@@ -1433,6 +1435,7 @@ app-toast-queued =
 app-toast-open-files-failed = Diese Dateien konnten nicht geöffnet werden
 app-toast-playback-failed = Wiedergabe fehlgeschlagen: { $reason }
 app-toast-action-failed = Aktion fehlgeschlagen: { $reason }
+app-toast-scan-started = { $server } durchsucht seine Musikordner
 app-toast-playlists-imported =
     { $count ->
         [one] 1 Playlist-Datei importiert

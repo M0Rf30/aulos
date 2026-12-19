@@ -1244,6 +1244,8 @@ settings-stream-bitrate-kbps = { $kbps } kbps
 settings-stream-note = Urigginale sona ogne canzone comme sta sarvata ncopp' ô server. Cu nu furmato o nu lìmmite 'e bitrate, 'o server cunverte 'e canzone mentre se mannano, e accussì se risparmia traffico ncopp' ê connessione lente o a cunsumo. Cu 'o sulo lìmmite 'e bitrate, 'o server sceglie 'o furmato.
 settings-testing-connection = Pruvanno 'a cunnessione…
 settings-test-connection = Pruova 'a cunnessione
+settings-start-scan = Accumenza 'a scansione d'o server
+settings-scan-unsaved = Primma salva e cunnette 'o server.
 settings-cancel = Annulla
 settings-err-name-host = Dà nu nomme e n'host ô server.
 settings-err-port = 'O puorto adda essere nu nummero tra 1 e 65535.
@@ -1433,6 +1435,7 @@ app-toast-queued =
 app-toast-open-files-failed = Nun s'è pututo arapì chilli file
 app-toast-playback-failed = Riproduzzione fallita: { $reason }
 app-toast-action-failed = Azione fallita: { $reason }
+app-toast-scan-started = { $server } sta scansiunanno 'e cartelle 'e musica soje
 app-toast-playlists-imported =
     { $count ->
         [one] Mpurtato 1 file 'e playlist

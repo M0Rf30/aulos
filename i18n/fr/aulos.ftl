@@ -1245,6 +1245,8 @@ settings-stream-bitrate-kbps = { $kbps } kbit/s
 settings-stream-note = « Original » lit chaque morceau tel qu’il est stocké sur le serveur. Avec un format ou une limite de débit, le serveur convertit les morceaux pendant la diffusion, ce qui économise des données sur les connexions lentes ou limitées. Avec une limite de débit seule, le serveur choisit le format.
 settings-testing-connection = Test de la connexion…
 settings-test-connection = Tester la connexion
+settings-start-scan = Lancer l'analyse du serveur
+settings-scan-unsaved = Enregistrez et connectez d'abord le serveur.
 settings-cancel = Annuler
 settings-err-name-host = Donnez un nom et un hôte au serveur.
 settings-err-port = Le port doit être un nombre compris entre 1 et 65535.
@@ -1434,6 +1436,7 @@ app-toast-queued =
 app-toast-open-files-failed = Impossible d’ouvrir ces fichiers
 app-toast-playback-failed = Échec de la lecture : { $reason }
 app-toast-action-failed = Échec de l’action : { $reason }
+app-toast-scan-started = { $server } analyse ses dossiers de musique
 app-toast-playlists-imported =
     { $count ->
         [one] 1 fichier de playlist importé

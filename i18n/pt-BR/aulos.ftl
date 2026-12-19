@@ -1246,6 +1246,8 @@ settings-stream-bitrate-kbps = { $kbps } kbps
 settings-stream-note = «Original» reproduz cada música como está armazenada no servidor. Com um formato ou um limite de taxa de bits, o servidor converte as músicas durante o streaming, economizando dados em conexões lentas ou limitadas. Só com um limite de taxa de bits, o servidor escolhe o formato.
 settings-testing-connection = Testando conexão…
 settings-test-connection = Testar conexão
+settings-start-scan = Iniciar varredura do servidor
+settings-scan-unsaved = Salve e conecte o servidor primeiro.
 settings-cancel = Cancelar
 settings-err-name-host = Informe um nome e um host para o servidor.
 settings-err-port = A porta deve ser um número entre 1 e 65535.
@@ -1435,6 +1437,7 @@ app-toast-queued =
 app-toast-open-files-failed = Não foi possível abrir esses arquivos
 app-toast-playback-failed = Falha na reprodução: { $reason }
 app-toast-action-failed = Falha na ação: { $reason }
+app-toast-scan-started = { $server } está varrendo suas pastas de música
 app-toast-playlists-imported =
     { $count ->
         [one] 1 arquivo de playlist importado

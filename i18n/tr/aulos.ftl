@@ -1244,6 +1244,8 @@ settings-stream-bitrate-kbps = { $kbps } kbps
 settings-stream-note = Orijinal, her şarkıyı sunucuda saklandığı haliyle oynatır. Bir biçim veya bit hızı sınırıyla sunucu şarkıları akış sırasında dönüştürür; bu, yavaş veya kotalı bağlantılarda veri tasarrufu sağlar. Yalnızca bit hızı sınırıyla biçimi sunucu seçer.
 settings-testing-connection = Bağlantı sınanıyor…
 settings-test-connection = Bağlantıyı sına
+settings-start-scan = Sunucu taramasını başlat
+settings-scan-unsaved = Önce sunucuyu kaydedip bağlanın.
 settings-cancel = İptal
 settings-err-name-host = Sunucuya bir ad ve ana makine verin.
 settings-err-port = Bağlantı noktası 1 ile 65535 arasında bir sayı olmalıdır.
@@ -1433,6 +1435,7 @@ app-toast-queued =
 app-toast-open-files-failed = Bu dosyalar açılamadı
 app-toast-playback-failed = Oynatma başarısız: { $reason }
 app-toast-action-failed = İşlem başarısız: { $reason }
+app-toast-scan-started = { $server } müzik klasörlerini tarıyor
 app-toast-playlists-imported =
     { $count ->
         [one] 1 çalma listesi dosyası içe aktarıldı

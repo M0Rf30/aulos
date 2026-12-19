@@ -1318,6 +1318,8 @@ settings-stream-bitrate-kbps = { $kbps } kbps
 settings-stream-note = Original redă fiecare melodie așa cum este stocată pe server. Cu un format sau o limită a ratei de biți, serverul convertește melodiile pe măsură ce sunt transmise, ceea ce economisește date pe conexiuni lente sau cu trafic limitat. Cu o singură limită a ratei de biți, serverul alege formatul.
 settings-testing-connection = Se testează conexiunea…
 settings-test-connection = Testează conexiunea
+settings-start-scan = Pornește scanarea serverului
+settings-scan-unsaved = Salvează și conectează mai întâi serverul.
 settings-cancel = Anulează
 settings-err-name-host = Dă serverului un nume și o gazdă.
 settings-err-port = Portul trebuie să fie un număr între 1 și 65535.
@@ -1509,6 +1511,7 @@ app-toast-queued =
 app-toast-open-files-failed = Fișierele nu au putut fi deschise
 app-toast-playback-failed = Redare eșuată: { $reason }
 app-toast-action-failed = Acțiune eșuată: { $reason }
+app-toast-scan-started = { $server } își scanează dosarele de muzică
 app-toast-playlists-imported =
     { $count ->
         [one] Un fișier de listă de redare importat

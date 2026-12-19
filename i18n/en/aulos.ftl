@@ -1244,6 +1244,8 @@ settings-stream-bitrate-kbps = { $kbps } kbps
 settings-stream-note = Original plays each song as stored on the server. With a format or a bitrate limit, the server converts songs as they stream, which saves data on slow or metered connections. With a bitrate limit alone, the server picks the format.
 settings-testing-connection = Testing connection…
 settings-test-connection = Test connection
+settings-start-scan = Start server scan
+settings-scan-unsaved = Save and connect the server first.
 settings-cancel = Cancel
 settings-err-name-host = Give the server a name and a host.
 settings-err-port = The port must be a number between 1 and 65535.
@@ -1433,6 +1435,7 @@ app-toast-queued =
 app-toast-open-files-failed = Could not open those files
 app-toast-playback-failed = Playback failed: { $reason }
 app-toast-action-failed = Action failed: { $reason }
+app-toast-scan-started = { $server } is scanning its music folders
 app-toast-playlists-imported =
     { $count ->
         [one] Imported 1 playlist file

@@ -1376,6 +1376,8 @@ settings-stream-bitrate-kbps = { $kbps } кбіт/с
 settings-stream-note = «Оригінал» відтворює кожну композицію так, як вона зберігається на сервері. Із форматом або обмеженням бітрейту сервер конвертує композиції під час потокового відтворення, що заощаджує трафік на повільних або лімітних з’єднаннях. Лише з обмеженням бітрейту формат вибирає сервер.
 settings-testing-connection = Перевірка з’єднання…
 settings-test-connection = Перевірити з’єднання
+settings-start-scan = Запустити сканування сервера
+settings-scan-unsaved = Спершу збережіть сервер і підключіться до нього.
 settings-cancel = Скасувати
 settings-err-name-host = Вкажіть назву й хост сервера.
 settings-err-port = Порт має бути числом від 1 до 65535.
@@ -1569,6 +1571,7 @@ app-toast-queued =
 app-toast-open-files-failed = Не вдалося відкрити ці файли
 app-toast-playback-failed = Помилка відтворення: { $reason }
 app-toast-action-failed = Не вдалося виконати дію: { $reason }
+app-toast-scan-started = { $server } сканує свої музичні теки
 app-toast-playlists-imported =
     { $count ->
         [one] Імпортовано 1 файл плейлиста

@@ -1244,6 +1244,8 @@ settings-stream-bitrate-kbps = { $kbps } kbps
 settings-stream-note = Η Αρχική παίζει κάθε τραγούδι όπως είναι αποθηκευμένο στον διακομιστή. Με μορφή ή όριο ρυθμού bit, ο διακομιστής μετατρέπει τα τραγούδια κατά τη ροή, εξοικονομώντας δεδομένα σε αργές ή περιορισμένες συνδέσεις. Με μόνο όριο ρυθμού bit, τη μορφή επιλέγει ο διακομιστής.
 settings-testing-connection = Δοκιμή σύνδεσης…
 settings-test-connection = Δοκιμή σύνδεσης
+settings-start-scan = Έναρξη σάρωσης διακομιστή
+settings-scan-unsaved = Αποθηκεύστε και συνδέστε πρώτα τον διακομιστή.
 settings-cancel = Ακύρωση
 settings-err-name-host = Δώστε στον διακομιστή ένα όνομα και έναν κεντρικό υπολογιστή.
 settings-err-port = Η θύρα πρέπει να είναι αριθμός από 1 έως 65535.
@@ -1433,6 +1435,7 @@ app-toast-queued =
 app-toast-open-files-failed = Δεν ήταν δυνατό το άνοιγμα αυτών των αρχείων
 app-toast-playback-failed = Η αναπαραγωγή απέτυχε: { $reason }
 app-toast-action-failed = Η ενέργεια απέτυχε: { $reason }
+app-toast-scan-started = Ο { $server } σαρώνει τους φακέλους μουσικής του
 app-toast-playlists-imported =
     { $count ->
         [one] Εισήχθη 1 αρχείο λίστας αναπαραγωγής

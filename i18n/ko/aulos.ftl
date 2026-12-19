@@ -1181,6 +1181,8 @@ settings-stream-bitrate-kbps = { $kbps } kbps
 settings-stream-note = 원본은 서버에 저장된 그대로 각 곡을 재생합니다. 형식이나 비트레이트 제한을 지정하면 서버가 스트리밍하면서 곡을 변환하므로, 느리거나 데이터 요금이 있는 연결에서 데이터를 절약할 수 있습니다. 비트레이트 제한만 지정하면 서버가 형식을 선택합니다.
 settings-testing-connection = 연결 테스트 중…
 settings-test-connection = 연결 테스트
+settings-start-scan = 서버 스캔 시작
+settings-scan-unsaved = 먼저 서버를 저장하고 연결하세요.
 settings-cancel = 취소
 settings-err-name-host = 서버 이름과 호스트를 입력하세요.
 settings-err-port = 포트는 1에서 65535 사이의 숫자여야 합니다.
@@ -1365,6 +1367,7 @@ app-toast-queued =
 app-toast-open-files-failed = 해당 파일을 열 수 없습니다
 app-toast-playback-failed = 재생 실패: { $reason }
 app-toast-action-failed = 작업 실패: { $reason }
+app-toast-scan-started = { $server }에서 음악 폴더를 스캔하는 중입니다
 app-toast-playlists-imported =
     { $count ->
        *[other] 재생목록 파일 { $count }개를 가져왔습니다

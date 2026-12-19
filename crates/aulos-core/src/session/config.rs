@@ -84,11 +84,13 @@ impl ConfigState {
         let credentials = needs_credential_check(&self.config).then(|| {
             let mpd_servers = self.config.mpd_servers.clone();
             let subsonic_servers = self.config.subsonic_servers.clone();
+            let soulseek_servers = self.config.soulseek_servers.clone();
             Effect::future(async move {
                 let updates = crate::task::spawn_blocking(move || {
                     run_credential_check(
                         &mpd_servers,
                         &subsonic_servers,
+                        &soulseek_servers,
                         crate::credentials::is_keyring_available,
                         crate::credentials::retrieve_password,
                         crate::credentials::store_password,

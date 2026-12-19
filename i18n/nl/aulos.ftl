@@ -1244,6 +1244,8 @@ settings-stream-bitrate-kbps = { $kbps } kbps
 settings-stream-note = Origineel speelt elk nummer af zoals het op de server is opgeslagen. Met een indeling of bitratelimiet converteert de server nummers tijdens het streamen, wat data bespaart op trage verbindingen of verbindingen met datalimiet. Met alleen een bitratelimiet kiest de server de indeling.
 settings-testing-connection = Verbinding testen…
 settings-test-connection = Verbinding testen
+settings-start-scan = Serverscan starten
+settings-scan-unsaved = Sla de server eerst op en verbind ermee.
 settings-cancel = Annuleren
 settings-err-name-host = Geef de server een naam en een host.
 settings-err-port = De poort moet een getal tussen 1 en 65535 zijn.
@@ -1433,6 +1435,7 @@ app-toast-queued =
 app-toast-open-files-failed = Die bestanden konden niet worden geopend
 app-toast-playback-failed = Afspelen mislukt: { $reason }
 app-toast-action-failed = Actie mislukt: { $reason }
+app-toast-scan-started = { $server } scant zijn muziekmappen
 app-toast-playlists-imported =
     { $count ->
         [one] 1 afspeellijstbestand geïmporteerd

@@ -1244,6 +1244,8 @@ settings-stream-bitrate-kbps = { $kbps } kbit/s
 settings-stream-note = Original spelar varje låt som den lagras på servern. Med ett format eller en bithastighetsgräns konverterar servern låtarna medan de strömmas, vilket sparar data på långsamma eller datamätta anslutningar. Med enbart en bithastighetsgräns väljer servern formatet.
 settings-testing-connection = Testar anslutning…
 settings-test-connection = Testa anslutning
+settings-start-scan = Starta serverskanning
+settings-scan-unsaved = Spara och anslut servern först.
 settings-cancel = Avbryt
 settings-err-name-host = Ange ett namn och en värd för servern.
 settings-err-port = Porten måste vara ett tal mellan 1 och 65535.
@@ -1433,6 +1435,7 @@ app-toast-queued =
 app-toast-open-files-failed = Kunde inte öppna filerna
 app-toast-playback-failed = Uppspelningen misslyckades: { $reason }
 app-toast-action-failed = Åtgärden misslyckades: { $reason }
+app-toast-scan-started = { $server } skannar sina musikmappar
 app-toast-playlists-imported =
     { $count ->
         [one] Importerade 1 spellistefil

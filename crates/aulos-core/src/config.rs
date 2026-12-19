@@ -95,6 +95,10 @@ pub struct SoulseekConfigEntry {
     /// The daemon's API key (`X-API-Key`); none when it runs without authentication.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<String>,
+    /// The API key lives in the system keyring (under this entry's `id`);
+    /// `api_key` stays `None` once this is set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub api_key_in_keyring: bool,
     /// Peers whose shared folders make up the library (each folder is an album).
     #[serde(default)]
     pub users: Vec<String>,
@@ -107,6 +111,7 @@ impl std::fmt::Debug for SoulseekConfigEntry {
             .field("name", &self.name)
             .field("url", &self.url)
             .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
+            .field("api_key_in_keyring", &self.api_key_in_keyring)
             .field("users", &self.users)
             .finish()
     }
