@@ -13,9 +13,9 @@ use mpd_client::Client;
 use mpd_client::client::{ConnectWithPasswordError, ConnectionEvents};
 use mpd_client::commands::{
     self, AddToPlaylist, ClearPlaylist, Command, Crossfade, CurrentSong, DeletePlaylist,
-    GetPlaylist, GetPlaylists, List, ReplayGainMode, SaveQueueAsPlaylist, SetRandom, SetRepeat,
-    SetReplayGainMode, SetSingle, SingleMode, Status, StickerDelete, StickerFind, StickerGet,
-    StickerSet, Update,
+    GetPlaylist, GetPlaylists, List, ListAllIn, ReplayGainMode, SaveQueueAsPlaylist, SetRandom,
+    SetRepeat, SetReplayGainMode, SetSingle, SingleMode, Status, StickerDelete, StickerFind,
+    StickerGet, StickerSet, Update,
 };
 use mpd_client::protocol::command::Command as RawCommand;
 use mpd_client::protocol::response::Frame;
@@ -24,13 +24,82 @@ use mpd_client::tag::Tag;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tokio::net::TcpStream;
+use tokio::sync::Notify;
 
 /// Upper bound for the whole connect sequence (TCP, greeting, password).
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Upper bound for one ordinary command. A server that accepted the command
+/// and went silent (suspended laptop on the other end, dropped Wi-Fi) would
+/// otherwise block the caller for as long as the kernel keeps the socket.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Upper bound for a command that streams the whole database (`listallinfo`):
+/// on a large library over a slow link this legitimately takes a while.
+const BULK_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// Idle time before the kernel starts probing a quiet MPD socket. The idle
+/// connection sits silent for hours, so without probes a half-open link (NAT
+/// entry expired, peer gone) is never noticed and the library appears frozen.
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(30);
+/// Interval between keepalive probes.
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
+/// How long written data may stay unacknowledged before the kernel drops the
+/// connection (Linux/Android `TCP_USER_TIMEOUT`).
+const USER_TIMEOUT: Duration = Duration::from_secs(45);
+
+/// Songs per `find` when resolving favorites: keeps each filter expression
+/// well below MPD's command-length limit.
+const FAVORITES_CHUNK: usize = 50;
+
+/// Album name of songs that carry no Album tag.
+const UNKNOWN_ALBUM: &str = "Unknown Album";
+
+/// Per-provider "the command connection broke, reconnect" signal. The idle
+/// stream waits on it next to its own events, so a command link that died
+/// while the idle link is still fine (or the other way round) is repaired by
+/// the same reconnect loop. `Notify` keeps one permit: a request that lands
+/// while the loop is busy is not lost.
+pub(super) fn reconnect_signal(provider_id: &str) -> Arc<Notify> {
+    static SIGNALS: LazyLock<std::sync::Mutex<HashMap<String, Arc<Notify>>>> =
+        LazyLock::new(Default::default);
+    let mut map = SIGNALS.lock().unwrap_or_else(|e| e.into_inner());
+    Arc::clone(map.entry(provider_id.to_owned()).or_default())
+}
+
+/// Whether a failed command means the connection itself is gone (as opposed
+/// to MPD rejecting the one command).
+pub(super) fn link_is_gone(e: &mpd_client::client::CommandError) -> bool {
+    use mpd_client::client::CommandError;
+    matches!(
+        e,
+        CommandError::ConnectionClosed | CommandError::Protocol(_)
+    )
+}
+
+/// TCP options for an MPD socket: keepalive and user timeout so dead links
+/// are detected by the kernel, `TCP_NODELAY` so tiny commands are not held
+/// back. Failures are logged, not fatal: the connection works without them.
+fn configure_socket(stream: &TcpStream) {
+    let sock = socket2::SockRef::from(stream);
+    let keepalive = socket2::TcpKeepalive::new()
+        .with_time(KEEPALIVE_IDLE)
+        .with_interval(KEEPALIVE_INTERVAL);
+    if let Err(e) = sock.set_tcp_keepalive(&keepalive) {
+        tracing::warn!("MPD: could not enable TCP keepalive: {e}");
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    if let Err(e) = sock.set_tcp_user_timeout(Some(USER_TIMEOUT)) {
+        tracing::warn!("MPD: could not set TCP user timeout: {e}");
+    }
+    if let Err(e) = stream.set_nodelay(true) {
+        tracing::warn!("MPD: could not set TCP_NODELAY: {e}");
+    }
+}
 
 /// Filter-expression construction. `mpd_client::filter::Filter` escaped
 /// values incorrectly before elomatreb/mpd_client#27 (`"` broke the command,
@@ -42,9 +111,6 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// `mpd_protocol::command::Command::argument` then applies the normal
 /// *argument-level* escaping. See the `filter_expr` tests for the exact wire
 /// bytes.
-/// Album name of songs that carry no Album tag.
-const UNKNOWN_ALBUM: &str = "Unknown Album";
-
 mod filter_expr {
     /// Filter-level escaping for a value embedded in a filter expression.
     /// Order matters: backslashes must be doubled before quotes are
@@ -63,10 +129,10 @@ mod filter_expr {
         format!("({tag} contains \"{}\")", escape_value(value))
     }
 
-    /// `((a) AND (b) AND ...)`. `parts` are expected to already be
+    /// `((a) OR (b) OR ...)`. `parts` are expected to already be
     /// parenthesized (e.g. produced by [`eq`] or [`contains`]).
-    pub(super) fn and(parts: &[String]) -> String {
-        format!("({})", parts.join(" AND "))
+    pub(super) fn or(parts: &[String]) -> String {
+        format!("({})", parts.join(" OR "))
     }
 }
 
@@ -156,35 +222,6 @@ impl Command for GetVolume {
                     .map_err(|_| responses::TypedResponseError::invalid_value("volume", value))
             })
             .transpose()
-    }
-}
-
-/// `list Album <filterexpr>` sent with a filter expression built by
-/// [`filter_expr`] — replacement for `mpd_client::commands::List::filter`
-/// + `mpd_client::filter::Filter` (see `filter_expr` module docs).
-struct ListAlbumFiltered(String);
-
-impl Command for ListAlbumFiltered {
-    type Response = Vec<String>;
-
-    fn command(&self) -> RawCommand {
-        RawCommand::new("list")
-            .argument("Album")
-            .argument(self.0.as_str())
-    }
-
-    fn response(self, frame: Frame) -> Result<Self::Response, responses::TypedResponseError> {
-        let mut out = Vec::with_capacity(frame.fields_len());
-        for (key, value) in frame {
-            if &*key != "Album" {
-                return Err(responses::TypedResponseError::unexpected_field(
-                    "Album",
-                    key.as_ref(),
-                ));
-            }
-            out.push(value);
-        }
-        Ok(out)
     }
 }
 
@@ -322,6 +359,7 @@ impl MpdProvider {
             let stream = TcpStream::connect((bare_host, port))
                 .await
                 .map_err(|e| ProviderError::NotConnected(format!("TCP connect to {addr}: {e}")))?;
+            configure_socket(&stream);
             Client::connect_with_password_opt(stream, password)
                 .await
                 .map_err(|e| match e {
@@ -376,13 +414,18 @@ impl MpdProvider {
         // Sticker support: `commands` lists `sticker` only when MPD has a
         // sticker database. Older servers without `commands` permission are
         // treated as unsupported.
-        let stickers_ok = match client.command(AvailableCommands).await {
-            Ok(cmds) => cmds.iter().any(|c| c == "sticker"),
-            Err(e) => {
-                tracing::warn!("MPD `commands` failed, assuming no stickers: {e}");
-                false
-            }
-        };
+        let stickers_ok =
+            match crate::task::timeout(COMMAND_TIMEOUT, client.command(AvailableCommands)).await {
+                Ok(Ok(cmds)) => cmds.iter().any(|c| c == "sticker"),
+                Ok(Err(e)) => {
+                    tracing::warn!("MPD `commands` failed, assuming no stickers: {e}");
+                    false
+                }
+                Err(_) => {
+                    tracing::warn!("MPD `commands` timed out, assuming no stickers");
+                    false
+                }
+            };
         self.stickers_supported
             .store(stickers_ok, Ordering::Relaxed);
         tracing::info!("MPD sticker support: {stickers_ok}");
@@ -402,6 +445,62 @@ impl MpdProvider {
             .lock()
             .clone()
             .ok_or_else(|| ProviderError::NotConnected("Not connected to MPD".into()))
+    }
+
+    /// Run `cmd` on `client` within `limit`. A timeout or a dead link means
+    /// the connection can no longer be trusted: it is dropped from the
+    /// provider and the idle stream is asked to reconnect, so the next call
+    /// fails fast with `NotConnected` instead of hanging again. A timeout is
+    /// reported as [`CommandError::ConnectionClosed`] (the link is closed
+    /// from this side).
+    ///
+    /// [`CommandError::ConnectionClosed`]: mpd_client::client::CommandError::ConnectionClosed
+    async fn run<C: Command>(
+        &self,
+        client: &Client,
+        limit: Duration,
+        cmd: C,
+    ) -> Result<C::Response, mpd_client::client::CommandError> {
+        match crate::task::timeout(limit, client.command(cmd)).await {
+            Ok(Ok(response)) => Ok(response),
+            Ok(Err(e)) => {
+                if link_is_gone(&e) {
+                    self.link_lost(&e.to_string());
+                }
+                Err(e)
+            }
+            Err(_) => {
+                self.link_lost(&format!("no answer within {} s", limit.as_secs()));
+                Err(mpd_client::client::CommandError::ConnectionClosed)
+            }
+        }
+    }
+
+    /// [`run`](Self::run) on the current command connection, with the error
+    /// labeled by `op`.
+    async fn exec_within<C: Command>(
+        &self,
+        limit: Duration,
+        op: &str,
+        cmd: C,
+    ) -> Result<C::Response, ProviderError> {
+        let client = self.get_client()?;
+        self.run(&client, limit, cmd).await.map_err(mpd_err(op))
+    }
+
+    /// [`exec_within`](Self::exec_within) with the ordinary command timeout.
+    async fn exec<C: Command>(&self, op: &str, cmd: C) -> Result<C::Response, ProviderError> {
+        self.exec_within(COMMAND_TIMEOUT, op, cmd).await
+    }
+
+    /// Forget the command connection and ask the idle stream to reconnect.
+    fn link_lost(&self, why: &str) {
+        tracing::warn!(
+            "MPD provider '{}': command connection lost ({why})",
+            self.config.id
+        );
+        *self.client.lock() = None;
+        reconnect_signal(&self.config.id).notify_one();
     }
 
     /// Get the `Client` for use in the `MpdBackend` (public for player module).
@@ -425,164 +524,59 @@ impl MpdProvider {
         &self.config.host
     }
 
-    /// Get the full list of unique album names from MPD. An empty name
-    /// stands for the songs without an Album tag.
+    /// Every album of the server, built from ONE `listallinfo` pass: the
+    /// whole library arrives in a single response instead of one `find` per
+    /// album (thousands of round trips on a large library), and an album
+    /// cannot disappear between a name listing and its lookup.
     ///
-    /// This is a single fast command (`list album`). The returned names
-    /// can then be chunked and passed to [`browse_albums_batch`] for
-    /// incremental loading.
-    pub async fn list_album_names(&self) -> Result<Vec<String>, ProviderError> {
-        let client = self.get_client()?;
-        let album_list = client
-            .command(List::new(Tag::Album))
-            .await
-            .map_err(mpd_err("list album"))?;
-
-        // The empty name stands for the songs with no Album tag; it is kept so
-        // they are fetched too (`find (Album == "")`) and grouped under
-        // "Unknown Album" like `song_to_track` names them.
-        Ok(album_list.into_iter().collect())
-    }
-
-    /// Fetch full album details (with songs) for a batch of album names.
-    ///
-    /// Returns a `Vec<Album>` built by issuing one `find album "<name>"`
-    /// per album name. This is the building block for incremental library
-    /// loading — call with a chunk of 20-50 album names at a time.
-    pub async fn browse_albums_batch(
-        &self,
-        album_names: &[String],
-    ) -> Result<Vec<Album>, ProviderError> {
-        let client = self.get_client()?;
-        let mut albums = Vec::with_capacity(album_names.len());
-        let mut failed = 0usize;
-        let mut last_error = None;
-
-        for album_name in album_names {
-            let expr = filter_expr::eq("Album", album_name);
-            let songs = match client.command(FilterQuery::find(expr)).await {
-                Ok(songs) => songs,
-                // The link itself is gone: every remaining album would fail
-                // the same way, and returning `Ok` with what was gathered so
-                // far would present a truncated library as complete.
-                Err(
-                    e @ (mpd_client::client::CommandError::ConnectionClosed
-                    | mpd_client::client::CommandError::Protocol(_)),
-                ) => return Err(mpd_err("find album")(e)),
-                // Per-item failure (e.g. the server rejects this one name):
-                // skip the album, keep the rest.
-                Err(e) => {
-                    tracing::warn!("MPD find failed for album {album_name:?}: {e}");
-                    failed += 1;
-                    last_error = Some(e);
-                    continue;
-                }
-            };
-
-            if songs.is_empty() {
-                continue;
-            }
-
-            // `find album` matches purely on title: same-titled albums by
-            // different artists (e.g. "Greatest Hits") would otherwise be
-            // merged into one Album mixing unrelated tracks. Split by album
-            // artist first, same disambiguation `browse_artists()` uses.
-            let mut by_artist: HashMap<String, Vec<Track>> = HashMap::new();
-            for song in &songs {
-                let track = song_to_track(&self.provider_id, song);
-                by_artist
-                    .entry(track.album_artist.clone())
-                    .or_default()
-                    .push(track);
-            }
-
-            for (_, mut tracks) in by_artist {
-                Track::sort_by_disc_and_track(&mut tracks);
-                let cover_source = tracks
-                    .first()
-                    .map(|t| CoverSource::MpdAlbumArt(t.source_uri.clone()));
-                let name = if album_name.is_empty() {
-                    UNKNOWN_ALBUM.to_owned()
-                } else {
-                    album_name.clone()
-                };
-                albums.push(Album::from_tracks(name, tracks, cover_source));
-            }
-        }
-
-        // Partial results are fine when only some names failed; if every
-        // lookup failed the batch carries no information, so report it.
-        if let Some(e) = last_error
-            && failed == album_names.len()
-        {
-            return Err(mpd_err("find album")(e));
-        }
-
-        Ok(albums)
+    /// Albums are told apart by (name, album artist): same-titled albums by
+    /// different artists (e.g. "Greatest Hits") stay separate. Songs without
+    /// an Album tag are grouped under "Unknown Album" per album artist.
+    pub async fn browse_albums_listing(&self) -> Result<Vec<Album>, ProviderError> {
+        let songs = self
+            .exec_within(BULK_TIMEOUT, "listallinfo", ListAllIn::root())
+            .await?;
+        Ok(albums_from_songs(&self.provider_id, &songs))
     }
 
     /// Query MPD status.
     pub async fn status(&self) -> Result<responses::Status, ProviderError> {
-        let client = self.get_client()?;
-        client.command(Status).await.map_err(mpd_err("status"))
+        self.exec("status", Status).await
     }
 
     /// Query current song (async).
     pub async fn current_song_async(
         &self,
     ) -> Result<Option<responses::SongInQueue>, ProviderError> {
-        let client = self.get_client()?;
-        client
-            .command(CurrentSong)
-            .await
-            .map_err(mpd_err("currentsong"))
+        self.exec("currentsong", CurrentSong).await
     }
 
     // --- MPD state control methods (Tasks 56-59) ---
 
     /// Send `random 0/1` to MPD.
     pub async fn send_random(&self, enabled: bool) -> Result<(), ProviderError> {
-        let client = self.get_client()?;
-        client
-            .command(SetRandom(enabled))
-            .await
-            .map_err(mpd_err("random"))
+        self.exec("random", SetRandom(enabled)).await
     }
 
     /// Send `repeat 0/1` to MPD.
     pub async fn send_repeat(&self, enabled: bool) -> Result<(), ProviderError> {
-        let client = self.get_client()?;
-        client
-            .command(SetRepeat(enabled))
-            .await
-            .map_err(mpd_err("repeat"))
+        self.exec("repeat", SetRepeat(enabled)).await
     }
 
     /// Send `single 0/1/oneshot` to MPD.
     pub async fn send_single(&self, mode: SingleMode) -> Result<(), ProviderError> {
-        let client = self.get_client()?;
-        client
-            .command(SetSingle(mode))
-            .await
-            .map_err(mpd_err("single"))
+        self.exec("single", SetSingle(mode)).await
     }
 
     /// Send `crossfade <seconds>` to MPD.
     pub async fn send_crossfade(&self, seconds: u64) -> Result<(), ProviderError> {
-        let client = self.get_client()?;
-        client
-            .command(Crossfade(Duration::from_secs(seconds)))
+        self.exec("crossfade", Crossfade(Duration::from_secs(seconds)))
             .await
-            .map_err(mpd_err("crossfade"))
     }
 
     /// Send `replay_gain_mode` to MPD.
     pub async fn send_replay_gain_mode(&self, mode: ReplayGainMode) -> Result<(), ProviderError> {
-        let client = self.get_client()?;
-        client
-            .command(SetReplayGainMode(mode))
-            .await
-            .map_err(mpd_err("replay_gain_mode"))
+        self.exec("replay_gain_mode", SetReplayGainMode(mode)).await
     }
 
     /// Whether MPD sticker support was detected on connect.
@@ -600,6 +594,52 @@ impl MpdProvider {
             ))
         }
     }
+}
+
+/// Group listed songs into albums by (album name, album artist), sorted by
+/// name then artist. The cover source is the first track in disc/track order.
+fn albums_from_songs(provider_id: &Arc<str>, songs: &[responses::Song]) -> Vec<Album> {
+    let mut groups: HashMap<(String, String), Vec<Track>> = HashMap::new();
+    for song in songs {
+        let track = song_to_track(provider_id, song);
+        groups
+            .entry((track.album.clone(), track.album_artist.clone()))
+            .or_default()
+            .push(track);
+    }
+    let mut albums: Vec<Album> = groups
+        .into_iter()
+        .map(|((name, _), mut tracks)| {
+            Track::sort_by_disc_and_track(&mut tracks);
+            let cover_source = tracks
+                .first()
+                .map(|t| CoverSource::MpdAlbumArt(t.source_uri.clone()));
+            Album::from_tracks(name, tracks, cover_source)
+        })
+        .collect();
+    albums.sort_by(|a, b| a.name.cmp(&b.name).then(a.artist.cmp(&b.artist)));
+    albums
+}
+
+/// Group albums under their album artist (the artist view of the very same
+/// albums the library shows, so the two can never disagree).
+fn artists_from_albums(albums: Vec<Album>) -> Vec<Artist> {
+    let mut by_artist: HashMap<String, Vec<Arc<Album>>> = HashMap::new();
+    for album in albums {
+        by_artist
+            .entry(album.artist.clone())
+            .or_default()
+            .push(Arc::new(album));
+    }
+    let mut artists: Vec<Artist> = by_artist
+        .into_iter()
+        .map(|(name, mut albums)| {
+            albums.sort_by_key(|a| a.year);
+            Artist::new(name, albums)
+        })
+        .collect();
+    artists.sort_by(|a, b| a.name.cmp(&b.name));
+    artists
 }
 
 /// Convert an `mpd_client` `Song` to our `Track` model.
@@ -860,87 +900,20 @@ impl MusicProvider for MpdProvider {
 
     #[tracing::instrument(skip(self), level = "debug")]
     async fn browse_albums(&self) -> Result<Vec<Album>, ProviderError> {
-        let names = self.list_album_names().await?;
-        let mut albums = self.browse_albums_batch(&names).await?;
-        albums.sort_by(|a, b| a.name.cmp(&b.name).then(a.artist.cmp(&b.artist)));
-        Ok(albums)
+        self.browse_albums_listing().await
     }
 
     #[tracing::instrument(skip(self), level = "debug")]
     async fn browse_artists(&self) -> Result<Vec<Artist>, ProviderError> {
-        let client = self.get_client()?;
-
-        let artist_list = client
-            .command(List::new(Tag::AlbumArtist))
-            .await
-            .map_err(mpd_err("list albumartist"))?;
-
-        let artist_names: Vec<String> = artist_list.into_iter().collect();
-        let mut artists = Vec::new();
-
-        for artist_name in &artist_names {
-            if artist_name.is_empty() {
-                continue;
-            }
-
-            // Get albums for this artist
-            let expr = filter_expr::eq("AlbumArtist", artist_name);
-            let album_list = client
-                .command(ListAlbumFiltered(expr))
-                .await
-                .map_err(mpd_err("list album"))?;
-
-            let album_names: Vec<String> = album_list.into_iter().collect();
-            let mut artist_albums = Vec::new();
-
-            for album_name in &album_names {
-                if album_name.is_empty() {
-                    continue;
-                }
-
-                let expr = filter_expr::and(&[
-                    filter_expr::eq("Album", album_name),
-                    filter_expr::eq("AlbumArtist", artist_name),
-                ]);
-                let songs = client
-                    .command(FilterQuery::find(expr))
-                    .await
-                    .map_err(mpd_err("find"))?;
-
-                let mut tracks: Vec<Track> = songs
-                    .iter()
-                    .map(|s| song_to_track(&self.provider_id, s))
-                    .collect();
-                Track::sort_by_disc_and_track(&mut tracks);
-
-                let cover_source = tracks
-                    .first()
-                    .map(|t| CoverSource::MpdAlbumArt(t.source_uri.clone()));
-
-                let mut album = Album::from_tracks(album_name.clone(), tracks, cover_source);
-                album.artist = artist_name.clone();
-                album.refresh_derived();
-                artist_albums.push(Arc::new(album));
-            }
-
-            artist_albums.sort_by_key(|a| a.year);
-
-            artists.push(Artist::new(artist_name.clone(), artist_albums));
-        }
-
-        artists.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(artists)
+        Ok(artists_from_albums(self.browse_albums_listing().await?))
     }
 
     #[tracing::instrument(skip(self), level = "debug")]
     async fn browse_tracks(&self) -> Result<Vec<Track>, ProviderError> {
-        let client = self.get_client()?;
-
-        // Use listallinfo to get all songs from the root
-        let songs = client
-            .command(commands::ListAllIn::root())
-            .await
-            .map_err(mpd_err("listallinfo"))?;
+        // `listallinfo` returns every song from the root.
+        let songs = self
+            .exec_within(BULK_TIMEOUT, "listallinfo", ListAllIn::root())
+            .await?;
 
         let mut tracks: Vec<Track> = songs
             .iter()
@@ -952,16 +925,10 @@ impl MusicProvider for MpdProvider {
 
     #[tracing::instrument(skip(self), level = "debug")]
     async fn search(&self, query: &str) -> Result<Vec<Track>, ProviderError> {
-        let query_owned = query.to_string();
-        let client = self.get_client()?;
-
         // `any contains` searches every tag; `search` (unlike `find`)
         // matches case-insensitively.
-        let expr = filter_expr::contains("any", &query_owned);
-        let songs = client
-            .command(FilterQuery::search(expr))
-            .await
-            .map_err(mpd_err("search"))?;
+        let expr = filter_expr::contains("any", query);
+        let songs = self.exec("search", FilterQuery::search(expr)).await?;
 
         let tracks: Vec<Track> = songs
             .iter()
@@ -979,11 +946,15 @@ impl MusicProvider for MpdProvider {
             None => return Ok(None),
         };
 
-        match client.album_art(uri).await {
-            Ok(Some((data, _mime))) => Ok(Some(data.to_vec())),
-            Ok(None) => Ok(None),
-            Err(e) => {
+        match crate::task::timeout(COMMAND_TIMEOUT, client.album_art(uri)).await {
+            Ok(Ok(Some((data, _mime)))) => Ok(Some(data.to_vec())),
+            Ok(Ok(None)) => Ok(None),
+            Ok(Err(e)) => {
                 tracing::warn!("Failed to get MPD album art for {uri}: {e}");
+                Ok(None)
+            }
+            Err(_) => {
+                tracing::warn!("MPD album art for {uri} timed out");
                 Ok(None)
             }
         }
@@ -1003,39 +974,28 @@ impl MusicProvider for MpdProvider {
         track: &Track,
     ) -> Result<Option<crate::library::tech_info::TechInfo>, ProviderError> {
         let uri = track.source_uri.clone();
-        let client = self.get_client()?;
 
         // The playing song carries a decoded `Format` and the only
         // moment MPD reports a bitrate; any other song is looked up in
         // the database.
-        let current = client
-            .command(CurrentSong)
-            .await
-            .map_err(mpd_err("currentsong"))?
+        let current = self
+            .exec("currentsong", CurrentSong)
+            .await?
             .filter(|queued| queued.song.url == uri);
         if let Some(queued) = current {
-            let bitrate = client
-                .command(Status)
-                .await
-                .map_err(mpd_err("status"))?
-                .bitrate;
+            let bitrate = self.exec("status", Status).await?.bitrate;
             return Ok(Some(song_to_tech_info(&queued.song, bitrate)));
         }
 
-        let found = client
-            .command(FilterQuery::find(filter_expr::eq("file", &uri)))
-            .await
-            .map_err(mpd_err("find"))?;
+        let found = self
+            .exec("find", FilterQuery::find(filter_expr::eq("file", &uri)))
+            .await?;
         Ok(found.first().map(|song| song_to_tech_info(song, None)))
     }
 
     #[tracing::instrument(skip(self), level = "debug")]
     async fn sync_library(&self, _progress: Arc<ScanProgress>) -> Result<usize, ProviderError> {
-        let client = self.get_client()?;
-        client
-            .command(Update::new())
-            .await
-            .map_err(mpd_err("update"))?;
+        self.exec("update", Update::new()).await?;
         Ok(0)
     }
 
@@ -1043,11 +1003,7 @@ impl MusicProvider for MpdProvider {
 
     #[tracing::instrument(skip(self), level = "debug")]
     async fn list_playlists(&self) -> Result<Vec<Playlist>, ProviderError> {
-        let client = self.get_client()?;
-        let playlists = client
-            .command(GetPlaylists)
-            .await
-            .map_err(mpd_err("listplaylists"))?;
+        let playlists = self.exec("listplaylists", GetPlaylists).await?;
 
         Ok(playlists
             .into_iter()
@@ -1064,11 +1020,9 @@ impl MusicProvider for MpdProvider {
     #[tracing::instrument(skip(self), level = "debug")]
     async fn get_playlist(&self, id: &str) -> Result<Playlist, ProviderError> {
         let id_owned = id.to_string();
-        let client = self.get_client()?;
-        let songs = client
-            .command(GetPlaylist(&id_owned))
-            .await
-            .map_err(mpd_err("listplaylistinfo"))?;
+        let songs = self
+            .exec("listplaylistinfo", GetPlaylist(&id_owned))
+            .await?;
 
         let tracks: Vec<Track> = songs
             .iter()
@@ -1089,7 +1043,6 @@ impl MusicProvider for MpdProvider {
     #[tracing::instrument(skip(self), level = "debug")]
     async fn create_playlist(&self, name: &str) -> Result<Playlist, ProviderError> {
         let name_owned = name.to_string();
-        let client = self.get_client()?;
         // MPD's `playlistclear` only clears an *existing* stored
         // playlist — it does not reliably create one. `save` creates
         // the playlist (as a snapshot of the live queue, which is left
@@ -1098,14 +1051,11 @@ impl MusicProvider for MpdProvider {
         // was in the queue. If the clear fails, best-effort delete the
         // playlist `save` just created so we don't leave a non-empty
         // one behind.
-        client
-            .command(SaveQueueAsPlaylist(&name_owned))
-            .await
-            .map_err(mpd_err("save"))?;
+        self.exec("save", SaveQueueAsPlaylist(&name_owned)).await?;
 
-        if let Err(e) = client.command(ClearPlaylist(&name_owned)).await {
-            let _ = client.command(DeletePlaylist(&name_owned)).await;
-            return Err(mpd_err("playlistclear")(e));
+        if let Err(e) = self.exec("playlistclear", ClearPlaylist(&name_owned)).await {
+            let _ = self.exec("rm", DeletePlaylist(&name_owned)).await;
+            return Err(e);
         }
 
         Ok(Playlist {
@@ -1120,22 +1070,18 @@ impl MusicProvider for MpdProvider {
     #[tracing::instrument(skip(self), level = "debug")]
     async fn delete_playlist(&self, id: &str) -> Result<(), ProviderError> {
         let id_owned = id.to_string();
-        let client = self.get_client()?;
-        client
-            .command(DeletePlaylist(&id_owned))
-            .await
-            .map_err(mpd_err("rm"))
+        self.exec("rm", DeletePlaylist(&id_owned)).await
     }
 
     #[tracing::instrument(skip(self), level = "debug")]
     async fn rename_playlist(&self, id: &str, new_name: &str) -> Result<(), ProviderError> {
         let id_owned = id.to_string();
         let new_name_owned = new_name.to_string();
-        let client = self.get_client()?;
-        client
-            .command(commands::RenamePlaylist::new(&id_owned, &new_name_owned))
-            .await
-            .map_err(mpd_err("rename"))
+        self.exec(
+            "rename",
+            commands::RenamePlaylist::new(&id_owned, &new_name_owned),
+        )
+        .await
     }
 
     #[tracing::instrument(skip(self), level = "debug")]
@@ -1146,12 +1092,9 @@ impl MusicProvider for MpdProvider {
     ) -> Result<(), ProviderError> {
         let playlist_owned = playlist_id.to_string();
         let uris: Vec<String> = track_ids.to_vec();
-        let client = self.get_client()?;
         for uri in &uris {
-            client
-                .command(AddToPlaylist::new(&playlist_owned, uri))
-                .await
-                .map_err(mpd_err("playlistadd"))?;
+            self.exec("playlistadd", AddToPlaylist::new(&playlist_owned, uri))
+                .await?;
         }
         Ok(())
     }
@@ -1163,11 +1106,11 @@ impl MusicProvider for MpdProvider {
         index: usize,
     ) -> Result<(), ProviderError> {
         let playlist = playlist_id.to_string();
-        let client = self.get_client()?;
-        client
-            .command(commands::RemoveFromPlaylist::position(&playlist, index))
-            .await
-            .map_err(mpd_err("playlistdelete"))
+        self.exec(
+            "playlistdelete",
+            commands::RemoveFromPlaylist::position(&playlist, index),
+        )
+        .await
     }
 
     #[tracing::instrument(skip(self), level = "debug")]
@@ -1178,11 +1121,11 @@ impl MusicProvider for MpdProvider {
         to: usize,
     ) -> Result<(), ProviderError> {
         let playlist = playlist_id.to_string();
-        let client = self.get_client()?;
-        client
-            .command(commands::MoveInPlaylist::new(&playlist, from, to))
-            .await
-            .map_err(mpd_err("playlistmove"))
+        self.exec(
+            "playlistmove",
+            commands::MoveInPlaylist::new(&playlist, from, to),
+        )
+        .await
     }
 
     // --- Favorites and ratings via stickers (Tasks 52-53) ---
@@ -1192,7 +1135,10 @@ impl MusicProvider for MpdProvider {
         let uri = track_id.to_string();
         let client = self.get_client()?;
         // Check current favorite state
-        let is_fav = match client.command(StickerGet::new(&uri, "favorite")).await {
+        let is_fav = match self
+            .run(&client, COMMAND_TIMEOUT, StickerGet::new(&uri, "favorite"))
+            .await
+        {
             Ok(s) => s.value == "1",
             Err(e) if is_no_such_sticker(&e) => false,
             Err(e) => return Err(mpd_err("sticker get favorite")(e)),
@@ -1200,16 +1146,22 @@ impl MusicProvider for MpdProvider {
 
         if is_fav {
             // Remove favorite sticker
-            client
-                .command(StickerDelete::new(&uri, "favorite"))
-                .await
-                .map_err(mpd_err("sticker delete favorite"))?;
+            self.run(
+                &client,
+                COMMAND_TIMEOUT,
+                StickerDelete::new(&uri, "favorite"),
+            )
+            .await
+            .map_err(mpd_err("sticker delete favorite"))?;
             Ok(false)
         } else {
-            client
-                .command(StickerSet::new(&uri, "favorite", "1"))
-                .await
-                .map_err(mpd_err("sticker set favorite"))?;
+            self.run(
+                &client,
+                COMMAND_TIMEOUT,
+                StickerSet::new(&uri, "favorite", "1"),
+            )
+            .await
+            .map_err(mpd_err("sticker set favorite"))?;
             Ok(true)
         }
     }
@@ -1220,7 +1172,10 @@ impl MusicProvider for MpdProvider {
         }
         let uri = track_id.to_string();
         let client = self.get_client()?;
-        match client.command(StickerGet::new(&uri, "favorite")).await {
+        match self
+            .run(&client, COMMAND_TIMEOUT, StickerGet::new(&uri, "favorite"))
+            .await
+        {
             Ok(s) => Ok(s.value == "1"),
             Err(_) => Ok(false),
         }
@@ -1232,7 +1187,10 @@ impl MusicProvider for MpdProvider {
         let client = self.get_client()?;
         if rating == 0 {
             // Clear rating
-            match client.command(StickerDelete::new(&uri, "rating")).await {
+            match self
+                .run(&client, COMMAND_TIMEOUT, StickerDelete::new(&uri, "rating"))
+                .await
+            {
                 Ok(_) => Ok(()),
                 // Already unrated.
                 Err(e) if is_no_such_sticker(&e) => Ok(()),
@@ -1240,10 +1198,13 @@ impl MusicProvider for MpdProvider {
             }
         } else {
             let val = rating.min(5).to_string();
-            client
-                .command(StickerSet::new(&uri, "rating", &val))
-                .await
-                .map_err(mpd_err("sticker set rating"))
+            self.run(
+                &client,
+                COMMAND_TIMEOUT,
+                StickerSet::new(&uri, "rating", &val),
+            )
+            .await
+            .map_err(mpd_err("sticker set rating"))
         }
     }
 
@@ -1253,7 +1214,10 @@ impl MusicProvider for MpdProvider {
         }
         let uri = track_id.to_string();
         let client = self.get_client()?;
-        match client.command(StickerGet::new(&uri, "rating")).await {
+        match self
+            .run(&client, COMMAND_TIMEOUT, StickerGet::new(&uri, "rating"))
+            .await
+        {
             Ok(s) => Ok(s.value.parse::<u8>().ok()),
             Err(_) => Ok(None),
         }
@@ -1261,27 +1225,34 @@ impl MusicProvider for MpdProvider {
 
     async fn list_favorites(&self) -> Result<Vec<Track>, ProviderError> {
         self.require_stickers()?;
-        let client = self.get_client()?;
         // Find all songs with favorite=1 sticker
-        let results = client
-            .command(StickerFind::new("", "favorite").where_eq("1"))
-            .await
-            .map_err(mpd_err("sticker find favorite"))?;
+        let results = self
+            .exec(
+                "sticker find favorite",
+                StickerFind::new("", "favorite").where_eq("1"),
+            )
+            .await?;
 
         let mut uris: Vec<&String> = results.value.keys().collect();
         uris.sort();
         let mut tracks = Vec::with_capacity(uris.len());
-        for uri in uris {
-            // Look up each song's metadata
-            let expr = filter_expr::eq("file", uri.as_str());
-            if let Ok(songs) = client.command(FilterQuery::find(expr)).await {
-                for song in &songs {
-                    let mut track = song_to_track(&self.provider_id, song);
-                    track.is_favorite = true;
-                    tracks.push(track);
-                }
+        // One `find` per chunk of files (an OR of exact matches) instead of
+        // one per favorite; a failure is an error, not a silently shorter list.
+        for chunk in uris.chunks(FAVORITES_CHUNK) {
+            let terms: Vec<String> = chunk
+                .iter()
+                .map(|uri| filter_expr::eq("file", uri))
+                .collect();
+            let songs = self
+                .exec("find favorites", FilterQuery::find(filter_expr::or(&terms)))
+                .await?;
+            for song in &songs {
+                let mut track = song_to_track(&self.provider_id, song);
+                track.is_favorite = true;
+                tracks.push(track);
             }
         }
+        tracks.sort_by(|a, b| a.source_uri.cmp(&b.source_uri));
         Ok(tracks)
     }
 
@@ -1289,11 +1260,7 @@ impl MusicProvider for MpdProvider {
 
     #[tracing::instrument(skip(self), level = "debug")]
     async fn list_genres(&self) -> Result<Vec<String>, ProviderError> {
-        let client = self.get_client()?;
-        let genre_list = client
-            .command(List::new(Tag::Genre))
-            .await
-            .map_err(mpd_err("list genre"))?;
+        let genre_list = self.exec("list genre", List::new(Tag::Genre)).await?;
 
         Ok(genre_list.into_iter().filter(|g| !g.is_empty()).collect())
     }
@@ -1301,12 +1268,8 @@ impl MusicProvider for MpdProvider {
     #[tracing::instrument(skip(self), level = "debug")]
     async fn get_tracks_by_genre(&self, genre: &str) -> Result<Vec<Track>, ProviderError> {
         let genre_owned = genre.to_string();
-        let client = self.get_client()?;
         let expr = filter_expr::eq("Genre", &genre_owned);
-        let songs = client
-            .command(FilterQuery::find(expr))
-            .await
-            .map_err(mpd_err("find genre"))?;
+        let songs = self.exec("find genre", FilterQuery::find(expr)).await?;
 
         let tracks: Vec<Track> = songs
             .iter()
@@ -1319,6 +1282,7 @@ impl MusicProvider for MpdProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures::FutureExt;
     use parking_lot::Mutex as PlMutex;
     use std::collections::HashMap;
     use std::io::{BufRead, BufReader, Write};
@@ -1489,12 +1453,15 @@ mod tests {
     }
 
     #[test]
-    fn filter_expr_and_renders_expected_text() {
-        let expr = filter_expr::and(&[
-            filter_expr::eq("Album", "A"),
-            filter_expr::eq("AlbumArtist", "B"),
+    fn filter_expr_or_renders_expected_text() {
+        let expr = filter_expr::or(&[
+            filter_expr::eq("file", "a.flac"),
+            filter_expr::eq("file", "b \"x\".flac"),
         ]);
-        assert_eq!(expr, "((Album == \"A\") AND (AlbumArtist == \"B\"))");
+        assert_eq!(
+            expr,
+            "((file == \"a.flac\") OR (file == \"b \\\"x\\\".flac\"))"
+        );
     }
 
     #[test]
@@ -1508,16 +1475,6 @@ mod tests {
         assert_eq!(find, RawCommand::new("find").argument(expr.as_str()));
         let search = FilterQuery::search(expr.clone()).command();
         assert_eq!(search, RawCommand::new("search").argument(expr.as_str()));
-    }
-
-    #[test]
-    fn list_album_filtered_command_sends_tag_then_filter_expression() {
-        let expr = filter_expr::eq("AlbumArtist", "Foo");
-        let actual = ListAlbumFiltered(expr.clone()).command();
-        let expected = RawCommand::new("list")
-            .argument("Album")
-            .argument(expr.as_str());
-        assert_eq!(actual, expected);
     }
 
     /// Regression test for the exact bug this replaces: a literal `"` in
@@ -1546,13 +1503,215 @@ mod tests {
 
         // The fake server ACKs the unrelated sticker probe and replies
         // "OK" with no songs to everything else, so this returns an empty
-        // batch — only the wire bytes sent for the `find` command matter.
-        let _ = runtime.block_on(provider.browse_albums_batch(&["\"Clic\"".to_string()]));
+        // list — only the wire bytes sent for the `find` command matter.
+        let _ = runtime.block_on(provider.get_tracks_by_genre("\"Clic\""));
 
         let find_cmd = std::iter::from_fn(|| commands.try_recv().ok())
             .find(|cmd| cmd.starts_with("find "))
             .expect("expected a find command to have been sent");
 
-        assert_eq!(find_cmd, "find \"(Album == \\\"\\\\\\\"Clic\\\\\\\"\\\")\"");
+        assert_eq!(find_cmd, "find \"(Genre == \\\"\\\\\\\"Clic\\\\\\\"\\\")\"");
+    }
+
+    /// What a scripted fake MPD does with one command line.
+    enum Reply {
+        /// Answer with these bytes.
+        Text(&'static str),
+        /// Close the socket without answering.
+        Close,
+        /// Never answer.
+        Hang,
+    }
+
+    /// Fake MPD accepting any number of connections. `script(connection_index,
+    /// command)` decides each reply; `idle` is held open without a reply.
+    fn spawn_scripted_mpd(script: impl Fn(usize, &str) -> Reply + Send + Sync + 'static) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind scripted MPD listener");
+        let port = listener.local_addr().unwrap().port();
+        let script = Arc::new(script);
+        std::thread::spawn(move || {
+            for (index, stream) in listener.incoming().enumerate() {
+                let Ok(stream) = stream else { break };
+                let script = Arc::clone(&script);
+                std::thread::spawn(move || {
+                    let mut writer = stream.try_clone().unwrap();
+                    let mut reader = BufReader::new(stream);
+                    writer.write_all(b"OK MPD 0.23.5\n").unwrap();
+                    let mut line = String::new();
+                    loop {
+                        line.clear();
+                        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                            break;
+                        }
+                        // Arguments may or may not be quoted on the wire.
+                        let cmd = line.trim_end().replace('"', "");
+                        // The client opens with `idle` and cancels it before
+                        // its first command: `idle` is answered by `noidle`.
+                        match cmd.as_str() {
+                            "idle" => continue,
+                            "noidle" => {
+                                writer.write_all(b"OK\n").unwrap();
+                                continue;
+                            }
+                            _ => {}
+                        }
+                        match script(index, &cmd) {
+                            Reply::Text(text) => writer.write_all(text.as_bytes()).unwrap(),
+                            Reply::Close => break,
+                            Reply::Hang => std::thread::sleep(Duration::from_secs(30)),
+                        }
+                    }
+                });
+            }
+        });
+        port
+    }
+
+    fn provider_for(port: u16, id: &str) -> MpdProvider {
+        MpdProvider::new(MpdConfig {
+            id: id.into(),
+            name: "Test".into(),
+            host: "127.0.0.1".into(),
+            port,
+            password: None,
+        })
+    }
+
+    #[test]
+    fn albums_come_from_one_listallinfo_and_split_by_album_artist() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let counts = Arc::new(PlMutex::new((0usize, 0usize)));
+        let seen = Arc::clone(&counts);
+        let port = spawn_scripted_mpd(move |_, cmd| {
+            if cmd == "listallinfo" {
+                seen.lock().0 += 1;
+                Reply::Text(
+                    "file: x/02.flac\nTitle: Two\nArtist: X\nAlbum: Greatest Hits\n\
+                     AlbumArtist: X\nTrack: 2\nduration: 100\n\
+                     file: y/01.flac\nTitle: Other\nArtist: Y\nAlbum: Greatest Hits\n\
+                     AlbumArtist: Y\nTrack: 1\nduration: 90\n\
+                     file: x/01.flac\nTitle: One\nArtist: X\nAlbum: Greatest Hits\n\
+                     AlbumArtist: X\nTrack: 1\nduration: 80\n\
+                     file: z/loose.mp3\nTitle: Loose\nArtist: Z\nduration: 10\nOK\n",
+                )
+            } else {
+                seen.lock().1 += 1;
+                Reply::Text("OK\n")
+            }
+        });
+        let provider = provider_for(port, "mpd-albums");
+        runtime.block_on(provider.connect_command()).unwrap();
+
+        let albums = runtime.block_on(provider.browse_albums()).unwrap();
+        let summary: Vec<(String, String, Vec<String>)> = albums
+            .iter()
+            .map(|a| {
+                (
+                    a.name.clone(),
+                    a.artist.clone(),
+                    a.tracks.iter().map(|t| t.title.clone()).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (
+                    "Greatest Hits".to_owned(),
+                    "X".to_owned(),
+                    vec!["One".to_owned(), "Two".to_owned()]
+                ),
+                (
+                    "Greatest Hits".to_owned(),
+                    "Y".to_owned(),
+                    vec!["Other".to_owned()]
+                ),
+                (
+                    "Unknown Album".to_owned(),
+                    "Z".to_owned(),
+                    vec!["Loose".to_owned()]
+                ),
+            ]
+        );
+        // The artist view is the same albums, grouped.
+        let artists = runtime.block_on(provider.browse_artists()).unwrap();
+        let names: Vec<&str> = artists.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["X", "Y", "Z"]);
+        assert_eq!(
+            counts.lock().0,
+            2,
+            "one listallinfo per browse, no per-album finds"
+        );
+        assert_eq!(
+            counts.lock().1,
+            1,
+            "only the `commands` probe besides listallinfo"
+        );
+    }
+
+    #[test]
+    fn a_dropped_command_socket_is_dropped_signalled_and_recoverable() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        // The first connection dies on the first real command; later ones work.
+        let port = spawn_scripted_mpd(|connection, cmd| match (connection, cmd) {
+            (0, "list Genre") => Reply::Close,
+            (_, "list Genre") => Reply::Text("Genre: Rock\nOK\n"),
+            _ => Reply::Text("OK\n"),
+        });
+        let provider = provider_for(port, "mpd-dropped-link");
+        runtime.block_on(provider.connect_command()).unwrap();
+        let signal = reconnect_signal("mpd-dropped-link");
+
+        assert!(runtime.block_on(provider.list_genres()).is_err());
+        assert!(
+            provider.client_clone().is_none(),
+            "dead client must be forgotten"
+        );
+        assert!(
+            runtime.block_on(async { signal.notified().now_or_never().is_some() }),
+            "the idle loop must be asked to reconnect"
+        );
+        // Until the reconnect, calls fail fast instead of using the dead link.
+        assert!(matches!(
+            runtime.block_on(provider.list_genres()),
+            Err(ProviderError::NotConnected(_))
+        ));
+
+        runtime.block_on(provider.connect_command()).unwrap();
+        assert_eq!(
+            runtime.block_on(provider.list_genres()).unwrap(),
+            vec!["Rock".to_owned()]
+        );
+    }
+
+    #[test]
+    fn a_silent_server_times_out_and_forces_a_reconnect() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let port = spawn_scripted_mpd(|_, cmd| {
+            if cmd == "list Genre" {
+                Reply::Hang
+            } else {
+                Reply::Text("OK\n")
+            }
+        });
+        let provider = provider_for(port, "mpd-silent");
+        runtime.block_on(provider.connect_command()).unwrap();
+        let client = provider.get_client().unwrap();
+
+        let started = std::time::Instant::now();
+        let result = runtime.block_on(provider.run(
+            &client,
+            Duration::from_millis(200),
+            List::new(Tag::Genre),
+        ));
+        assert!(result.is_err());
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(provider.client_clone().is_none());
+        assert!(runtime.block_on(async {
+            reconnect_signal("mpd-silent")
+                .notified()
+                .now_or_never()
+                .is_some()
+        }));
     }
 }

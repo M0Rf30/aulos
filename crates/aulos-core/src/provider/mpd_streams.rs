@@ -11,14 +11,14 @@
 //! and never restarts it when a client handle is replaced.
 
 use super::MusicProvider;
-use super::mpd::{GetVolume, MpdProvider, song_to_track};
+use super::mpd::{GetVolume, MpdProvider, link_is_gone, reconnect_signal, song_to_track};
 use super::mpd_events::{IdleSubsystem, MpdEvent, MpdStatusUpdate};
 use crate::player::PlaybackState;
 use crate::task::channel_stream;
 use futures::stream::BoxStream;
-use futures::{SinkExt, StreamExt};
+use futures::{FutureExt, SinkExt, StreamExt};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Everything about an MPD status that is worth redrawing for. The poll
 /// stream only emits an [`MpdStatusUpdate`] when this differs from the
@@ -151,6 +151,11 @@ pub fn status_stream(
                 }
                 Err(e) => {
                     tracing::warn!("MPD status poll failed: {e}");
+                    // A dead command link never recovers by polling: have the
+                    // idle stream open a fresh one.
+                    if link_is_gone(&e) {
+                        reconnect_signal(&provider_id).notify_one();
+                    }
                     // Forget what was sent so the first good status after
                     // an outage is always forwarded.
                     last_sent = None;
@@ -167,6 +172,34 @@ pub fn status_stream(
     .boxed()
 }
 
+/// First retry delay of the reconnect loop.
+const RECONNECT_BASE: Duration = Duration::from_secs(1);
+/// Longest wait between reconnect attempts.
+const RECONNECT_MAX: Duration = Duration::from_secs(60);
+/// A connection that lasted this long counts as healthy: the next failure
+/// starts the backoff over instead of continuing it.
+const HEALTHY_AFTER: Duration = Duration::from_secs(30);
+
+/// Delay before reconnect attempt number `attempt` (0-based): exponential
+/// from [`RECONNECT_BASE`], capped at [`RECONNECT_MAX`], then spread over the
+/// upper half of that range with `jitter` in `[0, 1)` so that many clients of
+/// one restarted server do not all come back in the same instant.
+fn reconnect_delay(attempt: u32, jitter: f64) -> Duration {
+    let exponential = RECONNECT_BASE
+        .saturating_mul(1u32.checked_shl(attempt).unwrap_or(u32::MAX))
+        .min(RECONNECT_MAX);
+    exponential.mul_f64(0.5 + 0.5 * jitter.clamp(0.0, 1.0))
+}
+
+/// A jitter value in `[0, 1)` from the clock's sub-second nanoseconds: no
+/// statistical quality is needed, only decorrelation between processes.
+fn jitter() -> f64 {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    f64::from(nanos % 1_000) / 1_000.0
+}
+
 /// MPD idle event stream — one per configured MPD provider.
 ///
 /// Each stream opens TWO separate TCP connections to the MPD server:
@@ -174,11 +207,17 @@ pub fn status_stream(
 /// 2. Command connection — stored in MpdProvider for browse/search/playback
 ///
 /// This avoids protocol conflicts between idle mode and command execution.
+///
+/// When either link breaks (the idle connection reports it, or a command on
+/// the command connection fails or times out and signals
+/// [`reconnect_signal`]) both are rebuilt, with jittered exponential backoff
+/// between attempts.
 pub fn idle_stream(provider: Arc<MpdProvider>) -> BoxStream<'static, MpdEvent> {
     channel_stream(4, move |mut emitter| async move {
+        let pid = provider.id().to_string();
+        let reconnect = reconnect_signal(&pid);
+        let mut attempt: u32 = 0;
         loop {
-            let pid = provider.id().to_string();
-
             // Step 1: Establish the idle connection
             // We must keep `_idle_client` alive — dropping it would
             // close the background task and end the `events` stream.
@@ -187,9 +226,10 @@ pub fn idle_stream(provider: Arc<MpdProvider>) -> BoxStream<'static, MpdEvent> {
                 Ok(pair) => pair,
                 Err(e) => {
                     _ = emitter
-                        .send(MpdEvent::ConnectionFailed(pid, e.to_string()))
+                        .send(MpdEvent::ConnectionFailed(pid.clone(), e.to_string()))
                         .await;
-                    crate::task::sleep(Duration::from_secs(5)).await;
+                    crate::task::sleep(reconnect_delay(attempt, jitter())).await;
+                    attempt = attempt.saturating_add(1);
                     continue;
                 }
             };
@@ -198,17 +238,21 @@ pub fn idle_stream(provider: Arc<MpdProvider>) -> BoxStream<'static, MpdEvent> {
             if let Err(e) = provider.connect_command().await {
                 tracing::error!("MPD provider '{pid}' command connection failed: {e}");
                 _ = emitter
-                    .send(MpdEvent::ConnectionFailed(pid, e.to_string()))
+                    .send(MpdEvent::ConnectionFailed(pid.clone(), e.to_string()))
                     .await;
-                crate::task::sleep(Duration::from_secs(5)).await;
+                crate::task::sleep(reconnect_delay(attempt, jitter())).await;
+                attempt = attempt.saturating_add(1);
                 continue;
             }
 
-            // Both connections established
+            // Both connections established. A request raised against the
+            // previous command connection is stale now.
+            _ = reconnect.notified().now_or_never();
+            let connected_at = Instant::now();
             _ = emitter.send(MpdEvent::Connected(pid.clone())).await;
             status_waker(&pid).notify_one();
 
-            // Loop on idle events until the connection drops or closes.
+            // Loop on idle events until a connection drops or closes.
             // Each event carries which MPD subsystem changed; only
             // `Database`/`Update` (library content) and
             // `StoredPlaylist` need a reload here — everything else
@@ -217,9 +261,16 @@ pub fn idle_stream(provider: Arc<MpdProvider>) -> BoxStream<'static, MpdEvent> {
             // every idle wakeup as a blanket "reload the library"
             // trigger (the previous behavior) reset/flashed the views
             // on every pause, volume change, etc.
-            while let Some(event) = events.next().await {
+            loop {
+                let event = tokio::select! {
+                    event = events.next() => event,
+                    () = reconnect.notified() => {
+                        tracing::warn!("MPD provider '{pid}': command connection lost");
+                        None
+                    }
+                };
                 match event {
-                    mpd_client::client::ConnectionEvent::SubsystemChange(subsystem) => {
+                    Some(mpd_client::client::ConnectionEvent::SubsystemChange(subsystem)) => {
                         // Any subsystem change (player/mixer/options/...)
                         // may alter the status: re-poll now rather than
                         // on a timer (the status stream sleeps while MPD
@@ -230,19 +281,24 @@ pub fn idle_stream(provider: Arc<MpdProvider>) -> BoxStream<'static, MpdEvent> {
                             .send(MpdEvent::Idle(pid.clone(), idle_subsystem))
                             .await;
                     }
-                    mpd_client::client::ConnectionEvent::ConnectionClosed(err) => {
+                    Some(mpd_client::client::ConnectionEvent::ConnectionClosed(err)) => {
                         tracing::warn!("MPD provider '{pid}' idle connection closed: {err}");
                         break;
                     }
+                    None => break,
                 }
             }
 
-            // Idle stream ended — connection lost. Disconnect command too.
+            // A connection is lost: drop the command one too.
             tracing::warn!("MPD provider '{pid}' connection lost, reconnecting...");
             provider.disconnect().await;
+            if connected_at.elapsed() >= HEALTHY_AFTER {
+                attempt = 0;
+            }
 
             // Backoff before reconnect
-            crate::task::sleep(Duration::from_secs(5)).await;
+            crate::task::sleep(reconnect_delay(attempt, jitter())).await;
+            attempt = attempt.saturating_add(1);
         }
     })
     .boxed()
@@ -311,5 +367,36 @@ mod status_poll_tests {
         assert!(status_poll_delay(PlaybackState::Playing) <= Duration::from_millis(500));
         assert!(status_poll_delay(PlaybackState::Paused) >= Duration::from_secs(10));
         assert!(status_poll_delay(PlaybackState::Stopped) >= Duration::from_secs(10));
+    }
+}
+
+#[cfg(test)]
+mod reconnect_tests {
+    use super::*;
+
+    #[test]
+    fn delay_grows_exponentially_and_is_capped() {
+        // jitter 1.0 = the full exponential value.
+        let full = |attempt| reconnect_delay(attempt, 1.0);
+        assert_eq!(full(0), Duration::from_secs(1));
+        assert_eq!(full(1), Duration::from_secs(2));
+        assert_eq!(full(3), Duration::from_secs(8));
+        assert_eq!(full(6), RECONNECT_MAX);
+        assert_eq!(
+            full(40),
+            RECONNECT_MAX,
+            "a huge attempt count must not overflow"
+        );
+        assert_eq!(full(u32::MAX), RECONNECT_MAX);
+    }
+
+    #[test]
+    fn jitter_spreads_over_the_upper_half() {
+        assert_eq!(reconnect_delay(2, 0.0), Duration::from_secs(2));
+        assert_eq!(reconnect_delay(2, 1.0), Duration::from_secs(4));
+        let mid = reconnect_delay(2, 0.5);
+        assert!(mid > Duration::from_secs(2) && mid < Duration::from_secs(4));
+        // Out-of-range jitter is clamped, not extrapolated.
+        assert_eq!(reconnect_delay(2, 7.0), Duration::from_secs(4));
     }
 }
