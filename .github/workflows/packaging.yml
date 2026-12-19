@@ -1,0 +1,102 @@
+name: Packaging
+
+# Checks the files distributions consume: the desktop entry and AppStream metadata, the Flatpak
+# manifest with its generated cargo-sources.json (it must match Cargo.lock) and, when the manifest
+# or the dependencies change, a real Flatpak build.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packaging/**'
+      - 'resources/**'
+      - 'Cargo.lock'
+      - '.github/workflows/packaging.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'packaging/**'
+      - 'resources/**'
+      - 'Cargo.lock'
+      - '.github/workflows/packaging.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packaging-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  metadata:
+    name: Desktop entry and AppStream
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install validators
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y desktop-file-utils appstream
+
+      - name: Validate the desktop entry
+        run: desktop-file-validate resources/io.github.m0rf30.aulos.desktop
+
+      # `--no-net`: the screenshot and homepage URLs are not fetched.
+      - name: Validate the AppStream metadata
+        run: appstreamcli validate --no-net --pedantic resources/io.github.m0rf30.aulos.metainfo.xml
+
+  # packaging/cargo-sources.json lists every crate of Cargo.lock for the offline Flatpak build.
+  sources:
+    name: cargo-sources.json is current
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Regenerate
+        run: packaging/gen-sources.sh
+
+      - name: Compare
+        run: |
+          if ! git diff --exit-code -- packaging/cargo-sources.json; then
+            echo "::error::packaging/cargo-sources.json is stale: run packaging/gen-sources.sh and commit the result"
+            exit 1
+          fi
+
+  flatpak:
+    name: Flatpak build (x86_64)
+    needs: [metadata, sources]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Cache Flatpak runtimes and build state
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.local/share/flatpak
+            .flatpak-builder
+          key: flatpak-ci-x86_64-25.08-${{ hashFiles('packaging/*', 'Cargo.lock') }}
+          restore-keys: flatpak-ci-x86_64-25.08-
+
+      - name: Install Flatpak tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+          flatpak remote-add --if-not-exists --user flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive --or-update flathub \
+            org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08 \
+            org.freedesktop.Sdk.Extension.rust-stable//25.08 \
+            org.freedesktop.Sdk.Extension.llvm21//25.08
+
+      - name: Build
+        run: |
+          flatpak-builder --user --disable-rofiles-fuse --force-clean \
+            fp-build packaging/io.github.m0rf30.aulos.yml
+
+      # The converter's ffmpeg is built into the app: it must be there and able to encode.
+      - name: Check the bundled ffmpeg
+        run: |
+          flatpak-builder --run fp-build packaging/io.github.m0rf30.aulos.yml \
+            ffmpeg -hide_banner -encoders | grep -E 'libmp3lame|libvorbis'
