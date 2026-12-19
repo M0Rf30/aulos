@@ -11,8 +11,9 @@
 //! [`Metadata`]; [`super::TaggerState`] drives them for the selection.
 
 use super::file::TagFile;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 use tagcore::keys::{self, KNOWN_KEYS};
 use tagcore::{CoverImage, ImageType, Metadata};
 
@@ -59,12 +60,12 @@ pub fn join_values(values: &[String]) -> String {
     values.join(SEPARATOR)
 }
 
-/// The values a field takes from the text typed into its box.
-/// `current_values` is how many values the field has now (the most of any
-/// selected file): a field that already holds a list stays a list.
+/// The values a field takes from the text typed into its box. `as_list`
+/// says the field holds a list already (see [`FieldRow::as_list`]): it stays
+/// a list, and a `;` in a single-valued field is just text otherwise.
 #[must_use]
-pub fn parse_values(key: &str, text: &str, current_values: usize) -> Vec<String> {
-    if is_multi_valued(key) || current_values > 1 {
+pub fn parse_values(key: &str, text: &str, as_list: bool) -> Vec<String> {
+    if is_multi_valued(key) || as_list {
         text.split(';')
             .map(str::trim)
             .filter(|v| !v.is_empty())
@@ -145,8 +146,10 @@ pub struct FieldRow {
     /// A value contains a line break; a one-line box can't edit it without
     /// flattening it, so the view shows it read-only.
     pub multiline: bool,
-    /// The most values any selected file holds (see [`parse_values`]).
-    pub max_values: usize,
+    /// Typed text is split on `;` into a list: the field is list-valued, or
+    /// every selected file that has it already holds several values (one
+    /// file's list must not make the others' `Title; Part 2` a list).
+    pub as_list: bool,
 }
 
 /// The sort position of `key` in the table: well-known fields in
@@ -161,45 +164,100 @@ fn key_order(key: &str) -> (usize, &str) {
     )
 }
 
-/// The table for `files` (the selection): one row per visible key any of
-/// them has, on disk or edited, in display order (hidden `~` variables are
-/// never listed). Read-only files take part in the
+/// The rating (`0..=5`), a hidden variable the editor shows and edits.
+pub const RATING: &str = "~rating";
+
+/// The hidden variables the table lists.
+pub const EDITABLE_HIDDEN_KEYS: [&str; 1] = [RATING];
+
+/// Whether the table lists `key`: visible fields and the editable hidden ones.
+fn is_listed(key: &str) -> bool {
+    !key.starts_with('~') || EDITABLE_HIDDEN_KEYS.contains(&key)
+}
+
+/// The keys the table lists for one file, on disk or edited.
+fn listed_keys(file: &TagFile) -> impl Iterator<Item = &str> {
+    file.original
+        .iter()
+        .chain(file.edited.iter())
+        .map(|(key, _)| key)
+        .filter(|key| is_listed(key))
+}
+
+/// The table for `files` (the selection): one row per listed key any of
+/// them has, on disk or edited, in display order (hidden `~` variables other
+/// than the rating are never listed). Read-only files take part in the
 /// table (their values show) but are never changed by edits.
 #[must_use]
 pub fn field_rows(files: &[&TagFile]) -> Vec<FieldRow> {
-    let mut all_keys: BTreeSet<&str> = BTreeSet::new();
-    for file in files {
-        all_keys.extend(file.original.visible_keys());
-        all_keys.extend(file.edited.visible_keys());
-    }
+    let all_keys: BTreeSet<&str> = files.iter().flat_map(|f| listed_keys(f)).collect();
     let mut ordered: Vec<&str> = all_keys.into_iter().collect();
     ordered.sort_by_key(|k| key_order(k));
-
     ordered
         .into_iter()
-        .map(|key| FieldRow {
-            key: key.to_owned(),
-            original: FieldValue::combine(files.iter().map(|f| f.original.get_all(key))),
-            new: FieldValue::combine(files.iter().map(|f| f.edited.get_all(key))),
-            changed: files
-                .iter()
-                .any(|f| f.edited.get_all(key) != f.original.get_all(key)),
-            multiline: files
-                .iter()
-                .flat_map(|f| f.edited.get_all(key))
-                .any(|v| v.contains('\n')),
-            max_values: files
-                .iter()
-                .map(|f| f.edited.get_all(key).len())
-                .max()
-                .unwrap_or(0),
-        })
+        .filter_map(|key| field_row(files, key))
         .collect()
 }
 
-/// Sets `key` on `edited` from the text typed into its box.
-pub fn apply_text(edited: &mut Metadata, key: &str, text: &str, current_values: usize) {
-    edited.set_all(key, parse_values(key, text, current_values));
+/// The row of `key` for `files`; `None` when no file has the key (on disk or
+/// edited) or it is not listed.
+#[must_use]
+pub fn field_row(files: &[&TagFile], key: &str) -> Option<FieldRow> {
+    if !is_listed(key)
+        || !files
+            .iter()
+            .any(|f| f.original.contains(key) || f.edited.contains(key))
+    {
+        return None;
+    }
+    let holding: Vec<usize> = files
+        .iter()
+        .map(|f| f.edited.get_all(key).len())
+        .filter(|n| *n > 0)
+        .collect();
+    Some(FieldRow {
+        key: key.to_owned(),
+        original: FieldValue::combine(files.iter().map(|f| f.original.get_all(key))),
+        new: FieldValue::combine(files.iter().map(|f| f.edited.get_all(key))),
+        changed: files
+            .iter()
+            .any(|f| f.edited.get_all(key) != f.original.get_all(key)),
+        multiline: files
+            .iter()
+            .flat_map(|f| f.edited.get_all(key))
+            .any(|v| v.contains('\n')),
+        as_list: is_multi_valued(key) || (!holding.is_empty() && holding.iter().all(|n| *n > 1)),
+    })
+}
+
+/// The position of `key` among `rows` (sorted by [`key_order`]), as
+/// `Ok(index)` when it has a row, `Err(insertion point)` otherwise.
+pub fn row_position(rows: &[FieldRow], key: &str) -> Result<usize, usize> {
+    rows.binary_search_by(|row| key_order(&row.key).cmp(&key_order(key)))
+}
+
+/// Sets `key` on `edited` from the text typed into its box. The rating takes
+/// a whole number `0..=5` and ignores anything else; for every other field an
+/// empty text removes it.
+pub fn apply_text(edited: &mut Metadata, key: &str, text: &str, as_list: bool) {
+    if key == RATING {
+        match text.trim() {
+            "" => {
+                edited.remove(key);
+            }
+            value => {
+                if let Some(rating) = value
+                    .parse::<u8>()
+                    .ok()
+                    .filter(|r| *r <= tagcore::file::MAX_RATING)
+                {
+                    edited.set(key, rating.to_string());
+                }
+            }
+        }
+        return;
+    }
+    edited.set_all(key, parse_values(key, text, as_list));
 }
 
 /// Puts `key` back to what is on disk.
@@ -209,13 +267,26 @@ pub fn revert_field(edited: &mut Metadata, original: &Metadata, key: &str) {
 
 // --- Pictures ---------------------------------------------------------------
 
-/// The picture types offered when adding an image, front cover first.
-pub const PICTURE_KINDS: [ImageType; 5] = [
+/// The picture types offered when adding an image (every type the Cover Art
+/// Archive and tag formats know except "unknown"), front cover first.
+pub const PICTURE_KINDS: [ImageType; 17] = [
     ImageType::Front,
     ImageType::Back,
     ImageType::Booklet,
     ImageType::Medium,
+    ImageType::Obi,
+    ImageType::Spine,
+    ImageType::Track,
     ImageType::Other,
+    ImageType::Tray,
+    ImageType::Sticker,
+    ImageType::Poster,
+    ImageType::Liner,
+    ImageType::Watermark,
+    ImageType::RawUnedited,
+    ImageType::MatrixRunout,
+    ImageType::Top,
+    ImageType::Bottom,
 ];
 
 /// A content hash identifying a picture across files and edits (SipHash
@@ -225,6 +296,54 @@ pub fn picture_hash(picture: &CoverImage) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     picture.data.hash(&mut hasher);
     hasher.finish()
+}
+
+/// Content hashes of pictures, computed once per image buffer.
+///
+/// Hashing a cover means reading every byte of it, and the table asks for the
+/// hash of every picture of every selected file on each refresh. Pictures
+/// are shared buffers (`Arc<[u8]>`), so the buffer's address identifies its
+/// content for as long as the cache holds a reference to it.
+#[derive(Debug, Default)]
+pub struct PictureHashes {
+    known: HashMap<BufferId, (Arc<[u8]>, u64)>,
+}
+
+/// A buffer's address and length.
+type BufferId = (usize, usize);
+
+impl PictureHashes {
+    fn key(picture: &CoverImage) -> BufferId {
+        (
+            Arc::as_ptr(&picture.data).cast::<u8>() as usize,
+            picture.data.len(),
+        )
+    }
+
+    /// The hash of `picture` ([`picture_hash`]), computed on first use.
+    pub fn hash(&mut self, picture: &CoverImage) -> u64 {
+        let key = Self::key(picture);
+        if let Some((_, hash)) = self.known.get(&key) {
+            return *hash;
+        }
+        let hash = picture_hash(picture);
+        self.known.insert(key, (Arc::clone(&picture.data), hash));
+        hash
+    }
+
+    /// The hash of `picture` without remembering it.
+    #[must_use]
+    pub fn peek(&self, picture: &CoverImage) -> u64 {
+        self.known
+            .get(&Self::key(picture))
+            .map_or_else(|| picture_hash(picture), |(_, hash)| *hash)
+    }
+
+    /// Forgets the buffers nothing else holds any more.
+    pub fn prune(&mut self) {
+        self.known
+            .retain(|_, (data, _)| Arc::strong_count(data) > 1);
+    }
 }
 
 /// One distinct picture of the selection.
@@ -247,41 +366,43 @@ pub struct PictureRow {
 /// The distinct pictures of the selection's *edited* tags: front cover
 /// first, then by type.
 #[must_use]
-pub fn picture_rows(files: &[&TagFile]) -> Vec<PictureRow> {
+pub fn picture_rows(files: &[&TagFile], hashes: &mut PictureHashes) -> Vec<PictureRow> {
     let mut rows: Vec<PictureRow> = Vec::new();
+    let mut index: HashMap<(u64, ImageType), usize> = HashMap::new();
     for file in files {
-        // Hashing is only needed for files whose pictures were touched.
+        // Which pictures are new is only worked out for files whose
+        // pictures were touched.
         let touched = file.edited.images != file.original.images;
         let on_disk: Vec<(u64, ImageType)> = if touched {
             file.original
                 .images
                 .iter()
-                .map(|p| (picture_hash(p), p.kind))
+                .map(|p| (hashes.hash(p), p.kind))
                 .collect()
         } else {
             Vec::new()
         };
         for picture in &file.edited.images {
-            let hash = picture_hash(picture);
+            let hash = hashes.hash(picture);
             let new_here = touched && !on_disk.contains(&(hash, picture.kind));
-            match rows
-                .iter_mut()
-                .find(|r| r.hash == hash && r.kind == picture.kind)
-            {
-                Some(row) => {
-                    row.files += 1;
-                    row.changed |= new_here;
+            match index.get(&(hash, picture.kind)) {
+                Some(&i) => {
+                    rows[i].files += 1;
+                    rows[i].changed |= new_here;
                 }
-                None => rows.push(PictureRow {
-                    hash,
-                    kind: picture.kind,
-                    mime: picture.mime.clone(),
-                    description: picture.description.clone(),
-                    bytes: picture.data.len(),
-                    files: 1,
-                    of: files.len(),
-                    changed: new_here,
-                }),
+                None => {
+                    index.insert((hash, picture.kind), rows.len());
+                    rows.push(PictureRow {
+                        hash,
+                        kind: picture.kind,
+                        mime: picture.mime.clone(),
+                        description: picture.description.clone(),
+                        bytes: picture.data.len(),
+                        files: 1,
+                        of: files.len(),
+                        changed: new_here,
+                    });
+                }
             }
         }
     }
@@ -312,30 +433,48 @@ pub fn add_picture(tags: &mut Metadata, picture: CoverImage) {
 }
 
 /// Removes the picture identified by `hash` and `kind`; whether one was.
-pub fn remove_picture(tags: &mut Metadata, hash: u64, kind: ImageType) -> bool {
+pub fn remove_picture(
+    tags: &mut Metadata,
+    hashes: &mut PictureHashes,
+    hash: u64,
+    kind: ImageType,
+) -> bool {
     let before = tags.images.len();
     tags.images
-        .retain(|p| !(p.kind == kind && picture_hash(p) == hash));
+        .retain(|p| !(p.kind == kind && hashes.hash(p) == hash));
     tags.images.len() != before
 }
 
 /// Changes the type of the picture identified by `hash` and `kind`; whether
-/// one changed.
+/// one changed. Like [`add_picture`], a picture that becomes the front or
+/// back cover replaces the file's other picture of that type: a file never
+/// ends up with two front covers.
 pub fn set_picture_kind(
     tags: &mut Metadata,
+    hashes: &mut PictureHashes,
     hash: u64,
     kind: ImageType,
     new_kind: ImageType,
 ) -> bool {
-    let mut changed = false;
+    if kind == new_kind {
+        return false;
+    }
+    let is_target =
+        |p: &CoverImage, hashes: &mut PictureHashes| p.kind == kind && hashes.hash(p) == hash;
+    if !tags.images.iter().any(|p| is_target(p, hashes)) {
+        return false;
+    }
+    if matches!(new_kind, ImageType::Front | ImageType::Back) {
+        tags.images
+            .retain(|p| p.kind != new_kind || is_target(p, hashes));
+    }
     for p in &mut tags.images {
-        if p.kind == kind && picture_hash(p) == hash {
+        if p.kind == kind && hashes.hash(p) == hash {
             p.kind = new_kind;
             p.is_front = new_kind == ImageType::Front;
-            changed = true;
         }
     }
-    changed
+    true
 }
 
 /// Makes `picture` the front cover, keeping every other picture.
@@ -358,23 +497,99 @@ mod tests {
     }
 
     #[test]
+    fn a_semicolon_splits_only_list_fields() {
+        assert_eq!(
+            parse_values(keys::TITLE, "Hello; World", false),
+            ["Hello; World"]
+        );
+        assert_eq!(parse_values(keys::TITLE, "a; b", true), ["a", "b"]);
+    }
+
+    #[test]
+    fn a_list_in_one_file_does_not_turn_the_others_titles_into_lists() {
+        let a = file(1, &[(keys::TITLE, "One")]);
+        let mut b = file(2, &[]);
+        b.original.add(keys::TITLE, "Two");
+        b.original.add(keys::TITLE, "Three");
+        b.edited = b.original.clone();
+        let rows = field_rows(&[&a, &b]);
+        assert!(!rows.iter().find(|r| r.key == keys::TITLE).unwrap().as_list);
+        let rows = field_rows(&[&b]);
+        assert!(rows.iter().find(|r| r.key == keys::TITLE).unwrap().as_list);
+        let genre = file(3, &[(keys::GENRE, "Rock")]);
+        assert!(field_rows(&[&genre])[0].as_list, "genre is always a list");
+    }
+
+    #[test]
+    fn the_rating_is_listed_and_takes_only_zero_to_five() {
+        let mut f = file(1, &[(keys::TITLE, "T")]);
+        f.original.set(RATING, "3");
+        f.edited = f.original.clone();
+        let rows = field_rows(&[&f]);
+        assert_eq!(rows.last().unwrap().key, RATING);
+        // Other hidden variables stay hidden.
+        f.original.set("~length", "1000");
+        assert!(!field_rows(&[&f]).iter().any(|r| r.key == "~length"));
+
+        let mut tags = f.edited.clone();
+        apply_text(&mut tags, RATING, "5", false);
+        assert_eq!(tags.get(RATING), Some("5"));
+        apply_text(&mut tags, RATING, "9", false);
+        assert_eq!(tags.get(RATING), Some("5"), "out of range is ignored");
+        apply_text(&mut tags, RATING, "four", false);
+        assert_eq!(tags.get(RATING), Some("5"));
+        apply_text(&mut tags, RATING, "", false);
+        assert_eq!(tags.get(RATING), None);
+    }
+
+    #[test]
+    fn a_single_row_matches_the_full_table() {
+        let mut a = file(1, &[(keys::TITLE, "Old"), (keys::GENRE, "Rock")]);
+        a.edited.set(keys::TITLE, "New");
+        let b = file(2, &[(keys::TITLE, "Other")]);
+        let files = [&a, &b];
+        for row in field_rows(&files) {
+            assert_eq!(field_row(&files, &row.key), Some(row));
+        }
+        assert_eq!(field_row(&files, keys::ALBUM), None);
+        assert_eq!(field_row(&files, "~length"), None);
+    }
+
+    #[test]
+    fn picture_hashes_are_computed_once_per_buffer() {
+        let p = pic(ImageType::Front, 1);
+        let mut hashes = PictureHashes::default();
+        let h = hashes.hash(&p);
+        assert_eq!(h, picture_hash(&p));
+        // A clone shares the buffer: same address, answered from the cache.
+        assert_eq!(hashes.peek(&p.clone()), h);
+        assert_eq!(hashes.known.len(), 1);
+        drop(p);
+        hashes.prune();
+        assert!(
+            hashes.known.is_empty(),
+            "unreferenced buffers are forgotten"
+        );
+    }
+
+    #[test]
     fn splits_multi_valued_fields_on_semicolons() {
         assert_eq!(
-            parse_values(keys::GENRE, "Rock;  Electronic ;;Pop", 1),
+            parse_values(keys::GENRE, "Rock;  Electronic ;;Pop", false),
             ["Rock", "Electronic", "Pop"]
         );
-        assert_eq!(parse_values(keys::GENRE, "  ", 1), Vec::<String>::new());
+        assert_eq!(parse_values(keys::GENRE, "  ", false), Vec::<String>::new());
         assert_eq!(join_values(&["a".into(), "b".into()]), "a; b");
     }
 
     #[test]
     fn single_valued_fields_keep_their_semicolons() {
         assert_eq!(
-            parse_values(keys::TITLE, " Hello; World ", 1),
+            parse_values(keys::TITLE, " Hello; World ", false),
             ["Hello; World"]
         );
         // A field that already holds a list stays a list.
-        assert_eq!(parse_values(keys::TITLE, "a; b", 2), ["a", "b"]);
+        assert_eq!(parse_values(keys::TITLE, "a; b", true), ["a", "b"]);
     }
 
     #[test]
@@ -426,9 +641,9 @@ mod tests {
     #[test]
     fn applying_text_sets_it_and_empty_text_removes_the_field() {
         let mut tags = Metadata::new();
-        apply_text(&mut tags, keys::GENRE, "Rock; Pop", 0);
+        apply_text(&mut tags, keys::GENRE, "Rock; Pop", false);
         assert_eq!(tags.get_all(keys::GENRE), ["Rock", "Pop"]);
-        apply_text(&mut tags, keys::GENRE, "", 2);
+        apply_text(&mut tags, keys::GENRE, "", true);
         assert!(tags.get(keys::GENRE).is_none());
     }
 
@@ -481,17 +696,50 @@ mod tests {
         let mut tags = Metadata::new();
         let p = pic(ImageType::Front, 1);
         let hash = picture_hash(&p);
+        let mut hashes = PictureHashes::default();
         tags.images.push(p);
         assert!(set_picture_kind(
             &mut tags,
+            &mut hashes,
             hash,
             ImageType::Front,
             ImageType::Back
         ));
         assert_eq!(tags.images[0].kind, ImageType::Back);
-        assert!(!remove_picture(&mut tags, hash, ImageType::Front));
-        assert!(remove_picture(&mut tags, hash, ImageType::Back));
+        assert!(!remove_picture(
+            &mut tags,
+            &mut hashes,
+            hash,
+            ImageType::Front
+        ));
+        assert!(remove_picture(
+            &mut tags,
+            &mut hashes,
+            hash,
+            ImageType::Back
+        ));
         assert!(tags.images.is_empty());
+    }
+
+    #[test]
+    fn retyping_a_picture_to_front_replaces_the_existing_front() {
+        let mut tags = Metadata::new();
+        let front = pic(ImageType::Front, 1);
+        let back = pic(ImageType::Back, 2);
+        let back_hash = picture_hash(&back);
+        tags.images.push(front);
+        tags.images.push(back);
+        let mut hashes = PictureHashes::default();
+        assert!(set_picture_kind(
+            &mut tags,
+            &mut hashes,
+            back_hash,
+            ImageType::Back,
+            ImageType::Front
+        ));
+        assert_eq!(tags.images.len(), 1, "one front cover, never two");
+        assert_eq!(tags.images[0].kind, ImageType::Front);
+        assert_eq!(tags.images[0].data.last(), Some(&2));
     }
 
     #[test]
@@ -505,7 +753,7 @@ mod tests {
         b.edited = b.original.clone();
         // File b gets a new back cover.
         b.edited.images.push(pic(ImageType::Back, 9));
-        let rows = picture_rows(&[&a, &b]);
+        let rows = picture_rows(&[&a, &b], &mut PictureHashes::default());
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].kind, ImageType::Front);
         assert_eq!((rows[0].files, rows[0].of), (2, 2));

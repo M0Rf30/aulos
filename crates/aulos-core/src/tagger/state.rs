@@ -11,8 +11,8 @@
 //! dropped instead of landing on the wrong files.
 
 use super::TagAction;
-use super::cluster::{self, Cluster, ClusterKey};
-use super::edit::{self, FieldRow, PICTURE_KINDS, PictureRow};
+use super::cluster::{Cluster, ClusterIndex, ClusterKey};
+use super::edit::{self, FieldRow, PICTURE_KINDS, PictureHashes, PictureRow};
 use super::file::{AcoustIdHit, FileId, FileStatus, SubmissionState, TagFile};
 use super::pick::{self, ReleaseChoice};
 use super::release::{self, ReleasePlan};
@@ -368,10 +368,18 @@ pub fn library_album_key(tags: &Metadata) -> String {
     CoverArt::album_key(&artist, tags.get(keys::ALBUM).unwrap_or_default())
 }
 
+/// While files are still loading, selections larger than this are not
+/// re-tabulated after every chunk (once at the end instead).
+const DEFER_TABLE_ABOVE: usize = 256;
+
 /// The state of the whole tag editor page.
 #[derive(Debug, Default)]
 pub struct TaggerState {
     files: Vec<TagFile>,
+    /// Position of each file in `files`.
+    index: HashMap<FileId, usize>,
+    /// The file loaded from each path.
+    paths: HashMap<PathBuf, FileId>,
     next_file_id: FileId,
     next_request: u64,
     selection: BTreeSet<FileId>,
@@ -387,9 +395,17 @@ pub struct TaggerState {
     replace_selection: bool,
     pending_action: Option<TagAction>,
 
+    cluster_index: ClusterIndex,
     clusters: Vec<Cluster>,
+    /// Every file, cluster by cluster.
+    display: Vec<FileId>,
+    /// The selected files in display order.
+    selected_order: Vec<FileId>,
+    /// Where a shift-click range starts.
+    anchor: Option<FileId>,
     rows: Vec<FieldRow>,
     pictures: Vec<PictureRow>,
+    picture_hashes: PictureHashes,
     edit_buffer: Option<EditBuffer>,
     add_field: AddFieldDraft,
     add_field_error: Option<AddFieldError>,
@@ -424,11 +440,28 @@ impl TaggerState {
 
     #[must_use]
     pub fn file(&self, id: FileId) -> Option<&TagFile> {
-        self.files.iter().find(|f| f.id == id)
+        self.index.get(&id).map(|&i| &self.files[i])
     }
 
     fn file_mut(&mut self, id: FileId) -> Option<&mut TagFile> {
-        self.files.iter_mut().find(|f| f.id == id)
+        let i = *self.index.get(&id)?;
+        self.files.get_mut(i)
+    }
+
+    /// The file loaded from `path`.
+    #[must_use]
+    pub fn file_at(&self, path: &std::path::Path) -> Option<&TagFile> {
+        self.paths.get(path).and_then(|id| self.file(*id))
+    }
+
+    /// Rebuilds the id and path lookups after files were added in bulk or removed.
+    fn reindex(&mut self) {
+        self.index.clear();
+        self.paths.clear();
+        for (i, f) in self.files.iter().enumerate() {
+            self.index.insert(f.id, i);
+            self.paths.insert(f.path.clone(), f.id);
+        }
     }
 
     #[must_use]
@@ -443,11 +476,8 @@ impl TaggerState {
 
     /// Files in the order they are listed (cluster by cluster).
     #[must_use]
-    pub fn display_order(&self) -> Vec<FileId> {
-        self.clusters
-            .iter()
-            .flat_map(|c| c.files.iter().copied())
-            .collect()
+    pub fn display_order(&self) -> &[FileId] {
+        &self.display
     }
 
     #[must_use]
@@ -463,11 +493,16 @@ impl TaggerState {
     /// The selected files in display order.
     #[must_use]
     pub fn selected_files(&self) -> Vec<&TagFile> {
-        self.display_order()
-            .into_iter()
-            .filter(|id| self.selection.contains(id))
-            .filter_map(|id| self.file(id))
+        self.selected_order
+            .iter()
+            .filter_map(|id| self.file(*id))
             .collect()
+    }
+
+    /// The ids of the selected files in display order.
+    #[must_use]
+    pub fn selected_ids(&self) -> &[FileId] {
+        &self.selected_order
     }
 
     /// The files "Add as release" sends to MusicBrainz: those of `cluster`,
@@ -482,11 +517,10 @@ impl TaggerState {
                 .map(|c| c.files.clone())
                 .unwrap_or_default(),
             None => {
-                let selected: Vec<FileId> = self.selected_files().iter().map(|f| f.id).collect();
-                if selected.is_empty() {
-                    self.display_order()
+                if self.selected_order.is_empty() {
+                    self.display.clone()
                 } else {
-                    selected
+                    self.selected_order.clone()
                 }
             }
         };
@@ -651,22 +685,67 @@ impl TaggerState {
 
     // --- Derived data -------------------------------------------------------
 
+    /// Publishes the clusters (only the groups that changed are recomputed)
+    /// and what depends on their order.
     fn refresh_clusters(&mut self) {
-        self.clusters = cluster::group(&self.files);
+        self.clusters = self.cluster_index.clusters().to_vec();
+        self.display = self
+            .clusters
+            .iter()
+            .flat_map(|c| c.files.iter().copied())
+            .collect();
+        self.refresh_selected_order();
+    }
+
+    /// Groups every file again from its on-disk tags (after files were removed
+    /// or saved).
+    fn rebuild_clusters(&mut self) {
+        self.cluster_index = ClusterIndex::build(&self.files);
+        self.refresh_clusters();
+    }
+
+    fn refresh_selected_order(&mut self) {
+        self.selected_order = self
+            .display
+            .iter()
+            .copied()
+            .filter(|id| self.selection.contains(id))
+            .collect();
     }
 
     fn refresh_rows(&mut self) {
         self.rows = edit::field_rows(&self.table_files());
     }
 
+    /// Recomputes the row of `key` only: what editing one field changes.
+    fn refresh_row(&mut self, key: &str) {
+        let row = edit::field_row(&self.table_files(), key);
+        match (edit::row_position(&self.rows, key), row) {
+            (Ok(i), Some(row)) => self.rows[i] = row,
+            (Ok(i), None) => {
+                self.rows.remove(i);
+            }
+            (Err(i), Some(row)) => self.rows.insert(i, row),
+            (Err(_), None) => {}
+        }
+    }
+
     fn refresh_pictures(&mut self) {
-        self.pictures = edit::picture_rows(&self.table_files());
+        let mut hashes = std::mem::take(&mut self.picture_hashes);
+        self.pictures = edit::picture_rows(&self.table_files(), &mut hashes);
+        hashes.prune();
+        self.picture_hashes = hashes;
+    }
+
+    /// Recomputes the table and the picture list of the selection.
+    fn refresh_table(&mut self) {
+        self.refresh_rows();
+        self.refresh_pictures();
     }
 
     fn refresh_all(&mut self) {
-        self.refresh_clusters();
-        self.refresh_rows();
-        self.refresh_pictures();
+        self.rebuild_clusters();
+        self.refresh_table();
     }
 
     // --- Loading files --------------------------------------------------------
@@ -685,11 +764,12 @@ impl TaggerState {
             self.pending_action = action;
         }
         let mut fresh: Vec<PathBuf> = Vec::new();
+        let mut queued: HashSet<PathBuf> = HashSet::new();
         let mut known: Vec<FileId> = Vec::new();
         for path in paths {
-            if let Some(file) = self.files.iter().find(|f| f.path == path) {
-                known.push(file.id);
-            } else if !self.in_flight.contains(&path) && !fresh.contains(&path) {
+            if let Some(&id) = self.paths.get(&path) {
+                known.push(id);
+            } else if !self.in_flight.contains(&path) && queued.insert(path.clone()) {
                 fresh.push(path);
             }
         }
@@ -730,14 +810,17 @@ impl TaggerState {
         for item in loaded {
             self.in_flight.remove(&item.path);
             self.loading = self.loading.saturating_sub(1);
-            if self.files.iter().any(|f| f.path == item.path) {
+            if self.paths.contains_key(&item.path) {
                 continue;
             }
             self.next_file_id += 1;
             let id = self.next_file_id;
             let selected = self.select_paths.remove(&item.path);
-            self.files
-                .push(TagFile::new(id, item.path, item.read, item.duration_secs));
+            let file = TagFile::new(id, item.path, item.read, item.duration_secs);
+            self.cluster_index.add(&file);
+            self.index.insert(id, self.files.len());
+            self.paths.insert(file.path.clone(), id);
+            self.files.push(file);
             if selected {
                 new_ids.push(id);
             }
@@ -755,7 +838,15 @@ impl TaggerState {
             self.replace_selection = false;
         }
         self.refresh_clusters();
-        self.selection_changed();
+        self.selection.retain(|id| self.index.contains_key(id));
+        self.refresh_selected_order();
+        self.edit_buffer = None;
+        self.add_field_error = None;
+        // A big selection that is still growing is tabulated once, when the
+        // last chunk arrives, not again after every chunk.
+        if self.loading == 0 || self.selection.len() <= DEFER_TABLE_ABOVE {
+            self.refresh_table();
+        }
     }
 
     /// The action requested with the loaded files, once all of them are read.
@@ -770,17 +861,17 @@ impl TaggerState {
     // --- Selection ------------------------------------------------------------
 
     fn selection_changed(&mut self) {
-        self.selection
-            .retain(|id| self.files.iter().any(|f| f.id == *id));
+        self.selection.retain(|id| self.index.contains_key(id));
+        self.refresh_selected_order();
         self.edit_buffer = None;
         self.add_field_error = None;
-        self.refresh_rows();
-        self.refresh_pictures();
+        self.refresh_table();
     }
 
     /// Selects only `id`.
     pub fn select_only(&mut self, id: FileId) {
         self.selection = BTreeSet::from([id]);
+        self.anchor = Some(id);
         self.selection_changed();
     }
 
@@ -789,7 +880,35 @@ impl TaggerState {
         if !self.selection.remove(&id) {
             self.selection.insert(id);
         }
+        self.anchor = Some(id);
         self.selection_changed();
+    }
+
+    /// Selects `ids` (those that exist) in one step: the table is worked out
+    /// once, not once per file. Without `additive` they replace the selection.
+    pub fn select_many(&mut self, ids: &[FileId], additive: bool) {
+        if !additive {
+            self.selection.clear();
+        }
+        self.selection
+            .extend(ids.iter().copied().filter(|id| self.index.contains_key(id)));
+        self.anchor = ids.last().copied().or(self.anchor);
+        self.selection_changed();
+    }
+
+    /// Shift-click: selects the files between the last clicked one and
+    /// `target` in `visible` (the files the list shows, in order). Without
+    /// `additive` the range replaces the selection. With no usable anchor
+    /// only `target` is selected.
+    pub fn select_range(&mut self, target: FileId, visible: &[FileId], additive: bool) {
+        let position = |id: FileId| visible.iter().position(|v| *v == id);
+        let range = match (self.anchor.and_then(position), position(target)) {
+            (Some(a), Some(b)) => visible[a.min(b)..=a.max(b)].to_vec(),
+            _ => vec![target],
+        };
+        let anchor = self.anchor;
+        self.select_many(&range, additive);
+        self.anchor = anchor.or(Some(target));
     }
 
     /// Selects exactly the files of the cluster `key`.
@@ -818,11 +937,13 @@ impl TaggerState {
 
     pub fn select_all(&mut self) {
         self.selection = self.files.iter().map(|f| f.id).collect();
+        self.anchor = None;
         self.selection_changed();
     }
 
     pub fn clear_selection(&mut self) {
         self.selection.clear();
+        self.anchor = None;
         self.selection_changed();
     }
 
@@ -831,27 +952,73 @@ impl TaggerState {
     /// Applies `f` to every selected file that can be edited, then updates
     /// their status and the derived data.
     fn edit_selection(&mut self, mut f: impl FnMut(&mut TagFile)) -> bool {
-        let selection = &self.selection;
         let mut touched = false;
-        for file in self.files.iter_mut().filter(|file| {
-            selection.contains(&file.id) && file.is_editable() && file.status != FileStatus::Saving
-        }) {
-            f(file);
-            file.refresh_status();
-            touched = true;
+        for id in &self.selection {
+            let Some(&i) = self.index.get(id) else {
+                continue;
+            };
+            let file = &mut self.files[i];
+            if file.is_editable() && file.status != FileStatus::Saving {
+                f(file);
+                file.refresh_status();
+                touched = true;
+            }
+        }
+        touched
+    }
+
+    /// Applies `f` to every selected file that can be edited and updates the
+    /// table. For batch operations (renumbering, find and replace, …) built
+    /// on top of the editor; returns whether any file was touched.
+    pub fn edit_selected(&mut self, f: impl FnMut(&mut TagFile)) -> bool {
+        let touched = self.edit_selection(f);
+        if touched {
+            self.edit_buffer = None;
+            self.refresh_table();
+        }
+        touched
+    }
+
+    /// Applies `f` to the files `ids` that can be edited, whether they are
+    /// selected or not (batch operations over a cluster or the whole list).
+    pub fn edit_files(&mut self, ids: &[FileId], mut f: impl FnMut(&mut TagFile)) -> bool {
+        let mut touched = false;
+        for id in ids {
+            let Some(&i) = self.index.get(id) else {
+                continue;
+            };
+            let file = &mut self.files[i];
+            if file.is_editable() && file.status != FileStatus::Saving {
+                f(file);
+                file.refresh_status();
+                touched = true;
+            }
+        }
+        if touched {
+            self.edit_buffer = None;
+            self.refresh_table();
         }
         touched
     }
 
     /// The user typed `text` into the box of `key`.
     pub fn set_field_text(&mut self, key: &str, text: String) {
-        let current = self
-            .rows
-            .iter()
-            .find(|r| r.key == key)
-            .map_or(0, |r| r.max_values);
-        if self.edit_selection(|file| edit::apply_text(&mut file.edited, key, &text, current)) {
-            self.refresh_rows();
+        let row = edit::row_position(&self.rows, key)
+            .ok()
+            .map(|i| &self.rows[i]);
+        let as_list = row.is_some_and(|r| r.as_list);
+        if row.is_some_and(|r| r.new.is_mixed()) && text.trim().is_empty() {
+            // Clearing the box of a field the files disagree on is not a
+            // request to wipe it (the box shows nothing for "mixed"): only
+            // an explicit delete removes it.
+            self.edit_buffer = Some(EditBuffer {
+                key: key.to_owned(),
+                text,
+            });
+            return;
+        }
+        if self.edit_selection(|file| edit::apply_text(&mut file.edited, key, &text, as_list)) {
+            self.refresh_row(key);
             self.edit_buffer = Some(EditBuffer {
                 key: key.to_owned(),
                 text,
@@ -863,7 +1030,7 @@ impl TaggerState {
     pub fn revert_field(&mut self, key: &str) {
         if self.edit_selection(|file| edit::revert_field(&mut file.edited, &file.original, key)) {
             self.edit_buffer = None;
-            self.refresh_rows();
+            self.refresh_row(key);
         }
     }
 
@@ -873,7 +1040,7 @@ impl TaggerState {
             file.edited.remove(key);
         }) {
             self.edit_buffer = None;
-            self.refresh_rows();
+            self.refresh_row(key);
         }
     }
 
@@ -906,8 +1073,7 @@ impl TaggerState {
         if let Some(lookup) = &mut self.lookup {
             lookup.baseline.clear();
         }
-        self.refresh_rows();
-        self.refresh_pictures();
+        self.refresh_table();
     }
 
     pub fn set_add_known(&mut self, index: Option<usize>) {
@@ -945,10 +1111,10 @@ impl TaggerState {
         if draft.value.trim().is_empty() {
             return Err(AddFieldError::NoValue);
         }
-        self.edit_selection(|file| edit::apply_text(&mut file.edited, &key, &draft.value, 0));
+        self.edit_selection(|file| edit::apply_text(&mut file.edited, &key, &draft.value, false));
         self.add_field = AddFieldDraft::default();
         self.edit_buffer = None;
-        self.refresh_rows();
+        self.refresh_row(&key);
         Ok(())
     }
 
@@ -969,17 +1135,23 @@ impl TaggerState {
     }
 
     pub fn remove_picture(&mut self, hash: u64, kind: ImageType) {
-        if self.edit_selection(|file| {
-            edit::remove_picture(&mut file.edited, hash, kind);
-        }) {
+        let mut hashes = std::mem::take(&mut self.picture_hashes);
+        let touched = self.edit_selection(|file| {
+            edit::remove_picture(&mut file.edited, &mut hashes, hash, kind);
+        });
+        self.picture_hashes = hashes;
+        if touched {
             self.refresh_pictures();
         }
     }
 
     pub fn set_picture_kind(&mut self, hash: u64, kind: ImageType, new_kind: ImageType) {
-        if self.edit_selection(|file| {
-            edit::set_picture_kind(&mut file.edited, hash, kind, new_kind);
-        }) {
+        let mut hashes = std::mem::take(&mut self.picture_hashes);
+        let touched = self.edit_selection(|file| {
+            edit::set_picture_kind(&mut file.edited, &mut hashes, hash, kind, new_kind);
+        });
+        self.picture_hashes = hashes;
+        if touched {
             self.refresh_pictures();
         }
     }
@@ -997,7 +1169,7 @@ impl TaggerState {
         self.table_files()
             .iter()
             .flat_map(|f| f.edited.images.iter())
-            .find(|p| edit::picture_hash(p) == hash)
+            .find(|p| self.picture_hashes.peek(p) == hash)
             .map(|p| p.data.to_vec())
     }
 
@@ -1059,14 +1231,16 @@ impl TaggerState {
     }
 
     fn remove_files(&mut self, ids: &[FileId]) {
+        let doomed: HashSet<FileId> = ids.iter().copied().collect();
         self.files
-            .retain(|f| !ids.contains(&f.id) || f.status == FileStatus::Saving);
+            .retain(|f| !doomed.contains(&f.id) || f.status == FileStatus::Saving);
+        self.reindex();
         for id in ids {
             self.selection.remove(id);
         }
         if let Some(lookup) = &mut self.lookup {
-            lookup.targets.retain(|t| !ids.contains(t));
-            lookup.baseline.retain(|f, _| !ids.contains(f));
+            lookup.targets.retain(|t| !doomed.contains(t));
+            lookup.baseline.retain(|f, _| !doomed.contains(f));
             if lookup.targets.is_empty() {
                 self.lookup = None;
             }
@@ -1076,7 +1250,9 @@ impl TaggerState {
 
     fn clear(&mut self) {
         self.files.clear();
+        self.reindex();
         self.selection.clear();
+        self.anchor = None;
         self.load_generation += 1;
         self.loading = 0;
         self.in_flight.clear();
@@ -1130,7 +1306,7 @@ impl TaggerState {
             if result.is_err() {
                 return None;
             }
-            let f = self.files.iter_mut().find(|f| f.id == file)?;
+            let f = self.file_mut(file)?;
             let album_keys: Vec<String> =
                 [library_album_key(&f.original), library_album_key(&f.edited)]
                     .into_iter()
@@ -1148,7 +1324,7 @@ impl TaggerState {
             });
         };
         batch.pending = batch.pending.saturating_sub(1);
-        if let Some(f) = self.files.iter_mut().find(|f| f.id == file) {
+        if let Some(f) = self.index.get(&file).and_then(|&i| self.files.get_mut(i)) {
             match result {
                 Ok(()) => {
                     f.original = f.edited.clone();
@@ -1165,8 +1341,7 @@ impl TaggerState {
         }
         let batch = self.save.as_ref()?;
         if batch.pending > 0 {
-            self.refresh_rows();
-            self.refresh_pictures();
+            // The table is brought up to date once, when the batch is done.
             return None;
         }
         let batch = self.save.take()?;
@@ -1185,9 +1360,9 @@ impl TaggerState {
     #[must_use]
     pub fn target_files(&self) -> Vec<FileId> {
         let selected: Vec<FileId> = self
-            .display_order()
-            .into_iter()
-            .filter(|id| self.selection.contains(id))
+            .selected_order
+            .iter()
+            .copied()
             .filter(|id| self.file(*id).is_some_and(TagFile::is_editable))
             .collect();
         if !selected.is_empty() {
@@ -1196,8 +1371,9 @@ impl TaggerState {
         if !self.selection.is_empty() {
             return Vec::new();
         }
-        self.display_order()
-            .into_iter()
+        self.display
+            .iter()
+            .copied()
             .filter(|id| self.file(*id).is_some_and(TagFile::is_editable))
             .collect()
     }
@@ -1343,7 +1519,11 @@ impl TaggerState {
         };
         let release = Arc::clone(&plan.release);
         for entry in &plan.entries {
-            let Some(file) = self.files.iter_mut().find(|f| f.id == entry.file) else {
+            let Some(file) = self
+                .index
+                .get(&entry.file)
+                .and_then(|&i| self.files.get_mut(i))
+            else {
                 continue;
             };
             if file.status == FileStatus::Saving {
@@ -1468,7 +1648,7 @@ impl TaggerState {
                 let Some(plan) = self.lookup.as_ref().and_then(|l| l.plan.as_ref()) else {
                     return;
                 };
-                let matched: Vec<FileId> = plan
+                let matched: HashSet<FileId> = plan
                     .entries
                     .iter()
                     .filter(|e| e.assignment.is_some())
@@ -1738,8 +1918,9 @@ impl TaggerState {
     }
 
     fn submit_targets(&self) -> Vec<FileId> {
-        self.display_order()
-            .into_iter()
+        self.display
+            .iter()
+            .copied()
             .filter(|id| self.selection.is_empty() || self.selection.contains(id))
             .filter(|id| {
                 self.file(*id)
@@ -1799,7 +1980,11 @@ impl TaggerState {
         }
         batch.pending = batch.pending.saturating_sub(results.len());
         for result in results {
-            let Some(file) = self.files.iter_mut().find(|f| f.id == result.file) else {
+            let Some(file) = self
+                .index
+                .get(&result.file)
+                .and_then(|&i| self.files.get_mut(i))
+            else {
                 continue;
             };
             if let Some(fp) = result.fingerprint {
@@ -1835,7 +2020,6 @@ impl TaggerState {
 
 #[cfg(test)]
 mod tests {
-    use super::super::file::testing::*;
     use super::*;
     use std::time::Duration;
     use tagcore::acoustid::{Recording, ReleaseRef};
@@ -2553,7 +2737,7 @@ mod tests {
         let mut state = moderat_state();
         assert_eq!(state.submittable(), 0);
         state.select_all();
-        let ids = state.display_order();
+        let ids = state.display_order().to_vec();
         // Give two of the three files a recording id.
         state.select_only(ids[0]);
         state.add_field.custom = keys::MUSICBRAINZ_RECORDINGID.into();
@@ -2669,10 +2853,210 @@ mod tests {
         assert_eq!(state.selected_count(), 1);
     }
 
+    fn disagreeing_state() -> (TaggerState, Vec<FileId>) {
+        let mut state = TaggerState::new();
+        let request = state
+            .begin_load(vec!["/m/1.flac".into(), "/m/2.flac".into()], false, None)
+            .unwrap();
+        state.finish_load(
+            request.generation,
+            vec![
+                loaded("/m/1.flac", &[(keys::ALBUM, "A"), (keys::GENRE, "Rock")]),
+                loaded("/m/2.flac", &[(keys::ALBUM, "A"), (keys::GENRE, "Jazz")]),
+            ],
+        );
+        let ids = state.display_order().to_vec();
+        state.select_all();
+        (state, ids)
+    }
+
     #[test]
-    fn unused_test_helpers_compile() {
-        // `track` and `file` come from the shared test helpers.
-        let f = track(1, "A", "B", 1, "t");
-        assert!(f.is_editable());
+    fn emptying_the_box_of_a_mixed_field_keeps_the_files_values() {
+        let (mut state, ids) = disagreeing_state();
+        assert!(
+            state
+                .rows()
+                .iter()
+                .any(|r| r.key == keys::GENRE && r.new.is_mixed())
+        );
+        state.set_field_text(keys::GENRE, String::new());
+        for id in &ids {
+            assert_eq!(state.file(*id).unwrap().status, FileStatus::Unchanged);
+        }
+        assert_eq!(
+            state.file(ids[0]).unwrap().edited.get(keys::GENRE),
+            Some("Rock")
+        );
+        // Only an explicit delete wipes it.
+        state.delete_field(keys::GENRE);
+        assert!(
+            state
+                .file(ids[0])
+                .unwrap()
+                .edited
+                .get(keys::GENRE)
+                .is_none()
+        );
+        assert_eq!(state.file(ids[1]).unwrap().status, FileStatus::Modified);
+        // Typing a value still sets it everywhere.
+        state.set_field_text(keys::GENRE, "Pop".into());
+        assert_eq!(
+            state.file(ids[1]).unwrap().edited.get(keys::GENRE),
+            Some("Pop")
+        );
+    }
+
+    #[test]
+    fn typing_updates_only_its_own_row() {
+        let (mut state, _) = disagreeing_state();
+        let before: Vec<FieldRow> = state.rows().to_vec();
+        state.set_field_text(keys::ALBUM, "B".into());
+        let after = state.rows();
+        assert_eq!(after.len(), before.len());
+        for (b, a) in before.iter().zip(after) {
+            if b.key == keys::ALBUM {
+                assert!(a.changed);
+                assert_eq!(a.new.display(), "B");
+            } else {
+                assert_eq!(b, a);
+            }
+        }
+        // A new field gets its row in the right place; deleting it removes it.
+        state.add_field.custom = "mood".into();
+        state.add_field.value = "calm".into();
+        state.commit_add_field().unwrap();
+        assert!(state.rows().iter().any(|r| r.key == "mood"));
+        let keys_in_order: Vec<&str> = state.rows().iter().map(|r| r.key.as_str()).collect();
+        let mut sorted = keys_in_order.clone();
+        sorted.sort_by_key(|k| edit::row_position(state.rows(), k).unwrap());
+        assert_eq!(keys_in_order, sorted);
+        state.delete_field("mood");
+        assert!(!state.rows().iter().any(|r| r.key == "mood"));
+    }
+
+    #[test]
+    fn the_rating_is_edited_through_the_table() {
+        let (mut state, ids) = disagreeing_state();
+        state.set_field_text(edit::RATING, "4".into());
+        assert_eq!(
+            state.file(ids[0]).unwrap().edited.get(edit::RATING),
+            Some("4")
+        );
+        assert_eq!(state.file(ids[0]).unwrap().status, FileStatus::Modified);
+        state.set_field_text(edit::RATING, "11".into());
+        assert_eq!(
+            state.file(ids[0]).unwrap().edited.get(edit::RATING),
+            Some("4")
+        );
+    }
+
+    #[test]
+    fn retyping_a_picture_to_front_leaves_one_front_cover() {
+        let (mut state, ids) = disagreeing_state();
+        let png = |b: u8| {
+            CoverImage::new(
+                vec![0x89, b'P', b'N', b'G', b],
+                "image/png",
+                ImageType::Front,
+                "",
+            )
+        };
+        state.add_picture(&png(1));
+        state.set_new_picture_kind(ImageType::Back);
+        let mut back = png(2);
+        back.kind = ImageType::Back;
+        state.add_picture(&back);
+        let hash = state
+            .pictures()
+            .iter()
+            .find(|p| p.kind == ImageType::Back)
+            .unwrap()
+            .hash;
+        state.set_picture_kind(hash, ImageType::Back, ImageType::Front);
+        for id in ids {
+            let images = &state.file(id).unwrap().edited.images;
+            assert_eq!(images.len(), 1);
+            assert_eq!(images[0].kind, ImageType::Front);
+            assert_eq!(images[0].data.last(), Some(&2));
+        }
+        assert_eq!(state.pictures().len(), 1);
+    }
+
+    #[test]
+    fn select_range_and_select_many_replace_or_extend_the_selection_in_one_step() {
+        let mut state = state_with_album(6);
+        let order = state.display_order().to_vec();
+        state.select_only(order[1]);
+        state.select_range(order[3], &order, false);
+        assert_eq!(state.selected_ids(), &order[1..=3]);
+        // Backwards, and additive on top of the existing selection.
+        state.select_only(order[5]);
+        state.select_range(order[4], &order, true);
+        assert_eq!(state.selected_ids(), &order[4..=5]);
+        state.select_many(&[order[0], 9999], true);
+        assert_eq!(state.selected_ids(), [order[0], order[4], order[5]]);
+        state.select_many(&order, false);
+        assert_eq!(state.selected_count(), 6);
+        // Without an anchor in view only the target is selected.
+        state.clear_selection();
+        state.select_range(order[2], &order, false);
+        assert_eq!(state.selected_ids(), [order[2]]);
+    }
+
+    #[test]
+    fn files_are_found_by_id_and_path_and_stay_so_after_removals() {
+        let mut state = state_with_album(5);
+        let order = state.display_order().to_vec();
+        for id in &order {
+            let path = state.file(*id).unwrap().path.clone();
+            assert_eq!(state.file_at(&path).unwrap().id, *id);
+        }
+        state.select_only(order[1]);
+        assert!(state.request_remove_selected());
+        assert!(state.file(order[1]).is_none());
+        assert_eq!(state.files().len(), 4);
+        for id in order.iter().filter(|id| **id != order[1]) {
+            assert_eq!(state.file(*id).unwrap().id, *id);
+        }
+        assert_eq!(state.display_order().len(), 4);
+        // The removed path can be loaded again.
+        assert!(
+            state
+                .begin_load(vec!["/m/02.flac".into()], false, None)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn loading_in_chunks_groups_like_loading_at_once() {
+        let paths: Vec<PathBuf> = (1..=40)
+            .map(|i| PathBuf::from(format!("/m/{i:02}.flac")))
+            .collect();
+        let items = |range: std::ops::Range<usize>| -> Vec<LoadedFile> {
+            range
+                .map(|i| {
+                    loaded(
+                        &format!("/m/{:02}.flac", i + 1),
+                        &[
+                            (keys::ALBUM, ["Alpha", "Bravo", "Cobalt", "Delta"][i % 4]),
+                            (keys::TRACKNUMBER, &(i / 4 + 1).to_string()),
+                        ],
+                    )
+                })
+                .collect()
+        };
+        let mut chunked = TaggerState::new();
+        let request = chunked.begin_load(paths.clone(), true, None).unwrap();
+        for start in (0..40).step_by(7) {
+            chunked.finish_load(request.generation, items(start..(start + 7).min(40)));
+        }
+        let mut whole = TaggerState::new();
+        let request = whole.begin_load(paths, true, None).unwrap();
+        whole.finish_load(request.generation, items(0..40));
+        assert_eq!(chunked.clusters(), whole.clusters());
+        assert_eq!(chunked.clusters().len(), 4);
+        assert_eq!(chunked.selected_count(), 40);
+        assert_eq!(chunked.selected_ids(), whole.selected_ids());
+        assert_eq!(chunked.rows(), whole.rows());
     }
 }
