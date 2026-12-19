@@ -898,12 +898,24 @@ mod tests {
     fn a_moved_file_keeps_its_row_favourite_rating_and_playlists() {
         let db = LibraryDb::open_memory().unwrap();
         let root = temp_root("moved-track");
-        write_track(&root.join("a/song.mp3"), "Song", "Artist", "Album", 200);
-        write_track(&root.join("a/other.mp3"), "Other", "Artist", "Album", 210);
+        write_track(
+            &root.join("a").join("song.mp3"),
+            "Song",
+            "Artist",
+            "Album",
+            200,
+        );
+        write_track(
+            &root.join("a").join("other.mp3"),
+            "Other",
+            "Artist",
+            "Album",
+            210,
+        );
         let progress = ScanProgress::default();
         scan(&db, std::slice::from_ref(&root), &progress);
         let original = db
-            .track_by_path(&root.join("a/song.mp3").to_string_lossy())
+            .track_by_path(&root.join("a").join("song.mp3").to_string_lossy())
             .unwrap()
             .unwrap();
         db.toggle_favorite(original.id).unwrap();
@@ -915,7 +927,11 @@ mod tests {
 
         // Moved to another folder under another name.
         fs::create_dir_all(root.join("b")).unwrap();
-        fs::rename(root.join("a/song.mp3"), root.join("b/renamed.mp3")).unwrap();
+        fs::rename(
+            root.join("a").join("song.mp3"),
+            root.join("b").join("renamed.mp3"),
+        )
+        .unwrap();
         let report = scan(&db, std::slice::from_ref(&root), &progress);
 
         assert_eq!(
@@ -923,7 +939,7 @@ mod tests {
             (1, 0, 0)
         );
         let moved = db
-            .track_by_path(&root.join("b/renamed.mp3").to_string_lossy())
+            .track_by_path(&root.join("b").join("renamed.mp3").to_string_lossy())
             .unwrap()
             .unwrap();
         assert_eq!(moved.id, original.id);
@@ -1108,25 +1124,38 @@ mod tests {
     fn watcher_batches_keep_a_moved_files_row() {
         let db = LibraryDb::open_memory().unwrap();
         let root = temp_root("watcher-move");
-        write_track(&root.join("a/one.mp3"), "One", "A", "Alb", 100);
-        write_track(&root.join("a/two.mp3"), "Two", "A", "Alb", 110);
+        write_track(&root.join("a").join("one.mp3"), "One", "A", "Alb", 100);
+        write_track(&root.join("a").join("two.mp3"), "Two", "A", "Alb", 110);
         scan(&db, std::slice::from_ref(&root), &ScanProgress::default());
         let id = db
-            .track_by_path(&root.join("a/one.mp3").to_string_lossy())
+            .track_by_path(&root.join("a").join("one.mp3").to_string_lossy())
             .unwrap()
             .unwrap()
             .id;
 
-        fs::rename(root.join("a/one.mp3"), root.join("a/uno.mp3")).unwrap();
+        fs::rename(
+            root.join("a").join("one.mp3"),
+            root.join("a").join("uno.mp3"),
+        )
+        .unwrap();
         let changed = LibraryScanner::scan_paths_with(
             &db,
-            &[root.join("a/one.mp3"), root.join("a/uno.mp3")],
+            &[
+                root.join("a").join("one.mp3"),
+                root.join("a").join("uno.mp3"),
+            ],
             &fake_probe,
         )
         .unwrap();
-        assert_eq!(changed, [root.join("a/one.mp3"), root.join("a/uno.mp3")]);
+        assert_eq!(
+            changed,
+            [
+                root.join("a").join("one.mp3"),
+                root.join("a").join("uno.mp3")
+            ]
+        );
         let moved = db
-            .track_by_path(&root.join("a/uno.mp3").to_string_lossy())
+            .track_by_path(&root.join("a").join("uno.mp3").to_string_lossy())
             .unwrap()
             .unwrap();
         assert_eq!(moved.id, id);
