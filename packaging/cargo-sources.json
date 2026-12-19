@@ -2337,6 +2337,19 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/dasp_frame/dasp_frame-0.11.0.crate",
+        "sha256": "b2a3937f5fe2135702897535c8d4a5553f8b116f76c1529088797f2eee7c5cd6",
+        "dest": "cargo/vendor/dasp_frame-0.11.0"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"b2a3937f5fe2135702897535c8d4a5553f8b116f76c1529088797f2eee7c5cd6\", \"files\": {}}",
+        "dest": "cargo/vendor/dasp_frame-0.11.0",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/dasp_sample/dasp_sample-0.11.0.crate",
         "sha256": "0c87e182de0887fd5361989c677c4e8f5000cd9491d6d563161a8f3a5519fc7f",
         "dest": "cargo/vendor/dasp_sample-0.11.0"
@@ -2657,6 +2670,19 @@
         "type": "inline",
         "contents": "{\"package\": \"d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555\", \"files\": {}}",
         "dest": "cargo/vendor/dyn-clone-1.0.20",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/ebur128/ebur128-0.1.11.crate",
+        "sha256": "a4cc730f4c2c61221890fbec2ccc3dd645e93a5e83d67c4ccd3552d90f513149",
+        "dest": "cargo/vendor/ebur128-0.1.11"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"a4cc730f4c2c61221890fbec2ccc3dd645e93a5e83d67c4ccd3552d90f513149\", \"files\": {}}",
+        "dest": "cargo/vendor/ebur128-0.1.11",
         "dest-filename": ".cargo-checksum.json"
     },
     {
