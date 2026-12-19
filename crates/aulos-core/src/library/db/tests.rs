@@ -1053,6 +1053,7 @@ fn migration_v19_backfills_the_album_identity_and_adds_the_new_tables() {
              DROP INDEX idx_tracks_browse;
              DROP INDEX idx_tracks_provider_album;
              DROP INDEX idx_tracks_recent;
+             DROP INDEX idx_tracks_favorites;
              DROP INDEX idx_tracks_missing;
              DROP INDEX idx_tracks_fingerprint;
              DROP TABLE probe_failures;
@@ -1082,13 +1083,13 @@ fn migration_v19_backfills_the_album_identity_and_adds_the_new_tables() {
         .conn
         .query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE name IN
-               ('probe_failures', 'idx_tracks_browse', 'idx_tracks_recent',
+               ('probe_failures', 'idx_tracks_browse', 'idx_tracks_recent', 'idx_tracks_favorites',
                 'idx_tracks_missing', 'idx_tracks_fingerprint')",
             [],
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(objects, 5);
+    assert_eq!(objects, 6);
 }
 
 #[test]
@@ -1103,6 +1104,7 @@ fn a_migration_of_a_file_database_leaves_a_snapshot_of_the_old_one() {
                 "DROP INDEX idx_tracks_browse;
                  DROP INDEX idx_tracks_provider_album;
                  DROP INDEX idx_tracks_recent;
+             DROP INDEX idx_tracks_favorites;
                  DROP INDEX idx_tracks_missing;
                  DROP INDEX idx_tracks_fingerprint;
                  DROP TABLE probe_failures;
@@ -1189,4 +1191,102 @@ fn a_database_file_backup_imports_like_an_export() {
     assert_eq!(track.rating, Some(3));
     assert_eq!(fresh.list_playlists().unwrap().len(), 1);
     fs::remove_dir_all(root).ok();
+}
+
+/// The query plan of `sql`, one line per step.
+fn query_plan(db: &LibraryDb, sql: &str) -> Vec<String> {
+    let mut stmt = db
+        .conn
+        .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+        .unwrap();
+    let last = stmt.column_count() - 1;
+    let args: Vec<rusqlite::types::Value> = (0..stmt.parameter_count())
+        .map(|i| {
+            if i == 0 {
+                "local".to_string().into()
+            } else {
+                5i64.into()
+            }
+        })
+        .collect();
+    stmt.query_map(rusqlite::params_from_iter(args), |row| {
+        row.get::<_, String>(last)
+    })
+    .unwrap()
+    .map(Result::unwrap)
+    .collect()
+}
+
+#[test]
+fn the_library_queries_use_an_index_instead_of_scanning_the_table() {
+    let db = LibraryDb::open_memory().unwrap();
+    for i in 0..200 {
+        db.upsert_track(&local_track(&format!("/m/{i}.flac"), "A"), 1)
+            .unwrap();
+    }
+    db.conn.execute_batch("ANALYZE").unwrap();
+    // The WHERE parts of the browse load, the favourites list and Home's
+    // favourites shelf/count, the Home album shelves, "resume" and the path
+    // lookups of the scanner (kept in step with the queries by hand).
+    for sql in [
+        "SELECT id FROM tracks WHERE missing_since = 0 AND provider = ?1
+           ORDER BY group_artist, album, disc_number, track_number",
+        "SELECT id FROM tracks WHERE is_favorite = 1 AND missing_since = 0 AND provider = ?1
+           ORDER BY title",
+        "SELECT id FROM tracks WHERE provider = ?1 AND is_favorite = 1 AND missing_since = 0
+           AND favorited_at >= ?2 ORDER BY favorited_at DESC, title COLLATE NOCASE LIMIT ?3",
+        "SELECT COUNT(*) FROM tracks
+           WHERE provider = ?1 AND is_favorite = 1 AND missing_since = 0",
+        "SELECT t.group_artist, t.album, MAX(t.year), 0, MAX(t.added_at) FROM tracks t
+           WHERE t.provider = ?1 AND t.missing_since = 0 AND t.album != ''
+           GROUP BY t.group_artist, t.album
+           ORDER BY MAX(t.added_at) DESC, t.group_artist, t.album LIMIT ?2",
+        "SELECT t.group_artist, t.album, MAX(t.year), COUNT(h.id), MAX(h.played_at)
+           FROM play_history h JOIN tracks t ON t.id = h.track_id
+           WHERE t.provider = ?1 AND t.missing_since = 0 AND t.album != ''
+           GROUP BY t.group_artist, t.album
+           ORDER BY MAX(h.played_at) DESC, MAX(h.id) DESC LIMIT ?2",
+        "SELECT t.id, t.group_artist, t.album FROM play_history h JOIN tracks t ON t.id = h.track_id
+           WHERE t.provider = ?1 AND t.missing_since = 0 AND t.album != ''
+           ORDER BY h.played_at DESC, h.id DESC LIMIT 1",
+        "SELECT id FROM tracks WHERE provider = ?1 AND missing_since = 0
+           AND group_artist = ?2 AND album = ?3 ORDER BY disc_number, track_number, id",
+        "SELECT id FROM tracks WHERE provider = ?1 AND path = ?2",
+    ] {
+        let plan = query_plan(&db, sql);
+        assert!(
+            plan.iter()
+                .all(|step| !step.starts_with("SCAN") || step.contains("INDEX")),
+            "{sql}\n{plan:#?}"
+        );
+    }
+}
+
+#[test]
+fn two_rips_of_an_album_load_as_two_editions() {
+    let db = LibraryDb::open_memory().unwrap();
+    for (dir, title) in [
+        ("/m/Abbey Road (1987)", "Come Together"),
+        ("/m/Abbey Road (2019)", "Come Together"),
+        ("/m/Abbey Road (1987)", "Something"),
+        ("/m/Abbey Road (2019)", "Something"),
+    ] {
+        let mut t = local_track(&format!("{dir}/{title}.flac"), title);
+        t.track_number = if title == "Something" { 2 } else { 1 };
+        db.upsert_track(&t, 1).unwrap();
+    }
+    // A single-folder album is untouched.
+    let mut other = local_track("/m/Other/Song.flac", "Song");
+    other.album = "Other".into();
+    db.upsert_track(&other, 1).unwrap();
+
+    let albums = db.all_albums(Some("local")).unwrap();
+    let editions: Vec<(&str, usize)> = albums
+        .iter()
+        .map(|a| (a.edition.as_str(), a.tracks.len()))
+        .collect();
+    assert_eq!(albums.len(), 3);
+    assert!(editions.contains(&("Abbey Road (1987)", 2)));
+    assert!(editions.contains(&("Abbey Road (2019)", 2)));
+    assert!(editions.contains(&("", 1)));
 }

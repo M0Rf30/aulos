@@ -307,7 +307,7 @@ impl LibraryDb {
             "SELECT {} FROM tracks t
              JOIN (SELECT track_id, MAX(played_at) AS lp, MAX(id) AS mid
                    FROM play_history GROUP BY track_id) h ON h.track_id = t.id
-             WHERE t.provider = ?1 AND t.missing_since = 0 AND t.missing_since = 0
+             WHERE t.provider = ?1 AND t.missing_since = 0
              ORDER BY h.lp DESC, h.mid DESC
              LIMIT ?2",
             track_columns!("t.")

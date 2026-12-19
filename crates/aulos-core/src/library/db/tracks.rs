@@ -69,6 +69,35 @@ const UPSERT_LOCAL: &str = "INSERT INTO tracks (path, title, artist, album_artis
         rg_track_gain=excluded.rg_track_gain, rg_album_gain=excluded.rg_album_gain,
         missing_since=0";
 
+/// Turns the tracks of one album (a run of rows with the same album and
+/// album artist) into albums: one, or one per edition (see
+/// [`crate::library::editions`]; only local files have folders to tell
+/// editions apart by).
+fn push_album_run(albums: &mut Vec<Album>, run: &mut Vec<Track>) {
+    let Some(first) = run.first() else {
+        return;
+    };
+    let local = &*first.provider_id == crate::library::history::LOCAL_PROVIDER;
+    let editions = if local && run.len() > 1 {
+        crate::library::editions::split(std::mem::take(run))
+    } else {
+        vec![(String::new(), std::mem::take(run))]
+    };
+    for (edition, tracks) in editions {
+        let first = &tracks[0];
+        let mut album = Album::new(
+            first.album.clone(),
+            first.album_artist.clone(),
+            tracks.iter().map(|t| t.year).max().unwrap_or(0),
+            Vec::new(),
+            None,
+        );
+        album.edition = edition;
+        album.tracks = tracks.into_iter().map(Arc::new).collect();
+        albums.push(album);
+    }
+}
+
 impl LibraryDb {
     /// Open an explicit transaction so a run of [`Self::upsert_scanned`]
     /// calls commits once instead of once per row. Pair with
@@ -464,23 +493,16 @@ impl LibraryDb {
     #[tracing::instrument(skip(self), level = "debug")]
     pub fn all_albums(&self, provider: Option<&str>) -> Result<Vec<Album>, String> {
         let mut albums: Vec<Album> = Vec::new();
-        self.for_each_library_track(provider, |track| match albums.last_mut() {
-            Some(last) if last.artist == track.album_artist && last.name == track.album => {
-                last.year = last.year.max(track.year);
-                last.tracks.push(Arc::new(track));
+        let mut run: Vec<Track> = Vec::new();
+        self.for_each_library_track(provider, |track| {
+            if run.last().is_some_and(|last| {
+                last.album_artist != track.album_artist || last.album != track.album
+            }) {
+                push_album_run(&mut albums, &mut run);
             }
-            _ => {
-                let mut album = Album::new(
-                    track.album.clone(),
-                    track.album_artist.clone(),
-                    track.year,
-                    Vec::new(),
-                    None,
-                );
-                album.tracks.push(Arc::new(track));
-                albums.push(album);
-            }
+            run.push(track);
         })?;
+        push_album_run(&mut albums, &mut run);
         // Tracks were appended after construction: compute the cached
         // quality / duration / cover key once per album, not per frame.
         for album in &mut albums {

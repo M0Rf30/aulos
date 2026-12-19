@@ -440,12 +440,26 @@ impl LibraryState {
                 .tracks
                 .iter()
                 .any(|t| t.path.to_str().is_some_and(|p| leaving.contains(p)));
-            if leaves && remaining(album) > 0 && is_various_artists(&album.artist) {
+            if leaves
+                && remaining(album) > 0
+                && (is_various_artists(&album.artist) || !album.edition.is_empty())
+            {
                 return None;
             }
             for new in &arriving {
                 if !album.name.eq_ignore_ascii_case(&new.album) {
                     continue;
+                }
+                // Editions are told apart by folder: an album with several,
+                // or a new folder joining one, is worked out again by a reload.
+                if !album.edition.is_empty()
+                    || (album
+                        .tracks
+                        .iter()
+                        .all(|t| t.path.parent() != new.path.parent())
+                        && !album.tracks.is_empty())
+                {
+                    return None;
                 }
                 let others = || {
                     album

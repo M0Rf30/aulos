@@ -694,7 +694,7 @@ fn v18_track_path_per_provider(conn: &Connection) -> Result<(), String> {
 ///   they had, so they are not probed again until they change.
 ///
 /// The partial indexes serve the queries that all filter on
-/// `missing_since = 0`; the old whole-table ones they supersede are dropped.
+/// `missing_since = 0` (and the favourites lists, which no index served); the old whole-table ones they supersede are dropped.
 fn v19_soft_delete_and_album_identity(conn: &Connection) -> Result<(), String> {
     add_column(
         conn,
@@ -732,6 +732,8 @@ fn v19_soft_delete_and_album_identity(conn: &Connection) -> Result<(), String> {
          CREATE INDEX idx_tracks_provider_album ON tracks(provider, album);
          CREATE INDEX idx_tracks_recent
              ON tracks(provider, added_at) WHERE missing_since = 0;
+         CREATE INDEX idx_tracks_favorites
+             ON tracks(provider, favorited_at) WHERE is_favorite = 1 AND missing_since = 0;
          CREATE INDEX idx_tracks_missing ON tracks(missing_since) WHERE missing_since > 0;
          CREATE INDEX idx_tracks_fingerprint ON tracks(size, duration_ms)
              WHERE missing_since > 0;",
