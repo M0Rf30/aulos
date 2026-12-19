@@ -97,6 +97,7 @@ pub fn view(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
     let auto_at = AUTO_PLAY.iter().position(|m| *m == auto).unwrap_or(0);
 
     section(heading(env, aulos_core::fl!("settings-playback"), "").mb(dp(6.0)))
+        .children(output_device_row(app, env, cx))
         .child(toggle_row(
             env,
             "set-gapless",
@@ -168,6 +169,54 @@ pub fn view(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
             },
         ))
         .child(party_genres(app, env, cx))
+}
+
+/// The audio output picker: "System default" and the devices of the last scan
+/// (rescanned off the UI thread when the list is old). The browser and
+/// Android have no choice to offer.
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
+fn output_device_row(_: &mut AulosApp, _: &Env, _: &mut Context<AulosApp>) -> Option<Div> {
+    None
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+fn output_device_row(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Option<Div> {
+    let scan = app.session.scan_output_devices();
+    app.run(scan, cx);
+    let default = aulos_core::fl!("settings-output-device-default");
+    let devices = app
+        .session
+        .playback
+        .output_devices
+        .as_deref()
+        .unwrap_or(&[]);
+    let configured = app.session.config.config.output_device.clone();
+    let current = match &configured {
+        None => default.clone(),
+        // A device that is gone (an unplugged DAC) still shows what is set.
+        Some(id) => devices
+            .iter()
+            .find(|d| &d.id == id)
+            .map_or_else(|| id.clone(), |d| d.description.clone()),
+    };
+    let options = std::iter::once(default)
+        .chain(devices.iter().map(|d| d.description.clone()))
+        .collect();
+    Some(select_row(
+        env,
+        "set-output-device",
+        aulos_core::fl!("settings-output-device-title"),
+        aulos_core::fl!("settings-output-device-desc"),
+        current,
+        options,
+        |app, i, _, _| {
+            let device = i
+                .checked_sub(1)
+                .and_then(|n| app.session.playback.output_devices.as_ref()?.get(n))
+                .map(|d| d.id.clone());
+            app.session.set_output_device(device);
+        },
+    ))
 }
 
 fn party_genres(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
@@ -269,7 +318,7 @@ fn party_genres(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Di
 
 // ----------------------------------------------------------------- equalizer
 
-const EQ_FREQS: [&str; 10] = [
+pub const EQ_FREQS: [&str; 10] = [
     "31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k",
 ];
 

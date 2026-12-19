@@ -13,12 +13,12 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  # Same feature set as release binaries (see release.yml).
-  FEATURES: visualizer
+  CARGO_APK_VERSION: 0.10.0
   # Native libraries needed by gpui-ce (xkbcommon incl. the X11 flavour, Wayland, XCB,
   # fontconfig, EGL/GLES headers; Vulkan itself is dlopen()ed at runtime), cpal (ALSA)
-  # and the `visualizer` feature (MPD capture: PipeWire/SPA; the lactea engine is pure
-  # Rust on wgpu and needs no extra dev packages). Per gpui-ce's SETUP.md, Ubuntu 24.04.
+  # and the visualizer (MPD capture: PipeWire/SPA; the lactea engine is pure Rust on wgpu and
+  # needs no extra dev packages), which every desktop build includes. Per gpui-ce's SETUP.md,
+  # Ubuntu 24.04.
   APT_DEPS: >-
     pkg-config
     libxkbcommon-dev
@@ -51,7 +51,7 @@ jobs:
         # macos-15-intel is the x86_64 macOS runner (macos-13 is retired).
         os: [ubuntu-24.04, windows-latest, macos-latest, macos-15-intel]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install system dependencies
         if: runner.os == 'Linux'
@@ -61,12 +61,13 @@ jobs:
           sudo apt-get install -y $APT_DEPS
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           components: rustfmt, clippy
 
       - name: Setup Rust cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           cache-on-failure: true
 
@@ -76,16 +77,17 @@ jobs:
 
       - name: Run clippy
         shell: bash
-        run: cargo clippy --all-targets --locked --features "$FEATURES" -- -D warnings
+        run: cargo clippy --all-targets --locked -- -D warnings
 
       # `aulos-core` is the UI-independent backend: it must build on its own
-      # (no features unified in from the app crate) and never pull in a UI
-      # toolkit.
+      # (no features unified in from the app crate), with and without its optional
+      # visualizer, and never pull in a UI toolkit.
       - name: Check backend stays UI-free
         if: runner.os == 'Linux'
         run: |
-          cargo check -p aulos-core --all-targets --locked --features "$FEATURES"
-          if cargo tree -p aulos-core -e normal --prefix none --locked --features "$FEATURES" \
+          cargo clippy -p aulos-core --all-targets --locked -- -D warnings
+          cargo clippy -p aulos-core --all-targets --locked --features visualizer -- -D warnings
+          if cargo tree -p aulos-core -e normal --prefix none --locked --features visualizer \
             | grep -E '^(winit|egui[a-z_]*|eframe|gpui[a-z_-]*) '; then
             echo "::error::aulos-core must not depend on a UI toolkit"
             exit 1
@@ -97,16 +99,17 @@ jobs:
     name: Check (wasm32)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           targets: wasm32-unknown-unknown
           components: clippy
 
       - name: Setup Rust cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: wasm
           cache-on-failure: true
@@ -115,12 +118,12 @@ jobs:
         run: cargo check --target wasm32-unknown-unknown -p aulos --locked
 
       - name: Run clippy
-        run: cargo clippy --target wasm32-unknown-unknown -p aulos --locked -- -D warnings
+        run: cargo clippy --target wasm32-unknown-unknown -p aulos -p aulos-core --locked -- -D warnings
 
       # The page itself: the same trunk build pages.yml deploys (index.html, wasm-bindgen glue,
       # the optimized wasm bundle).
       - name: Install trunk
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2
         with:
           tool: trunk
 
@@ -132,22 +135,53 @@ jobs:
           CARGO_PROFILE_RELEASE_STRIP: "false"
         run: trunk build --release
 
+  # Browser tests of the web storage layer (IndexedDB, localStorage, the converter's downloads).
+  # wasm-pack fetches the wasm-bindgen runner matching Cargo.lock and a chromedriver.
+  wasm-test:
+    name: Test (wasm32 browser)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: wasm-test
+          cache-on-failure: true
+
+      - name: Install wasm-pack
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2
+        with:
+          tool: wasm-pack
+
+      - name: Run browser tests
+        # Cargo flags follow the path directly: wasm-pack 0.15 forwards anything after
+        # `--` to the test runner, not to `cargo test`.
+        run: wasm-pack test --headless --chrome crates/aulos-core --locked --test web
+
   # The app is also meant to build as an Android APK (NativeActivity, `cargo apk`).
   # Ubuntu runners ship the SDK and NDK; cargo-apk signs with the debug key.
   android:
     name: Build (Android)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           targets: aarch64-linux-android,x86_64-linux-android
           components: clippy
 
       - name: Setup Rust cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: android
           cache-on-failure: true
@@ -158,7 +192,7 @@ jobs:
           export CC_aarch64_linux_android=aarch64-linux-android26-clang
           export AR_aarch64_linux_android=llvm-ar
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=aarch64-linux-android26-clang
-          cargo clippy --target aarch64-linux-android -p aulos --lib --locked -- -D warnings
+          cargo clippy --target aarch64-linux-android -p aulos -p aulos-core --lib --locked -- -D warnings
 
       # classes.dex is committed and made by build_dex.py: it must still be
       # what the generator writes, and a well-formed dex.
@@ -169,8 +203,17 @@ jobs:
           python3 -B crates/aulos/android/build_dex.py "$RUNNER_TEMP/classes.dex"
           cmp crates/aulos/android/classes.dex "$RUNNER_TEMP/classes.dex"
 
+      # Pinned and cached: `cargo install` compiles it from source (several minutes).
+      - name: Cache cargo-apk
+        id: cargo-apk
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cargo/bin/cargo-apk
+          key: cargo-apk-${{ runner.os }}-${{ env.CARGO_APK_VERSION }}
+
       - name: Install cargo-apk
-        run: cargo install cargo-apk --locked
+        if: steps.cargo-apk.outputs.cache-hit != 'true'
+        run: cargo install cargo-apk --version "$CARGO_APK_VERSION" --locked
 
       - name: Build APK
         run: |
@@ -187,7 +230,7 @@ jobs:
           # No emulator here: check the APK has what the app starts from.
           crates/aulos/android/verify_apk.sh target/debug/apk/aulos.apk
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: aulos-android-debug
           path: target/debug/apk/aulos.apk
@@ -200,29 +243,35 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-latest, macos-latest, macos-15-intel]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install system dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
+          # ffmpeg: the converter's MP3/Vorbis/AAC/ALAC encode tests run only when it is installed.
           # shellcheck disable=SC2086
-          sudo apt-get install -y $APT_DEPS
+          sudo apt-get install -y $APT_DEPS ffmpeg
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
 
       - name: Setup Rust cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           cache-on-failure: true
 
       - name: Run tests
         shell: bash
-        run: cargo test --locked --features "$FEATURES"
+        run: cargo test --locked
 
+  # Proves the release profile builds on every target. Pull requests skip it: the check and test
+  # jobs cover them, and release.yml builds the same thing again.
   build:
     name: Build (${{ matrix.target }})
+    if: github.event_name != 'pull_request'
     needs: [check, test]
     strategy:
       fail-fast: false
@@ -242,7 +291,7 @@ jobs:
             os: macos-15-intel
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install system dependencies
         if: runner.os == 'Linux'
@@ -252,19 +301,21 @@ jobs:
           sudo apt-get install -y $APT_DEPS
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
 
       - name: Setup Rust cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: ${{ matrix.target }}
 
       - name: Build release
         shell: bash
-        run: cargo build --release --locked --features "$FEATURES"
+        run: cargo build --release --locked
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: aulos-${{ matrix.target }}
           path: target/release/${{ matrix.exe || 'aulos' }}

@@ -31,21 +31,57 @@ pub fn create(path: &Path) -> io::Result<File> {
     File::create(path)
 }
 
-/// Creates `path` empty, failing with [`io::ErrorKind::AlreadyExists`] when it
-/// exists: an atomic claim on the name.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn create_new(path: &Path) -> io::Result<()> {
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map(drop)
-}
-
 /// Size of `path` in bytes.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn len(path: &Path) -> io::Result<u64> {
     std::fs::metadata(path).map(|m| m.len())
+}
+
+/// Whether `path` exists.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn exists(path: &Path) -> bool {
+    path.exists()
+}
+
+/// The files directly in `dir` (empty when it cannot be read).
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn list_files(dir: &Path) -> Vec<std::path::PathBuf> {
+    std::fs::read_dir(if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    })
+    .map(|entries| {
+        entries
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| !t.is_dir()))
+            .map(|e| e.path())
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// Moves the finished `from` to `to`, failing with
+/// [`io::ErrorKind::AlreadyExists`] instead of replacing a file that is
+/// already there. Atomic where the file system has hard links; elsewhere
+/// (FAT, some network shares) a check followed by a rename, which only a
+/// writer that is not this converter could race.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn move_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+    match std::fs::hard_link(from, to) {
+        Ok(()) => std::fs::remove_file(from),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(e),
+        Err(_) if to.exists() => Err(io::ErrorKind::AlreadyExists.into()),
+        Err(_) => std::fs::rename(from, to),
+    }
+}
+
+/// Removes `dir` if it is empty; anything else is left alone.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn remove_dir_if_empty(dir: &Path) -> bool {
+    std::fs::remove_dir(dir).is_ok()
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -166,17 +202,6 @@ mod memory {
         Ok(File::new(data))
     }
 
-    /// Creates `path` empty, failing with [`io::ErrorKind::AlreadyExists`]
-    /// when it exists.
-    pub fn create_new(path: &Path) -> io::Result<()> {
-        let mut files = FILES.lock();
-        if files.contains_key(path) {
-            return Err(io::ErrorKind::AlreadyExists.into());
-        }
-        files.insert(path.to_path_buf(), Data::default());
-        Ok(())
-    }
-
     /// Size of `path` in bytes.
     pub fn len(path: &Path) -> io::Result<u64> {
         FILES
@@ -212,6 +237,40 @@ mod memory {
         let data = files.remove(from).ok_or_else(|| not_found(from))?;
         files.insert(to.to_path_buf(), data);
         Ok(())
+    }
+
+    /// [`rename`] that fails with [`io::ErrorKind::AlreadyExists`] rather
+    /// than replace a file.
+    pub fn move_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+        let mut files = FILES.lock();
+        if files.contains_key(to) {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        let data = files.remove(from).ok_or_else(|| not_found(from))?;
+        files.insert(to.to_path_buf(), data);
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn exists(path: &Path) -> bool {
+        FILES.lock().contains_key(path)
+    }
+
+    /// The files directly in `dir`.
+    #[must_use]
+    pub fn list_files(dir: &Path) -> Vec<PathBuf> {
+        FILES
+            .lock()
+            .keys()
+            .filter(|path| path.parent() == Some(dir))
+            .cloned()
+            .collect()
+    }
+
+    /// Folders are implicit in memory: nothing to remove.
+    #[allow(clippy::must_use_candidate)]
+    pub fn remove_dir_if_empty(_dir: &Path) -> bool {
+        true
     }
 
     /// Puts `bytes` at `path`, replacing what was there.

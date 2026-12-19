@@ -12,20 +12,31 @@
 //! them from the same events.
 
 use super::album_sort::{sort_albums, sort_artists, sort_genres};
+use super::collate::sort_key;
 use super::compilations::is_various_artists;
 use super::covers::CoverStore;
 use super::scan_progress::ScanProgress;
 use super::search::{SearchIndex, contains_all, is_latest_generation, query_tokens};
 use super::top_tracks::ArtistTop;
-use super::{Album, Artist, Playlist, Track};
+use super::{Album, Artist, KeyMatcher, Playlist, Track};
 use crate::config::Config;
 use crate::online::scrobble::import::normalize_text;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// What [`LibraryState::patch_tracks`] changed that the covers must follow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Patched {
+    /// Cover key and first track file of every album created or changed.
+    pub touched: Vec<(String, std::path::PathBuf)>,
+    /// Cover keys of the albums that no longer exist.
+    pub gone: Vec<String>,
+}
+
 /// Column the Songs list is sorted by.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SortField {
+    #[default]
     Title,
     Artist,
     Album,
@@ -147,8 +158,13 @@ struct SharedEdits {
 }
 
 impl SharedEdits {
-    fn edit_track(&mut self, track: &mut Arc<Track>, id: &str, f: &mut impl FnMut(&mut Track)) {
-        if !track.has_key(id) {
+    fn edit_track(
+        &mut self,
+        track: &mut Arc<Track>,
+        id: KeyMatcher,
+        f: &mut impl FnMut(&mut Track),
+    ) {
+        if !id.matches(track) {
             return;
         }
         let original = Arc::as_ptr(track);
@@ -160,13 +176,18 @@ impl SharedEdits {
         self.tracks.insert(original, Arc::clone(track));
     }
 
-    fn edit_album(&mut self, album: &mut Arc<Album>, id: &str, f: &mut impl FnMut(&mut Track)) {
+    fn edit_album(
+        &mut self,
+        album: &mut Arc<Album>,
+        id: KeyMatcher,
+        f: &mut impl FnMut(&mut Track),
+    ) {
         let original = Arc::as_ptr(album);
         if let Some(edited) = self.albums.get(&original) {
             *album = Arc::clone(edited);
             return;
         }
-        if !album.tracks.iter().any(|t| t.has_key(id)) {
+        if !album.tracks.iter().any(|t| id.matches(t)) {
             return;
         }
         for track in &mut Arc::make_mut(album).tracks {
@@ -196,6 +217,8 @@ pub struct LibraryState {
     /// Counts in-place track edits (favourite toggles); see
     /// [`Self::favorites_epoch`].
     track_edits: u64,
+    /// The column `tracks` is sorted by.
+    tracks_sort: SortField,
     /// Monotonically increasing counter for library reloads/scans. Bumped
     /// before every new reload/scan so in-flight async results tagged with
     /// an older generation (or a different provider id) can be detected
@@ -235,9 +258,9 @@ pub struct LibraryState {
     pub folder_tree_gen: Option<u64>,
     /// Whether any configured music dir exists (cached; avoids `stat` per frame).
     pub music_dirs_present: bool,
-    /// Music dirs removed since the last scan: the next one drops their tracks first (the scan
-    /// itself only prunes beneath the dirs still configured).
-    pub removed_dirs: Vec<std::path::PathBuf>,
+    /// A scan was asked for while one was running: start another when it ends
+    /// (it may have passed what changed since).
+    pub rescan_after_scan: bool,
 }
 
 impl LibraryState {
@@ -245,6 +268,12 @@ impl LibraryState {
     #[must_use]
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// The latest reload/scan generation (see [`Self::begin_reload_generation`]).
+    #[must_use]
+    pub fn reload_generation(&self) -> u64 {
+        self.reload_generation
     }
 
     /// Bumps the library reload generation counter, invalidating any
@@ -349,73 +378,190 @@ impl LibraryState {
     }
 
     /// Apply an incremental scan's result in place: `updated` replace the
-    /// tracks at the same path, `removed` paths disappear. Returns `false`
-    /// without changing anything when that is not possible (a track that is
-    /// not loaded yet, a retag that moves a track to another album, or an
-    /// album that would become empty); the caller reloads instead.
-    pub fn patch_tracks(&mut self, updated: &[Track], removed: &[String], config: &Config) -> bool {
-        use std::collections::{HashMap, HashSet};
-        let upd: HashMap<&str, Arc<Track>> = updated
+    /// tracks at the same path (a retag may move a track to another album,
+    /// a new file joins one, an album that empties disappears) and `removed`
+    /// paths disappear.
+    ///
+    /// Returns `None`, changing nothing, when the result cannot be applied
+    /// without risking a wrong grouping: a path to remove that is not loaded,
+    /// or a track joining or leaving an album whose other tracks the
+    /// database may have regrouped (different artists under one name, a
+    /// compilation). The caller reloads instead.
+    pub fn patch_tracks(
+        &mut self,
+        updated: &[Track],
+        removed: &[String],
+        config: &Config,
+    ) -> Option<Patched> {
+        use std::collections::HashSet;
+        let loaded: HashMap<&str, &Arc<Track>> = self
+            .tracks
             .iter()
-            .filter_map(|t| t.path.to_str().map(|p| (p, Arc::new(t.clone()))))
+            .filter_map(|t| t.path.to_str().map(|p| (p, t)))
             .collect();
         let rem: HashSet<&str> = removed.iter().map(String::as_str).collect();
-        if upd.len() != updated.len() {
-            return false;
+        if rem.iter().any(|p| !loaded.contains_key(p)) {
+            return None;
+        }
+        let mut upd: HashMap<&str, Arc<Track>> = HashMap::new();
+        for track in updated {
+            let path = track.path.to_str()?;
+            if upd.insert(path, Arc::new(track.clone())).is_some() {
+                return None;
+            }
+        }
+        let same_album =
+            |a: &Track, b: &Track| a.album == b.album && a.album_artist == b.album_artist;
+
+        // Tracks leaving their album (removed, or retagged into another one)
+        // and tracks arriving in one (new, or retagged).
+        let mut leaving: HashSet<&str> = rem.clone();
+        let mut arriving: Vec<&Arc<Track>> = Vec::new();
+        for (path, new) in &upd {
+            match loaded.get(path) {
+                Some(old) if same_album(old, new) => {}
+                Some(_) => {
+                    leaving.insert(path);
+                    arriving.push(new);
+                }
+                None => arriving.push(new),
+            }
         }
 
-        // Validate before touching anything.
-        let (mut found_upd, mut found_rem) = (0, 0);
-        for album in &self.albums {
-            let mut kept = album.tracks.len();
-            for track in &album.tracks {
-                let Some(path) = track.path.to_str() else {
-                    continue;
-                };
-                if let Some(new) = upd.get(path) {
-                    if new.album != track.album || new.album_artist != track.album_artist {
-                        return false;
-                    }
-                    found_upd += 1;
-                } else if rem.contains(path) {
-                    found_rem += 1;
-                    kept -= 1;
-                }
-            }
-            if kept == 0 {
-                return false;
-            }
-        }
-        if found_upd != upd.len() || found_rem != rem.len() {
-            return false;
-        }
-
-        let patch = |tracks: &mut Vec<Arc<Track>>| {
-            tracks.retain(|t| t.path.to_str().is_none_or(|p| !rem.contains(p)));
-            for track in tracks.iter_mut() {
-                if let Some(new) = track.path.to_str().and_then(|p| upd.get(p)) {
-                    *track = Arc::clone(new);
-                }
-            }
+        let remaining = |album: &Album| {
+            album
+                .tracks
+                .iter()
+                .filter(|t| t.path.to_str().is_none_or(|p| !leaving.contains(p)))
+                .count()
         };
-        for album in &mut self.albums {
-            let touched = album.tracks.iter().any(|t| {
+        for album in &self.albums {
+            let leaves = album
+                .tracks
+                .iter()
+                .any(|t| t.path.to_str().is_some_and(|p| leaving.contains(p)));
+            if leaves
+                && remaining(album) > 0
+                && (is_various_artists(&album.artist) || !album.edition.is_empty())
+            {
+                return None;
+            }
+            for new in &arriving {
+                if !album.name.eq_ignore_ascii_case(&new.album) {
+                    continue;
+                }
+                // Editions are told apart by folder: an album with several,
+                // or a new folder joining one, is worked out again by a reload.
+                if !album.edition.is_empty()
+                    || (album
+                        .tracks
+                        .iter()
+                        .all(|t| t.path.parent() != new.path.parent())
+                        && !album.tracks.is_empty())
+                {
+                    return None;
+                }
+                let others = || {
+                    album
+                        .tracks
+                        .iter()
+                        .filter(|t| t.path.to_str().is_none_or(|p| !leaving.contains(p)))
+                };
+                let safe = if album.name == new.album && album.artist == new.album_artist {
+                    is_various_artists(&album.artist) || others().all(|t| t.artist == new.artist)
+                } else {
+                    others().next().is_none()
+                };
+                if !safe {
+                    return None;
+                }
+            }
+        }
+
+        // Apply.
+        let mut gone = Vec::new();
+        let mut touched: Vec<usize> = Vec::new();
+        let mut albums = Vec::with_capacity(self.albums.len());
+        for mut album in std::mem::take(&mut self.albums) {
+            let hit = album.tracks.iter().any(|t| {
                 t.path
                     .to_str()
-                    .is_some_and(|p| upd.contains_key(p) || rem.contains(p))
+                    .is_some_and(|p| leaving.contains(p) || upd.contains_key(p))
             });
-            if touched {
-                let album = Arc::make_mut(album);
-                patch(&mut album.tracks);
-                album.tracks.sort_by(|a, b| Track::disc_track_order(a, b));
-                album.refresh_derived();
+            if hit {
+                let inner = Arc::make_mut(&mut album);
+                inner
+                    .tracks
+                    .retain(|t| t.path.to_str().is_none_or(|p| !leaving.contains(p)));
+                for track in &mut inner.tracks {
+                    if let Some(new) = track.path.to_str().and_then(|p| upd.get(p)) {
+                        *track = Arc::clone(new);
+                    }
+                }
+                if inner.tracks.is_empty() {
+                    gone.push(inner.cover_key.clone());
+                    continue;
+                }
+                touched.push(albums.len());
+            }
+            albums.push(album);
+        }
+        for new in &arriving {
+            let existing = albums
+                .iter()
+                .position(|a| a.name == new.album && a.artist == new.album_artist);
+            match existing {
+                Some(i) => {
+                    Arc::make_mut(&mut albums[i]).tracks.push(Arc::clone(new));
+                    if !touched.contains(&i) {
+                        touched.push(i);
+                    }
+                }
+                None => {
+                    let album = Album::new(
+                        new.album.clone(),
+                        new.album_artist.clone(),
+                        new.year,
+                        vec![Track::clone(new)],
+                        None,
+                    );
+                    touched.push(albums.len());
+                    albums.push(Arc::new(album));
+                }
             }
         }
-        patch(&mut self.tracks);
+        let mut refresh = Vec::with_capacity(touched.len());
+        for &i in &touched {
+            let album = Arc::make_mut(&mut albums[i]);
+            album.tracks.sort_by(|a, b| Track::disc_track_order(a, b));
+            album.year = album.tracks.iter().map(|t| t.year).max().unwrap_or(0);
+            album.refresh_derived();
+            gone.retain(|key| *key != album.cover_key);
+            if let Some(first) = album.tracks.first() {
+                refresh.push((album.cover_key.clone(), first.path.clone()));
+            }
+        }
+        self.albums = albums;
+
+        self.tracks
+            .retain(|t| t.path.to_str().is_none_or(|p| !leaving.contains(p)));
+        for track in &mut self.tracks {
+            if let Some(new) = track.path.to_str().and_then(|p| upd.get(p)) {
+                *track = Arc::clone(new);
+            }
+        }
+        let sorted_again = !arriving.is_empty();
+        self.tracks.extend(arriving.into_iter().map(Arc::clone));
+        if sorted_again {
+            self.sort_tracks_by(self.tracks_sort);
+        }
         self.rebuild_artists(config);
         self.sort_browse(config);
         self.generation += 1;
-        true
+        Some(Patched {
+            touched: refresh,
+            gone,
+        })
     }
 
     /// Drop the staged refresh of `generation` without swapping it in.
@@ -448,7 +594,8 @@ impl LibraryState {
             false
         };
 
-        self.tracks.sort_by(|a, b| a.title.cmp(&b.title));
+        self.tracks.sort_by_cached_key(|t| sort_key(&t.title));
+        self.tracks_sort = SortField::Title;
         self.sort_browse(config);
         self.generation += 1;
         swapped
@@ -543,10 +690,15 @@ impl LibraryState {
 
     pub fn sort_tracks(&mut self, field: SortField) {
         self.generation += 1;
+        self.tracks_sort = field;
+        self.sort_tracks_by(field);
+    }
+
+    fn sort_tracks_by(&mut self, field: SortField) {
         match field {
-            SortField::Title => self.tracks.sort_by(|a, b| a.title.cmp(&b.title)),
-            SortField::Artist => self.tracks.sort_by(|a, b| a.artist.cmp(&b.artist)),
-            SortField::Album => self.tracks.sort_by(|a, b| a.album.cmp(&b.album)),
+            SortField::Title => self.tracks.sort_by_cached_key(|t| sort_key(&t.title)),
+            SortField::Artist => self.tracks.sort_by_cached_key(|t| sort_key(&t.artist)),
+            SortField::Album => self.tracks.sort_by_cached_key(|t| sort_key(&t.album)),
             SortField::Duration => self.tracks.sort_by_key(|a| a.duration),
         }
     }
@@ -564,6 +716,11 @@ impl LibraryState {
     pub fn refresh_search(&mut self, playlists: &[Playlist], hide_compilations: bool) {
         self.filter_generation += 1;
         let tokens = query_tokens(&self.search_query);
+        if self.search_query.trim().is_empty() {
+            // Nobody searches yet: get the keys ready for the first query.
+            self.search_index
+                .prebuild(self.generation, &self.albums, &self.artists, &self.tracks);
+        }
         let filtered = &mut self.filtered;
         filtered.clear();
 
@@ -854,6 +1011,7 @@ impl LibraryState {
     /// copied on write once and the copy is shared again by every holder.
     pub fn for_each_track(&mut self, track_id: &str, mut f: impl FnMut(&mut Track)) {
         self.track_edits += 1;
+        let track_id = KeyMatcher::new(track_id);
         let mut memo = SharedEdits::default();
         for album in self.albums.iter_mut().chain(&mut self.filtered.albums) {
             memo.edit_album(album, track_id, &mut f);
@@ -871,14 +1029,15 @@ impl LibraryState {
     /// playing track) wins over the library copy.
     #[must_use]
     pub fn favorite_state(&self, current: Option<&Track>, track_id: &str) -> Option<bool> {
+        let track_id = KeyMatcher::new(track_id);
         if let Some(ct) = current
-            && ct.has_key(track_id)
+            && track_id.matches(ct)
         {
             return Some(ct.is_favorite);
         }
         self.tracks
             .iter()
-            .find(|t| t.has_key(track_id))
+            .find(|t| track_id.matches(t))
             .map(|t| t.is_favorite)
     }
 
@@ -886,14 +1045,15 @@ impl LibraryState {
     /// [`Self::favorite_state`].
     #[must_use]
     pub fn rating_state(&self, current: Option<&Track>, track_id: &str) -> Option<u8> {
+        let track_id = KeyMatcher::new(track_id);
         if let Some(ct) = current
-            && ct.has_key(track_id)
+            && track_id.matches(ct)
         {
             return ct.rating;
         }
         self.tracks
             .iter()
-            .find(|t| t.has_key(track_id))
+            .find(|t| track_id.matches(t))
             .and_then(|t| t.rating)
     }
 }
@@ -943,7 +1103,10 @@ mod tests {
         let mut edited = local_track(1, "a2", "X");
         edited.path = lib.tracks[0].path.clone();
         let gone = lib.tracks[1].path.to_string_lossy().into_owned();
-        assert!(lib.patch_tracks(&[edited], &[gone], &Config::default()));
+        assert!(
+            lib.patch_tracks(&[edited], &[gone], &Config::default())
+                .is_some()
+        );
         assert_eq!(lib.tracks.len(), 2);
         assert!(lib.tracks.iter().any(|t| t.title == "a2"));
         let x = lib.albums.iter().find(|a| a.name == "X").unwrap();
@@ -962,18 +1125,63 @@ mod tests {
     }
 
     #[test]
-    fn patch_refuses_what_needs_a_reload() {
+    fn patch_adds_new_tracks_and_albums_and_follows_retags() {
+        let mut lib = lib_with(vec![
+            local_track(1, "a", "X"),
+            local_track(2, "c", "Y"),
+            local_track(3, "d", "Y"),
+        ]);
+        let cfg = Config::default();
+        let y = lib.tracks[1].path.clone();
+        // A new file of an album already there, one of a new album, and a
+        // retag moving a track to another album.
+        let joins = local_track(9, "b", "X");
+        let new_album = local_track(10, "n", "Z");
+        let mut moved = local_track(2, "c", "Z");
+        moved.path = y;
+        let patched = lib
+            .patch_tracks(&[joins, new_album, moved], &[], &cfg)
+            .expect("applied in place");
+        assert_eq!(lib.tracks.len(), 5);
+        let names = |lib: &LibraryState, album: &str| {
+            lib.albums
+                .iter()
+                .find(|a| a.name == album)
+                .map(|a| a.tracks.len())
+        };
+        assert_eq!(names(&lib, "X"), Some(2));
+        assert_eq!(names(&lib, "Y"), Some(1));
+        assert_eq!(names(&lib, "Z"), Some(2));
+        assert_eq!(patched.touched.len(), 3);
+
+        // Removing the last track of an album drops the album.
+        let last = lib.albums.iter().find(|a| a.name == "Y").unwrap().tracks[0]
+            .path
+            .to_string_lossy()
+            .into_owned();
+        let patched = lib.patch_tracks(&[], &[last], &cfg).unwrap();
+        assert_eq!(names(&lib, "Y"), None);
+        assert_eq!(patched.gone.len(), 1);
+    }
+
+    #[test]
+    fn patch_refuses_what_may_have_been_regrouped() {
         let mut lib = lib_with(vec![local_track(1, "a", "X"), local_track(2, "c", "Y")]);
         let cfg = Config::default();
-        // A track that is not loaded yet (new file).
-        assert!(!lib.patch_tracks(&[local_track(9, "new", "X")], &[], &cfg));
-        // A retag that moves the track to another album.
-        let mut moved = local_track(1, "a", "Z");
-        moved.path = lib.tracks[0].path.clone();
-        assert!(!lib.patch_tracks(&[moved], &[], &cfg));
-        // Removing an album's last track.
-        let only = lib.tracks[1].path.to_string_lossy().into_owned();
-        assert!(!lib.patch_tracks(&[], &[only], &cfg));
+        // A path to remove that is not loaded.
+        assert!(
+            lib.patch_tracks(&[], &["/nowhere.flac".into()], &cfg)
+                .is_none()
+        );
+        // A track by another artist joining an album of one artist: the
+        // database may have turned it into a compilation.
+        let mut guest = local_track(9, "g", "X");
+        guest.artist = "Someone Else".into();
+        assert!(lib.patch_tracks(&[guest], &[], &cfg).is_none());
+        // A same-named album of another artist.
+        let mut twin = local_track(10, "t", "X");
+        twin.album_artist = "Other".into();
+        assert!(lib.patch_tracks(&[twin], &[], &cfg).is_none());
         assert_eq!(lib.tracks.len(), 2);
     }
 

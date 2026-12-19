@@ -37,10 +37,24 @@ fn android_roots() -> Vec<reqwest::Certificate> {
     ROOTS.clone()
 }
 
+/// The `User-Agent` of every request the app makes. MusicBrainz, LRCLIB, the
+/// radio-browser directory and several CDNs ask clients to identify
+/// themselves (and block generic agents), so every client starts from a
+/// builder that sets it. A browser forbids setting it, so on wasm it is the
+/// page's own.
+pub const USER_AGENT: &str = concat!(
+    "Aulos/",
+    env!("CARGO_PKG_VERSION"),
+    " ( https://github.com/M0Rf30/aulos )"
+);
+
 /// The async client builder every request in the app starts from, so the
-/// per-platform TLS setup lives in one place (see `android_roots`).
+/// per-platform TLS setup and the `User-Agent` live in one place (see
+/// `android_roots`).
 pub fn async_builder() -> reqwest::ClientBuilder {
     let builder = reqwest::Client::builder();
+    #[cfg(not(target_arch = "wasm32"))]
+    let builder = builder.user_agent(USER_AGENT);
     #[cfg(target_os = "android")]
     let builder = builder.tls_certs_only(android_roots());
     builder
@@ -48,7 +62,7 @@ pub fn async_builder() -> reqwest::ClientBuilder {
 
 /// The blocking counterpart of [`async_builder`].
 pub fn blocking_builder() -> blocking::ClientBuilder {
-    let builder = blocking::Client::builder();
+    let builder = blocking::Client::builder().user_agent(USER_AGENT);
     #[cfg(target_os = "android")]
     let builder = builder.tls_certs_only(android_roots());
     builder
@@ -76,6 +90,95 @@ pub fn client(timeout: std::time::Duration) -> reqwest::Result<reqwest::Client> 
     #[cfg(target_arch = "wasm32")]
     let _ = timeout;
     builder.build()
+}
+
+// ---- Named client profiles -------------------------------------------------
+//
+// Each is built once, so requests share a connection pool and TLS session
+// cache, and all carry the same `User-Agent`, TLS roots and proxy handling.
+
+/// How long a request of the [`api`] profile may take in total.
+const API_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// How long one wait of the [`blocking_download`] profile may stall.
+const DOWNLOAD_STALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+/// How long one wait of the [`blocking_service`] profile may stall.
+const SERVICE_STALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+/// How long connecting may take for the blocking profiles.
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+/// Idle time before TCP keepalive probes a blocking connection.
+const KEEPALIVE: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Directories, feeds, lyrics and icons: async, 30 s in total per request.
+pub fn api() -> &'static reqwest::Client {
+    static CLIENT: std::sync::LazyLock<reqwest::Client> =
+        std::sync::LazyLock::new(|| client(API_TIMEOUT).unwrap_or_else(|_| async_client()));
+    &CLIENT
+}
+
+/// Blocking calls to account services (scrobbling, history import, similar
+/// artists): 20 s stall timeout, and redirects only within the same host, so
+/// an `Authorization` header or session key is never replayed elsewhere.
+pub fn blocking_service() -> &'static blocking::Client {
+    static CLIENT: std::sync::LazyLock<blocking::Client> = std::sync::LazyLock::new(|| {
+        let builder = blocking_builder()
+            .timeout(SERVICE_STALL_TIMEOUT)
+            .connect_timeout(CONNECT_TIMEOUT);
+        #[cfg(not(target_arch = "wasm32"))]
+        let builder = builder.redirect(same_host_redirects());
+        builder.build().unwrap_or_else(|_| blocking_client())
+    });
+    &CLIENT
+}
+
+/// Follows at most 5 redirects, and only to the host the request went to.
+#[cfg(not(target_arch = "wasm32"))]
+fn same_host_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        let same_host = attempt
+            .previous()
+            .last()
+            .is_some_and(|prev| prev.host_str() == attempt.url().host_str());
+        if attempt.previous().len() >= 5 {
+            attempt.error("too many redirects")
+        } else if same_host {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    })
+}
+
+/// Episode downloads and the tag editor's MusicBrainz / AcoustID / cover art
+/// transport, on worker threads (desktop and Android only). The blocking
+/// client's timeout is not a total deadline: it bounds the wait for the
+/// response headers and every `Read::read` of the body separately, so a
+/// long episode can finish while a peer that stops sending fails after
+/// [`DOWNLOAD_STALL_TIMEOUT`] instead of blocking the worker (and its
+/// cancel check) forever. Connecting is bounded too, and TCP keepalive drops
+/// a peer that vanished. The body size is capped by the reader.
+pub fn blocking_download() -> &'static blocking::Client {
+    static CLIENT: std::sync::LazyLock<blocking::Client> = std::sync::LazyLock::new(|| {
+        blocking_builder()
+            .timeout(DOWNLOAD_STALL_TIMEOUT)
+            .connect_timeout(CONNECT_TIMEOUT)
+            .tcp_keepalive(KEEPALIVE)
+            .build()
+            .unwrap_or_else(|_| blocking_client())
+    });
+    &CLIENT
+}
+
+/// Short calls on the player's or a worker's thread (a daemon asked for a
+/// stream): bounded connect, no default request timeout (callers set one).
+pub fn blocking_stream() -> &'static blocking::Client {
+    static CLIENT: std::sync::LazyLock<blocking::Client> = std::sync::LazyLock::new(|| {
+        blocking_builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .tcp_keepalive(KEEPALIVE)
+            .build()
+            .unwrap_or_else(|_| blocking_client())
+    });
+    &CLIENT
 }
 
 /// The host of `url` for error messages (`the server` when it has none).

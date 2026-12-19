@@ -8,6 +8,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 pub mod edit_state;
+mod lenient;
 // Settings persist to a file through a writer thread; in the browser they go
 // to `localStorage` (see `writer_web.rs`).
 #[cfg_attr(target_arch = "wasm32", path = "config/writer_web.rs")]
@@ -95,6 +96,10 @@ pub struct SoulseekConfigEntry {
     /// The daemon's API key (`X-API-Key`); none when it runs without authentication.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<String>,
+    /// The API key lives in the system keyring (under this entry's `id`);
+    /// `api_key` stays `None` once this is set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub api_key_in_keyring: bool,
     /// Peers whose shared folders make up the library (each folder is an album).
     #[serde(default)]
     pub users: Vec<String>,
@@ -107,6 +112,7 @@ impl std::fmt::Debug for SoulseekConfigEntry {
             .field("name", &self.name)
             .field("url", &self.url)
             .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
+            .field("api_key_in_keyring", &self.api_key_in_keyring)
             .field("users", &self.users)
             .finish()
     }
@@ -375,6 +381,9 @@ pub struct Config {
     pub crossfade_duration_secs: f32,
     /// Replay gain mode.
     pub replay_gain_mode: ReplayGainMode,
+    /// The audio output device (an id from `player::list_output_devices`);
+    /// `None` follows the system default.
+    pub output_device: Option<String>,
     /// Layout mode for the albums view.
     pub albums_view_mode: ViewMode,
     /// Layout mode for the artists view.
@@ -417,6 +426,10 @@ pub struct Config {
     /// Bitrate/quality knobs for the lossy formats (MP3, AAC, Opus, Ogg
     /// Vorbis) in local file conversion jobs.
     pub lossy_options: crate::convert::encoder::LossyOptions,
+    /// Quality, safety and CUE options of local file conversion jobs.
+    pub convert_options: crate::convert::ConvertOptions,
+    /// Named presets of the whole converter configuration.
+    pub convert_presets: Vec<crate::convert::ConvertPreset>,
     /// Id of the provider that was active when the app last exited
     /// (`"local"`, an MPD server id, or a Subsonic server id). Restored on
     /// the next startup via `resolve_active_provider`; falls back to the
@@ -525,6 +538,16 @@ pub struct Config {
     pub scrobble_lastfm_love_sync: bool,
     /// Import a service's listening history right after connecting it.
     pub scrobble_import_on_connect: bool,
+    /// Report plays of Subsonic tracks to their own server (its play counts,
+    /// "now playing" and recently played).
+    pub scrobble_subsonic_server: bool,
+    /// Also scrobble plays of Subsonic tracks to ListenBrainz / Last.fm /
+    /// Libre.fm. Turn it off when the server forwards its plays to them
+    /// already, or they would count twice.
+    pub scrobble_subsonic_direct: bool,
+    /// Base URL of the ListenBrainz server for a self-hosted instance; empty
+    /// for listenbrainz.org.
+    pub scrobble_listenbrainz_url: String,
     /// Show "Because you listened to…" shelves (similar artists from
     /// Last.fm / ListenBrainz) on Home. Only effective while a scrobbling
     /// service is connected.
@@ -535,6 +558,9 @@ pub struct Config {
     /// Prefer the Cover Art Archive front cover when applying a release in
     /// the tag editor.
     pub tagger_use_caa_cover: bool,
+    /// How the tag editor writes files, builds tags from MusicBrainz data and
+    /// picks cover art.
+    pub tagger: crate::tagger::settings::TaggerSettings,
     /// The desktop window's last size and position; `None` until it has
     /// been shown once. Unused on the web and Android.
     pub window: Option<WindowGeometry>,
@@ -578,6 +604,7 @@ impl Default for Config {
             soulseek_servers: Vec::new(),
             crossfade_duration_secs: 0.0,
             replay_gain_mode: ReplayGainMode::Off,
+            output_device: None,
             albums_view_mode: ViewMode::Grid,
             artists_view_mode: ViewMode::List,
             genres_view_mode: ViewMode::Grid,
@@ -595,6 +622,8 @@ impl Default for Config {
             experimental_converter: false,
             flac_options: crate::convert::encoder::FlacOptions::default(),
             lossy_options: crate::convert::encoder::LossyOptions::default(),
+            convert_options: crate::convert::ConvertOptions::default(),
+            convert_presets: Vec::new(),
             active_provider: None,
             fetch_artist_bio: false,
             fetch_artist_photos: false,
@@ -636,9 +665,13 @@ impl Default for Config {
             scrobble_streams: false,
             scrobble_lastfm_love_sync: true,
             scrobble_import_on_connect: false,
+            scrobble_subsonic_server: true,
+            scrobble_subsonic_direct: true,
+            scrobble_listenbrainz_url: String::new(),
             home_online_suggestions: true,
             acoustid_api_key: String::new(),
             tagger_use_caa_cover: true,
+            tagger: crate::tagger::settings::TaggerSettings::default(),
             window: None,
         }
     }
@@ -688,18 +721,41 @@ impl Config {
         let Some(text) = crate::web_storage::get(crate::web_storage::SETTINGS_KEY) else {
             return Config::default();
         };
-        Self::parse(&text).unwrap_or_else(|e| {
-            match crate::web_storage::set(crate::web_storage::SETTINGS_BAD_KEY, &text) {
-                Ok(()) => tracing::error!(
-                    "Invalid stored settings ({e}); keeping them as {} and using defaults",
-                    crate::web_storage::SETTINGS_BAD_KEY
-                ),
-                Err(why) => tracing::error!(
-                    "Invalid stored settings ({e}); could not keep a copy ({why}); using defaults"
-                ),
+        match Self::parse_lenient(&text) {
+            Ok((config, dropped)) => {
+                if !dropped.is_empty() {
+                    match crate::web_storage::set(crate::web_storage::SETTINGS_BAD_KEY, &text) {
+                        Ok(()) => tracing::warn!(
+                            "Stored settings have fields this version cannot read ({}); \
+                             a copy is kept as {}",
+                            dropped.join(", "),
+                            crate::web_storage::SETTINGS_BAD_KEY
+                        ),
+                        Err(why) => tracing::warn!(
+                            "Stored settings have fields this version cannot read ({}); \
+                             could not keep a copy ({why})",
+                            dropped.join(", ")
+                        ),
+                    }
+                }
+                config
             }
-            Config::default()
-        })
+            Err(e) => Self::bad_stored_settings(&text, &e),
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn bad_stored_settings(text: &str, e: &ron::error::SpannedError) -> Config {
+        match crate::web_storage::set(crate::web_storage::SETTINGS_BAD_KEY, text) {
+            Ok(()) => tracing::error!(
+                "Invalid stored settings ({e}); keeping them as {} and using defaults",
+                crate::web_storage::SETTINGS_BAD_KEY
+            ),
+            Err(why) => tracing::error!(
+                "Invalid stored settings ({e}); could not keep a copy ({why}); using defaults"
+            ),
+        }
+        Config::default()
     }
 
     /// The settings in `text` (RON), with out-of-range values clamped.
@@ -707,11 +763,50 @@ impl Config {
     /// # Errors
     /// When `text` is not valid RON for [`Config`].
     pub fn parse(text: &str) -> Result<Config, ron::error::SpannedError> {
-        let mut config = ron::from_str::<Config>(text)?;
-        config.ui_scale = Self::clamp_ui_scale(config.ui_scale);
-        config.visualizer_sensitivity =
-            Self::clamp_visualizer_sensitivity(config.visualizer_sensitivity);
-        Ok(config)
+        ron::from_str::<Config>(text).map(Self::clamped)
+    }
+
+    /// `self` with out-of-range values clamped.
+    fn clamped(mut self) -> Config {
+        self.ui_scale = Self::clamp_ui_scale(self.ui_scale);
+        self.visualizer_sensitivity =
+            Self::clamp_visualizer_sensitivity(self.visualizer_sensitivity);
+        self
+    }
+
+    /// [`Self::parse`], but a field that cannot be read (written by a newer
+    /// version, or edited by hand) falls back to its default instead of
+    /// failing the whole file. Returns the names of the fields that did.
+    ///
+    /// # Errors
+    /// When `text` is not RON of the shape of [`Config`] even field by field.
+    pub fn parse_lenient(text: &str) -> Result<(Config, Vec<String>), ron::error::SpannedError> {
+        let (config, dropped) = match ron::from_str::<Config>(text) {
+            Ok(config) => (config, Vec::new()),
+            Err(error) => Self::parse_fields(text).ok_or(error)?,
+        };
+        Ok((config.clamped(), dropped))
+    }
+
+    /// The settings made of the fields of `text` that read on their own.
+    /// `None` when `text` cannot be split into fields, or no field was at
+    /// fault (the problem is elsewhere, e.g. a missing bracket).
+    fn parse_fields(text: &str) -> Option<(Config, Vec<String>)> {
+        let fields = lenient::split_fields(text)?;
+        let (mut kept, mut dropped) = (Vec::new(), Vec::new());
+        for field in fields {
+            // The container's `default` fills in every other field.
+            if ron::from_str::<Config>(&format!("({field})")).is_ok() {
+                kept.push(field);
+            } else {
+                dropped.push(lenient::field_name(field).to_owned());
+            }
+        }
+        if dropped.is_empty() {
+            return None;
+        }
+        let config = ron::from_str::<Config>(&format!("({})", kept.join(","))).ok()?;
+        Some((config, dropped))
     }
 
     /// The settings as RON text, the stored form.
@@ -738,8 +833,24 @@ impl Config {
                 return Config::default();
             }
         };
-        match Self::parse(&text) {
-            Ok(config) => config,
+        match Self::parse_lenient(&text) {
+            Ok((config, dropped)) => {
+                if !dropped.is_empty() {
+                    // The next save writes the file without those fields: keep
+                    // what was there, and leave the file in place.
+                    Self::set_aside(
+                        path,
+                        &format!(
+                            "has fields this version cannot read ({})",
+                            dropped.join(", ")
+                        ),
+                    );
+                    if let Err(e) = std::fs::write(path, &text) {
+                        tracing::warn!("Settings {} not restored: {e}", path.display());
+                    }
+                }
+                config
+            }
             Err(e) => {
                 Self::set_aside(path, &format!("invalid: {e}"));
                 Config::default()
@@ -938,6 +1049,7 @@ mod startup_provider_tests {
     fn tagger_defaults_and_acoustid_key_trimming() {
         let mut config = Config::default();
         assert!(config.tagger_use_caa_cover);
+        assert!(config.tagger.verify_after_save && !config.tagger.preserve_timestamps);
         assert_eq!(config.acoustid_key(), None);
         config.acoustid_api_key = "   ".into();
         assert_eq!(config.acoustid_key(), None);
@@ -961,7 +1073,7 @@ mod startup_provider_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod persistence_tests {
     use super::*;
 
@@ -969,6 +1081,50 @@ mod persistence_tests {
         let dir = std::env::temp_dir().join(format!("aulos-cfg-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn a_field_this_version_cannot_read_does_not_reset_the_others() {
+        let dir = scratch("downgrade");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(SETTINGS_FILE);
+        // A newer version stored a theme mode that does not exist here, in a
+        // file with comments, strings holding commas and a nested value.
+        let text = r#"(
+            // written by a newer Aulos
+            theme_mode: "holographic",
+            volume: 0.35,
+            music_dirs: ["/a, b", "/c"],
+            last_view: "genres",
+            window: Some((size: (1100.0, 720.0), position: None, maximized: true)),
+        )"#;
+        std::fs::write(&path, text).unwrap();
+
+        let config = Config::load_from(&path);
+        assert!((config.volume - 0.35).abs() < f32::EPSILON);
+        assert_eq!(config.last_view, "genres");
+        assert_eq!(
+            config.music_dirs,
+            [PathBuf::from("/a, b"), PathBuf::from("/c")]
+        );
+        assert_eq!(config.theme_mode, Config::default().theme_mode);
+        assert!(config.window.is_some_and(|w| w.maximized));
+        // The file stays, and what it held is kept beside it.
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        assert_eq!(
+            std::fs::read_to_string(path.with_extension("ron.bad")).unwrap(),
+            text
+        );
+        let (_, dropped) = Config::parse_lenient(text).unwrap();
+        assert_eq!(dropped, ["theme_mode"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_is_not_settings_at_all_still_falls_back_to_the_defaults() {
+        assert!(Config::parse_lenient("(volume: 0.5").is_err());
+        assert!(Config::parse_lenient("not ron").is_err());
+        assert!(Config::parse_lenient("[1, 2]").is_err());
     }
 
     #[test]

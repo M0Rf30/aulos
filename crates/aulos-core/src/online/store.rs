@@ -11,8 +11,10 @@
 //! `LibraryDb`; this type never runs migrations itself, so it must only be
 //! opened after `LibraryDb::open` has run at least once.
 
+use parking_lot::Mutex;
 use rusqlite::{Connection, params};
-use std::path::Path;
+use std::ops::Deref;
+use std::path::{Path, PathBuf};
 
 use super::podcast::{CADENCE_SAMPLE, Cadence, EpisodeMeta, PodcastMeta};
 
@@ -50,6 +52,10 @@ pub struct Episode {
     pub position_ms: i64,
     pub played: bool,
     pub downloaded_path: String,
+    /// Lower-cased title and description, built once when the episode is
+    /// loaded so filtering by text does not lower-case every episode on
+    /// every keystroke.
+    pub search_key: String,
 }
 
 /// A saved internet radio station.
@@ -94,9 +100,101 @@ impl From<RadioStation> for NewStation {
     }
 }
 
+/// The validators a feed server gave for the copy we hold; sent back as
+/// `If-None-Match` / `If-Modified-Since` so an unchanged feed costs a 304.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FeedValidators {
+    pub etag: String,
+    pub last_modified: String,
+}
+
+/// Connections kept for reuse: opening one costs a file open plus three
+/// PRAGMAs, and position saves during playback open one per call.
+const MAX_IDLE_CONNECTIONS: usize = 4;
+
+static IDLE: Mutex<Vec<(PathBuf, Connection)>> = Mutex::new(Vec::new());
+
+/// A connection that goes back to the idle pool when dropped.
+struct PooledConn {
+    conn: Option<Connection>,
+    /// `Some` for file databases (poolable), `None` for in-memory ones.
+    path: Option<PathBuf>,
+}
+
+impl PooledConn {
+    fn checkout(db_path: &Path) -> Result<Self, String> {
+        {
+            let mut idle = IDLE.lock();
+            // A database file deleted and recreated (a fresh profile) must
+            // not be served by a handle to the old inode.
+            idle.retain(|(path, _)| path.exists());
+            if let Some(i) = idle.iter().position(|(path, _)| path == db_path) {
+                let (path, conn) = idle.swap_remove(i);
+                return Ok(Self {
+                    conn: Some(conn),
+                    path: Some(path),
+                });
+            }
+        }
+        let conn = Connection::open(db_path).map_err(|e| format!("DB open error: {e}"))?;
+        conn.execute_batch(
+            "PRAGMA busy_timeout=5000;
+             PRAGMA foreign_keys=ON;
+             PRAGMA journal_mode=WAL;",
+        )
+        .map_err(|e| format!("DB PRAGMA error: {e}"))?;
+        ensure_feed_state(&conn)?;
+        Ok(Self {
+            conn: Some(conn),
+            path: Some(db_path.to_path_buf()),
+        })
+    }
+
+    #[cfg(test)]
+    fn detached(conn: Connection) -> Self {
+        Self {
+            conn: Some(conn),
+            path: None,
+        }
+    }
+}
+
+impl Deref for PooledConn {
+    type Target = Connection;
+    fn deref(&self) -> &Connection {
+        self.conn
+            .as_ref()
+            .expect("connection is present until drop")
+    }
+}
+
+impl Drop for PooledConn {
+    fn drop(&mut self) {
+        if let (Some(conn), Some(path)) = (self.conn.take(), self.path.take()) {
+            let mut idle = IDLE.lock();
+            if idle.len() < MAX_IDLE_CONNECTIONS {
+                idle.push((path, conn));
+            }
+        }
+    }
+}
+
+/// Conditional-GET state per feed. A side table owned by this module (not a
+/// `LibraryDb` migration): it only caches what the server said last time.
+fn ensure_feed_state(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS podcast_feed_state (
+             podcast_id    INTEGER PRIMARY KEY REFERENCES podcasts(id) ON DELETE CASCADE,
+             etag          TEXT NOT NULL DEFAULT '',
+             last_modified TEXT NOT NULL DEFAULT ''
+         );",
+    )
+    .map_err(|e| format!("DB feed state error: {e}"))
+}
+
 /// Database access for podcasts and radio stations.
 pub struct OnlineStore {
-    conn: Connection,
+    conn: PooledConn,
 }
 
 /// A decoded row, or `None` (logged) when one row fails to decode, so one bad
@@ -113,7 +211,7 @@ impl OnlineStore {
         Self::open(&crate::paths::library_db_path())
     }
 
-    /// Runs `f` on a fresh connection to the shared database, on the
+    /// Runs `f` on a connection to the shared database, on the
     /// blocking pool (inline in the browser).
     ///
     /// # Errors
@@ -126,18 +224,13 @@ impl OnlineStore {
             .unwrap_or_else(|e| Err(e.to_string()))
     }
 
-    /// Open a connection to the shared library database. Never runs
-    /// migrations — assumes [`crate::library::db::LibraryDb::open`] already
+    /// Open (or reuse an idle) connection to the shared library database.
+    /// Never runs schema migrations — assumes [`crate::library::db::LibraryDb::open`] already
     /// created/migrated the schema.
     pub fn open(db_path: &Path) -> Result<Self, String> {
-        let conn = Connection::open(db_path).map_err(|e| format!("DB open error: {e}"))?;
-        conn.execute_batch(
-            "PRAGMA busy_timeout=5000;
-             PRAGMA foreign_keys=ON;
-             PRAGMA journal_mode=WAL;",
-        )
-        .map_err(|e| format!("DB PRAGMA error: {e}"))?;
-        Ok(Self { conn })
+        Ok(Self {
+            conn: PooledConn::checkout(db_path)?,
+        })
     }
 
     // ---- Podcasts ----
@@ -247,6 +340,62 @@ impl OnlineStore {
         Ok(())
     }
 
+    /// Moves a subscription to the feed address the show announced for
+    /// itself. Fails (and changes nothing) when that address is already
+    /// subscribed.
+    pub fn set_feed_url(&self, id: i64, feed_url: &str) -> Result<(), String> {
+        self.conn
+            .execute(
+                "UPDATE podcasts SET feed_url=?2 WHERE id=?1",
+                params![id, feed_url],
+            )
+            .map_err(|e| format!("Update feed address error: {e}"))?;
+        Ok(())
+    }
+
+    /// Records that the feed was checked and found unchanged.
+    pub fn mark_podcast_checked(&self, id: i64, refreshed_at: i64) -> Result<(), String> {
+        self.conn
+            .execute(
+                "UPDATE podcasts SET last_refreshed=?2 WHERE id=?1",
+                params![id, refreshed_at],
+            )
+            .map_err(|e| format!("Update podcast error: {e}"))?;
+        Ok(())
+    }
+
+    /// The validators stored for a feed (empty when none).
+    pub fn feed_validators(&self, id: i64) -> Result<FeedValidators, String> {
+        match self.conn.query_row(
+            "SELECT etag, last_modified FROM podcast_feed_state WHERE podcast_id = ?1",
+            params![id],
+            |row| {
+                Ok(FeedValidators {
+                    etag: row.get(0)?,
+                    last_modified: row.get(1)?,
+                })
+            },
+        ) {
+            Ok(v) => Ok(v),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(FeedValidators::default()),
+            Err(e) => Err(format!("Feed validators error: {e}")),
+        }
+    }
+
+    /// Stores the validators of the feed copy just saved.
+    pub fn set_feed_validators(&self, id: i64, v: &FeedValidators) -> Result<(), String> {
+        self.conn
+            .execute(
+                "INSERT INTO podcast_feed_state (podcast_id, etag, last_modified)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(podcast_id) DO UPDATE SET
+                    etag=excluded.etag, last_modified=excluded.last_modified",
+                params![id, v.etag, v.last_modified],
+            )
+            .map_err(|e| format!("Feed validators error: {e}"))?;
+        Ok(())
+    }
+
     /// Insert new episodes and refresh metadata for existing ones (matched
     /// by `(podcast_id, guid)`), without disturbing `position_ms`/`played`
     /// for episodes the user has already started.
@@ -256,38 +405,31 @@ impl OnlineStore {
             .unchecked_transaction()
             .map_err(|e| format!("Upsert episodes transaction error: {e}"))?;
         {
-            let mut insert_stmt = tx
+            let mut upsert_stmt = tx
                 .prepare(
-                    "INSERT OR IGNORE INTO podcast_episodes
+                    "INSERT INTO podcast_episodes
                      (podcast_id, guid, title, enclosure_url, mime, duration_secs, pub_date, description)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                )
-                .map_err(|e| format!("Upsert episodes prepare error: {e}"))?;
-            let mut update_stmt = tx
-                .prepare(
-                    "UPDATE podcast_episodes SET
-                        title=?3, enclosure_url=?4, mime=?5, duration_secs=?6, pub_date=?7, description=?8
-                     WHERE podcast_id=?1 AND guid=?2",
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                     ON CONFLICT(podcast_id, guid) DO UPDATE SET
+                        title=excluded.title, enclosure_url=excluded.enclosure_url,
+                        mime=excluded.mime, duration_secs=excluded.duration_secs,
+                        pub_date=excluded.pub_date, description=excluded.description",
                 )
                 .map_err(|e| format!("Upsert episodes prepare error: {e}"))?;
 
             for ep in episodes {
-                let args = params![
-                    podcast_id,
-                    ep.guid,
-                    ep.title,
-                    ep.enclosure_url,
-                    ep.mime,
-                    ep.duration_secs,
-                    ep.pub_date,
-                    ep.description
-                ];
-                insert_stmt
-                    .execute(args)
-                    .map_err(|e| format!("Upsert episode insert error: {e}"))?;
-                update_stmt
-                    .execute(args)
-                    .map_err(|e| format!("Upsert episode update error: {e}"))?;
+                upsert_stmt
+                    .execute(params![
+                        podcast_id,
+                        ep.guid,
+                        ep.title,
+                        ep.enclosure_url,
+                        ep.mime,
+                        ep.duration_secs,
+                        ep.pub_date,
+                        ep.description
+                    ])
+                    .map_err(|e| format!("Upsert episode error: {e}"))?;
             }
         }
         tx.commit()
@@ -327,6 +469,12 @@ impl OnlineStore {
             position_ms: row.get(9)?,
             played: row.get::<_, i64>(10)? != 0,
             downloaded_path: row.get(11)?,
+            search_key: String::new(),
+        })
+        .map(|mut episode| {
+            episode.search_key =
+                format!("{}\n{}", episode.title, episode.description).to_lowercase();
+            episode
         })
     }
 
@@ -485,6 +633,53 @@ impl OnlineStore {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn feed_validators_round_trip_and_follow_the_podcast() {
+        let store = open_migrated_memory();
+        let id = store
+            .add_podcast("https://feed.example/rss", &meta("Show"))
+            .unwrap();
+        assert_eq!(
+            store.feed_validators(id).unwrap(),
+            FeedValidators::default()
+        );
+        let v = FeedValidators {
+            etag: "\"abc\"".into(),
+            last_modified: "Wed, 01 Jan 2025 00:00:00 GMT".into(),
+        };
+        store.set_feed_validators(id, &v).unwrap();
+        assert_eq!(store.feed_validators(id).unwrap(), v);
+        store.remove_podcast(id).unwrap();
+        let left: i64 = store
+            .conn
+            .query_row("SELECT COUNT(*) FROM podcast_feed_state", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn a_dropped_store_hands_its_connection_to_the_next_open() {
+        let dir = std::env::temp_dir().join(format!("aulos-pool-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("pool.db");
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("CREATE TABLE podcasts (id INTEGER PRIMARY KEY);")
+            .unwrap();
+        {
+            let store = OnlineStore::open(&path).unwrap();
+            store
+                .conn
+                .execute("CREATE TEMP TABLE marker (x)", [])
+                .unwrap();
+        }
+        // Temp tables live per connection: seeing it proves the reuse.
+        let store = OnlineStore::open(&path).unwrap();
+        assert!(store.conn.prepare("SELECT x FROM marker").is_ok());
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     fn open_migrated_memory() -> OnlineStore {
@@ -517,7 +712,10 @@ mod tests {
              );",
         )
         .unwrap();
-        OnlineStore { conn }
+        ensure_feed_state(&conn).unwrap();
+        OnlineStore {
+            conn: PooledConn::detached(conn),
+        }
     }
 
     fn station(name: &str, url: &str, favicon: &str, tags: &str) -> NewStation {

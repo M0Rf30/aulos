@@ -19,6 +19,7 @@ use crate::desktop::{inhibit, notify};
 use crate::library::queue_source::QueueSource;
 use crate::library::{LibraryScanner, Track};
 use crate::mpris::{LoopMode, MprisCommand, MprisSnapshot, MprisStatus};
+use crate::player::backend::PlaybackEvent as BackendEvent;
 use crate::player::extras::{InhibitStep, toggle_party_genre, toggle_stop_after, wants_inhibit};
 use crate::player::{
     ActiveBackend, PlaybackState as PlayerState, Player, PreviousResult, QueueEditOutcome,
@@ -26,25 +27,17 @@ use crate::player::{
 use crate::provider::MusicProvider;
 use crate::provider::mpd_events::MpdStatusUpdate;
 use crate::task::Effect;
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use web_time::Instant;
-
-/// A track is scrobbled to Subsonic after half its length or this long,
-/// whichever comes first.
-const SCROBBLE_MAX_THRESHOLD: Duration = Duration::from_secs(240);
 
 /// How far the seek shortcuts jump.
 pub const SEEK_STEP: Duration = Duration::from_secs(5);
 
 /// Volume change of one volume-up/down shortcut press.
 pub const VOLUME_STEP: f32 = 0.05;
-
-/// Playback time after which a Subsonic play counts as a scrobble.
-fn scrobble_threshold(duration: Duration) -> Duration {
-    (duration / 2).min(SCROBBLE_MAX_THRESHOLD)
-}
 
 /// The seek-bar fraction an MPRIS `Seek` (`relative`, an offset from
 /// `position`) or `SetPosition` (absolute) request names; `None` when the
@@ -579,6 +572,14 @@ impl Session {
                 self.playback.position = Duration::ZERO;
                 PlaybackUpdate::effect(podcast_save).also(self.publish_mpris())
             }
+            Ok(QueueEditOutcome::Selected(track)) => {
+                // Nothing played: the next entry is the current one, waiting.
+                self.playback.begin_track(track);
+                self.playback.reset_for_new_track();
+                let mut update = PlaybackUpdate::effect(self.publish_mpris());
+                update.track_changed = true;
+                update
+            }
             Ok(QueueEditOutcome::Unchanged) => PlaybackUpdate::none(),
             Err(e) => {
                 tracing::error!("Queue remove failed: {e}");
@@ -660,38 +661,53 @@ impl Session {
     /// MPRIS and the extras housekeeping.
     pub fn playback_tick(&mut self) -> PlaybackUpdate {
         let mut update = PlaybackUpdate::none();
+        if let Some(player) = &self.playback.player
+            && !self.playback.seeking
+        {
+            self.playback.position =
+                capped_position(player.position(), self.playback.current_track.as_ref());
+        }
+        // MPD's own end-of-track advance is handled by `apply_mpd_status`
+        // (which polls far more precisely and is the only path that also
+        // dispatches the next async MPD command) — this generic ticker fires
+        // regardless of backend, so it would otherwise race that poll and
+        // double-advance the queue.
         let mut failure = None;
-        if let Some(player) = &mut self.playback.player {
-            // A failure after `play` returned: a failed load in a backend
-            // that loads asynchronously (the browser's), or the local output
-            // dying (device unplugged, none openable). The player is then
-            // already stopped, so the `is_finished` check below does not see
-            // a finished track and the queue is not skipped through; the
-            // failure is surfaced instead.
-            failure = player.take_playback_error();
-            if !self.playback.seeking {
-                self.playback.position =
-                    capped_position(player.position(), self.playback.current_track.as_ref());
-            }
-            // MPD's own end-of-track advance is handled by
-            // `apply_mpd_status` (which polls far more precisely and is the
-            // only path that also dispatches the next async MPD command) —
-            // this generic ticker fires regardless of backend, so it would
-            // otherwise race that poll and double-advance the queue.
-            if player.active_backend_type() != ActiveBackend::Mpd
-                && player.is_finished().unwrap_or(false)
-            {
-                let result = player.advance_on_finish();
-                // A finished episode is saved before the queue's next track
-                // becomes the current one.
-                let finished = self.leave_podcast_episode(true);
-                update = self
-                    .start_or_log(result, "Advance on finish failed")
-                    .also(finished);
+        while let Some(event) = self
+            .playback
+            .player
+            .as_mut()
+            .filter(|player| player.active_backend_type() != ActiveBackend::Mpd)
+            .and_then(Player::poll_event)
+        {
+            match event {
+                // A failure after `play` returned: a failed load in a backend
+                // that loads asynchronously (the browser's), a stream that
+                // broke, or the local output dying (device unplugged, none
+                // openable). The player is then already stopped, so the queue
+                // is not skipped through; the failure is surfaced instead.
+                BackendEvent::Failed(reason) => {
+                    failure = Some(reason);
+                    break;
+                }
+                BackendEvent::Advanced { token } => {
+                    update.merge(self.advance_after_finish(Some(token)));
+                }
+                BackendEvent::Ended => update.merge(self.advance_after_finish(None)),
             }
         }
 
         if let Some(reason) = failure {
+            // Keep the place: the user fixes the device or the connection and
+            // presses play. A live stream has no place to keep.
+            let live = self
+                .playback
+                .current_track
+                .as_ref()
+                .is_some_and(|t| &*t.provider_id == "radio");
+            if !live && let Some(player) = &mut self.playback.player {
+                player.park_current(self.playback.position);
+            }
             update.notice = Some(PlaybackNotice::PlayFailed(reason));
         }
 
@@ -747,6 +763,20 @@ impl Session {
         ]))
     }
 
+    /// The player's current track ended (`boundary`: the token of the gapless
+    /// boundary it crossed): moves the queue on and starts what comes next.
+    fn advance_after_finish(&mut self, boundary: Option<u64>) -> PlaybackUpdate {
+        let Some(player) = &mut self.playback.player else {
+            return PlaybackUpdate::none();
+        };
+        let result = player.advance_on_finish(boundary);
+        // A finished episode is saved before the queue's next track becomes
+        // the current one.
+        let finished = self.leave_podcast_episode(true);
+        self.start_or_log(result, "Advance on finish failed")
+            .also(finished)
+    }
+
     /// Applies a polled MPD status. While the user drags the seek slider
     /// (see [`Self::set_seeking`]) the position is left alone.
     pub fn apply_mpd_status(&mut self, status: MpdStatusUpdate) -> PlaybackUpdate {
@@ -785,7 +815,7 @@ impl Session {
             if let Some(track) = song
                 && state != PlayerState::Stopped
             {
-                player.adopt_mpd_track(track.clone(), duration);
+                player.adopt_mpd_track();
                 self.playback.current_track = Some(track);
                 track_changed = true;
             }
@@ -800,8 +830,8 @@ impl Session {
             // true)`'s contract. This is the one authoritative MPD
             // end-of-track path (see `playback_tick`, which skips it for MPD
             // to avoid double-advancing the queue).
-            if player.is_finished().unwrap_or(false) {
-                match player.advance_on_finish() {
+            if player.poll_event() == Some(BackendEvent::Ended) {
+                match player.advance_on_finish(None) {
                     Ok(Some(track)) => {
                         self.playback.current_track = Some(track);
                         self.playback.position = Duration::ZERO;
@@ -826,66 +856,67 @@ impl Session {
     }
 
     /// Scrobbling for the current track: the multi-service scrobblers
-    /// (ListenBrainz / Last.fm / Libre.fm) while playing, and the Subsonic
-    /// server's own "now playing" (once per track) and scrobble (at 50% of
-    /// the duration or 4 minutes, whichever comes first).
+    /// (ListenBrainz / Last.fm / Libre.fm) while playing, and, for a track
+    /// from a Subsonic server, that server's own "now playing" and scrobble,
+    /// which follow the same play-time rules.
     fn handle_scrobble(&mut self, track: Track) -> Effect<PlaybackEvent> {
-        // A restored track has not started: nothing to report to a server.
-        if self.playback.is_parked() {
+        // A restored track has not started, a paused one is not being heard.
+        if self.playback.is_parked() || !self.playback.is_playing() {
             return Effect::none();
         }
-        if self.playback.is_playing() {
-            self.playback
-                .scrobble
-                .on_playback(&track, self.playback.position);
-        }
-        self.scrobble_to_subsonic(&track)
-    }
-
-    /// The Subsonic half of [`Self::handle_scrobble`]: the server's own
-    /// "now playing" and scrobble, when `track` comes from a Subsonic server.
-    fn scrobble_to_subsonic(&mut self, track: &Track) -> Effect<PlaybackEvent> {
-        let Some(provider) = self
+        let provider = self
             .providers
             .subsonic_providers
             .iter()
             .find(|p| p.id() == &*track.provider_id)
-            .cloned()
-        else {
+            .cloned();
+        let play =
+            self.playback
+                .scrobble
+                .on_playback(&track, self.playback.position, provider.is_some());
+        let Some(provider) = provider else {
             return Effect::none();
         };
-
+        if !play.now_playing && play.scrobble_at.is_none() {
+            return Effect::none();
+        }
         // The Subsonic song ID is stored in track.path (set by child_to_track).
         let song_id = track.path.to_string_lossy().to_string();
-
-        let now_playing = if self.playback.scrobble_now_playing_sent {
-            false
-        } else {
-            self.playback.scrobble_now_playing_sent = true;
-            true
-        };
-
-        let mut scrobble = false;
-        if !self.playback.scrobble_sent {
-            let threshold = scrobble_threshold(track.duration);
-            if self.playback.position >= threshold && threshold > Duration::ZERO {
-                self.playback.scrobble_sent = true;
-                scrobble = true;
-            }
-        }
-
-        if !now_playing && !scrobble {
-            return Effect::none();
-        }
         Effect::future(async move {
-            if now_playing {
+            if play.now_playing {
                 provider.now_playing(&song_id).await;
             }
-            if scrobble {
-                provider.scrobble(&song_id).await;
+            if let Some(started) = play.scrobble_at {
+                provider
+                    .scrobble(&song_id, started.saturating_mul(1000))
+                    .await;
             }
             PlaybackEvent::ServerScrobbled
         })
+    }
+
+    /// An MPD command failed. The UI already showed its effect (the player
+    /// is optimistic), so the user is told and the real state is fetched at
+    /// once. A track that did not start (`started`) also takes back the
+    /// optimistic "playing" state, so the idle server is not mistaken for a
+    /// finished track.
+    fn mpd_command_failed(&mut self, reason: String, started: bool) -> PlaybackUpdate {
+        tracing::error!("Async MPD command failed: {reason}");
+        if started
+            && let Some(player) = &mut self.playback.player
+            && let Err(e) = player.stop()
+        {
+            tracing::warn!("Stopping after a failed MPD play failed: {e}");
+        }
+        if started {
+            self.playback.position = Duration::ZERO;
+        }
+        if let Some(provider) = self.active_mpd_provider() {
+            mpd::refresh_status(&provider);
+        }
+        let mut update = PlaybackUpdate::effect(self.publish_mpris());
+        update.notice = Some(PlaybackNotice::PlayFailed(reason));
+        update
     }
 
     /// Applies the result of earlier asynchronous work.
@@ -895,12 +926,18 @@ impl Session {
                 // The status poll confirms the command's effect, but the
                 // position/state catch up right away.
                 Ok(()) => self.playback_tick(),
-                Err(e) => {
-                    // The next status poll corrects the UI state.
-                    tracing::error!("Async MPD command failed: {e}");
-                    PlaybackUpdate::none()
-                }
+                Err(reason) => self.mpd_command_failed(reason, false),
             },
+            PlaybackEvent::MpdPlayFailed(reason) => self.mpd_command_failed(reason, true),
+            PlaybackEvent::OutputDevices(devices) => {
+                self.playback.output_devices_scanning = false;
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    self.playback.output_devices_at = Some(std::time::Instant::now());
+                }
+                self.playback.output_devices = Some(devices);
+                PlaybackUpdate::none()
+            }
             PlaybackEvent::PlayRecorded => {
                 self.home.cache.invalidate();
                 PlaybackUpdate::none()
@@ -911,9 +948,18 @@ impl Session {
                 }
                 PlaybackUpdate::effect(self.publish_mpris())
             }
-            PlaybackEvent::Lyrics(lyrics) => {
-                self.playback.lyrics_loading = false;
-                self.playback.lyrics = lyrics;
+            PlaybackEvent::Lyrics { source_uri, lyrics } => {
+                // Only for the track still playing: a late answer about the
+                // previous one would show its words.
+                if self
+                    .playback
+                    .current_track
+                    .as_ref()
+                    .is_some_and(|t| t.source_uri == source_uri)
+                {
+                    self.playback.lyrics_loading = false;
+                    self.playback.lyrics = lyrics;
+                }
                 PlaybackUpdate::none()
             }
             PlaybackEvent::FilesRead { seq, tracks } => {
@@ -1126,6 +1172,33 @@ impl Session {
         }
     }
 
+    /// Gives the queue (and the current track) the library's present copy of
+    /// every track in it, after a rescan or a tag edit changed them; the
+    /// queue would otherwise bring back the stale tags with Previous/Next.
+    pub(super) fn refresh_queue_from_library(&mut self) {
+        let active = self.providers.registry.active_id().to_owned();
+        let by_path: HashMap<&Path, &Arc<Track>> = self
+            .library
+            .tracks
+            .iter()
+            .map(|t| (t.path.as_path(), t))
+            .collect();
+        let fresh = |track: &Track| {
+            if *track.provider_id != *active {
+                return None;
+            }
+            by_path.get(track.path.as_path()).map(|&t| Arc::clone(t))
+        };
+        if let Some(player) = &mut self.playback.player {
+            player.refresh_queue(&fresh);
+        }
+        if let Some(current) = &mut self.playback.current_track
+            && let Some(track) = fresh(current)
+        {
+            *current = Track::clone(&track);
+        }
+    }
+
     /// The active provider, if it is an MPD one.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn active_mpd_provider(&self) -> Option<mpd::Provider> {
@@ -1205,6 +1278,14 @@ impl Session {
     }
 
     // -- Extras: stop-after, party, auto-play, inhibit, notifications ---
+
+    /// Whether "stop after the current track" is armed.
+    pub fn stop_after_armed(&self) -> bool {
+        self.playback
+            .player
+            .as_ref()
+            .is_some_and(Player::stop_after_current)
+    }
 
     /// Toggles "stop after the current track". On MPD the same request is
     /// mirrored to the server as `single oneshot` (cleared again when
@@ -1313,7 +1394,7 @@ impl Session {
         let want = self.wants_inhibit();
         match self.playback.extras.sync_inhibit(want, Instant::now()) {
             InhibitStep::Acquire => Effect::future(async {
-                PlaybackEvent::InhibitAcquired(inhibit::acquire(inhibit::REASON).await)
+                PlaybackEvent::InhibitAcquired(inhibit::acquire(&inhibit::reason()).await)
             }),
             InhibitStep::Release(token) => release_inhibit(token),
             InhibitStep::None => Effect::none(),
@@ -1419,21 +1500,16 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::super::playback::OpenFilesBatch;
-    use super::super::test_support::{test_session, test_session_persisting, track};
+    #[cfg(not(target_arch = "wasm32"))]
+    use super::super::test_support::test_session_persisting;
+    use super::super::test_support::{test_session, track};
     use super::*;
+    #[cfg(not(target_arch = "wasm32"))]
     use crate::config::Config;
     use std::sync::Arc;
 
     fn secs(s: u64) -> Duration {
         Duration::from_secs(s)
-    }
-
-    #[test]
-    fn scrobble_threshold_is_half_the_track_capped_at_four_minutes() {
-        assert_eq!(scrobble_threshold(secs(100)), secs(50));
-        assert_eq!(scrobble_threshold(secs(480)), secs(240));
-        assert_eq!(scrobble_threshold(secs(3600)), secs(240));
-        assert_eq!(scrobble_threshold(Duration::ZERO), Duration::ZERO);
     }
 
     #[test]
@@ -1519,7 +1595,12 @@ mod tests {
         session.playback.current_track = Some(track(7));
         // The tick feeds the play-history tracker, which starts following
         // the current track.
-        let _ = session.apply_playback_event(PlaybackEvent::MpdCommand(Err("boom".into())));
+        let failed = session.apply_playback_event(PlaybackEvent::MpdCommand(Err("boom".into())));
+        assert_eq!(
+            failed.notice,
+            Some(PlaybackNotice::PlayFailed("boom".into())),
+            "a failed command is reported, not just logged"
+        );
         assert_eq!(session.home.tracked_track, None);
         let _ = session.apply_playback_event(PlaybackEvent::MpdCommand(Ok(())));
         assert_eq!(session.home.tracked_track, Some(7));
@@ -1560,6 +1641,7 @@ mod tests {
         assert!(session.playback.scrobble.is_love_suppressed("9"));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn shuffle_and_repeat_changes_are_saved() {
         let mut session = test_session_persisting();

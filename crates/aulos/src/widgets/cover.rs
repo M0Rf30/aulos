@@ -1,22 +1,24 @@
 //! Covers: the image cache and the square/round cover element.
 //!
 //! [`CoverCache`] owns every picture the views draw: album thumbnails (encoded bytes the core
-//! keeps, wrapped as gpui `Image`s and bounded by an LRU), artist photos and online icons
+//! keeps, decoded off the UI thread into gpui images and bounded by an LRU), artist photos and online icons
 //! (decoded RGBA). Pages never touch it directly: `AulosApp::cover_image(key, cx)`,
 //! `artist_photo(name)` and `online_icon(url)` return what [`cover`] takes.
 
+use gpui::AppContext as _;
 use gpui::ColorExt as _;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use aulos_core::library::covers::{CoverStore, CoverThumb};
+use aulos_core::library::covers::CoverStore;
 use gpui::{
-    App, Div, FontWeight, Image, ImageFormat, ImageSource, ObjectFit, ParentElement, RenderImage,
-    Styled, StyledImage, div, img, linear_color_stop, linear_gradient,
+    Context, Div, FontWeight, ImageSource, ObjectFit, ParentElement, RenderImage, Styled,
+    StyledImage, div, img, linear_color_stop, linear_gradient,
 };
 
 use super::icon::{Icon, icon};
+use crate::app::AulosApp;
 use crate::theme::{Palette, dp, oklch};
 
 /// Thumbnails kept as gpui images at once; the least recently drawn go first.
@@ -33,7 +35,10 @@ const TILT_SOURCE_PX: u32 = 128;
 
 #[derive(Default)]
 pub struct CoverCache {
-    thumbs: HashMap<String, (Arc<Image>, u64)>,
+    thumbs: HashMap<String, (Arc<RenderImage>, u64)>,
+    /// Thumbnails being decoded, and those that failed to decode (not retried).
+    decoding: HashSet<String>,
+    undecodable: HashSet<String>,
     tick: u64,
     photos: HashMap<String, Arc<RenderImage>>,
     icons: HashMap<String, Arc<RenderImage>>,
@@ -45,31 +50,68 @@ pub struct CoverCache {
 }
 
 impl CoverCache {
-    /// The thumbnail of album `key`, made from the core's `store` on first use.
-    pub fn thumb(&mut self, key: &str, store: &CoverStore, cx: &mut App) -> Option<Arc<Image>> {
+    /// The thumbnail of album `key`. A miss starts decoding the core's encoded thumbnail on a
+    /// background thread and answers `None` (the placeholder shows) until it is ready.
+    ///
+    /// The cache decodes the pixels itself rather than handing gpui encoded bytes: gpui keeps
+    /// what it decodes in an asset cache that cannot be reached, so its textures could never be
+    /// freed from the window's atlas. These are: evicted images go through [`Self::take_stale`].
+    pub fn thumb(
+        &mut self,
+        key: &str,
+        store: &CoverStore,
+        cx: &mut Context<AulosApp>,
+    ) -> Option<Arc<RenderImage>> {
         self.tick += 1;
         if let Some((image, used)) = self.thumbs.get_mut(key) {
             *used = self.tick;
             return Some(Arc::clone(image));
         }
-        let image = image_of(store.get(key)?);
-        if self.thumbs.len() >= MAX_THUMBS {
-            self.evict(cx);
+        if self.decoding.contains(key) || self.undecodable.contains(key) {
+            return None;
         }
-        self.thumbs
-            .insert(key.to_owned(), (Arc::clone(&image), self.tick));
-        Some(image)
+        let encoded = store.get(key)?.encoded.clone();
+        self.decoding.insert(key.to_owned());
+        let key = key.to_owned();
+        cx.spawn(async move |this, cx| {
+            let image = cx
+                .background_spawn(async move { decode_thumb(&encoded) })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                app.covers.finish_thumb(key, image);
+                cx.notify();
+            });
+        })
+        .detach();
+        None
     }
 
-    /// Drops the older half of the thumbnails (and their decoded textures).
-    fn evict(&mut self, cx: &mut App) {
+    /// Stores the result of a decode started by [`Self::thumb`] (`None` when it failed).
+    fn finish_thumb(&mut self, key: String, image: Option<Arc<RenderImage>>) {
+        // The cover changed meanwhile: `remove_thumb` forgot the mark, drop the stale result.
+        if !self.decoding.remove(&key) {
+            return;
+        }
+        let Some(image) = image else {
+            self.undecodable.insert(key);
+            return;
+        };
+        if self.thumbs.len() >= MAX_THUMBS {
+            self.evict();
+        }
+        self.thumbs.insert(key, (image, self.tick));
+    }
+
+    /// Drops the older half of the thumbnails (their textures are freed through `stale`).
+    fn evict(&mut self) {
         let mut ticks: Vec<u64> = self.thumbs.values().map(|(_, t)| *t).collect();
         ticks.sort_unstable();
         let cutoff = ticks[ticks.len() / 2];
+        let stale = &mut self.stale;
         self.thumbs.retain(|_, (image, used)| {
             let keep = *used > cutoff;
             if !keep {
-                Arc::clone(image).remove_asset(cx);
+                stale.push(Arc::clone(image));
             }
             keep
         });
@@ -133,20 +175,23 @@ impl CoverCache {
         }
     }
 
-    pub fn remove_thumb(&mut self, key: &str, cx: &mut App) {
+    pub fn remove_thumb(&mut self, key: &str) {
         self.forget_tilted(key);
+        self.decoding.remove(key);
+        self.undecodable.remove(key);
         if let Some((image, _)) = self.thumbs.remove(key) {
-            image.remove_asset(cx);
+            self.stale.push(image);
         }
     }
 
-    pub fn clear_thumbs(&mut self, cx: &mut App) {
+    pub fn clear_thumbs(&mut self) {
         self.tilting.clear();
+        self.decoding.clear();
+        self.undecodable.clear();
         self.stale
             .extend(self.tilted.drain().map(|(_, (image, _))| image));
-        for (_, (image, _)) in self.thumbs.drain() {
-            image.remove_asset(cx);
-        }
+        self.stale
+            .extend(self.thumbs.drain().map(|(_, (image, _))| image));
     }
 
     pub fn photo(&self, name: &str) -> Option<Arc<RenderImage>> {
@@ -174,13 +219,11 @@ impl CoverCache {
     }
 }
 
-fn image_of(thumb: &CoverThumb) -> Arc<Image> {
-    let format = if thumb.encoded.starts_with(&[0xFF, 0xD8]) {
-        ImageFormat::Jpeg
-    } else {
-        ImageFormat::Png
-    };
-    Arc::new(Image::from_bytes(format, thumb.encoded.to_vec()))
+/// A core thumbnail (JPEG or PNG) as a gpui image; runs on a background thread.
+fn decode_thumb(encoded: &[u8]) -> Option<Arc<RenderImage>> {
+    let rgba = image::load_from_memory(encoded).ok()?.into_rgba8();
+    let (width, height) = rgba.dimensions();
+    bgra_image(width, height, to_bgra(rgba.into_raw()))
 }
 
 /// Side (px) of the square image [`tilt`] returns, and its size relative to the cover's own.
@@ -243,11 +286,18 @@ pub fn tilt(encoded: &[u8]) -> Option<Arc<RenderImage>> {
 }
 
 /// Straight RGBA pixels as a gpui `RenderImage` (which wants BGRA).
-pub fn render_image(width: u32, height: u32, mut rgba: Vec<u8>) -> Option<Arc<RenderImage>> {
+pub fn render_image(width: u32, height: u32, rgba: Vec<u8>) -> Option<Arc<RenderImage>> {
+    bgra_image(width, height, to_bgra(rgba))
+}
+
+/// Swaps the red and blue channels of straight RGBA pixels, giving the BGRA order gpui wants.
+/// Per-pixel work: run it where the pixels are decoded, off the UI thread, and hand the result
+/// to [`bgra_image`].
+pub fn to_bgra(mut rgba: Vec<u8>) -> Vec<u8> {
     for px in rgba.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }
-    bgra_image(width, height, rgba)
+    rgba
 }
 
 /// Pixels already in BGRA order as a gpui `RenderImage`; no per-pixel work.

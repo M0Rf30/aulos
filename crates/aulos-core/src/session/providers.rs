@@ -242,6 +242,8 @@ pub enum ProviderEvent {
     /// The keyring password of a card reset by
     /// [`Session::reset_mpd_card`] / [`Session::reset_subsonic_card`] was read.
     CardPasswordRead(KeyringPasswords),
+    /// A server scan was requested: the server's name, or why it was not.
+    SubsonicScanRequested(Result<String, String>),
     /// An MPD server was saved or removed and its password handled in the
     /// keyring: `servers` is the new list, to adopt and re-register.
     MpdServersChanged {
@@ -280,6 +282,78 @@ pub enum MpdIdleOutcome {
     ReloadPlaylists,
 }
 
+/// Opens the library database, setting a damaged file aside for a fresh one
+/// (the string is what to tell the user then), and schedules today's backup.
+#[cfg(not(target_arch = "wasm32"))]
+fn open_library(path: &std::path::Path) -> Result<(LibraryDb, Option<String>), String> {
+    let (db, recovered) = LibraryDb::open_or_recover(path)?;
+    let notice = recovered.map(|r| {
+        crate::fl!(
+            "library-database-recovered",
+            file = r.kept_as.display().to_string(),
+            backups = crate::paths::backups_dir().display().to_string(),
+            reason = r.reason
+        )
+    });
+    let path = path.to_path_buf();
+    // `VACUUM INTO` of a large library takes a moment: not on the thread
+    // that is starting the app.
+    let spawned = std::thread::Builder::new()
+        .name("library-backup".to_owned())
+        .spawn(move || {
+            let result = LibraryDb::open(&path).and_then(|db| {
+                if db.track_count(None) == 0 {
+                    return Ok(None);
+                }
+                db.daily_backup(
+                    &crate::paths::backups_dir(),
+                    crate::library::DAILY_BACKUPS_KEPT,
+                )
+            });
+            match result {
+                Ok(Some(file)) => tracing::info!("Library backup written to {}", file.display()),
+                Ok(None) => {}
+                Err(e) => tracing::warn!("Library backup failed: {e}"),
+            }
+        });
+    if let Err(e) = spawned {
+        tracing::warn!("Library backup not started: {e}");
+    }
+    Ok((db, notice))
+}
+
+/// The browser's database lives in the page's storage: nothing to recover
+/// or back up as a file.
+#[cfg(target_arch = "wasm32")]
+fn open_library(path: &std::path::Path) -> Result<(LibraryDb, Option<String>), String> {
+    LibraryDb::open(path).map(|db| (db, None))
+}
+
+/// Opens the library database at `db_path` and registers the local provider
+/// on it. What the user must be told comes back as init errors: a damaged
+/// database that was set aside for a new one (the local provider then runs
+/// on the new one), or a database that could not be opened at all (then
+/// there is no local provider).
+fn register_library(
+    registry: &mut ProviderRegistry,
+    db_path: &std::path::Path,
+    music_dirs: &[std::path::PathBuf],
+) -> Vec<ProviderInitError> {
+    match open_library(db_path) {
+        Ok((db, recovered)) => {
+            registry.register(Arc::new(LocalProvider::new(db, music_dirs.to_vec())));
+            recovered
+                .map(|notice| (crate::fl!("library-database"), notice))
+                .into_iter()
+                .collect()
+        }
+        Err(reason) => {
+            tracing::error!("Failed to open library database: {reason}");
+            vec![(crate::fl!("library-database"), reason)]
+        }
+    }
+}
+
 impl ProvidersState {
     /// Opens the library database, registers the local provider plus one
     /// MPD/Subsonic provider per configured server (browsing returns
@@ -292,12 +366,7 @@ impl ProvidersState {
         }
 
         let mut registry = ProviderRegistry::new();
-        if let Ok(db) = LibraryDb::open(&db_path) {
-            let local = LocalProvider::new(db, config.music_dirs.clone());
-            registry.register(Arc::new(local));
-        } else {
-            tracing::error!("Failed to open library database");
-        }
+        let library_errors = register_library(&mut registry, &db_path, &config.music_dirs);
 
         let mut state = Self {
             registry,
@@ -321,8 +390,9 @@ impl ProvidersState {
         // it is read (see `Session::resolve_server_passwords`): reading it
         // is a D-Bus round trip that must not delay the first frame.
         state.register_mpd(config, None);
-        let init_errors = state.register_subsonic(config, None);
-        state.register_soulseek(config);
+        let mut init_errors = library_errors;
+        init_errors.extend(state.register_subsonic(config, None));
+        state.register_soulseek(config, None);
         state.rebuild_edit_states(config, &KeyringPasswords::default());
 
         // Restore the provider that was active when the app last exited,
@@ -403,16 +473,24 @@ impl ProvidersState {
 
     /// Registers one Soulseek provider per configured orfd daemon (the browser cannot play
     /// them: it has no blocking requests to ask the daemon for a stream).
-    fn register_soulseek(&mut self, config: &Config) {
+    ///
+    /// A daemon whose API key is in the keyring waits for `keyring` (`None`
+    /// while it is still being read), as in [`Self::register_mpd`].
+    fn register_soulseek(&mut self, config: &Config, keyring: Option<&KeyringPasswords>) {
         #[cfg(not(target_arch = "wasm32"))]
         for entry in &config.soulseek_servers {
+            let mut entry = entry.clone();
+            if entry.api_key_in_keyring {
+                let Some(keyring) = keyring else { continue };
+                entry.api_key = keyring.get(&entry.id).map(str::to_owned);
+            }
             self.registry
                 .register(Arc::new(crate::provider::soulseek::SoulseekProvider::new(
-                    entry.clone(),
+                    entry,
                 )));
         }
         #[cfg(target_arch = "wasm32")]
-        let _ = config;
+        let _ = (config, keyring);
     }
 
     /// Rebuilds the settings cards' editing state (and clears their
@@ -577,6 +655,35 @@ impl ProvidersState {
         })
     }
 
+    /// Asks the server of Subsonic card `i` to rescan its music folders (the
+    /// card must be a saved, connected server; an administrator right is
+    /// usually needed). Reported as [`ProviderEvent::SubsonicScanRequested`].
+    pub fn start_subsonic_scan(&self, i: usize) -> Effect<ProviderEvent> {
+        let Some(id) = self.subsonic_edit_states.get(i).map(|s| s.id.clone()) else {
+            return Effect::none();
+        };
+        let Some(provider) = self
+            .subsonic_providers
+            .iter()
+            .find(|p| p.id() == id)
+            .map(Arc::clone)
+        else {
+            return Effect::future(async move {
+                ProviderEvent::SubsonicScanRequested(Err(crate::fl!("settings-scan-unsaved")))
+            });
+        };
+        Effect::future(async move {
+            let name = provider.name().to_owned();
+            ProviderEvent::SubsonicScanRequested(
+                provider
+                    .start_scan()
+                    .await
+                    .map(|()| name)
+                    .map_err(|e| e.to_string()),
+            )
+        })
+    }
+
     /// Show a connection-test result on its card. Returns `(name, reason)`
     /// of a Subsonic server that rejected the credentials, for the UI to
     /// ask for new ones.
@@ -600,7 +707,8 @@ impl ProvidersState {
             ProviderEvent::PasswordsResolved(_)
             | ProviderEvent::CardPasswordRead(_)
             | ProviderEvent::MpdServersChanged { .. }
-            | ProviderEvent::SubsonicServersChanged { .. } => {
+            | ProviderEvent::SubsonicServersChanged { .. }
+            | ProviderEvent::SubsonicScanRequested(_) => {
                 unreachable!("handled by Session::apply_provider_event")
             }
             ProviderEvent::SubsonicTestResult(i, result) => {
@@ -811,20 +919,20 @@ impl Session {
             }
             *in_keyring = false;
         } else if let Some(pw) = password.as_deref() {
-            if !crate::credentials::is_store_persistent() {
-                tracing::warn!(
-                    "The keyring does not persist across reboots, keeping the {kind} \
-                     password of '{id}' in the config"
-                );
-                *in_keyring = false;
-                return;
-            }
-            match crate::credentials::store_password(id, pw) {
-                Ok(()) => {
+            use crate::credentials::{StoreOutcome, store_secret};
+            match store_secret(id, pw) {
+                StoreOutcome::Keyring => {
                     *in_keyring = true;
                     *password = None;
                 }
-                Err(e) => {
+                StoreOutcome::NotPersistent => {
+                    tracing::warn!(
+                        "The keyring does not persist across reboots, keeping the {kind} \
+                         password of '{id}' in the config"
+                    );
+                    *in_keyring = false;
+                }
+                StoreOutcome::Failed(e) => {
                     tracing::warn!(
                         "Failed to store {kind} password for '{id}' in keyring, \
                          keeping plaintext in config: {e}"
@@ -852,6 +960,13 @@ impl Session {
                     .subsonic_servers
                     .iter()
                     .map(|e| (e.password_in_keyring, &e.id)),
+            )
+            .chain(
+                self.config
+                    .config
+                    .soulseek_servers
+                    .iter()
+                    .map(|e| (e.api_key_in_keyring, &e.id)),
             )
             .filter(|(in_keyring, _)| *in_keyring)
             .map(|(_, id)| id.clone())
@@ -907,6 +1022,10 @@ impl Session {
                 self.config.save();
                 self.reinit_subsonic_providers(&passwords).into()
             }
+            ProviderEvent::SubsonicScanRequested(result) => SessionUpdate::notice(match result {
+                Ok(server) => super::SessionNotice::SubsonicScanStarted(server),
+                Err(reason) => super::SessionNotice::ProviderActionFailed(reason),
+            }),
             event @ (ProviderEvent::MpdTestResult(..) | ProviderEvent::SubsonicTestResult(..)) => {
                 match self.providers.apply_event(event) {
                     Some((provider, reason)) => {
@@ -927,6 +1046,20 @@ impl Session {
     /// them (an MPD one is restored when it connects).
     fn passwords_resolved(&mut self, passwords: &KeyringPasswords) -> SessionUpdate {
         let mut update = SessionUpdate::none();
+        if self
+            .config
+            .config
+            .soulseek_servers
+            .iter()
+            .any(|e| e.api_key_in_keyring)
+        {
+            self.providers
+                .registry
+                .remove_by_type(ProviderType::Soulseek);
+            self.providers
+                .register_soulseek(&self.config.config, Some(passwords));
+            self.providers.rebuild_list();
+        }
         if self
             .config
             .config
@@ -1184,10 +1317,9 @@ impl Session {
         }
         let removed = self.config.config.music_dirs.remove(index);
         tracing::info!("Removed music directory: {}", removed.display());
-        // The rescan the caller starts drops its tracks; the browser also
-        // keeps no access to the folder once it is not listed.
-        #[cfg(not(target_arch = "wasm32"))]
-        self.library.removed_dirs.push(removed);
+        // The rescan the caller starts marks its tracks missing (they are
+        // beneath no listed folder); the browser also keeps no access to the
+        // folder once it is not listed.
         #[cfg(target_arch = "wasm32")]
         wasm_bindgen_futures::spawn_local(async move {
             crate::web_fs::forget_root(&removed).await;
@@ -1336,6 +1468,58 @@ impl Session {
 mod tests {
     use super::super::test_support::test_session;
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn temp_db(label: &str) -> (PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "aulos-providers-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        (root.join("library.db"), root)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_library_that_cannot_be_opened_is_reported_and_has_no_local_provider() {
+        let (path, root) = temp_db("newer");
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.pragma_update(
+                None,
+                "user_version",
+                crate::library::LATEST_SCHEMA_VERSION + 1,
+            )
+            .unwrap();
+        }
+        let mut registry = ProviderRegistry::new();
+        let errors = register_library(&mut registry, &path, &[]);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].0, fl!("library-database"));
+        assert!(registry.list().is_empty());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_damaged_library_is_replaced_and_reported() {
+        let (path, root) = temp_db("damaged");
+        std::fs::write(&path, b"not a database, just some text").unwrap();
+        let mut registry = ProviderRegistry::new();
+        let errors = register_library(&mut registry, &path, &[]);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].0, fl!("library-database"));
+        assert_eq!(
+            registry.list().len(),
+            1,
+            "the local provider runs on the new file"
+        );
+        std::fs::remove_dir_all(root).ok();
+    }
 
     #[test]
     fn saving_a_card_with_an_unread_keyring_password_keeps_its_reference() {

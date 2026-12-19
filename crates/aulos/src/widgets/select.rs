@@ -6,8 +6,10 @@ use std::rc::Rc;
 
 use gpui::{
     App, Context, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Toggled, Window, div,
 };
+
+use super::a11y::ControlExt as _;
 
 use super::icon::{Icon, icon};
 use super::popup::AnchorProbe;
@@ -83,6 +85,8 @@ impl RenderOnce for Segmented {
         let p = cx.pal();
         let handler = Rc::new(self.on_change);
         let mut track = div()
+            .id((self.id.clone(), "group"))
+            .role(Role::RadioGroup)
             .flex()
             .flex_row()
             .flex_none()
@@ -98,8 +102,19 @@ impl RenderOnce for Segmented {
             let selected = i == self.selected;
             let handler = handler.clone();
             let fg = if selected { p.text } else { p.text_2 };
+            let name = match &item {
+                Seg::Label(text) => Some(text.clone()),
+                Seg::Icon(_) => None,
+            };
             let cell = div()
                 .id((self.id.clone(), i.to_string()))
+                .control(&p, Role::RadioButton)
+                .aria_selected(selected)
+                .aria_toggled(if selected {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
                 .flex()
                 .items_center()
                 .justify_center()
@@ -116,6 +131,10 @@ impl RenderOnce for Segmented {
                     Seg::Label(text) => div().child(text).into_any_element(),
                     Seg::Icon(glyph) => icon(glyph, 15.0, false, fg).into_any_element(),
                 });
+            let cell = match name {
+                Some(name) => cell.aria_label(name),
+                None => cell,
+            };
             let cell = if selected {
                 cell.bg(p.seg_sel)
             } else {
@@ -178,8 +197,15 @@ impl RenderOnce for Dropdown {
         let (app, options, selected, on_pick) =
             (self.app, self.options, self.selected, self.on_pick);
         let probe_for_click = probe.clone();
+        let name = match &self.prefix {
+            Some(prefix) => format!("{prefix} {current}"),
+            None => current.to_string(),
+        };
         div()
             .id(self.id)
+            .control(&p, Role::ComboBox)
+            .aria_label(name)
+            .aria_expanded(false)
             .relative()
             .flex()
             .flex_none()

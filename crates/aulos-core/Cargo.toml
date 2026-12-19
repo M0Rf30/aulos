@@ -2,6 +2,7 @@
 name = "aulos-core"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Aulos backend: library, playback, providers, online services, tagging and config, independent of any UI toolkit"
 repository.workspace = true
@@ -110,6 +111,8 @@ symphonia-codec-opus = { git = "https://github.com/M0Rf30/Symphonia", branch = "
     "ogg",
 ] }
 hound = "3.5"
+# EBU R128 loudness (pure Rust): the converter's ReplayGain scan and normalize.
+ebur128 = "0.1"
 
 # Everything that needs an operating system underneath: the sound card, TCP
 # sockets, threads, blocking HTTP, file watching. None of it exists in the
@@ -119,6 +122,9 @@ hound = "3.5"
 tokio = { workspace = true, features = ["full"] }
 cpal = "0.18"
 mpd_client.workspace = true
+# TCP keepalive on the MPD sockets, so a half-open connection (suspend, NAT
+# drop) is noticed instead of hanging forever. Already in the tree via tokio.
+socket2 = { version = "0.6", features = ["all"] }
 notify = "9"
 # Opens URLs in the default browser (the web build uses `window.open`).
 open.workspace = true
@@ -263,15 +269,25 @@ notify-rust = { version = "4", default-features = false }
 
 [features]
 default = []
-# PCM capture for the visualizer (the MPD PipeWire tap, Linux only: on other
-# platforms the feature builds but MPD capture reports unavailable). The
-# rendering side is UI-specific and lives in the UI crate's own `visualizer`
-# feature.
+# The visualizer's backend half: PCM capture (the MPD PipeWire tap, Linux only: on other
+# platforms the feature builds but MPD capture reports unavailable), the engine's tap on the
+# played samples, and the preset sources and packs. The app always enables it (it draws the
+# visualizer in every build, the browser's included); it is a feature so the backend alone builds
+# without PipeWire (the Android clippy and the `-p aulos-core` checks).
 visualizer = ["dep:pipewire", "dep:lactea-host"]
 
 [dev-dependencies]
-criterion = { version = "0.8", features = ["html_reports"] }
 fluent-syntax = "0.12"
+
+# Benchmarks and the browser's tests: criterion has no wasm32 build.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { version = "0.8", features = ["html_reports"] }
+
+# The in-browser smoke tests (`tests/web.rs`), run by ci.yml through `wasm-pack test`, which
+# installs the runner.
+# The version must match the `wasm-bindgen` in Cargo.lock (the runner is installed with it).
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "0.3"
 
 [[bench]]
 name = "db_grouping"

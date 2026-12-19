@@ -13,17 +13,12 @@
 //! Similarity is deliberately local and cheap (like Lollypop's
 //! `similars_local.py`): same artist, shared genre tag and nearby release
 //! year, scored per candidate and aggregated per album.
-//!
-//! Also hosts the process-wide mirror of the player's "stop after this
-//! track" flag (see [`stop_after_flag`]) so the now-playing views can render
-//! the toggle's state without threading another parameter through every
-//! layout function.
 
 use crate::config::{AutoPlayMode, RepeatMode};
 use crate::library::Track;
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Score for sharing an artist (track artist or album artist).
 const ARTIST_WEIGHT: u32 = 4;
@@ -47,26 +42,11 @@ pub const PARTY_LOOKAHEAD: usize = 2;
 pub const PARTY_BATCH: usize = 5;
 
 // ---------------------------------------------------------------------------
-// "Stop after this track" mirror
-// ---------------------------------------------------------------------------
-
-static STOP_AFTER_CURRENT: AtomicBool = AtomicBool::new(false);
-
-/// Whether the player is set to stop once the current track finishes.
-/// Written only by `Player`; read by the views.
-pub fn stop_after_flag() -> bool {
-    STOP_AFTER_CURRENT.load(Ordering::Relaxed)
-}
-
-pub(super) fn publish_stop_after(on: bool) {
-    STOP_AFTER_CURRENT.store(on, Ordering::Relaxed);
-}
-
-// ---------------------------------------------------------------------------
 // RNG
 // ---------------------------------------------------------------------------
 
-/// Tiny xorshift64* PRNG (aulos has no `rand` dependency).
+/// Tiny xorshift64* PRNG (aulos has no `rand` dependency), shared by the
+/// queue shuffle and the auto-play picks.
 #[derive(Debug, Clone)]
 pub struct Rng(u64);
 
@@ -103,7 +83,9 @@ impl Rng {
         x.wrapping_mul(0x2545_F491_4F6C_DD1D)
     }
 
-    /// Uniform-ish value in `0..n` (`0` when `n == 0`).
+    /// Uniform-ish value in `0..n` (`0` when `n == 0`). Plain modulo is fine
+    /// here: queues and libraries top out far below where modulo bias would
+    /// be observable.
     pub fn below(&mut self, n: usize) -> usize {
         if n == 0 {
             0
@@ -116,6 +98,60 @@ impl Rng {
 // ---------------------------------------------------------------------------
 // Eligibility / keys
 // ---------------------------------------------------------------------------
+
+/// A set of tracks by identity ([`Track::key`]): the database id for local
+/// tracks, the provider's path for remote ones (whose `id` is always `0`,
+/// so ids alone would make every one of them look like every other).
+/// Lookups borrow the track; nothing is allocated per candidate.
+#[derive(Debug, Default, Clone)]
+pub struct Excluded {
+    local: HashSet<i64>,
+    remote: HashSet<PathBuf>,
+}
+
+impl Excluded {
+    /// The set holding `tracks`.
+    pub fn of<'a>(tracks: impl IntoIterator<Item = &'a Track>) -> Self {
+        let mut set = Self::default();
+        for track in tracks {
+            set.insert(track);
+        }
+        set
+    }
+
+    /// Adds `track`.
+    pub fn insert(&mut self, track: &Track) {
+        if is_local(track) {
+            self.local.insert(track.id);
+        } else {
+            self.remote.insert(track.path.clone());
+        }
+    }
+
+    /// Whether `track` is in the set.
+    pub fn contains(&self, track: &Track) -> bool {
+        if is_local(track) {
+            self.local.contains(&track.id)
+        } else {
+            self.remote.contains(track.path.as_path())
+        }
+    }
+}
+
+fn is_local(track: &Track) -> bool {
+    &*track.provider_id == "local"
+}
+
+/// Whether `a` and `b` are the same track ([`Track::key`] equality within a
+/// provider).
+fn same_track(a: &Track, b: &Track) -> bool {
+    a.provider_id == b.provider_id
+        && if is_local(a) {
+            a.id == b.id
+        } else {
+            a.path == b.path
+        }
+}
 
 /// Radio stations and podcast episodes are never auto-queued.
 fn is_music(track: &Track) -> bool {
@@ -148,7 +184,7 @@ fn norm(s: &str) -> String {
 /// each their own "album".
 fn album_key(track: &Track) -> (String, String) {
     if track.album.trim().is_empty() {
-        return (format!("\u{0}{}", track.id), String::new());
+        return (format!("\u{0}{}", track.key()), String::new());
     }
     let artist = if track.album_artist.trim().is_empty() {
         &track.artist
@@ -223,7 +259,7 @@ fn album_tracks(library: &[Arc<Track>], indices: &[usize]) -> Vec<Track> {
 /// albums they belong to) are skipped, unless that would leave nothing.
 pub fn select_random_album(
     library: &[Arc<Track>],
-    exclude: &HashSet<i64>,
+    exclude: &Excluded,
     genres: &[String],
     rng: &mut Rng,
 ) -> Vec<Track> {
@@ -232,7 +268,7 @@ pub fn select_random_album(
             .iter()
             .enumerate()
             .filter(|(_, t)| is_music(t))
-            .filter(|(_, t)| !(skip_excluded && exclude.contains(&t.id)))
+            .filter(|(_, t)| !(skip_excluded && exclude.contains(t)))
             .filter(|(_, t)| genres.is_empty() || shares_genre(&t.genre, genres))
             .map(|(i, _)| i)
             .collect()
@@ -251,7 +287,7 @@ pub fn select_random_album(
         .iter()
         .enumerate()
         .filter(|(_, t)| is_music(t))
-        .filter(|(_, t)| !(skip_excluded && exclude.contains(&t.id)))
+        .filter(|(_, t)| !(skip_excluded && exclude.contains(t)))
         .filter(|(_, t)| album_key(t) == key)
         .map(|(i, _)| i)
         .collect();
@@ -265,7 +301,7 @@ pub fn select_random_album(
 pub fn select_similar_album(
     seed: &Track,
     library: &[Arc<Track>],
-    exclude: &HashSet<i64>,
+    exclude: &Excluded,
     rng: &mut Rng,
 ) -> Vec<Track> {
     let profile = SeedProfile::from_track(seed);
@@ -274,7 +310,7 @@ pub fn select_similar_album(
     // album key -> (best track score, member track indices)
     let mut albums: HashMap<(String, String), (u32, Vec<usize>)> = HashMap::new();
     for (i, t) in library.iter().enumerate() {
-        if !is_music(t) || exclude.contains(&t.id) || t.id == seed.id {
+        if !is_music(t) || exclude.contains(t) || same_track(t, seed) {
             continue;
         }
         let key = album_key(t);
@@ -319,7 +355,7 @@ pub fn select_similar_album(
 pub fn select_party_tracks(
     library: &[Arc<Track>],
     genres: &[String],
-    exclude: &HashSet<i64>,
+    exclude: &Excluded,
     count: usize,
     rng: &mut Rng,
 ) -> Vec<Track> {
@@ -328,7 +364,7 @@ pub fn select_party_tracks(
             .iter()
             .enumerate()
             .filter(|(_, t)| is_music(t))
-            .filter(|(_, t)| !(skip_excluded && exclude.contains(&t.id)))
+            .filter(|(_, t)| !(skip_excluded && exclude.contains(t)))
             .filter(|(_, t)| genres.is_empty() || shares_genre(&t.genre, genres))
             .map(|(i, _)| i)
             .collect()
@@ -394,7 +430,7 @@ pub fn continuation(
     seed: Option<&Track>,
     library: &[Arc<Track>],
     party_genres: &[String],
-    exclude: &HashSet<i64>,
+    exclude: &Excluded,
     rng: &mut Rng,
 ) -> Vec<Track> {
     match kind {
@@ -451,6 +487,12 @@ mod tests {
             added_at: 0,
             favorited_at: 0,
         }
+    }
+
+    /// The tracks of `lib` whose id is in `ids`.
+    fn excluded(lib: &[Arc<Track>], ids: impl IntoIterator<Item = i64>) -> Excluded {
+        let ids: HashSet<i64> = ids.into_iter().collect();
+        Excluded::of(lib.iter().filter(|t| ids.contains(&t.id)).map(|t| &**t))
     }
 
     fn ids(tracks: &[Track]) -> Vec<i64> {
@@ -514,7 +556,7 @@ mod tests {
         let lib = library();
         for seed_value in 0..50u64 {
             let mut rng = Rng::from_seed(seed_value + 1);
-            let picked = select_similar_album(&lib[0], &lib, &HashSet::new(), &mut rng);
+            let picked = select_similar_album(&lib[0], &lib, &Excluded::default(), &mut rng);
             assert!(!picked.is_empty());
             let got = ids(&picked);
             assert!(
@@ -528,7 +570,7 @@ mod tests {
     fn similar_returns_a_whole_album_in_track_order() {
         let lib = library();
         // Only the Jazz album is eligible, and it is stored out of order.
-        let exclude: HashSet<i64> = [1, 2, 3, 4, 5, 6].into_iter().collect();
+        let exclude = excluded(&lib, [1, 2, 3, 4, 5, 6]);
         let seed = track(100, "C", "Other", "Jazz", 1960, 1);
         let mut rng = Rng::from_seed(7);
         let picked = select_similar_album(&seed, &lib, &exclude, &mut rng);
@@ -540,7 +582,7 @@ mod tests {
         let lib = library();
         // Both similar albums are already queued: nothing scores, so the
         // random fallback still yields *something* not already queued.
-        let exclude: HashSet<i64> = [1, 2, 3, 4, 5, 6].into_iter().collect();
+        let exclude = excluded(&lib, [1, 2, 3, 4, 5, 6]);
         let mut rng = Rng::from_seed(11);
         let picked = select_similar_album(&lib[0], &lib, &exclude, &mut rng);
         assert_eq!(ids(&picked), vec![8, 7]);
@@ -557,7 +599,7 @@ mod tests {
             if ids(&select_similar_album(
                 &lib[0],
                 &lib,
-                &HashSet::new(),
+                &Excluded::default(),
                 &mut rng,
             )) == vec![5, 6]
             {
@@ -574,17 +616,17 @@ mod tests {
     #[test]
     fn random_album_is_whole_album_and_respects_exclusions() {
         let lib = library();
-        let exclude: HashSet<i64> = [1, 2, 3, 4].into_iter().collect();
+        let exclude = excluded(&lib, [1, 2, 3, 4]);
         for s in 1..40u64 {
             let mut rng = Rng::from_seed(s);
             let got = ids(&select_random_album(&lib, &exclude, &[], &mut rng));
             assert!(got == vec![5, 6] || got == vec![8, 7], "got {got:?}");
         }
         // Everything excluded: still returns an album rather than nothing.
-        let all: HashSet<i64> = (1..=8).collect();
+        let all = excluded(&lib, 1..=8);
         let mut rng = Rng::from_seed(3);
         assert!(!select_random_album(&lib, &all, &[], &mut rng).is_empty());
-        assert!(select_random_album(&[], &HashSet::new(), &[], &mut rng).is_empty());
+        assert!(select_random_album(&[], &Excluded::default(), &[], &mut rng).is_empty());
     }
 
     #[test]
@@ -594,8 +636,8 @@ mod tests {
             Arc::make_mut(t).provider_id = "radio".into();
         }
         let mut rng = Rng::from_seed(1);
-        assert!(select_random_album(&lib, &HashSet::new(), &[], &mut rng).is_empty());
-        assert!(select_party_tracks(&lib, &[], &HashSet::new(), 3, &mut rng).is_empty());
+        assert!(select_random_album(&lib, &Excluded::default(), &[], &mut rng).is_empty());
+        assert!(select_party_tracks(&lib, &[], &Excluded::default(), 3, &mut rng).is_empty());
     }
 
     #[test]
@@ -603,7 +645,7 @@ mod tests {
         let lib = library();
         let mut rng = Rng::from_seed(9);
         let genres = vec!["rock".to_string()];
-        let got = select_party_tracks(&lib, &genres, &HashSet::new(), 10, &mut rng);
+        let got = select_party_tracks(&lib, &genres, &Excluded::default(), 10, &mut rng);
         let mut got_ids = ids(&got);
         got_ids.sort_unstable();
         assert_eq!(
@@ -612,7 +654,7 @@ mod tests {
             "only rock, each once, capped at pool size"
         );
 
-        let exclude: HashSet<i64> = [1, 2].into_iter().collect();
+        let exclude = excluded(&lib, [1, 2]);
         let got = select_party_tracks(&lib, &genres, &exclude, 2, &mut rng);
         assert_eq!(got.len(), 2);
         assert!(got.iter().all(|t| t.id == 5 || t.id == 6));
@@ -622,8 +664,75 @@ mod tests {
     fn party_empty_genre_list_means_whole_library() {
         let lib = library();
         let mut rng = Rng::from_seed(5);
-        let got = select_party_tracks(&lib, &[], &HashSet::new(), 8, &mut rng);
+        let got = select_party_tracks(&lib, &[], &Excluded::default(), 8, &mut rng);
         assert_eq!(got.len(), 8);
+    }
+
+    /// Remote tracks all have `id == 0`: identity is the provider's path.
+    fn remote_library() -> Vec<Arc<Track>> {
+        library()
+            .into_iter()
+            .map(|t| {
+                let mut t = Track::clone(&t);
+                t.provider_id = "subsonic:srv".into();
+                t.path = PathBuf::from(format!("song-{}", t.id));
+                t.id = 0;
+                Arc::new(t)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn remote_tracks_are_excluded_by_their_key_not_their_zero_id() {
+        let lib = remote_library();
+        let queued = Excluded::of(lib[..4].iter().map(|t| &**t));
+        assert!(queued.contains(&lib[0]));
+        assert!(!queued.contains(&lib[4]));
+        for s in 1..40u64 {
+            let mut rng = Rng::from_seed(s);
+            let got: Vec<String> = select_random_album(&lib, &queued, &[], &mut rng)
+                .iter()
+                .map(Track::key)
+                .collect();
+            assert!(
+                got == ["song-5", "song-6"] || got == ["song-8", "song-7"],
+                "picked a queued or partial album: {got:?}"
+            );
+        }
+        let mut rng = Rng::from_seed(3);
+        let party = select_party_tracks(&lib, &[], &queued, 4, &mut rng);
+        assert_eq!(party.len(), 4);
+        assert!(party.iter().all(|t| !queued.contains(t)));
+    }
+
+    #[test]
+    fn similar_albums_of_remote_tracks_skip_the_seeds_own_tracks() {
+        let lib = remote_library();
+        for s in 1..30u64 {
+            let mut rng = Rng::from_seed(s);
+            let got: Vec<String> =
+                select_similar_album(&lib[0], &lib, &Excluded::default(), &mut rng)
+                    .iter()
+                    .map(Track::key)
+                    .collect();
+            assert!(
+                got == ["song-3", "song-4"] || got == ["song-5", "song-6"],
+                "{got:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn albumless_remote_tracks_are_each_their_own_album() {
+        let mut lib = remote_library();
+        for t in &mut lib {
+            Arc::make_mut(t).album.clear();
+        }
+        let mut rng = Rng::from_seed(2);
+        assert_eq!(
+            select_random_album(&lib, &Excluded::default(), &[], &mut rng).len(),
+            1
+        );
     }
 
     #[test]
@@ -665,24 +774,38 @@ mod tests {
             Some(seed),
             &lib,
             &[],
-            &HashSet::new(),
+            &Excluded::default(),
             &mut rng,
         );
         assert!(!sim.is_empty());
-        let rnd = continuation(TopUp::Random, None, &lib, &[], &HashSet::new(), &mut rng);
+        let rnd = continuation(
+            TopUp::Random,
+            None,
+            &lib,
+            &[],
+            &Excluded::default(),
+            &mut rng,
+        );
         assert!(!rnd.is_empty());
         let party = continuation(
             TopUp::Party,
             None,
             &lib,
             &["Jazz".to_string()],
-            &HashSet::new(),
+            &Excluded::default(),
             &mut rng,
         );
         assert_eq!(ids(&party).len(), 2);
         assert!(party.iter().all(|t| t.genre == "Jazz"));
         // Similar without a seed degrades to random.
-        let no_seed = continuation(TopUp::Similar, None, &lib, &[], &HashSet::new(), &mut rng);
+        let no_seed = continuation(
+            TopUp::Similar,
+            None,
+            &lib,
+            &[],
+            &Excluded::default(),
+            &mut rng,
+        );
         assert!(!no_seed.is_empty());
     }
 

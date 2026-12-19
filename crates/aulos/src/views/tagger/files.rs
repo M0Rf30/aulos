@@ -1,4 +1,5 @@
-//! The files panel: filter strip, album clusters with their files, footer.
+//! The files panel: filter strip, the sortable table of files (clustered by album until a
+//! column sorts it), footer.
 
 use aulos_core::tagger::state::library_album_key;
 use aulos_core::tagger::{
@@ -26,50 +27,235 @@ const FILTER_H: f32 = 45.0;
 const FOOTER_H: f32 = 30.0;
 
 fn file_matches(file: &TagFile, needle: &str) -> bool {
-    file.file_name().to_lowercase().contains(needle)
-        || file
-            .edited
-            .get(keys::TITLE)
-            .is_some_and(|t| t.to_lowercase().contains(needle))
+    let has = |text: &str| text.to_lowercase().contains(needle);
+    has(&file.file_name())
+        || [keys::TITLE, keys::ARTIST, keys::ALBUM]
+            .iter()
+            .any(|key| file.edited.get(key).is_some_and(has))
 }
 
-/// Rebuilds the flattened rows (cluster headers and the files they show) for the list.
+/// A column of the files table.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Col {
+    File,
+    Title,
+    Artist,
+    Album,
+    Track,
+    Status,
+}
+
+impl Col {
+    fn label(self) -> String {
+        match self {
+            Self::File => aulos_core::fl!("tagger-col-file"),
+            Self::Title => aulos_core::fl!("tagger-col-title"),
+            Self::Artist => aulos_core::fl!("tagger-col-artist"),
+            Self::Album => aulos_core::fl!("tagger-col-album"),
+            Self::Track => aulos_core::fl!("tagger-col-track"),
+            Self::Status => aulos_core::fl!("tagger-col-status"),
+        }
+    }
+}
+
+/// What the rows of the list were last built for.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct RowsKey {
+    revision: u64,
+    needle: String,
+    sort: Option<(Col, bool)>,
+}
+
+const TRACK_W: f32 = 34.0;
+const STATUS_W: f32 = 70.0;
+const COL_GAP: f32 = 8.0;
+const HEADER_H: f32 = 24.0;
+/// Room left of the first column for the cluster checkboxes' indent.
+const LEAD_CLUSTERED: f32 = 28.0;
+const LEAD_SORTED: f32 = 8.0;
+
+/// The columns a panel `width` dp wide shows, with their widths.
+fn layout(width: f32, lead: f32) -> Vec<(Col, f32)> {
+    let cols: &[Col] = if width < 340.0 {
+        &[Col::Title, Col::Track, Col::Status]
+    } else if width < 460.0 {
+        &[Col::Title, Col::Artist, Col::Track, Col::Status]
+    } else if width < 580.0 {
+        &[Col::File, Col::Title, Col::Artist, Col::Track, Col::Status]
+    } else {
+        &[
+            Col::File,
+            Col::Title,
+            Col::Artist,
+            Col::Album,
+            Col::Track,
+            Col::Status,
+        ]
+    };
+    let fixed = |c: Col| match c {
+        Col::Track => TRACK_W,
+        Col::Status => STATUS_W,
+        _ => 0.0,
+    };
+    let weight = |c: Col| match c {
+        Col::File | Col::Album | Col::Artist => 1.0,
+        Col::Title => 1.3,
+        _ => 0.0,
+    };
+    let fixed_total: f32 = cols.iter().map(|c| fixed(*c)).sum();
+    let weights: f32 = cols.iter().map(|c| weight(*c)).sum();
+    let inner = width - 2.0 - 2.0 * LIST_PAD - lead - 10.0 - COL_GAP * (cols.len() as f32 - 1.0);
+    let flexible = (inner - fixed_total).max(40.0 * weights);
+    cols.iter()
+        .map(|c| {
+            let w = if weight(*c) > 0.0 {
+                flexible * weight(*c) / weights
+            } else {
+                fixed(*c)
+            };
+            (*c, w)
+        })
+        .collect()
+}
+
+/// A sortable value of a file for a column.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum SortKey {
+    Rank(u8),
+    Number(u32, u32),
+    Text(String),
+}
+
+fn leading_number(text: &str) -> Option<u32> {
+    let digits: String = text
+        .trim()
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok()
+}
+
+fn sort_key(file: &TagFile, col: Col) -> SortKey {
+    let text = |key: &str| SortKey::Text(file.edited.get(key).unwrap_or_default().to_lowercase());
+    match col {
+        Col::File => SortKey::Text(file.file_name().to_lowercase()),
+        Col::Title => text(keys::TITLE),
+        Col::Artist => text(keys::ARTIST),
+        Col::Album => text(keys::ALBUM),
+        Col::Track => SortKey::Number(
+            file.edited
+                .get(keys::DISCNUMBER)
+                .and_then(leading_number)
+                .unwrap_or(0),
+            file.edited
+                .get(keys::TRACKNUMBER)
+                .and_then(leading_number)
+                .unwrap_or(u32::MAX),
+        ),
+        Col::Status => SortKey::Rank(match file.status {
+            FileStatus::Error(_) => 0,
+            FileStatus::Modified => 1,
+            FileStatus::Saving => 2,
+            FileStatus::Saved => 3,
+            FileStatus::Unchanged => 4,
+        }),
+    }
+}
+
+/// Sorts `ids` by `col` (stable, so equal values keep the order they came in).
+fn sorted(st: &TaggerState, ids: Vec<FileId>, col: Col, ascending: bool) -> Vec<FileId> {
+    let mut keyed: Vec<(SortKey, FileId)> = ids
+        .into_iter()
+        .filter_map(|id| Some((sort_key(st.file(id)?, col), id)))
+        .collect();
+    keyed.sort_by(|a, b| {
+        if ascending {
+            a.0.cmp(&b.0)
+        } else {
+            b.0.cmp(&a.0)
+        }
+    });
+    keyed.into_iter().map(|(_, id)| id).collect()
+}
+
+/// Cycles the sort of `col`: ascending, descending, then the clusters again.
+fn toggle_sort(app: &mut AulosApp, col: Col) {
+    let state = &mut app.views.tagger;
+    state.sort = match state.sort {
+        Some((c, true)) if c == col => Some((col, false)),
+        Some((c, false)) if c == col => None,
+        _ => Some((col, true)),
+    };
+}
+
+/// Rebuilds the flattened rows (cluster headers and the files they show) for the list, and
+/// the full visual order the tools number and rename by.
 pub(super) fn sync_rows(app: &mut AulosApp, cx: &Context<AulosApp>) {
     let needle = match &app.views.tagger.filter {
         Some(field) => field.text(cx).trim().to_lowercase(),
         None => String::new(),
     };
     let st = &app.session.tagger;
-    let mut items = Vec::new();
-    for (ci, cluster) in st.clusters().iter().enumerate() {
-        let start = items.len();
-        items.push(Item::Head(ci));
-        for id in &cluster.files {
-            if needle.is_empty() || st.file(*id).is_some_and(|f| file_matches(f, &needle)) {
-                items.push(Item::File(*id));
-            }
-        }
-        if items.len() == start + 1 {
-            items.pop();
-        }
-    }
     let release_applied = st.lookup().is_some_and(LookupState::applied);
     let unmatched = match st.lookup().and_then(|l| l.plan.as_ref()) {
         Some(plan) if release_applied => plan.unmatched().into_iter().collect(),
         _ => Default::default(),
     };
+    let key = RowsKey {
+        revision: st.revision(),
+        needle,
+        sort: app.views.tagger.sort,
+    };
+    if app.views.tagger.rows_key.as_ref() == Some(&key) {
+        app.views.tagger.unmatched = unmatched;
+        return;
+    }
+    let visible = |id: &FileId| {
+        key.needle.is_empty() || st.file(*id).is_some_and(|f| file_matches(f, &key.needle))
+    };
+    let mut items = Vec::new();
+    let order = match key.sort {
+        None => {
+            for (ci, cluster) in st.clusters().iter().enumerate() {
+                let start = items.len();
+                items.push(Item::Head(ci));
+                items.extend(
+                    cluster
+                        .files
+                        .iter()
+                        .filter(|id| visible(id))
+                        .map(|id| Item::File(*id)),
+                );
+                if items.len() == start + 1 {
+                    items.pop();
+                }
+            }
+            st.display_order().to_vec()
+        }
+        Some((col, ascending)) => {
+            let order = sorted(st, st.display_order().to_vec(), col, ascending);
+            items.extend(
+                order
+                    .iter()
+                    .filter(|id| visible(id))
+                    .map(|id| Item::File(*id)),
+            );
+            order
+        }
+    };
     let state = &mut app.views.tagger;
     state.unmatched = unmatched;
+    state.order = order;
+    state.rows_key = Some(key);
     if state.items != items {
         state.list.reset(items.len());
         state.items = items;
     }
 }
 
-/// Selects every file from `from` to `to` in display order.
-pub(super) fn select_range(app: &mut AulosApp, from: FileId, to: FileId) {
-    let order: Vec<FileId> = app
-        .views
+/// The files the list shows, top to bottom.
+fn visible_files(app: &AulosApp) -> Vec<FileId> {
+    app.views
         .tagger
         .items
         .iter()
@@ -77,7 +263,13 @@ pub(super) fn select_range(app: &mut AulosApp, from: FileId, to: FileId) {
             Item::File(id) => Some(*id),
             Item::Head(_) => None,
         })
-        .collect();
+        .collect()
+}
+
+/// Selects every file from `from` to `to` as the list shows them; `extend` keeps what was
+/// selected.
+pub(super) fn select_range(app: &mut AulosApp, from: FileId, to: FileId, extend: bool) {
+    let order = visible_files(app);
     let (Some(a), Some(b)) = (
         order.iter().position(|id| *id == from),
         order.iter().position(|id| *id == to),
@@ -85,10 +277,39 @@ pub(super) fn select_range(app: &mut AulosApp, from: FileId, to: FileId) {
         app.session.tagger.select_only(to);
         return;
     };
-    let (lo, hi) = (a.min(b), a.max(b));
-    app.session.tagger.select_only(order[lo]);
-    for id in &order[lo + 1..=hi] {
-        app.session.tagger.toggle(*id);
+    let range = &order[a.min(b)..=a.max(b)];
+    app.session.tagger.select_many(range, extend);
+}
+
+/// Up / Down: moves the selection one file (it collapses to that file).
+pub(super) fn step_selection(app: &mut AulosApp, delta: isize) {
+    let order = visible_files(app);
+    if order.is_empty() {
+        return;
+    }
+    let st = &app.session.tagger;
+    let current = app
+        .views
+        .tagger
+        .anchor
+        .filter(|id| st.is_selected(*id))
+        .or_else(|| order.iter().copied().find(|id| st.is_selected(*id)));
+    let target = match current.and_then(|id| order.iter().position(|o| *o == id)) {
+        Some(ix) => (ix as isize + delta).clamp(0, order.len() as isize - 1) as usize,
+        None if delta < 0 => order.len() - 1,
+        None => 0,
+    };
+    let id = order[target];
+    app.session.tagger.select_only(id);
+    app.views.tagger.anchor = Some(id);
+    if let Some(ix) = app
+        .views
+        .tagger
+        .items
+        .iter()
+        .position(|item| *item == Item::File(id))
+    {
+        app.views.tagger.list.scroll_to_reveal_item(ix);
     }
 }
 
@@ -117,6 +338,13 @@ pub(super) fn panel(
         return column.child(empty_body(app, cx));
     }
     sync_rows(app, cx);
+    let lead = if app.views.tagger.sort.is_some() {
+        LEAD_SORTED
+    } else {
+        LEAD_CLUSTERED
+    };
+    app.views.tagger.cols = layout(width, lead);
+    column = column.child(table_header(app, lead, cx));
     let body = if app.views.tagger.items.is_empty() {
         div()
             .flex_1()
@@ -141,6 +369,72 @@ pub(super) fn panel(
     };
     column = column.child(body);
     column.child(footer(app, unsaved, cx))
+}
+
+/// The clickable column captions; the sorted column shows its direction.
+fn table_header(app: &AulosApp, lead: f32, cx: &mut Context<AulosApp>) -> Div {
+    let pal = app.pal;
+    let sort = app.views.tagger.sort;
+    let mut row = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .flex_none()
+        .h(dp(HEADER_H))
+        .px(dp(LIST_PAD))
+        .pl(dp(LIST_PAD + lead))
+        .pr(dp(LIST_PAD + 10.0))
+        .gap(dp(COL_GAP))
+        .border_b_1()
+        .border_color(pal.stroke);
+    for (ix, (col, w)) in app.views.tagger.cols.iter().copied().enumerate() {
+        let active = sort.filter(|(c, _)| *c == col);
+        let right = matches!(col, Col::Track);
+        row = row.child(
+            div()
+                .id(("tagger-col", ix))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(dp(3.0))
+                .flex_none()
+                .w(dp(w))
+                .h_full()
+                .cursor_pointer()
+                .when(right, |d| d.justify_end())
+                .hover(move |s| s.text_color(pal.text))
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    toggle_sort(app, col);
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(dp(10.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(if active.is_some() {
+                            pal.text
+                        } else {
+                            pal.text_3
+                        })
+                        .child(col.label()),
+                )
+                .when_some(active, |d, (_, ascending)| {
+                    d.child(icon(
+                        if ascending {
+                            Icon::CaretUp
+                        } else {
+                            Icon::CaretDown
+                        },
+                        9.0,
+                        false,
+                        pal.text,
+                    ))
+                }),
+        );
+    }
+    row
 }
 
 fn filter_strip(app: &mut AulosApp, busy: bool, cx: &mut Context<AulosApp>) -> Div {
@@ -438,76 +732,92 @@ fn file_row(app: &mut AulosApp, id: FileId, cx: &mut Context<AulosApp>) -> AnyEl
         (None, false) => None,
     };
     let number = labels::track_label(&file.edited);
-    let title = file
-        .edited
-        .get(keys::TITLE)
-        .filter(|t| !t.trim().is_empty())
-        .map_or_else(|| file.file_name(), str::to_owned);
+    let cols = app.views.tagger.cols.clone();
+    let shows_file = cols.iter().any(|(c, _)| *c == Col::File);
+    let text_of = |key: &str| file.edited.get(key).unwrap_or_default().to_owned();
     let editable = file.is_editable();
     let tooltip = tooltip_text(file, unmatched);
     let ink = if selected { pal.text } else { pal.text_2 };
-    div()
-        .px(dp(LIST_PAD))
-        .pb(dp(1.0))
-        .child(
+    let lead = if app.views.tagger.sort.is_some() {
+        LEAD_SORTED
+    } else {
+        LEAD_CLUSTERED
+    };
+    let mut row = div()
+        .id(("tagger-file", id as usize))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(dp(COL_GAP))
+        .h(dp(FILE_H))
+        .pl(dp(lead))
+        .pr(dp(6.0))
+        .rounded(dp(5.0))
+        .cursor_pointer()
+        .when(selected, |d| d.bg(pal.row_sel))
+        .when(!selected, |d| d.hover(move |s| s.bg(pal.hover)))
+        .on_click(cx.listener(move |app, ev: &ClickEvent, window, cx| {
+            let m = ev.modifiers();
+            let anchor = app.views.tagger.anchor;
+            let toggle = m.control || m.platform;
+            if let (true, Some(from)) = (m.shift, anchor) {
+                select_range(app, from, id, toggle);
+                cx.notify();
+            } else if toggle {
+                send(app, TaggerMessage::ToggleFile(id), cx);
+                app.views.tagger.anchor = Some(id);
+            } else {
+                send(app, TaggerMessage::SelectFile(id), cx);
+                app.views.tagger.anchor = Some(id);
+            }
+            super::focus_page(app, window, cx);
+        }))
+        .tooltip(tip(tooltip));
+    for (col, w) in cols {
+        let cell = || {
             div()
-                .id(("tagger-file", id as usize))
+                .flex_none()
+                .w(dp(w))
+                .min_w_0()
+                .h_full()
                 .flex()
-                .flex_row()
                 .items_center()
-                .h(dp(FILE_H))
-                .pl(dp(28.0))
-                .pr(dp(6.0))
-                .rounded(dp(5.0))
-                .cursor_pointer()
-                .when(selected, |d| d.bg(pal.row_sel))
-                .when(!selected, |d| d.hover(move |s| s.bg(pal.hover)))
-                .on_click(cx.listener(move |app, ev: &ClickEvent, _, cx| {
-                    let m = ev.modifiers();
-                    let anchor = app.views.tagger.anchor;
-                    if m.control || m.platform {
-                        send(app, TaggerMessage::ToggleFile(id), cx);
-                        app.views.tagger.anchor = Some(id);
-                    } else if let (true, Some(from)) = (m.shift, anchor) {
-                        select_range(app, from, id);
-                        cx.notify();
-                    } else {
-                        send(app, TaggerMessage::SelectFile(id), cx);
-                        app.views.tagger.anchor = Some(id);
-                    }
-                }))
-                .tooltip(tip(tooltip))
-                .child(
-                    div()
-                        .w(dp(20.0))
-                        .flex_none()
-                        .flex()
-                        .justify_end()
-                        .child(mono_text(number, 10.5, pal.text_3)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .ml(dp(6.0))
-                        .truncate()
-                        .text_size(dp(12.5))
-                        .text_color(ink)
-                        .child(title),
-                )
+        };
+        let text_cell = |text: String, color| {
+            cell().child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(dp(12.5))
+                    .text_color(color)
+                    .child(text),
+            )
+        };
+        row = row.child(match col {
+            Col::File => text_cell(file.file_name(), pal.text_3),
+            Col::Title => {
+                let title = text_of(keys::TITLE);
+                if title.trim().is_empty() && !shows_file {
+                    text_cell(file.file_name(), ink)
+                } else {
+                    text_cell(title, ink)
+                }
+            }
+            Col::Artist => text_cell(text_of(keys::ARTIST), pal.text_2),
+            Col::Album => text_cell(text_of(keys::ALBUM), pal.text_2),
+            Col::Track => cell()
+                .justify_end()
+                .child(mono_text(number.clone(), 10.5, pal.text_3)),
+            Col::Status => cell()
+                .justify_end()
+                .gap(dp(6.0))
                 .when(!editable, |d| {
-                    d.child(div().flex_none().ml(dp(8.0)).child(icon(
-                        Icon::LockSimple,
-                        11.0,
-                        false,
-                        pal.text_3,
-                    )))
+                    d.child(icon(Icon::LockSimple, 11.0, false, pal.text_3))
                 })
-                .when_some(score, |d, (text, color)| {
+                .when_some(score.clone(), |d, (text, color)| {
                     d.child(
                         div()
                             .flex_none()
-                            .ml(dp(8.0))
                             .font_family(font_mono())
                             .text_size(dp(10.5))
                             .text_color(color)
@@ -515,16 +825,14 @@ fn file_row(app: &mut AulosApp, id: FileId, cx: &mut Context<AulosApp>) -> AnyEl
                     )
                 })
                 .when_some(dot, |d, color| {
-                    d.child(
-                        div()
-                            .flex_none()
-                            .ml(dp(8.0))
-                            .size(dp(6.0))
-                            .rounded_full()
-                            .bg(color),
-                    )
+                    d.child(div().flex_none().size(dp(6.0)).rounded_full().bg(color))
                 }),
-        )
+        });
+    }
+    div()
+        .px(dp(LIST_PAD))
+        .pb(dp(1.0))
+        .child(row)
         .into_any_element()
 }
 

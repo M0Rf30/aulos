@@ -5,8 +5,9 @@
 //! and yields the concatenated segment bytes, which the symphonia decoder
 //! then probes like any other stream (MPEG-TS or raw ADTS/MP3 segments).
 //!
-//! A master playlist is reduced to its lowest-bandwidth variant (audio-only
-//! streams carry one rendition per bitrate). A live media playlist is polled
+//! A master playlist is reduced to its best variant: an audio-only one
+//! (no `RESOLUTION`) if there is any, the highest bandwidth among those. A
+//! live media playlist is polled
 //! every half target duration; segments are fetched in order, each once.
 //! Encrypted playlists and fragmented MP4 are not supported.
 
@@ -25,11 +26,28 @@ const LIVE_START_SEGMENTS: usize = 2;
 /// Playlist fetches without anything new before the stream counts as ended.
 const MAX_IDLE_POLLS: u32 = 20;
 
+/// One rendition of a master playlist.
+#[derive(Debug, PartialEq)]
+pub(super) struct Variant {
+    /// Advertised bits per second (0 when the playlist gives none).
+    bandwidth: u64,
+    /// The rendition carries no video (it declares no `RESOLUTION`).
+    audio_only: bool,
+    url: Url,
+}
+
+/// Whether a `Content-Type` names an HLS playlist (Apple's and the common
+/// `x-mpegurl` spelling; `audio/mpegurl` is a plain M3U list, not HLS).
+pub(super) fn is_hls_content_type(content_type: &str) -> bool {
+    let essence = content_type.split(';').next().unwrap_or("").trim();
+    essence.eq_ignore_ascii_case("application/vnd.apple.mpegurl")
+        || essence.eq_ignore_ascii_case("application/x-mpegurl")
+}
+
 /// A parsed playlist.
 #[derive(Debug, PartialEq)]
 pub(super) enum Playlist {
-    /// Variant streams, `(bandwidth, absolute url)`.
-    Master(Vec<(u64, Url)>),
+    Master(Vec<Variant>),
     Media {
         media_sequence: u64,
         target_secs: f64,
@@ -46,14 +64,18 @@ pub(super) fn parse(body: &str, base: &Url) -> Result<Playlist, String> {
     let mut variants = Vec::new();
     let mut segments = Vec::new();
     let (mut media_sequence, mut target_secs, mut ended) = (0, 6.0, false);
-    let mut pending_bandwidth: Option<u64> = None;
+    let mut pending: Option<(u64, bool)> = None;
     for line in body.lines().map(str::trim).filter(|l| !l.is_empty()) {
         if let Some(attrs) = line.strip_prefix("#EXT-X-STREAM-INF:") {
-            let bw = attrs
+            let bandwidth = attrs
                 .split(',')
                 .find_map(|a| a.trim().strip_prefix("BANDWIDTH="))
-                .and_then(|v| v.parse().ok());
-            pending_bandwidth = Some(bw.unwrap_or(u64::MAX));
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            let video = attrs
+                .split(',')
+                .any(|a| a.trim().starts_with("RESOLUTION="));
+            pending = Some((bandwidth, !video));
         } else if let Some(v) = line.strip_prefix("#EXT-X-MEDIA-SEQUENCE:") {
             media_sequence = v.trim().parse().unwrap_or(0);
         } else if let Some(v) = line.strip_prefix("#EXT-X-TARGETDURATION:") {
@@ -70,8 +92,12 @@ pub(super) fn parse(body: &str, base: &Url) -> Result<Playlist, String> {
             let url = base
                 .join(line)
                 .map_err(|e| format!("Bad HLS URI {line}: {e}"))?;
-            match pending_bandwidth.take() {
-                Some(bw) => variants.push((bw, url)),
+            match pending.take() {
+                Some((bandwidth, audio_only)) => variants.push(Variant {
+                    bandwidth,
+                    audio_only,
+                    url,
+                }),
                 None => segments.push(url),
             }
         }
@@ -91,10 +117,13 @@ pub(super) fn parse(body: &str, base: &Url) -> Result<Playlist, String> {
 pub(super) struct HlsReader {
     client: crate::http::blocking::Client,
     playlist: Url,
+    /// Where the playlist actually is (after redirects): its segments are
+    /// relative to this, not to the URL it was asked at.
+    base: Url,
     /// Sequence number of the next segment to fetch.
     next_seq: Option<u64>,
     queue: VecDeque<Url>,
-    current: io::Cursor<Vec<u8>>,
+    current: io::Cursor<bytes::Bytes>,
     ended: bool,
     poll_every: Duration,
     last_poll: Option<Instant>,
@@ -113,19 +142,21 @@ impl HlsReader {
     ) -> Result<(Self, Option<String>), String> {
         let mut playlist = Url::parse(url).map_err(|e| format!("Bad stream URL: {e}"))?;
         let mut reader = loop {
-            let body = fetch_text(&client, &playlist)?;
-            match parse(&body, &playlist)? {
-                Playlist::Master(mut variants) => {
-                    variants.sort_by_key(|(bw, _)| *bw);
-                    playlist = variants.swap_remove(0).1;
+            let (body, base) = fetch_text(&client, &playlist)?;
+            match parse(&body, &base)? {
+                Playlist::Master(variants) => {
+                    playlist = best_variant(variants)
+                        .ok_or("The HLS master playlist lists no stream")?
+                        .url;
                 }
                 Playlist::Media { .. } => {
                     break Self {
                         client,
                         playlist,
+                        base,
                         next_seq: None,
                         queue: VecDeque::new(),
-                        current: io::Cursor::new(Vec::new()),
+                        current: io::Cursor::new(bytes::Bytes::new()),
                         ended: false,
                         poll_every: Duration::from_secs(3),
                         last_poll: None,
@@ -146,13 +177,14 @@ impl HlsReader {
     /// Re-reads the media playlist and queues segments not seen yet.
     fn poll(&mut self) -> Result<(), String> {
         self.last_poll = Some(Instant::now());
-        let body = fetch_text(&self.client, &self.playlist)?;
+        let (body, base) = fetch_text(&self.client, &self.playlist)?;
+        self.base = base;
         let Playlist::Media {
             media_sequence,
             target_secs,
             ended,
             segments,
-        } = parse(&body, &self.playlist)?
+        } = parse(&body, &self.base)?
         else {
             return Err("Unexpected master playlist".into());
         };
@@ -176,13 +208,25 @@ impl HlsReader {
     }
 }
 
-fn fetch_text(client: &crate::http::blocking::Client, url: &Url) -> Result<String, String> {
-    client
+/// The variant to play: audio-only renditions first, then the best quality.
+fn best_variant(variants: Vec<Variant>) -> Option<Variant> {
+    variants
+        .into_iter()
+        .max_by_key(|v| (v.audio_only, v.bandwidth))
+}
+
+/// The playlist text and the URL it was served from (after redirects).
+fn fetch_text(client: &crate::http::blocking::Client, url: &Url) -> Result<(String, Url), String> {
+    let response = client
         .get(url.as_str())
         .send()
         .and_then(reqwest::blocking::Response::error_for_status)
-        .and_then(reqwest::blocking::Response::text)
-        .map_err(|e| format!("Failed to fetch HLS playlist: {}", e.without_url()))
+        .map_err(|e| format!("Failed to fetch HLS playlist: {}", e.without_url()))?;
+    let served_from = response.url().clone();
+    let body = response
+        .text()
+        .map_err(|e| format!("Failed to fetch HLS playlist: {}", e.without_url()))?;
+    Ok((body, served_from))
 }
 
 fn io_err(message: String) -> io::Error {
@@ -206,7 +250,7 @@ impl Read for HlsReader {
                     .map_err(|e| {
                         io_err(format!("Failed to fetch HLS segment: {}", e.without_url()))
                     })?;
-                self.current = io::Cursor::new(bytes.to_vec());
+                self.current = io::Cursor::new(bytes);
                 continue;
             }
             if self.ended || self.idle_polls >= MAX_IDLE_POLLS {
@@ -248,11 +292,41 @@ mod tests {
         };
         assert_eq!(
             v[1],
-            (
-                64000,
-                Url::parse("https://x.example/live/lo/index.m3u8").unwrap()
-            )
+            Variant {
+                bandwidth: 64000,
+                audio_only: true,
+                url: Url::parse("https://x.example/live/lo/index.m3u8").unwrap(),
+            }
         );
+    }
+
+    #[test]
+    fn the_best_audio_only_variant_is_chosen() {
+        let body = "#EXTM3U\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=64000\nlo.m3u8\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=320000\nhi.m3u8\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720\nvideo.m3u8\n";
+        let Playlist::Master(v) = parse(body, &base()).unwrap() else {
+            panic!("master expected")
+        };
+        let best = best_variant(v).unwrap();
+        assert_eq!(best.url.path(), "/live/hi.m3u8", "no video, highest rate");
+
+        // With nothing audio-only the highest rate it is.
+        let body = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1x1\na.m3u8\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=9,RESOLUTION=1x1\nb.m3u8\n";
+        let Playlist::Master(v) = parse(body, &base()).unwrap() else {
+            panic!("master expected")
+        };
+        assert_eq!(best_variant(v).unwrap().url.path(), "/live/b.m3u8");
+    }
+
+    #[test]
+    fn hls_is_recognized_by_content_type() {
+        assert!(is_hls_content_type("application/vnd.apple.mpegurl"));
+        assert!(is_hls_content_type("Application/X-MPEGURL; charset=utf-8"));
+        assert!(!is_hls_content_type("audio/mpegurl"));
+        assert!(!is_hls_content_type("audio/mpeg"));
     }
 
     #[test]

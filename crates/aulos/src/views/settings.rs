@@ -10,6 +10,7 @@ mod packs;
 mod playback;
 mod scrobbling;
 mod sources;
+mod tagger;
 
 use aulos_core::online::scrobble::import::ImportOutcome;
 use aulos_core::online::scrobble::loved::{LovedSyncPlan, plan_sync};
@@ -29,8 +30,9 @@ use crate::app::AulosApp;
 use crate::route::Route;
 use crate::theme::{FiguresExt, dp};
 use crate::widgets::{
-    AxisEvent, AxisSlider, EmptyState, Icon, InputField, SecretField, TextField, icon,
+    AxisEvent, AxisSlider, ControlExt, EmptyState, Icon, InputField, SecretField, TextField, icon,
 };
+use aulos_core::tagger::MetadataSettings;
 use controls::Env;
 
 /// Widest the settings column grows.
@@ -95,7 +97,7 @@ impl Sec {
             Sec::Equalizer => aulos_core::fl!("equalizer"),
             Sec::Scrobbling => aulos_core::fl!("scrobbling"),
             Sec::Online => aulos_core::fl!("settings-sec-online"),
-            Sec::Tagger => aulos_core::fl!("settings-sec-tagger"),
+            Sec::Tagger => aulos_core::fl!("settings-tagger"),
             Sec::Appearance => aulos_core::fl!("settings-appearance"),
             #[cfg(not(target_arch = "wasm32"))]
             Sec::Visualizer => aulos_core::fl!("settings-sec-packs"),
@@ -201,6 +203,9 @@ struct CardRef {
 /// matches (`None` while the query is too short).
 type EqResults = (String, usize, Option<Vec<(String, String, String)>>);
 
+/// Picks one of the release preference lists of the tag editor's settings.
+type ListOf = fn(&mut MetadataSettings) -> &mut Vec<String>;
+
 /// The text fields and sliders of the page (handles only; cloning is cheap).
 #[derive(Clone)]
 pub struct Fields {
@@ -210,12 +215,18 @@ pub struct Fields {
     eq_name: InputField,
     eq_search: InputField,
     acoustid_app: InputField,
+    pref_countries: InputField,
+    pref_formats: InputField,
+    pref_types: InputField,
+    discouraged_types: InputField,
     display_name: InputField,
     lastfm_key: InputField,
+    lb_url: InputField,
     ed_name: InputField,
     ed_a: InputField,
     ed_b: InputField,
     acoustid_user: SecretField,
+    discogs_token: SecretField,
     lb_token: SecretField,
     lastfm_secret: SecretField,
     ed_password: SecretField,
@@ -295,9 +306,9 @@ fn ensure_fields(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
         return;
     }
     let pal = app.pal;
-    let slider = |id: &str, cx: &mut Context<AulosApp>| {
+    let slider = |id: &str, label: String, cx: &mut Context<AulosApp>| {
         let id = id.to_owned();
-        cx.new(move |_| AxisSlider::horizontal(id, pal.text_1, pal.text, pal.track))
+        cx.new(move |_| AxisSlider::horizontal(id, pal.text_1, pal.text, pal.track).label(label))
     };
     let f = Fields {
         search: InputField::new(cx),
@@ -306,18 +317,24 @@ fn ensure_fields(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
         eq_name: InputField::new(cx),
         eq_search: InputField::new(cx),
         acoustid_app: InputField::new(cx),
+        pref_countries: InputField::new(cx),
+        pref_formats: InputField::new(cx),
+        pref_types: InputField::new(cx),
+        discouraged_types: InputField::new(cx),
         display_name: InputField::new(cx),
         lastfm_key: InputField::new(cx),
+        lb_url: InputField::new(cx),
         ed_name: InputField::new(cx),
         ed_a: InputField::new(cx),
         ed_b: InputField::new(cx),
         acoustid_user: SecretField::new(cx),
+        discogs_token: SecretField::new(cx),
         lb_token: SecretField::new(cx),
         lastfm_secret: SecretField::new(cx),
         ed_password: SecretField::new(cx),
-        crossfade: slider("crossfade", cx),
-        fade: slider("fade", cx),
-        preamp: slider("preamp", cx),
+        crossfade: slider("crossfade", aulos_core::fl!("settings-crossfade-title"), cx),
+        fade: slider("fade", aulos_core::fl!("settings-fade-title"), cx),
+        preamp: slider("preamp", aulos_core::fl!("equalizer-section-preamp"), cx),
         bands: (0..10usize)
             .map(|i| {
                 cx.new(move |_| {
@@ -328,15 +345,26 @@ fn ensure_fields(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
                         pal.track,
                         pal.stroke_strong,
                     )
+                    .label(format!("{} Hz", playback::EQ_FREQS[i]))
                 })
             })
             .collect(),
     };
     let cfg = &app.session.config.config;
     f.acoustid_app.set_text(&cfg.acoustid_api_key, cx);
+    let metadata = &cfg.tagger.metadata;
+    f.pref_countries
+        .set_text(&metadata.preferred_countries.join(", "), cx);
+    f.pref_formats
+        .set_text(&metadata.preferred_formats.join(", "), cx);
+    f.pref_types
+        .set_text(&metadata.preferred_types.join(", "), cx);
+    f.discouraged_types
+        .set_text(&metadata.discouraged_types.join(", "), cx);
     f.display_name.set_text(&cfg.user_name, cx);
     let sc = &app.session.playback.scrobble;
     f.lastfm_key.set_text(&sc.lastfm_key_input, cx);
+    f.lb_url.set_text(&sc.lb_url_input, cx);
     f.lastfm_secret.set_text(&sc.lastfm_secret_input, cx);
     f.lb_token.set_text(&sc.lb_token_input, cx);
 
@@ -391,6 +419,25 @@ fn ensure_fields(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
             }
         },
     ));
+    let lists: [(&InputField, ListOf); 4] = [
+        (&f.pref_countries, |m| &mut m.preferred_countries),
+        (&f.pref_formats, |m| &mut m.preferred_formats),
+        (&f.pref_types, |m| &mut m.preferred_types),
+        (&f.discouraged_types, |m| &mut m.discouraged_types),
+    ];
+    for (field, list) in lists {
+        let input = field.clone();
+        subs.push(
+            cx.subscribe(&field.state(), move |app, _, _: &TextChanged, cx| {
+                let items = tagger::split_list(&input.text(cx));
+                let metadata = &mut app.session.config.config.tagger.metadata;
+                if *list(metadata) != items {
+                    *list(metadata) = items;
+                    app.session.config.save();
+                }
+            }),
+        );
+    }
     let name = f.display_name.clone();
     subs.push(cx.subscribe(
         &f.display_name.state(),
@@ -424,6 +471,8 @@ pub fn enter(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     }
     let genres = app.session.load_genres();
     app.run(genres, cx);
+    let missing = app.session.refresh_missing_files();
+    app.run(missing, cx);
 }
 
 /// Opens the `n`-th section.
@@ -790,6 +839,9 @@ fn nav(app: &mut AulosApp, f: &Fields, cx: &mut Context<AulosApp>) -> impl IntoE
         }
         let mut item = div()
             .id(("settings-nav-item", i))
+            .control(&pal, gpui::Role::Link)
+            .aria_label(sec.label())
+            .aria_selected(on)
             .flex()
             .flex_row()
             .flex_none()
@@ -909,7 +961,7 @@ fn content(app: &mut AulosApp, f: &Fields, cx: &mut Context<AulosApp>) -> AnyEle
             Sec::Equalizer => playback::equalizer(app, &env, cx),
             Sec::Scrobbling => scrobbling::view(app, &env, cx),
             Sec::Online => misc::online(app, &env, cx),
-            Sec::Tagger => misc::tagger(app, &env, cx),
+            Sec::Tagger => tagger::tagger(app, &env, cx),
             Sec::Appearance => misc::appearance(app, &env, cx),
             #[cfg(not(target_arch = "wasm32"))]
             Sec::Visualizer => packs::view(app, &env, cx),

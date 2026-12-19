@@ -28,10 +28,10 @@
 use super::artist_info::ArtistPhoto;
 use super::{
     ConfigEvent, ConvertEvent, ConvertNotice, ConvertUpdate, EqualizerEvent, HomeEvent,
-    LibraryApplied, LibraryEvent, MpdIdleOutcome, PlaybackEvent, PlaybackNotice, PlaybackUpdate,
-    PlaylistEvent, PlaylistOutcome, PlaylistUpdate, PodcastEvent, PodcastNotice, PodcastUpdate,
-    PropertiesEvent, ProviderEvent, ProviderInitError, ProviderReinit, RadioEvent, RadioNotice,
-    RadioUpdate, Reload, Session,
+    LibraryApplied, LibraryEvent, MaintenanceEvent, MaintenanceNotice, MpdIdleOutcome,
+    PlaybackEvent, PlaybackNotice, PlaybackUpdate, PlaylistEvent, PlaylistOutcome, PlaylistUpdate,
+    PodcastEvent, PodcastNotice, PodcastUpdate, PropertiesEvent, ProviderEvent, ProviderInitError,
+    ProviderReinit, RadioEvent, RadioNotice, RadioUpdate, Reload, Session,
 };
 use crate::config::Config;
 use crate::library::artist_info::ArtistInfoOutcome;
@@ -76,6 +76,8 @@ pub enum SessionEvent {
     Provider(ProviderEvent),
     /// Results of the conversion queue.
     Convert(ConvertEvent),
+    /// A library housekeeping operation ended.
+    Maintenance(MaintenanceEvent),
     /// An artist's bio/photo fetch ended.
     ArtistInfo(ArtistInfoOutcome),
     /// Full-size cover bytes (or `None`: the album has no art) for `key`,
@@ -121,6 +123,7 @@ session_event_from! {
     PlaybackEvent => Playback,
     PlaylistEvent => Playlist,
     ConfigEvent => Config,
+    MaintenanceEvent => Maintenance,
     HomeEvent => Home,
     PodcastEvent => Podcast,
     RadioEvent => Radio,
@@ -147,6 +150,7 @@ pub enum SessionNotice {
     Podcast(PodcastNotice),
     Radio(RadioNotice),
     Convert(ConvertNotice),
+    Maintenance(MaintenanceNotice),
     /// A provider action (favourite, rating, playlist mutation) failed; the
     /// session already rolled back what it had applied optimistically.
     ProviderActionFailed(String),
@@ -162,6 +166,8 @@ pub enum SessionNotice {
         reason: String,
         unauthorized: bool,
     },
+    /// A Subsonic server accepted the request to rescan its music folders.
+    SubsonicScanStarted(String),
     /// Playlist files were imported, one summary per file.
     PlaylistsImported(Vec<ImportSummary>),
     /// Importing playlist files failed.
@@ -719,6 +725,7 @@ impl Session {
             }
             SessionEvent::Provider(event) => self.apply_provider_event(event),
             SessionEvent::Convert(event) => self.convert.apply_event(event).into(),
+            SessionEvent::Maintenance(event) => self.apply_maintenance_event(event),
             SessionEvent::ArtistInfo(outcome) => {
                 let mut update = SessionUpdate::none();
                 update
@@ -764,7 +771,15 @@ impl Session {
     fn apply_library_dispatch(&mut self, event: LibraryEvent) -> SessionUpdate {
         match self.apply_library_event(event) {
             LibraryApplied::Stale | LibraryApplied::Done => SessionUpdate::none(),
-            LibraryApplied::ScanComplete { reload } => reload.into(),
+            LibraryApplied::ScanComplete { reload } => {
+                let update = SessionUpdate::from(reload);
+                // The settings page lists the missing files once opened; a scan changes them.
+                if self.maintenance.missing.is_some() {
+                    update.also(self.refresh_missing_files())
+                } else {
+                    update
+                }
+            }
             LibraryApplied::Loaded { covers } => {
                 let mut update = SessionUpdate::from(self.load_home(true));
                 update.changes.covers = covers;
@@ -883,6 +898,7 @@ mod tests {
     use super::super::test_support::{test_session, track};
     use super::*;
     use crate::provider::mpd_events::IdleSubsystem;
+    #[cfg(not(target_arch = "wasm32"))]
     use futures::StreamExt;
 
     #[test]
@@ -1127,12 +1143,14 @@ mod tests {
         assert_eq!(keys.len(), 6);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn an_idle_session_has_no_background_streams() {
         let session = test_session();
         assert!(session.background_streams().is_empty());
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
     async fn background_streams_follow_the_session_state() {
         let mut session = test_session();
@@ -1161,6 +1179,7 @@ mod tests {
         assert!(session.background_streams().is_empty());
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
     async fn the_convert_tick_stream_emits_convert_ticks() {
         let mut session = test_session();
@@ -1182,6 +1201,7 @@ mod tests {
         ));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
     async fn start_scans_and_checks_the_keyring_without_replaying_the_intro() {
         let mut session = test_session();

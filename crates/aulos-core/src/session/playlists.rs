@@ -818,6 +818,7 @@ mod tests {
         assert_eq!(titles(&session.playlists), ["a", "b"]);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn session_edits_reach_the_local_database() {
         use crate::provider::MusicProvider;

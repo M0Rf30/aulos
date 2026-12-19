@@ -40,16 +40,25 @@ pub fn pick_output_folder() -> impl Future<Output = Result<Option<String>, Strin
     SendWrapper::new(output::pick_folder())
 }
 
-/// Saves a converter output as `relative` in the picked output folder, or
-/// downloads it when none is picked. Sendable like [`pick_folder`].
+/// Saves converter outputs (relative path, contents) in the picked output
+/// folder; without one they are queued for [`download_outputs`]. Sendable like
+/// [`pick_folder`].
 ///
 /// # Errors
-/// A message when the folder cannot be written or the download not started.
-pub fn save_output(
-    relative: PathBuf,
-    bytes: Vec<u8>,
+/// A message when the folder cannot be written.
+pub fn save_outputs(
+    files: Vec<(PathBuf, Vec<u8>)>,
 ) -> impl Future<Output = Result<(), String>> + Send {
-    SendWrapper::new(async move { output::save(&relative, bytes).await })
+    SendWrapper::new(output::save_all(files))
+}
+
+/// Downloads the outputs [`save_outputs`] queued (no folder was picked): one
+/// file as it is, several as one zip.
+///
+/// # Errors
+/// A message when the zip cannot be made or the download not started.
+pub fn download_outputs() -> Result<(), String> {
+    output::download_queued()
 }
 
 /// Lets the user pick files of the kinds in `accept` (extensions, comma

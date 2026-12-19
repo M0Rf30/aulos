@@ -679,6 +679,23 @@ fn editor(app: &mut AulosApp, env: &Env, at: CardRef, cx: &mut Context<AulosApp>
                 .height(30.0)
                 .on_click(cx.listener(move |app, _, _, cx| close_or_remove(app, at, true, cx))),
         );
+    let buttons = if at.kind == Kind::Subsonic {
+        buttons.child(
+            Pill::new(
+                "editor-scan",
+                aulos_core::fl!("settings-start-scan"),
+                PillKind::Secondary,
+            )
+            .icon(Icon::ArrowClockwise)
+            .height(30.0)
+            .on_click(cx.listener(move |app, _, _, cx| {
+                let effect = app.session.providers.start_subsonic_scan(at.index);
+                app.run(effect, cx);
+            })),
+        )
+    } else {
+        buttons
+    };
     body.child(buttons)
 }
 

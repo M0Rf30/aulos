@@ -167,6 +167,60 @@ pub fn store_password(provider_id: &str, password: &str) -> Result<(), String> {
         .map_err(|e| format!("Failed to store password for '{provider_id}': {e}"))
 }
 
+/// Where [`store_secret`] put a secret.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoreOutcome {
+    /// In a credential store that survives a reboot.
+    Keyring,
+    /// Nothing was written: the only store reachable forgets its entries at
+    /// reboot (keyutils without a secret service), or there is none.
+    NotPersistent,
+    /// The store refused the write.
+    Failed(String),
+}
+
+/// The single policy for saving a secret: it goes to the keyring only when
+/// the keyring keeps it across reboots. A secret that silently vanished at
+/// the next boot would leave the app "connected" to a service it can no
+/// longer sign in to. Callers that have a plaintext fallback (server
+/// passwords) use the outcome to decide; those that have none use
+/// [`store_required_secret`].
+pub fn store_secret(id: &str, secret: &str) -> StoreOutcome {
+    store_secret_with(is_store_persistent(), id, secret, store_password)
+}
+
+fn store_secret_with(
+    persistent: bool,
+    id: &str,
+    secret: &str,
+    store: impl FnOnce(&str, &str) -> Result<(), String>,
+) -> StoreOutcome {
+    if !persistent {
+        return StoreOutcome::NotPersistent;
+    }
+    match store(id, secret) {
+        Ok(()) => StoreOutcome::Keyring,
+        Err(e) => StoreOutcome::Failed(e),
+    }
+}
+
+/// [`store_secret`] for a secret that has no other home (service tokens,
+/// session keys, API keys): anything but a persistent write is an error
+/// naming `what`, to show to the user.
+///
+/// # Errors
+/// The message to show: the keyring does not persist, or refused the write.
+pub fn store_required_secret(what: &str, id: &str, secret: &str) -> Result<(), String> {
+    match store_secret(id, secret) {
+        StoreOutcome::Keyring => Ok(()),
+        StoreOutcome::NotPersistent => Err(format!(
+            "The {what} was not saved: no keyring that survives a reboot is available. \
+             Install and unlock a secret service (GNOME Keyring or KDE Wallet) and try again."
+        )),
+        StoreOutcome::Failed(e) => Err(format!("The {what} was not saved: {e}")),
+    }
+}
+
 /// Retrieve a password from the system keyring for the given provider ID.
 ///
 /// Returns `Ok(None)` if no entry exists (rather than treating it as an error).
@@ -255,4 +309,32 @@ pub fn is_keyring_available() -> bool {
     // Clean up the probe entry; ignore errors during cleanup.
     let _ = entry.delete_credential();
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn a_keyring_that_forgets_at_reboot_is_never_written() {
+        let writes = Cell::new(0);
+        let outcome = store_secret_with(false, "scrobble-lastfm-session", "sk", |_, _| {
+            writes.set(writes.get() + 1);
+            Ok(())
+        });
+        assert_eq!(outcome, StoreOutcome::NotPersistent);
+        assert_eq!(writes.get(), 0, "a secret that would vanish is not stored");
+    }
+
+    #[test]
+    fn a_persistent_keyring_stores_and_reports_refusals() {
+        let ok = store_secret_with(true, "id", "secret", |id, secret| {
+            assert_eq!((id, secret), ("id", "secret"));
+            Ok(())
+        });
+        assert_eq!(ok, StoreOutcome::Keyring);
+        let refused = store_secret_with(true, "id", "secret", |_, _| Err("locked".into()));
+        assert_eq!(refused, StoreOutcome::Failed("locked".into()));
+    }
 }

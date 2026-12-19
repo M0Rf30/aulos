@@ -11,7 +11,8 @@
 # * classes.dex (the media service) and classes2.dex (the activity) are in it;
 # * the activity's dex has the methods gpui_ce_mobile calls (gpuiShowKeyboard, ...), forwards
 #   activity results, and has the Storage Access Framework helper the file dialogs use
-#   (io.github.m0rf30.aulos.Storage);
+#   (io.github.m0rf30.aulos.Storage, with the edit-in-place and audio-focus entry points);
+# * the manifest opts out of Auto Backup (credentials are plain files in the app's data);
 # * every native library exports what Java binds by name (nativeInsets, nativeIme) and what
 #   android-activity starts from (ANativeActivity_onCreate), so an UnsatisfiedLinkError cannot
 #   hide until the first keyboard.
@@ -37,6 +38,8 @@ grep -q 'android:name(.*)="dev.gpui.mobile.GpuiInputActivity"' <<<"$manifest" ||
   fail "the manifest does not launch dev.gpui.mobile.GpuiInputActivity"
 grep -q 'android:name(.*)="io.github.m0rf30.aulos.MediaService"' <<<"$manifest" ||
   fail "the manifest has no MediaService"
+grep -q 'android:allowBackup(.*)=(type 0x12)0x0' <<<"$manifest" ||
+  fail "the manifest does not set allowBackup=false"
 lib_name=$(grep -A1 'android.app.lib_name' <<<"$manifest" | grep -o 'value(.*)="[^"]*"' | head -1 | sed 's/.*="\(.*\)"/\1/')
 [ -n "$lib_name" ] || fail "the manifest has no android.app.lib_name"
 
@@ -47,11 +50,14 @@ done
 unzip -p "$apk" classes2.dex > "$work/classes2.dex"
 dump=$("$tools/dexdump" "$work/classes2.dex")
 for method in gpuiShowKeyboard gpuiHideKeyboard gpuiResetComposition gpuiUpdateInputSnapshot \
-  nativeInsets nativeIme onActivityResult start redirectDir commitFile commitSave nativeResult; do
+  nativeInsets nativeIme onActivityResult start redirectDir commitFile commitSave nativeResult \
+  editPlan commitEdit; do
   grep -q "name *: '$method'" <<<"$dump" || fail "classes2.dex has no $method"
 done
 grep -q "Class descriptor *: 'Lio/github/m0rf30/aulos/Storage;'" <<<"$dump" ||
   fail "classes2.dex has no io.github.m0rf30.aulos.Storage"
+grep -q "Class descriptor *: 'Lio/github/m0rf30/aulos/AudioFocus;'" <<<"$dump" ||
+  fail "classes2.dex has no io.github.m0rf30.aulos.AudioFocus"
 
 mapfile -t libs < <(grep -E '^lib/[^/]+/lib.*\.so$' <<<"$listing")
 [ "${#libs[@]}" -gt 0 ] || fail "no native library in the APK"

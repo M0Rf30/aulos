@@ -1,9 +1,11 @@
 //! Boolean and one-of controls: [`Toggle`] (switch), [`Checkbox`], [`Radio`].
 
 use gpui::{
-    App, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement, RenderOnce,
-    StatefulInteractiveElement, Styled, Window, div,
+    App, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement, Styled, Toggled, Window, div,
 };
+
+use super::a11y::ControlExt as _;
 
 use crate::theme::{ThemeExt, dp};
 
@@ -14,6 +16,7 @@ type OnChange = Box<dyn Fn(bool, &mut Window, &mut App) + 'static>;
 pub struct Toggle {
     id: ElementId,
     on: bool,
+    label: Option<SharedString>,
     on_change: Option<OnChange>,
 }
 
@@ -22,8 +25,15 @@ impl Toggle {
         Self {
             id: id.into(),
             on,
+            label: None,
             on_change: None,
         }
+    }
+
+    /// What the switch is for ("Shuffle"), for screen readers.
+    pub fn label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
     }
 
     pub fn on_change(mut self, handler: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
@@ -66,6 +76,15 @@ impl RenderOnce for Toggle {
                 .child(track)
         } else {
             track.id(self.id)
+        };
+        let el = el.control(&p, Role::Switch).aria_toggled(if on {
+            Toggled::True
+        } else {
+            Toggled::False
+        });
+        let el = match self.label {
+            Some(label) => el.aria_label(label),
+            None => el,
         };
         let el = el
             .cursor_pointer()

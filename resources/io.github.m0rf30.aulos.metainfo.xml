@@ -11,11 +11,17 @@
   <project_license>GPL-3.0-only</project_license>
   <description>
     <p>
-      Aulos is a music player built on a UI-independent Rust backend. The
-      current gpui-ce front end is an early prototype: it browses and plays a
-      local library, with MPD and Subsonic/OpenSubsonic providers, embedded
-      cover art and lyrics handled by the backend.
+      Aulos is a music player for the desktop, Android and the browser. It plays and organizes
+      a local library of almost any audio format (FLAC, MP3, Opus, DSD and more) and also
+      connects to MPD, Subsonic/OpenSubsonic servers, internet radio, podcasts and Soulseek.
     </p>
+    <ul>
+      <li>Gapless playback, crossfade, ReplayGain, bit-exact DSD over DoP, equalizer with AutoEq profiles</li>
+      <li>MilkDrop visualizer</li>
+      <li>Tag editor with MusicBrainz and AcoustID lookups, cover art and batch editing</li>
+      <li>Audio converter to FLAC, Opus, MP3, AAC, Vorbis, ALAC, WAV and AIFF, with CUE splitting</li>
+      <li>Lyrics, scrobbling, media keys and desktop integration</li>
+    </ul>
     <p>
       <em>Aulos: it really pipes the satyr's ass.</em>
     </p>
@@ -32,6 +38,18 @@
       <caption>Home page</caption>
     </screenshot>
   </screenshots>
+  <content_rating type="oars-1.1" />
+  <keywords>
+    <keyword>music</keyword>
+    <keyword>audio</keyword>
+    <keyword>player</keyword>
+    <keyword>flac</keyword>
+    <keyword>tags</keyword>
+  </keywords>
+  <branding>
+    <color type="primary" scheme_preference="light">#d8c9ff</color>
+    <color type="primary" scheme_preference="dark">#3b2a73</color>
+  </branding>
   <provides>
     <binary>aulos</binary>
   </provides>
@@ -80,5 +98,4 @@
     <release version="0.1.1" date="2026-10-07" />
     <release version="0.1.0" date="2026-10-07" />
   </releases>
-  <content_rating type="oars-1.1" />
 </component>

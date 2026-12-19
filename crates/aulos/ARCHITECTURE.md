@@ -15,7 +15,7 @@ cargo fmt --all
 nice cargo test -j4 -p aulos
 nice cargo run -j4 -p aulos
 ```
-`#![allow(dead_code)]` is set at the crate root: unused kit items are fine.
+Dead code is not allowed anywhere: clippy runs with `-D warnings`, so an unused item fails the build.
 
 ## The page contract (`views/mod.rs`)
 

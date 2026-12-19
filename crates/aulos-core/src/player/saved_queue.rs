@@ -259,6 +259,11 @@ pub struct SavedPosition {
     /// The [`SavedQueue`] this position belongs to.
     queue_id: u64,
     position_ms: u64,
+    /// The play-order position of the current track in that queue, when it
+    /// moved since the queue was written (a track change saves this instead
+    /// of the whole queue). Older files lack it: the queue's own then holds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    index: Option<usize>,
 }
 
 impl SavedPosition {
@@ -267,7 +272,16 @@ impl SavedPosition {
         Self {
             queue_id,
             position_ms: millis(position),
+            index: None,
         }
+    }
+
+    /// The current track is the entry at play-order position `index` of the
+    /// saved queue.
+    #[must_use]
+    pub fn at_index(mut self, index: usize) -> Self {
+        self.index = Some(index);
+        self
     }
 }
 
@@ -280,6 +294,9 @@ struct Compacted<T> {
     entries: Vec<(T, QueueOrigin)>,
     order: Vec<usize>,
     index: usize,
+    /// For each play-order position of the queue that was compacted: where
+    /// that entry ended up in `order` (`None`: it was dropped).
+    play_index_of: Vec<Option<usize>>,
     /// Whether the current entry survived; if not, `index` is the entry that
     /// follows it (or the last one) and its position no longer applies.
     current_kept: bool,
@@ -308,10 +325,12 @@ fn compact<T>(
         return None;
     }
     let mut new_order = Vec::with_capacity(kept.len());
+    let mut play_index_of = Vec::with_capacity(order.len());
     let mut new_current = None;
     let mut kept_before_current = 0;
     for (pos, &canonical) in order.iter().enumerate() {
         let new = *new_index_of.get(canonical)?;
+        play_index_of.push(new.map(|_| new_order.len()));
         if let Some(new) = new {
             if pos == index {
                 new_current = Some(new_order.len());
@@ -329,6 +348,7 @@ fn compact<T>(
         entries: kept,
         order: new_order,
         index,
+        play_index_of,
         current_kept,
     })
 }
@@ -338,11 +358,15 @@ impl SavedQueue {
     /// `None` when nothing in the queue is worth keeping.
     /// `is_server_library` tells whether a provider id is a server whose
     /// library its tracks are found in again (a Subsonic source).
+    ///
+    /// Also returns, for every play-order position of `parts`, the position
+    /// of that entry in the saved queue (`None`: not saved), so a later move
+    /// to another track can be saved as an index alone ([`SavedPosition`]).
     pub fn capture(
         parts: &QueueParts,
         position: Duration,
         is_server_library: impl Fn(&str) -> bool,
-    ) -> Option<Self> {
+    ) -> Option<(Self, Vec<Option<usize>>)> {
         let entries = parts
             .tracks
             .iter()
@@ -353,7 +377,7 @@ impl SavedQueue {
             .collect();
         let compacted = compact(entries, &parts.order, parts.index)?;
         let (tracks, kinds) = compacted.entries.into_iter().unzip();
-        Some(Self {
+        let queue = Self {
             version: VERSION,
             id: 0,
             tracks,
@@ -367,7 +391,8 @@ impl SavedQueue {
             } else {
                 0
             },
-        })
+        };
+        Some((queue, compacted.play_index_of))
     }
 
     /// Names this write of the queue (see [`SavedPosition`]).
@@ -606,7 +631,15 @@ impl QueueStore {
             && let Ok(position) = serde_json::from_slice::<SavedPosition>(&bytes)
             && position.queue_id == saved.id
         {
-            saved.position_ms = position.position_ms;
+            match position.index {
+                Some(index) if index < saved.order.len() => {
+                    saved.index = index;
+                    saved.position_ms = position.position_ms;
+                }
+                // A position of a track the queue no longer has.
+                Some(_) => {}
+                None => saved.position_ms = position.position_ms,
+            }
         }
         Some(saved)
     }
@@ -717,7 +750,7 @@ impl QueueStore {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use crate::session::test_support::track;
@@ -725,7 +758,7 @@ mod tests {
 
     /// Capture with "sub" as the one Subsonic source.
     fn capture(parts: &QueueParts, position: Duration) -> Option<SavedQueue> {
-        SavedQueue::capture(parts, position, |id| id == "sub")
+        SavedQueue::capture(parts, position, |id| id == "sub").map(|(queue, _)| queue)
     }
 
     fn library(ids: &[i64]) -> HashMap<std::path::PathBuf, Arc<Track>> {
@@ -1083,6 +1116,53 @@ mod tests {
         store.write(store.ticket(), None).unwrap();
         assert!(!path.exists());
         assert!(!path.with_extension(POSITION_EXTENSION).exists());
+    }
+
+    #[test]
+    fn the_position_file_moves_the_current_track_without_rewriting_the_queue() {
+        let path = scratch("index").join("queue.json");
+        let store = QueueStore::at(path.clone());
+        let original = parts(vec![track(1), track(2), track(3)], vec![0, 1, 2], 0, false);
+        let saved = capture(&original, Duration::from_secs(3))
+            .unwrap()
+            .with_id(7);
+        store.write(store.ticket(), Some(&saved)).unwrap();
+        let restored = |store: &QueueStore| {
+            let (parts, position) = store
+                .load()
+                .unwrap()
+                .restore(lookup(&library(&[1, 2, 3])))
+                .unwrap();
+            (parts.index, position)
+        };
+
+        let at = |index| SavedPosition::new(7, Duration::from_secs(40)).at_index(index);
+        store
+            .write_position(store.position_ticket(), &at(2))
+            .unwrap();
+        assert_eq!(restored(&store), (2, Duration::from_secs(40)));
+
+        // An index the queue does not have is ignored, with its position.
+        store
+            .write_position(store.position_ticket(), &at(9))
+            .unwrap();
+        assert_eq!(restored(&store), (0, Duration::from_secs(3)));
+
+        // A position file of an older build (no index) leaves the queue's.
+        let old = br#"{"queue_id":7,"position_ms":50000}"#;
+        std::fs::write(path.with_extension(POSITION_EXTENSION), old).unwrap();
+        assert_eq!(restored(&store), (0, Duration::from_secs(50)));
+    }
+
+    #[test]
+    fn capture_maps_play_positions_to_saved_ones() {
+        let mut gone = track(2);
+        gone.provider_id = Arc::from("subsonic-gone");
+        let original = parts(vec![track(1), gone, track(3)], vec![2, 1, 0], 0, false);
+        let (queue, map) =
+            SavedQueue::capture(&original, Duration::ZERO, |id| id == "sub").unwrap();
+        assert_eq!(queue.track_count(), 2);
+        assert_eq!(map, [Some(0), None, Some(1)]);
     }
 
     #[test]

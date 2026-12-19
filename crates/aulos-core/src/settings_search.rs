@@ -86,6 +86,8 @@ pub mod keywords {
         vec![
             fl!("settings-playback"),
             fl!("settings-playback-description"),
+            fl!("settings-output-device-title"),
+            fl!("settings-output-device-desc"),
             fl!("crossfade-duration"),
             fl!("crossfade-description"),
             fl!("replay-gain"),
@@ -163,6 +165,17 @@ pub mod keywords {
             fl!("settings-tagger-app-key"),
             fl!("settings-tagger-user-key"),
             fl!("settings-tagger-caa-cover"),
+            fl!("settings-tagger-id3v2-title"),
+            fl!("settings-tagger-id3v1-title"),
+            fl!("settings-tagger-timestamps-title"),
+            fl!("settings-tagger-verify-title"),
+            fl!("settings-tagger-countries-title"),
+            fl!("settings-tagger-formats-title"),
+            fl!("settings-tagger-types-title"),
+            fl!("settings-tagger-discouraged-title"),
+            fl!("settings-tagger-cover-size-title"),
+            fl!("settings-tagger-cover-fallback-title"),
+            fl!("settings-tagger-cover-extras-title"),
         ]
     }
 

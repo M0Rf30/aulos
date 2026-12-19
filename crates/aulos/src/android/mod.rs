@@ -4,17 +4,46 @@
 //! The Android entry: `cargo apk` packages this crate's `cdylib` as a
 //! `NativeActivity`, whose glue calls [`android_main`] on its own thread.
 
+pub mod focus;
 pub mod media;
 pub mod storage;
 
+use crate::shell::WindowAppExt as _;
 use android_activity::AndroidApp;
-use jni::objects::{JObject, JString, JValue};
+use jni::objects::{Global, JClass, JObject, JString, JValue};
 use jni::{Env, jni_sig, jni_str};
 
-/// The JavaVM and the activity object of this process, overwritten by every
-/// [`android_main`] (a relaunch in the same process gets a new activity; raw
-/// pointers kept as integers so they are `Sync`).
-static HOST: std::sync::Mutex<Option<(usize, usize)>> = std::sync::Mutex::new(None);
+/// The activity of this process and the VM it lives in.
+struct Host {
+    vm: jni::JavaVM,
+    /// A global reference of our own: `android-activity`'s pointer is freed when the activity
+    /// is destroyed, and a call racing with that would use a dead reference. This one keeps
+    /// the (finished) Java object valid for as long as any call holds it.
+    activity: Global<JObject<'static>>,
+}
+
+/// The [`Host`] of the latest [`android_main`] (a relaunch in the same process gets a new
+/// activity), shared with the calls that are running so [`android_main`] can replace or clear it
+/// without waiting for them.
+static HOST: std::sync::Mutex<Option<std::sync::Arc<Host>>> = std::sync::Mutex::new(None);
+
+/// Records the activity of [`android_main`] for [`with_activity`].
+fn set_host(android: &AndroidApp) -> jni::errors::Result<()> {
+    // SAFETY: the pointer is the JavaVM of this process, valid for its whole life.
+    let vm = unsafe { jni::JavaVM::from_raw(android.vm_as_ptr().cast()) };
+    let activity = vm.attach_current_thread(|env| {
+        // SAFETY: `android-activity` keeps this reference valid while `android_main` runs, which
+        // is when this is called; the global reference made from it outlives it.
+        let activity =
+            unsafe { JObject::from_raw(env, android.activity_as_ptr() as jni::sys::jobject) };
+        env.new_global_ref(&activity)
+    })?;
+    *HOST
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+        Some(std::sync::Arc::new(Host { vm, activity }));
+    Ok(())
+}
 
 /// The app's private files directory, set once by [`android_main`].
 static BASE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
@@ -26,18 +55,41 @@ static BASE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new(
 fn with_activity<T>(
     f: impl FnOnce(&mut Env, &JObject) -> jni::errors::Result<T>,
 ) -> Option<jni::errors::Result<T>> {
-    let (vm, activity) = (*HOST
+    let host = HOST
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner))?;
-    // SAFETY: both pointers come from `android-activity`, which keeps the VM
-    // and the activity alive for the whole process.
-    let vm = unsafe { jni::JavaVM::from_raw(vm as *mut _) };
-    Some(vm.attach_current_thread(|env| {
-        // SAFETY: the activity reference outlives this call, and `JObject`
-        // does not free what it wraps.
-        let activity = unsafe { JObject::from_raw(env, activity as jni::sys::jobject) };
-        f(env, &activity)
-    }))
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()?;
+    Some(
+        host.vm
+            .attach_current_thread(|env| f(env, host.activity.as_obj())),
+    )
+}
+
+/// Loads the class `name` of the app's dex files through the activity's class loader
+/// (`FindClass` on a native thread only sees the boot class path).
+fn load_class<'l>(
+    env: &mut Env<'l>,
+    activity: &JObject,
+    name: &str,
+) -> jni::errors::Result<JClass<'l>> {
+    let loader = env
+        .call_method(
+            activity,
+            jni_str!("getClassLoader"),
+            jni_sig!("()Ljava/lang/ClassLoader;"),
+            &[],
+        )?
+        .l()?;
+    let name = env.new_string(name)?;
+    let class = env
+        .call_method(
+            &loader,
+            jni_str!("loadClass"),
+            jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"),
+            &[JValue::Object(&name)],
+        )?
+        .l()?;
+    env.cast_local::<JClass>(class)
 }
 
 /// The permission that makes the shared Music folder readable.
@@ -95,19 +147,19 @@ fn request_audio_permission() -> bool {
 
 /// Scans the library once the audio permission is granted (the first scan found nothing to
 /// read): every second for a minute, then every 10 s for as long as the window lives.
-fn rescan_when_audio_granted(window: gpui::WindowHandle<crate::app::AulosApp>, cx: &mut gpui::App) {
+fn rescan_when_audio_granted(window: gpui::WindowHandle<crate::shell::Shell>, cx: &mut gpui::App) {
     cx.spawn(async move |cx| {
         for attempt in 0_u32.. {
             let wait = if attempt < 60 { 1 } else { 10 };
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(wait))
                 .await;
-            if window.update(cx, |_, _, _| {}).is_err() {
+            if window.update_app(cx, |_, _, _| {}).is_err() {
                 return;
             }
             if audio_permission_granted() {
                 window
-                    .update(cx, |app, _, cx| {
+                    .update_app(cx, |app, _, cx| {
                         let reload = app.session.scan_library();
                         app.run(reload, cx);
                     })
@@ -185,6 +237,73 @@ pub fn request_notification_permission() {
     }
     if let Some(base) = BASE.get() {
         let _ = std::fs::write(base.join("notification_permission_asked"), b"");
+    }
+}
+
+/// The system's languages, most preferred first (`Configuration.getLocales()` of the activity's
+/// resources, so a per-app language the user chose counts). Android sets no `LANG`, which is all
+/// the desktop language requester reads.
+fn system_languages() -> Vec<aulos_core::i18n::LanguageIdentifier> {
+    let tags = with_activity(|env, activity| {
+        env.with_local_frame(32, |env| -> jni::errors::Result<Vec<String>> {
+            let resources = env
+                .call_method(
+                    activity,
+                    jni_str!("getResources"),
+                    jni_sig!("()Landroid/content/res/Resources;"),
+                    &[],
+                )?
+                .l()?;
+            let config = env
+                .call_method(
+                    &resources,
+                    jni_str!("getConfiguration"),
+                    jni_sig!("()Landroid/content/res/Configuration;"),
+                    &[],
+                )?
+                .l()?;
+            let locales = env
+                .call_method(
+                    &config,
+                    jni_str!("getLocales"),
+                    jni_sig!("()Landroid/os/LocaleList;"),
+                    &[],
+                )?
+                .l()?;
+            let count = env
+                .call_method(&locales, jni_str!("size"), jni_sig!("()I"), &[])?
+                .i()?;
+            let mut tags = Vec::new();
+            for index in 0..count {
+                let locale = env
+                    .call_method(
+                        &locales,
+                        jni_str!("get"),
+                        jni_sig!("(I)Ljava/util/Locale;"),
+                        &[JValue::Int(index)],
+                    )?
+                    .l()?;
+                let tag = env
+                    .call_method(
+                        &locale,
+                        jni_str!("toLanguageTag"),
+                        jni_sig!("()Ljava/lang/String;"),
+                        &[],
+                    )?
+                    .l()?;
+                let tag = env.cast_local::<JString>(tag)?;
+                tags.push(tag.try_to_string(env)?);
+            }
+            Ok(tags)
+        })
+    });
+    match tags {
+        Some(Ok(tags)) => tags.iter().filter_map(|tag| tag.parse().ok()).collect(),
+        Some(Err(error)) => {
+            tracing::warn!("reading the system languages failed: {error}");
+            Vec::new()
+        }
+        None => Vec::new(),
     }
 }
 
@@ -488,12 +607,6 @@ fn android_main(android: AndroidApp) {
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
 
-    *HOST
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((
-        android.vm_as_ptr() as usize,
-        android.activity_as_ptr() as usize,
-    ));
     let base = android.internal_data_path();
     if let Some(base) = &base {
         aulos_core::paths::set_android_base(base.clone());
@@ -509,10 +622,16 @@ fn android_main(android: AndroidApp) {
             // A relaunch reuses the process, whose subscriber is already set.
             .ok();
     }
+    if let Err(error) = set_host(&android) {
+        // Nothing can reach the activity (permissions, pickers, the media session): the app
+        // still runs, so say so in the log instead of stopping.
+        tracing::error!("cannot reach the activity: {error}");
+    }
     let audio_granted = request_audio_permission();
     aulos_core::desktop::browser::set_url_opener(open_url);
     storage::install();
     install_presets(&android);
+    aulos_core::i18n::set_system_languages(system_languages);
     aulos_core::i18n::init_from_system();
     aulos_core::online::transport::install();
 
@@ -525,7 +644,6 @@ fn android_main(android: AndroidApp) {
         let _guard = runtime.enter();
         let spawner = aulos_core::task::Spawner::new(runtime.handle().clone());
         gpui_mobile::android::jni::run_native_activity(android, move |cx: &mut gpui::App| {
-            use gpui::AppContext as _;
             crate::app::setup(cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
@@ -535,13 +653,13 @@ fn android_main(android: AndroidApp) {
             .detach();
             let window = cx
                 .open_window(gpui::WindowOptions::default(), |window, cx| {
-                    cx.new(|cx| crate::app::AulosApp::new(spawner, window, cx))
+                    crate::shell::new_root(spawner, window, cx)
                 })
                 .expect("open window");
             // The activity can go away without the app's own quit path: write the settings
             // (the debounced writer thread would not be waited for) before the process ends.
             cx.on_app_quit(move |cx| {
-                let flushed = window.update(cx, |app, _, _| {
+                let flushed = window.update_app(cx, |app, _, _| {
                     app.session.save_queue_now();
                     app.session.config.flush();
                 });
@@ -561,7 +679,7 @@ fn android_main(android: AndroidApp) {
     media::shutdown();
     // Dropping the runtime would wait for running scan/convert/tag jobs.
     runtime.shutdown_timeout(std::time::Duration::from_millis(500));
-    // The activity pointer is dead from here on.
+    // The activity is dead from here on; calls that are still running keep their own reference.
     *HOST
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = None;

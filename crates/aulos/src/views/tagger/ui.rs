@@ -164,7 +164,11 @@ pub fn tone_hint(text: impl Into<SharedString>, tone: Tone, pal: &Palette) -> Di
 
 /// A pulsing spinner glyph.
 pub fn spinner(id: impl Into<ElementId>, size: f32, color: gpui::Rgba) -> AnyElement {
-    icon(Icon::CircleNotch, size, false, color)
+    let glyph = icon(Icon::CircleNotch, size, false, color);
+    if crate::theme::motion_reduced() {
+        return glyph.opacity(0.7).into_any_element();
+    }
+    glyph
         .with_animation(
             id,
             Animation::new(Duration::from_millis(1100))
@@ -189,6 +193,25 @@ pub fn busy_line(id: &'static str, text: impl Into<SharedString>, pal: &Palette)
 
 /// An indeterminate rail: a segment sliding across.
 pub fn busy_rail(id: &'static str, height: f32, fill: gpui::Rgba, track: gpui::Rgba) -> AnyElement {
+    let segment = div()
+        .absolute()
+        .top_0()
+        .h_full()
+        .w(relative(0.3))
+        .rounded(dp(height / 2.0))
+        .bg(fill);
+    // Reduced motion: the segment rests in the middle instead of sliding.
+    let segment = if crate::theme::motion_reduced() {
+        segment.left(relative(0.35)).into_any_element()
+    } else {
+        segment
+            .with_animation(
+                id,
+                Animation::new(Duration::from_millis(1100)).repeat(),
+                |el, t| el.left(relative(-0.3 + 1.3 * t)),
+            )
+            .into_any_element()
+    };
     div()
         .relative()
         .w_full()
@@ -196,20 +219,7 @@ pub fn busy_rail(id: &'static str, height: f32, fill: gpui::Rgba, track: gpui::R
         .rounded(dp(height / 2.0))
         .bg(track)
         .overflow_hidden()
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .h_full()
-                .w(relative(0.3))
-                .rounded(dp(height / 2.0))
-                .bg(fill)
-                .with_animation(
-                    id,
-                    Animation::new(Duration::from_millis(1100)).repeat(),
-                    |el, t| el.left(relative(-0.3 + 1.3 * t)),
-                ),
-        )
+        .child(segment)
         .into_any_element()
 }
 
@@ -333,6 +343,7 @@ pub struct TagInput {
     leading: Option<Icon>,
     right_pad: f32,
     on_submit: Option<Submit>,
+    on_cancel: Option<Submit>,
 }
 
 impl TagInput {
@@ -345,6 +356,7 @@ impl TagInput {
             leading: None,
             right_pad: 0.0,
             on_submit: None,
+            on_cancel: None,
         }
     }
 
@@ -373,6 +385,12 @@ impl TagInput {
         self.on_submit = Some(Rc::new(handler));
         self
     }
+
+    /// What Escape does; without one it just leaves the field.
+    pub fn on_cancel(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_cancel = Some(Rc::new(handler));
+        self
+    }
 }
 
 impl RenderOnce for TagInput {
@@ -383,6 +401,7 @@ impl RenderOnce for TagInput {
         let id = ElementId::from(self.id);
         let field = self.field.clone();
         let on_submit = self.on_submit;
+        let on_cancel = self.on_cancel;
         let input = text_input(id.clone())
             .state(state.downgrade())
             .placeholder(self.placeholder)
@@ -421,7 +440,10 @@ impl RenderOnce for TagInput {
             .text_size(dp(12.5))
             .text_color(pal.text)
             .cursor_text()
-            .on_action(|_: &InputCancel, window, cx| window.blur(cx))
+            .on_action(move |_: &InputCancel, window, cx| match &on_cancel {
+                Some(handler) => handler(window, cx),
+                None => window.blur(cx),
+            })
             .on_action(move |_: &Enter, window, cx| {
                 if let Some(handler) = &on_submit {
                     handler(window, cx);

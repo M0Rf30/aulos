@@ -28,6 +28,8 @@
 
 pub mod audioscrobbler;
 pub mod controller;
+#[cfg(not(target_arch = "wasm32"))]
+mod ids;
 pub mod import;
 pub mod listenbrainz;
 pub mod loved;
@@ -37,7 +39,6 @@ pub mod tracker;
 pub mod worker;
 
 use serde::{Deserialize, Serialize};
-use std::sync::LazyLock;
 use std::time::Duration;
 
 pub use controller::{ScrobbleController, ScrobbleMessage};
@@ -74,6 +75,12 @@ impl Service {
         }
     }
 
+    /// Whether the service has a "love" for tracks (ListenBrainz has
+    /// feedback too, but not through this backend).
+    pub fn supports_love(self) -> bool {
+        matches!(self, Service::LastFm | Service::LibreFm)
+    }
+
     pub fn display_name(self) -> &'static str {
         match self {
             Service::ListenBrainz => "ListenBrainz",
@@ -84,7 +91,7 @@ impl Service {
 }
 
 /// One listen, in service-neutral form.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScrobbleTrack {
     pub artist: String,
     pub title: String,
@@ -100,13 +107,26 @@ pub struct ScrobbleTrack {
     /// Unix time (seconds) at which playback of the track started.
     #[serde(default)]
     pub timestamp: i64,
+    /// MusicBrainz recording id from the file's tags (empty when unknown).
+    /// Lets the service match the listen exactly instead of by name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub recording_mbid: String,
+    /// MusicBrainz release id (empty when unknown).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub release_mbid: String,
+    /// MusicBrainz ids of the track's artists.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artist_mbids: Vec<String>,
 }
 
 /// Why a submission failed; drives the queue's retry policy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScrobbleError {
-    /// Network error, rate limit or server trouble: keep queued, retry later.
+    /// Network error or server trouble: keep queued, retry with backoff.
     Transient(String),
+    /// The service asked to wait (HTTP 429, `Retry-After`, rate-limit
+    /// headers): keep queued, retry after that long.
+    Throttled(String, Duration),
     /// Credentials missing/invalid/expired: keep queued, ask to reconnect.
     Auth(String),
     /// The service refused the data itself: retrying cannot help, drop it.
@@ -116,9 +136,10 @@ pub enum ScrobbleError {
 impl std::fmt::Display for ScrobbleError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ScrobbleError::Transient(m) | ScrobbleError::Auth(m) | ScrobbleError::Rejected(m) => {
-                f.write_str(m)
-            }
+            ScrobbleError::Transient(m)
+            | ScrobbleError::Throttled(m, _)
+            | ScrobbleError::Auth(m)
+            | ScrobbleError::Rejected(m) => f.write_str(m),
         }
     }
 }
@@ -147,23 +168,42 @@ pub trait Scrobbler: Send {
     }
 }
 
-/// Shared blocking HTTP client for every scrobbling request.
-pub(crate) fn http_client() -> &'static crate::http::blocking::Client {
-    static CLIENT: LazyLock<crate::http::blocking::Client> = LazyLock::new(|| {
-        crate::http::blocking_builder()
-            .user_agent(format!("{CLIENT_NAME}/{}", env!("CARGO_PKG_VERSION")))
-            .timeout(Duration::from_secs(20))
-            .connect_timeout(Duration::from_secs(10))
-            .build()
-            .unwrap_or_else(|_| crate::http::blocking_client())
-    });
-    &CLIENT
-}
-
 /// Map a transport-level failure to a [`ScrobbleError`].
 pub(crate) fn net_error(e: crate::http::Error) -> ScrobbleError {
     // reqwest's Display appends the request URL, which carries api_key/user.
     ScrobbleError::Transient(format!("network error: {}", e.without_url()))
+}
+
+/// The longest wait a service can ask for that is honored; anything beyond
+/// is retried at this pace so a bad header cannot silence scrobbling.
+pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(3600);
+
+/// The wait a response asks for: `Retry-After` or the rate-limit reset
+/// header (`X-RateLimit-Reset-In`, ListenBrainz), in seconds. HTTP dates are
+/// not understood and count as no request.
+pub(crate) fn requested_wait(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+    let seconds = |name: &str| {
+        headers
+            .get(name)?
+            .to_str()
+            .ok()?
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .map(Duration::from_secs)
+    };
+    seconds("retry-after")
+        .or_else(|| seconds("x-ratelimit-reset-in"))
+        .map(|wait| wait.min(MAX_RETRY_AFTER))
+}
+
+/// `error` as the service's own request to wait when the response asked for
+/// one: only a failure that retrying can fix is turned into one.
+pub(crate) fn with_requested_wait(error: ScrobbleError, wait: Option<Duration>) -> ScrobbleError {
+    match (error, wait) {
+        (ScrobbleError::Transient(message), Some(wait)) => ScrobbleError::Throttled(message, wait),
+        (error, _) => error,
+    }
 }
 
 /// Whether `provider_id` identifies a stream source (radio / podcast) that
@@ -200,13 +240,14 @@ pub fn is_scrobble_eligible(duration: Duration, played: Duration, allow_unknown:
 
 impl ScrobbleTrack {
     /// Build from a library track. Returns `None` when artist or title is
-    /// missing (services reject such listens) or the source is a stream and
+    /// missing (services reject such listens; the library's "Unknown
+    /// Artist" placeholder counts as missing) or the source is a stream and
     /// `allow_streams` is off.
     pub fn from_track(track: &crate::library::Track, allow_streams: bool) -> Option<Self> {
         if !source_allowed(&track.provider_id, allow_streams) {
             return None;
         }
-        let mut artist = track.artist.trim().to_string();
+        let mut artist = real_name(&track.artist);
         let mut title = track.title.trim().to_string();
         if &*track.provider_id == "radio"
             && let Some((a, t)) = split_icy_title(&title)
@@ -215,7 +256,7 @@ impl ScrobbleTrack {
             title = t;
         }
         if artist.is_empty() {
-            artist = track.album_artist.trim().to_string();
+            artist = real_name(&track.album_artist);
         }
         if artist.is_empty() || title.is_empty() {
             return None;
@@ -223,12 +264,28 @@ impl ScrobbleTrack {
         Some(Self {
             artist,
             title,
-            album: track.album.trim().to_string(),
-            album_artist: track.album_artist.trim().to_string(),
+            album: real_name(&track.album),
+            album_artist: real_name(&track.album_artist),
             duration_secs: track.duration.as_secs().min(u32::MAX as u64) as u32,
             track_number: track.track_number,
-            timestamp: 0,
+            ..Self::default()
         })
+    }
+}
+
+/// The names a library falls back to for a missing tag; sent to a service
+/// they would be a listen of the artist "Unknown Artist".
+fn is_placeholder(name: &str) -> bool {
+    name.eq_ignore_ascii_case("Unknown Artist") || name.eq_ignore_ascii_case("Unknown Album")
+}
+
+/// `name` trimmed, or empty when it is a placeholder.
+fn real_name(name: &str) -> String {
+    let name = name.trim();
+    if is_placeholder(name) {
+        String::new()
+    } else {
+        name.to_string()
     }
 }
 
@@ -314,5 +371,69 @@ mod tests {
         );
         assert_eq!(split_icy_title("Just a title"), None);
         assert_eq!(split_icy_title(" - x"), None);
+    }
+
+    fn library_track(artist: &str, album: &str, album_artist: &str) -> crate::library::Track {
+        let mut t = crate::session::test_support::track(1);
+        t.title = "Song".into();
+        t.artist = artist.into();
+        t.album = album.into();
+        t.album_artist = album_artist.into();
+        t
+    }
+
+    #[test]
+    fn placeholder_names_are_never_sent_to_a_service() {
+        let t = ScrobbleTrack::from_track(
+            &library_track("Real", "Unknown Album", "unknown artist"),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            (t.artist.as_str(), t.album.as_str(), t.album_artist.as_str()),
+            ("Real", "", "")
+        );
+
+        // The album artist stands in for a missing artist, unless it is a
+        // placeholder too.
+        let t = ScrobbleTrack::from_track(&library_track("Unknown Artist", "A", "Band"), false)
+            .unwrap();
+        assert_eq!(t.artist, "Band");
+        assert!(
+            ScrobbleTrack::from_track(
+                &library_track("Unknown Artist", "A", "Unknown Artist"),
+                false
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn a_requested_wait_turns_a_transient_failure_into_a_throttle() {
+        use reqwest::header::{HeaderMap, HeaderValue};
+        let mut h = HeaderMap::new();
+        assert_eq!(requested_wait(&h), None);
+        h.insert("x-ratelimit-reset-in", HeaderValue::from_static("12"));
+        assert_eq!(requested_wait(&h), Some(S(12)));
+        h.insert("retry-after", HeaderValue::from_static(" 90 "));
+        assert_eq!(requested_wait(&h), Some(S(90)));
+        h.insert("retry-after", HeaderValue::from_static("999999"));
+        assert_eq!(requested_wait(&h), Some(MAX_RETRY_AFTER));
+        // An HTTP date is not understood: fall back to the other header.
+        h.insert(
+            "retry-after",
+            HeaderValue::from_static("Wed, 21 Oct 2026 07:28:00 GMT"),
+        );
+        assert_eq!(requested_wait(&h), Some(S(12)));
+
+        assert_eq!(
+            with_requested_wait(ScrobbleError::Transient("slow down".into()), Some(S(5))),
+            ScrobbleError::Throttled("slow down".into(), S(5))
+        );
+        // A refusal stays a refusal whatever the headers say.
+        assert_eq!(
+            with_requested_wait(ScrobbleError::Rejected("no".into()), Some(S(5))),
+            ScrobbleError::Rejected("no".into())
+        );
     }
 }

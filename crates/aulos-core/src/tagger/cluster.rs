@@ -9,6 +9,7 @@
 //! ones and the files regroup.
 
 use super::file::{FileId, TagFile};
+use std::collections::HashMap;
 use tagcore::metadata::split_position;
 use tagcore::{Metadata, keys};
 
@@ -74,68 +75,339 @@ fn number(tags: &Metadata, key: &str) -> u32 {
     tags.get(key).and_then(|v| split_position(v).0).unwrap_or(0)
 }
 
-/// Groups `files` into clusters with `tagcore::cluster::cluster` (fuzzy album
-/// and album-artist match, the parent directory's name standing in for a
-/// missing album): albums alphabetically by artist then title, the files no
-/// group could be made for (no album, no directory) last.
-#[must_use]
-pub fn group(files: &[TagFile]) -> Vec<Cluster> {
-    let tags: Vec<&Metadata> = files.iter().map(|f| &f.original).collect();
-    let dirs: Vec<Option<&str>> = files
-        .iter()
-        .map(|f| f.directory().and_then(|d| d.to_str()))
-        .collect();
-    let groups = tagcore::cluster::cluster(&tags, &dirs);
+/// Two album titles or album artists are the same when their similarity
+/// reaches this (the threshold `tagcore::cluster` uses).
+const SIMILARITY: f32 = 0.85;
 
-    let mut grouped = vec![false; files.len()];
-    let mut clusters: Vec<Cluster> = groups
-        .into_iter()
-        .map(|g| {
-            let mut members: Vec<&TagFile> = g.members.iter().map(|&i| &files[i]).collect();
-            for &i in &g.members {
-                grouped[i] = true;
-            }
-            let various = normalize(&g.artist) == VARIOUS_ARTISTS;
-            let artist = if various { String::new() } else { g.artist };
-            Cluster {
-                key: ClusterKey::new(&artist, &g.album),
-                album: g.album,
-                artist,
-                various,
-                files: sorted_ids(&mut members),
-            }
-        })
-        .collect();
-
-    let mut rest: Vec<&TagFile> = files
-        .iter()
-        .zip(grouped)
-        .filter(|(_, g)| !g)
-        .map(|(f, _)| f)
-        .collect();
-    if !rest.is_empty() {
-        clusters.push(Cluster {
-            key: ClusterKey::unclustered(),
-            album: String::new(),
-            artist: String::new(),
-            various: false,
-            files: sorted_ids(&mut rest),
-        });
-    }
-    clusters
+/// What decides whether a file joins a group: the album (the parent
+/// directory's name stands in for a missing one) and the album artist when
+/// the file states one.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Identity {
+    album: String,
+    album_artist: Option<String>,
 }
 
-/// The ids of `members` in disc, track, file-name order.
-fn sorted_ids(members: &mut [&TagFile]) -> Vec<FileId> {
-    members.sort_by(|a, b| {
-        number(&a.original, keys::DISCNUMBER)
-            .cmp(&number(&b.original, keys::DISCNUMBER))
-            .then(
-                number(&a.original, keys::TRACKNUMBER).cmp(&number(&b.original, keys::TRACKNUMBER)),
-            )
-            .then_with(|| a.path.cmp(&b.path))
-    });
-    members.iter().map(|f| f.id).collect()
+/// A string and a cheap summary of it that bounds how similar it can be to
+/// another one, so most pairs are rejected without computing a similarity.
+#[derive(Debug, Clone)]
+struct Text {
+    raw: String,
+    /// Counts of `a-z`, `0-9` and everything else alphanumeric.
+    histogram: [u16; 37],
+    /// Alphanumeric characters.
+    len: u16,
+    /// Characters outside ASCII, which the similarity folds (accents, …).
+    non_ascii: u16,
+}
+
+impl Text {
+    fn new(raw: &str) -> Self {
+        let mut histogram = [0u16; 37];
+        let (mut len, mut non_ascii) = (0u16, 0u16);
+        for c in raw.chars().filter(|c| c.is_alphanumeric()) {
+            len = len.saturating_add(1);
+            let bin = match c.to_ascii_lowercase() {
+                c @ 'a'..='z' => c as usize - 'a' as usize,
+                c @ '0'..='9' => 26 + (c as usize - '0' as usize),
+                _ => {
+                    non_ascii = non_ascii.saturating_add(1);
+                    36
+                }
+            };
+            histogram[bin] = histogram[bin].saturating_add(1);
+        }
+        Self {
+            raw: raw.to_owned(),
+            histogram,
+            len,
+            non_ascii,
+        }
+    }
+
+    /// Whether `self` is similar enough to `other`. An edit changes two
+    /// histogram bins by one at most, so the histograms bound the edit
+    /// distance from below; only pairs that pass are really compared.
+    fn similar(&self, other: &Self) -> bool {
+        let longest = u32::from(self.len.max(other.len));
+        let apart: u32 = self
+            .histogram
+            .iter()
+            .zip(&other.histogram)
+            .map(|(a, b)| u32::from(a.abs_diff(*b)))
+            .sum();
+        let folded = 2 * u32::from(self.non_ascii + other.non_ascii);
+        // distance <= (1 - SIMILARITY) * longest, plus slack for the
+        // separators the similarity counts and the folding it does.
+        let allowed_distance = longest * 15 / 100 + 2;
+        if apart > 2 * allowed_distance + folded {
+            return false;
+        }
+        tagcore::matching::string_similarity(&self.raw, &other.raw) >= SIMILARITY
+    }
+}
+
+/// A file as a group remembers it: enough to order the group's files.
+#[derive(Debug, Clone)]
+struct Member {
+    id: FileId,
+    disc: u32,
+    track: u32,
+    path: std::path::PathBuf,
+}
+
+/// Counts values by their normalised form and remembers the first spelling,
+/// to name a group after what most of its files say.
+#[derive(Debug, Clone, Default)]
+struct Tally {
+    index: HashMap<String, usize>,
+    /// `(first spelling, count)` in order of first appearance.
+    items: Vec<(String, usize)>,
+}
+
+impl Tally {
+    fn add(&mut self, value: &str) {
+        let key = normalize(value);
+        match self.index.get(&key) {
+            Some(&i) => self.items[i].1 += 1,
+            None => {
+                self.index.insert(key, self.items.len());
+                self.items.push((value.to_owned(), 1));
+            }
+        }
+    }
+
+    /// The most frequent spelling; ties go to the one seen first.
+    fn best(&self) -> Option<&str> {
+        let mut best: Option<&(String, usize)> = None;
+        for item in &self.items {
+            if best.is_none_or(|b| item.1 > b.1) {
+                best = Some(item);
+            }
+        }
+        best.map(|b| b.0.as_str())
+    }
+
+    fn distinct(&self) -> usize {
+        self.items.len()
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Group {
+    members: Vec<Member>,
+    /// The distinct identities of the members, with their summaries.
+    identities: Vec<(Text, Option<Text>)>,
+    albums: Tally,
+    album_artists: Tally,
+    artists: Tally,
+    /// The cluster as last computed; `None` after the group changed.
+    cluster: Option<Cluster>,
+}
+
+impl Group {
+    /// Whether a file with this identity belongs to the group: the same as
+    /// some member's, album artists only separating groups when both sides
+    /// state one (track artists never do: compilations).
+    fn accepts(&self, album: &Text, album_artist: Option<&Text>) -> bool {
+        self.identities.iter().any(|(a, aa)| {
+            let artist_ok = match (aa, album_artist) {
+                (Some(x), Some(y)) => x.similar(y),
+                _ => true,
+            };
+            artist_ok && a.similar(album)
+        })
+    }
+
+    fn cluster(&mut self) -> &Cluster {
+        if self.cluster.is_none() {
+            let album = self.albums.best().unwrap_or_default().to_owned();
+            let artist = self
+                .album_artists
+                .best()
+                .or_else(|| {
+                    if self.artists.distinct() > 1 {
+                        Some("Various Artists")
+                    } else {
+                        self.artists.best()
+                    }
+                })
+                .unwrap_or_default()
+                .to_owned();
+            let various = normalize(&artist) == VARIOUS_ARTISTS;
+            let artist = if various { String::new() } else { artist };
+            let mut members = self.members.clone();
+            members.sort_by(|a, b| {
+                a.disc
+                    .cmp(&b.disc)
+                    .then(a.track.cmp(&b.track))
+                    .then_with(|| a.path.cmp(&b.path))
+            });
+            self.cluster = Some(Cluster {
+                key: ClusterKey::new(&artist, &album),
+                album,
+                artist,
+                various,
+                files: members.iter().map(|m| m.id).collect(),
+            });
+        }
+        self.cluster.as_ref().expect("computed above")
+    }
+}
+
+/// Picard-style clusters of the loaded files, built one file at a time.
+///
+/// Adding a file costs a hash lookup when its album was seen already and a
+/// comparison against the distinct albums of the other groups otherwise, so
+/// loading a library in chunks does not redo the work of the earlier chunks.
+/// Files join the first group that accepts them, in the order they were
+/// added, exactly as `tagcore::cluster::cluster` does for a whole slice.
+#[derive(Debug, Default)]
+pub struct ClusterIndex {
+    groups: Vec<Group>,
+    /// Identities seen so far and the group they went to.
+    seen: HashMap<Identity, usize>,
+    /// Files with neither album nor directory.
+    unclustered: Vec<Member>,
+    /// The sorted clusters; `None` after a change.
+    snapshot: Option<Vec<Cluster>>,
+}
+
+impl ClusterIndex {
+    /// The index of `files`, added in order.
+    #[must_use]
+    pub fn build<'a>(files: impl IntoIterator<Item = &'a TagFile>) -> Self {
+        let mut index = Self::default();
+        for file in files {
+            index.add(file);
+        }
+        index
+    }
+
+    /// Adds `file`, grouped by its on-disk tags.
+    pub fn add(&mut self, file: &TagFile) {
+        self.snapshot = None;
+        let member = Member {
+            id: file.id,
+            disc: number(&file.original, keys::DISCNUMBER),
+            track: number(&file.original, keys::TRACKNUMBER),
+            path: file.path.clone(),
+        };
+        let album = file
+            .original
+            .get(keys::ALBUM)
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
+            .or_else(|| {
+                file.directory()
+                    .and_then(|d| d.to_str())
+                    .map(last_component)
+                    .map(str::trim)
+                    .filter(|d| !d.is_empty())
+            });
+        let Some(album) = album else {
+            self.unclustered.push(member);
+            return;
+        };
+        let album_artist = file.original.get(keys::ALBUMARTIST);
+        let identity = Identity {
+            album: normalize(album),
+            album_artist: album_artist.map(normalize),
+        };
+        let group = match self.seen.get(&identity) {
+            Some(&group) => group,
+            None => {
+                let (album_text, artist_text) = (Text::new(album), album_artist.map(Text::new));
+                let found = self
+                    .groups
+                    .iter()
+                    .position(|g| g.accepts(&album_text, artist_text.as_ref()));
+                let group = found.unwrap_or_else(|| {
+                    self.groups.push(Group {
+                        members: Vec::new(),
+                        identities: Vec::new(),
+                        albums: Tally::default(),
+                        album_artists: Tally::default(),
+                        artists: Tally::default(),
+                        cluster: None,
+                    });
+                    self.groups.len() - 1
+                });
+                self.groups[group]
+                    .identities
+                    .push((album_text, artist_text));
+                self.seen.insert(identity, group);
+                group
+            }
+        };
+        let group = &mut self.groups[group];
+        group.cluster = None;
+        group.members.push(member);
+        group.albums.add(album);
+        if let Some(artist) = album_artist {
+            group.album_artists.add(artist);
+        }
+        if let Some(artist) = file.original.get(keys::ARTIST) {
+            group.artists.add(artist);
+        }
+    }
+
+    /// The clusters: albums alphabetically by artist then title, the files no
+    /// group could be made for last. Only the groups that changed since the
+    /// last call are recomputed.
+    pub fn clusters(&mut self) -> &[Cluster] {
+        if self.snapshot.is_none() {
+            let mut clusters: Vec<(Cluster, FileId)> = self
+                .groups
+                .iter_mut()
+                .map(|g| {
+                    let first = g.members.first().map_or(0, |m| m.id);
+                    (g.cluster().clone(), first)
+                })
+                .collect();
+            clusters.sort_by_cached_key(|(c, first)| {
+                let artist = if c.various {
+                    "various artists".to_owned()
+                } else {
+                    c.artist.to_lowercase()
+                };
+                (artist, c.album.to_lowercase(), *first)
+            });
+            let mut clusters: Vec<Cluster> = clusters.into_iter().map(|(c, _)| c).collect();
+            if !self.unclustered.is_empty() {
+                let mut rest = self.unclustered.clone();
+                rest.sort_by(|a, b| {
+                    a.disc
+                        .cmp(&b.disc)
+                        .then(a.track.cmp(&b.track))
+                        .then_with(|| a.path.cmp(&b.path))
+                });
+                clusters.push(Cluster {
+                    key: ClusterKey::unclustered(),
+                    album: String::new(),
+                    artist: String::new(),
+                    various: false,
+                    files: rest.iter().map(|m| m.id).collect(),
+                });
+            }
+            self.snapshot = Some(clusters);
+        }
+        self.snapshot.as_deref().unwrap_or_default()
+    }
+}
+
+/// The last component of a directory path.
+fn last_component(dir: &str) -> &str {
+    dir.trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+}
+
+/// Groups `files` into clusters (see [`ClusterIndex`]).
+#[must_use]
+pub fn group(files: &[TagFile]) -> Vec<Cluster> {
+    ClusterIndex::build(files).clusters().to_vec()
 }
 
 #[cfg(test)]
@@ -232,6 +504,132 @@ mod tests {
         assert_eq!(clusters.len(), 1);
         assert!(clusters[0].various);
         assert!(clusters[0].artist.is_empty());
+    }
+
+    /// Files of assorted albums whose titles differ by case, accents,
+    /// punctuation and typos, plus compilations and untagged files.
+    fn assorted() -> Vec<TagFile> {
+        let albums = [
+            ("Moderat", "II"),
+            ("moderat", "ii"),
+            ("Beyoncé", "Lemonade"),
+            ("Beyonce", "Lemonade "),
+            ("Pink Floyd", "The Dark Side of the Moon"),
+            ("Pink Floyd", "The Dark Side Of The Moon!"),
+            ("Pink Floyd", "The Wall"),
+            ("Daft Punk", "Random Access Memories"),
+            ("Daft Punk", "Random Acess Memories"),
+            ("Other", "Random Access Memories"),
+        ];
+        let mut files = Vec::new();
+        for (i, (artist, album)) in albums.iter().enumerate() {
+            for t in 1..=3u32 {
+                let id = (i as u64) * 10 + u64::from(t);
+                files.push(track(id, artist, album, t, "x"));
+            }
+        }
+        let mut mix1 = file(900, &[(keys::ALBUM, "Mix"), (keys::ARTIST, "One")]);
+        let mut mix2 = file(901, &[(keys::ALBUM, "Mix"), (keys::ARTIST, "Two")]);
+        mix1.path = PathBuf::from("/a/900.flac");
+        mix2.path = PathBuf::from("/a/901.flac");
+        files.push(mix1);
+        files.push(mix2);
+        let mut loose = file(902, &[(keys::TITLE, "Loose")]);
+        loose.path = PathBuf::from("loose.flac");
+        files.push(loose);
+        files
+    }
+
+    fn partition(clusters: &[Cluster]) -> Vec<Vec<FileId>> {
+        let mut sets: Vec<Vec<FileId>> = clusters
+            .iter()
+            .map(|c| {
+                let mut ids = c.files.clone();
+                ids.sort_unstable();
+                ids
+            })
+            .collect();
+        sets.sort();
+        sets
+    }
+
+    #[test]
+    fn grouping_matches_tagcores_clustering() {
+        let files = assorted();
+        let tags: Vec<&Metadata> = files.iter().map(|f| &f.original).collect();
+        let dirs: Vec<Option<&str>> = files
+            .iter()
+            .map(|f| f.directory().and_then(|d| d.to_str()))
+            .collect();
+        let mut expected: Vec<Vec<FileId>> = tagcore::cluster::cluster(&tags, &dirs)
+            .into_iter()
+            .map(|g| {
+                let mut ids: Vec<FileId> = g.members.iter().map(|&i| files[i].id).collect();
+                ids.sort_unstable();
+                ids
+            })
+            .collect();
+        expected.sort();
+        let ours = group(&files);
+        let mut ours: Vec<Vec<FileId>> = partition(&ours);
+        // Untagged files without a directory are the trailing "unclustered".
+        let loose = ours.iter().position(|ids| ids == &[902]).unwrap();
+        ours.remove(loose);
+        assert_eq!(ours, expected);
+    }
+
+    #[test]
+    fn adding_files_chunk_by_chunk_groups_like_adding_them_at_once() {
+        let files = assorted();
+        let whole = group(&files);
+        let mut index = ClusterIndex::default();
+        for chunk in files.chunks(4) {
+            for f in chunk {
+                index.add(f);
+            }
+            // Reading the clusters between chunks changes nothing.
+            let _ = index.clusters();
+        }
+        assert_eq!(index.clusters(), whole.as_slice());
+    }
+
+    #[test]
+    fn many_albums_in_small_chunks_stay_fast() {
+        // 3000 files over 300 distinct albums, loaded 16 at a time: the
+        // earlier clustering redid all pairwise comparisons per chunk.
+        let started = std::time::Instant::now();
+        let mut index = ClusterIndex::default();
+        let mut all = Vec::new();
+        let mut seed = 12345u64;
+        let mut name = move || -> String {
+            (0..12)
+                .map(|_| {
+                    seed = seed
+                        .wrapping_mul(6_364_136_223_846_793_005)
+                        .wrapping_add(1_442_695_040_888_963_407);
+                    char::from(b'a' + ((seed >> 33) % 26) as u8)
+                })
+                .collect()
+        };
+        for album in 0..300u64 {
+            let title = name();
+            for t in 1..=10u32 {
+                let id = album * 10 + u64::from(t);
+                all.push(track(id, &format!("Artist {}", album % 40), &title, t, "x"));
+            }
+        }
+        for chunk in all.chunks(16) {
+            for f in chunk {
+                index.add(f);
+            }
+            let _ = index.clusters();
+        }
+        assert_eq!(index.clusters().len(), 300);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(20),
+            "clustering 3000 files took {:?}",
+            started.elapsed()
+        );
     }
 
     #[test]

@@ -3,8 +3,8 @@
 
 use gpui::ColorExt as _;
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    Rgba, Styled, Window, div,
+    AnyElement, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Rgba, Role, StatefulInteractiveElement, Styled, Window, div,
 };
 
 use crate::app::AulosApp;
@@ -20,7 +20,13 @@ pub struct State {
 }
 
 /// A scrim over the window with `card` centred on it. A click on the scrim dismisses the dialog.
-fn modal(card: gpui::Div, pal: &Palette, cx: &mut Context<AulosApp>) -> AnyElement {
+fn modal(
+    card: gpui::Div,
+    label: String,
+    focus: &FocusHandle,
+    pal: &Palette,
+    cx: &mut Context<AulosApp>,
+) -> AnyElement {
     div()
         .id("dialog-scrim")
         .absolute()
@@ -35,7 +41,15 @@ fn modal(card: gpui::Div, pal: &Palette, cx: &mut Context<AulosApp>) -> AnyEleme
             cx.listener(|app, _, _, cx| app.close_dialog(cx)),
         )
         .child(
-            card.occlude()
+            // Focus lives inside the card while it is open (Tab cycles in it, see
+            // `AulosApp::move_focus`), and screen readers treat it as a modal dialog.
+            card.id("dialog")
+                .track_focus(focus)
+                .tab_group()
+                .role(Role::Dialog)
+                .aria_modal(true)
+                .aria_label(label)
+                .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
         )
         .into_any_element()
@@ -107,6 +121,7 @@ pub fn render(
     cx: &mut Context<AulosApp>,
 ) -> Option<AnyElement> {
     let pal = app.pal;
+    let focus = app.dialog_focus_handle(cx);
     enum Kind {
         Confirm {
             title: String,
@@ -139,6 +154,7 @@ pub fn render(
         },
         Dialog::Custom(d) => Kind::Custom(d.clone()),
     };
+    let mut name = String::new();
     let body = match kind {
         Kind::Confirm {
             title: heading,
@@ -152,6 +168,7 @@ pub fn render(
             } else {
                 Icon::ArrowsLeftRight
             };
+            name = heading.clone();
             let accept = Pill::new(
                 "dialog-accept",
                 confirm,
@@ -185,6 +202,7 @@ pub fn render(
             submit,
             input,
         } => {
+            name = heading.clone();
             let ready = !input.is_empty(cx);
             let app_entity = cx.entity();
             let field = TextField::new(&input)
@@ -207,7 +225,7 @@ pub fn render(
             card(custom.width, &pal).child(content)
         }
     };
-    Some(modal(body, &pal, cx))
+    Some(modal(body, name, &focus, &pal, cx))
 }
 
 /// A provider connection failed (`ProviderConnectFailed`): the retry / "edit server" dialog, or

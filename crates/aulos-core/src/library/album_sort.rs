@@ -57,9 +57,10 @@ impl AlbumSort {
     }
 }
 
-/// Case-insensitive ordering key of a name.
+/// The ordering key of a name: the shared [`collate`](super::collate) one, so
+/// every list sorts names the same way.
 fn name_key(name: &str) -> String {
-    name.to_lowercase()
+    super::collate::sort_key(name)
 }
 
 /// Newest year first, `0` (unknown) last.

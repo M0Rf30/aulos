@@ -3,7 +3,8 @@
 use aulos_core::tagger::edit::PICTURE_KINDS;
 use aulos_core::tagger::labels::{self, Tone};
 use aulos_core::tagger::{
-    LookupSource, LookupState, PictureRow, Remote, SubmissionState, TagFile, TaggerMessage, keys,
+    LookupSource, LookupState, PictureRow, Remote, Source, SubmissionState, TagFile, TaggerMessage,
+    keys,
 };
 use gpui::ColorExt as _;
 use gpui::prelude::FluentBuilder as _;
@@ -16,11 +17,12 @@ use super::ui::{FieldDropdown, TagInput, busy_line, caps, card, hint, mono_text,
 use super::{act, input, send};
 use crate::app::AulosApp;
 use crate::theme::{dp, font_mono, radius};
-use crate::widgets::{Icon, IconButton, Pill, PillKind, cover, icon};
+use crate::widgets::{Icon, IconButton, Pill, PillKind, Seg, Segmented, cover, icon};
 
 const CANDIDATE_H: f32 = 44.0;
 const CANDIDATE_STEP: f32 = CANDIDATE_H + 4.0;
-const CANDIDATES_SHOWN: usize = 5;
+/// Rows of the release list in view before it scrolls (all candidates are in it).
+const CANDIDATES_VISIBLE: usize = 6;
 
 /// All side cards, `width` dp wide each.
 pub(super) fn cards(
@@ -30,7 +32,7 @@ pub(super) fn cards(
     width: f32,
     cx: &mut Context<AulosApp>,
 ) -> Vec<AnyElement> {
-    let mut out = vec![cover_card(app, selection_editable, width, cx)];
+    let mut out = vec![cover_card(app, window, selection_editable, width, cx)];
     if app.session.tagger.lookup().is_some() {
         out.push(lookup_card(app, window, cx));
     }
@@ -42,6 +44,7 @@ pub(super) fn cards(
 
 fn cover_card(
     app: &mut AulosApp,
+    window: &mut Window,
     editable: bool,
     width: f32,
     cx: &mut Context<AulosApp>,
@@ -80,6 +83,12 @@ fn cover_card(
     }
     let selected = PICTURE_KINDS.iter().position(|k| *k == new_kind);
     let entity = cx.entity();
+    let url_want = app.views.tagger.tools.text("t:cover-url").to_owned();
+    let url_field = input(app, window, "t:cover-url", url_want.clone(), cx);
+    let url_entity = entity.clone();
+    let add_url = move |_: &mut Window, cx: &mut gpui::App| {
+        url_entity.update(cx, add_picture_url);
+    };
     body = body.child(
         div()
             .flex()
@@ -120,6 +129,31 @@ fn cover_card(
         div()
             .flex()
             .flex_row()
+            .items_center()
+            .gap(dp(6.0))
+            .child(
+                div().flex_1().min_w_0().child(
+                    TagInput::new("t:cover-url", &url_field)
+                        .placeholder(aulos_core::fl!("tagger-cover-url-placeholder"))
+                        .leading(Icon::Link)
+                        .on_submit(add_url),
+                ),
+            )
+            .child(
+                Pill::new(
+                    "tagger-add-picture-url",
+                    aulos_core::fl!("tagger-cover-url-add"),
+                    PillKind::Secondary,
+                )
+                .height(28.0)
+                .enabled(editable && !url_want.trim().is_empty())
+                .on_click(cx.listener(|app, _, _, cx| add_picture_url(app, cx))),
+            ),
+    );
+    body = body.child(
+        div()
+            .flex()
+            .flex_row()
             .flex_wrap()
             .gap(dp(6.0))
             .child(
@@ -149,6 +183,14 @@ fn cover_card(
         body = body.child(hint(aulos_core::fl!("tagger-ui-cover-fetch-hint"), &pal));
     }
     body.into_any_element()
+}
+
+/// Adds the picture at the address in the cover card's address box.
+fn add_picture_url(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
+    let url = app.views.tagger.tools.text("t:cover-url").trim().to_owned();
+    if !url.is_empty() {
+        send(app, TaggerMessage::AddPictureUrl(url), cx);
+    }
 }
 
 fn picture_cell(
@@ -302,10 +344,18 @@ fn lookup_card(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosAp
     let Some(lookup) = app.session.tagger.lookup() else {
         return div().into_any_element();
     };
-    let title = match lookup.source {
-        LookupSource::Search => aulos_core::fl!("tagger-ui-lookup-caps-musicbrainz"),
-        LookupSource::AcoustId => aulos_core::fl!("tagger-ui-lookup-caps-acoustid"),
+    let provider = lookup.provider;
+    let discogs = provider == Source::Discogs;
+    let title = match (lookup.source, provider) {
+        (LookupSource::AcoustId, _) => aulos_core::fl!("tagger-ui-lookup-caps-acoustid"),
+        (LookupSource::Search, Source::MusicBrainz) => {
+            aulos_core::fl!("tagger-ui-lookup-caps-musicbrainz")
+        }
+        (LookupSource::Search, Source::Discogs) => {
+            aulos_core::fl!("tagger-ui-lookup-caps-discogs")
+        }
     };
+    let no_token = discogs && app.session.config.discogs_token_stored == Some(false);
     let files_hint = aulos_core::fl!("tagger-lookup-files", count = lookup.targets.len());
     let summary = match (&lookup.source, &lookup.acoustid_choice) {
         (LookupSource::AcoustId, Some(choice)) => Some(aulos_core::fl!(
@@ -318,10 +368,18 @@ fn lookup_card(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosAp
     };
     let searching = lookup.candidates.is_loading();
     let (artist, album) = (lookup.artist.clone(), lookup.album.clone());
+    let (barcode, catno, relid) = (
+        lookup.barcode.clone(),
+        lookup.catalog_number.clone(),
+        lookup.release_id.clone(),
+    );
     let candidates = candidates_body(lookup, &pal, cx);
     let release = release_state(app, lookup, cx);
     let artist_field = input(app, window, "q-artist", artist, cx);
     let album_field = input(app, window, "q-album", album, cx);
+    let barcode_field = input(app, window, "q-barcode", barcode, cx);
+    let catno_field = input(app, window, "q-catno", catno, cx);
+    let relid_field = input(app, window, "q-relid", relid, cx);
     let entity = cx.entity();
     let submit = move |_: &mut Window, cx: &mut gpui::App| {
         entity.update(cx, |app, cx| {
@@ -335,6 +393,23 @@ fn lookup_card(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosAp
             }
         });
     };
+    let entity_switch = cx.entity();
+    let provider_switch = Segmented::new(
+        "tagger-provider",
+        [Seg::from("MusicBrainz"), Seg::from("Discogs")],
+        usize::from(discogs),
+    )
+    .height(26.0)
+    .on_change(move |ix, _, cx| {
+        let provider = if ix == 0 {
+            Source::MusicBrainz
+        } else {
+            Source::Discogs
+        };
+        entity_switch.update(cx, |app, cx| {
+            send(app, TaggerMessage::SetProvider(provider), cx)
+        });
+    });
     card(&pal)
         .child(
             div()
@@ -353,6 +428,14 @@ fn lookup_card(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosAp
         .when_some(summary, |d, text| {
             d.child(tone_hint(text, Tone::Accent, &pal))
         })
+        .child(div().flex().child(provider_switch))
+        .when(no_token, |d| {
+            d.child(tone_hint(
+                aulos_core::fl!("tagger-discogs-no-token"),
+                Tone::Warning,
+                &pal,
+            ))
+        })
         .child(
             TagInput::new("q-artist", &artist_field)
                 .placeholder(aulos_core::fl!("tagger-lookup-artist"))
@@ -361,6 +444,23 @@ fn lookup_card(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosAp
         .child(
             TagInput::new("q-album", &album_field)
                 .placeholder(aulos_core::fl!("tagger-lookup-album"))
+                .on_submit(submit.clone()),
+        )
+        .when(!discogs, |d| {
+            d.child(
+                TagInput::new("q-barcode", &barcode_field)
+                    .placeholder(aulos_core::fl!("tagger-lookup-barcode"))
+                    .on_submit(submit.clone()),
+            )
+            .child(
+                TagInput::new("q-catno", &catno_field)
+                    .placeholder(aulos_core::fl!("tagger-lookup-catalog-number"))
+                    .on_submit(submit.clone()),
+            )
+        })
+        .child(
+            TagInput::new("q-relid", &relid_field)
+                .placeholder(aulos_core::fl!("tagger-lookup-release-id"))
                 .on_submit(submit),
         )
         .child(
@@ -381,6 +481,18 @@ fn lookup_card(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosAp
         .into_any_element()
 }
 
+/// A busy line with a button that stops the lookup's search, release or
+/// cover download.
+fn cancellable(line: Div, id: &'static str, cx: &mut Context<AulosApp>) -> AnyElement {
+    line.child(
+        IconButton::ghost(id, Icon::X, cx)
+            .size(20.0, 12.0)
+            .tip(aulos_core::fl!("tagger-cancel"))
+            .on_click(act(cx, TaggerMessage::CancelLookup)),
+    )
+    .into_any_element()
+}
+
 fn candidates_body(
     lookup: &LookupState,
     pal: &crate::theme::Palette,
@@ -388,12 +500,15 @@ fn candidates_body(
 ) -> AnyElement {
     match &lookup.candidates {
         Remote::Idle => hint(aulos_core::fl!("tagger-lookup-idle"), pal).into_any_element(),
-        Remote::Loading => busy_line(
-            "tag-searching",
-            aulos_core::fl!("tagger-lookup-searching"),
-            pal,
-        )
-        .into_any_element(),
+        Remote::Loading => cancellable(
+            busy_line(
+                "tag-searching",
+                aulos_core::fl!("tagger-lookup-searching"),
+                pal,
+            ),
+            "tag-search-cancel",
+            cx,
+        ),
         Remote::Failed(error) => tone_hint(
             aulos_core::fl!("tagger-lookup-failed", error = error.to_string()),
             Tone::Danger,
@@ -404,13 +519,17 @@ fn candidates_body(
             hint(aulos_core::fl!("tagger-lookup-none"), pal).into_any_element()
         }
         Remote::Ready(items) => {
-            let shown = items.len().min(CANDIDATES_SHOWN);
+            let shown = items.len().min(CANDIDATES_VISIBLE);
             let mut list = div()
                 .id("tag-candidates")
                 .flex()
                 .flex_col()
                 .max_h(dp(shown as f32 * CANDIDATE_STEP - 4.0))
                 .overflow_y_scroll();
+            let found = hint(
+                aulos_core::fl!("tagger-lookup-found", count = items.len()),
+                pal,
+            );
             for (ix, candidate) in items.iter().enumerate() {
                 let chosen = lookup.chosen.as_deref() == Some(candidate.id.id.as_str());
                 let id = candidate.id.id.clone();
@@ -477,7 +596,13 @@ fn candidates_body(
                         }),
                 );
             }
-            list.into_any_element()
+            div()
+                .flex()
+                .flex_col()
+                .gap(dp(6.0))
+                .child(found)
+                .child(list)
+                .into_any_element()
         }
     }
 }
@@ -489,12 +614,15 @@ fn release_state(app: &AulosApp, lookup: &LookupState, cx: &mut Context<AulosApp
     match &lookup.release {
         Remote::Idle => return col.into_any_element(),
         Remote::Loading => {
-            return busy_line(
-                "tag-release-loading",
-                aulos_core::fl!("tagger-lookup-loading-release"),
-                &pal,
-            )
-            .into_any_element();
+            return cancellable(
+                busy_line(
+                    "tag-release-loading",
+                    aulos_core::fl!("tagger-lookup-loading-release"),
+                    &pal,
+                ),
+                "tag-release-cancel",
+                cx,
+            );
         }
         Remote::Failed(error) => {
             return tone_hint(
@@ -548,12 +676,15 @@ fn release_state(app: &AulosApp, lookup: &LookupState, cx: &mut Context<AulosApp
                         hint(aulos_core::fl!("tagger-ui-lookup-cover-off"), &pal).into_any_element()
                     }
                     Remote::Idle => div().into_any_element(),
-                    Remote::Loading => busy_line(
-                        "tag-cover-loading",
-                        aulos_core::fl!("tagger-lookup-cover-loading"),
-                        &pal,
-                    )
-                    .into_any_element(),
+                    Remote::Loading => cancellable(
+                        busy_line(
+                            "tag-cover-loading",
+                            aulos_core::fl!("tagger-lookup-cover-loading"),
+                            &pal,
+                        ),
+                        "tag-cover-cancel",
+                        cx,
+                    ),
                     Remote::Failed(error) => tone_hint(
                         aulos_core::fl!("tagger-lookup-cover-failed", error = error.to_string()),
                         Tone::Warning,
@@ -572,6 +703,10 @@ fn release_state(app: &AulosApp, lookup: &LookupState, cx: &mut Context<AulosApp
                 });
             }
             let release_id = release.id.id.clone();
+            let open_label = match release.id.source {
+                Source::MusicBrainz => aulos_core::fl!("tagger-lookup-open"),
+                Source::Discogs => aulos_core::fl!("tagger-lookup-open-discogs"),
+            };
             col = col.child(
                 div()
                     .flex()
@@ -579,14 +714,10 @@ fn release_state(app: &AulosApp, lookup: &LookupState, cx: &mut Context<AulosApp
                     .flex_wrap()
                     .gap(dp(6.0))
                     .child(
-                        Pill::new(
-                            "tagger-open-release",
-                            aulos_core::fl!("tagger-lookup-open"),
-                            PillKind::Secondary,
-                        )
-                        .icon(Icon::ArrowSquareOut)
-                        .height(28.0)
-                        .on_click(act(cx, TaggerMessage::OpenReleasePage(release_id))),
+                        Pill::new("tagger-open-release", open_label, PillKind::Secondary)
+                            .icon(Icon::ArrowSquareOut)
+                            .height(28.0)
+                            .on_click(act(cx, TaggerMessage::OpenReleasePage(release_id))),
                     )
                     .when(lookup.applied(), |d| {
                         d.child(

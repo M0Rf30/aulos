@@ -12,7 +12,7 @@ use gpui::{
 use crate::app::AulosApp;
 use crate::theme::{dp, size};
 use crate::toast::{Toast, ToastAction, ToastKind};
-use crate::widgets::{Icon, icon};
+use crate::widgets::{ControlExt, Icon, icon};
 
 /// Runs the action chip of toast `id` and dismisses the toast.
 pub fn run_action(app: &mut AulosApp, id: u64, cx: &mut Context<AulosApp>) {
@@ -39,6 +39,14 @@ pub fn fade_out(age: Duration, life: Duration) -> f32 {
     (life.saturating_sub(age).as_secs_f32() / FADE_OUT.as_secs_f32()).clamp(0.0, 1.0)
 }
 
+/// What a screen reader says for `toast`.
+fn toast_text(toast: &Toast) -> String {
+    match &toast.subject {
+        Some(subject) => format!("{} {}{}", toast.text, subject, toast.suffix),
+        None => toast.text.to_string(),
+    }
+}
+
 fn pill(toast: &Toast, app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
     let pal = app.pal;
     let fade_out = if app.session.config.config.reduce_motion {
@@ -59,6 +67,16 @@ fn pill(toast: &Toast, app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement
     let max_w = (app.width - 24.0).min(560.0);
     let mut row = div()
         .id(("toast", id))
+        // Announced when it appears: errors interrupt, the rest wait for a pause.
+        .role(match toast.kind {
+            ToastKind::Info => gpui::Role::Status,
+            ToastKind::Error => gpui::Role::Alert,
+        })
+        .aria_live(match toast.kind {
+            ToastKind::Info => gpui::accesskit::Live::Polite,
+            ToastKind::Error => gpui::accesskit::Live::Assertive,
+        })
+        .aria_label(toast_text(toast))
         .flex()
         .flex_row()
         .items_center()
@@ -94,6 +112,8 @@ fn pill(toast: &Toast, app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement
         row = row.child(
             div()
                 .id(("toast-action", id))
+                .control(&pal, gpui::Role::Button)
+                .aria_label(action.label())
                 .flex()
                 .flex_none()
                 .items_center()
@@ -111,6 +131,8 @@ fn pill(toast: &Toast, app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement
     row.child(
         div()
             .id(("toast-close", id))
+            .control(&pal, gpui::Role::Button)
+            .aria_label(aulos_core::fl!("toast-dismiss"))
             .flex()
             .flex_none()
             .items_center()

@@ -84,14 +84,20 @@ impl Route {
         })
     }
 
-    /// The route to open on start: `startup_page`, with `"last"` meaning `last_view`.
-    pub fn startup(startup_page: &str, last_view: &str) -> Self {
+    /// The route to open on start: `startup_page`, with `"last"` meaning `last_view`. The
+    /// converter is only a place to start while `converter` (the experimental switch) is on;
+    /// Search is never one, its query is gone.
+    pub fn startup(startup_page: &str, last_view: &str, converter: bool) -> Self {
         let key = if startup_page.trim() == "last" {
             last_view
         } else {
             startup_page
         };
-        Self::from_key(key).unwrap_or(Self::Home)
+        match Self::from_key(key) {
+            Some(Self::Converter) if !converter => Self::Home,
+            Some(Self::Search) | None => Self::Home,
+            Some(route) => route,
+        }
     }
 
     /// The sidebar label (fluent).
@@ -307,10 +313,19 @@ mod tests {
         for route in LIBRARY.iter().chain(&LISTEN) {
             assert_eq!(Route::from_key(route.key()).as_ref(), Some(route));
         }
-        assert_eq!(Route::startup("last", "songs"), Route::Songs);
-        assert_eq!(Route::startup("radio", "songs"), Route::Radio);
-        assert_eq!(Route::startup("bogus", "songs"), Route::Home);
-        assert_eq!(Route::startup("last", "bogus"), Route::Home);
+        assert_eq!(Route::startup("last", "songs", false), Route::Songs);
+        assert_eq!(Route::startup("radio", "songs", false), Route::Radio);
+        assert_eq!(Route::startup("bogus", "songs", false), Route::Home);
+        assert_eq!(Route::startup("last", "bogus", false), Route::Home);
+    }
+
+    #[test]
+    fn the_converter_only_starts_with_its_switch_on() {
+        assert_eq!(Route::startup("last", "convert", false), Route::Home);
+        assert_eq!(Route::startup("convert", "songs", false), Route::Home);
+        assert_eq!(Route::startup("last", "convert", true), Route::Converter);
+        // The search page starts empty: it is no place to resume.
+        assert_eq!(Route::startup("last", "search", true), Route::Home);
     }
 
     #[test]

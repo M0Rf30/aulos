@@ -190,7 +190,26 @@ fn sanitize_segment(name: &str) -> Option<String> {
         cleaned.remove(0);
     }
     let cleaned = cleaned.trim_matches('.').trim();
-    (!cleaned.is_empty()).then(|| cleaned.to_owned())
+    if cleaned.is_empty() {
+        return None;
+    }
+    // Windows refuses these device names with any extension (`CON.flac`), so a
+    // folder of tracks named after them would not be writable there.
+    let stem = cleaned.split('.').next().unwrap_or(cleaned).trim_end();
+    if is_reserved_device_name(stem) {
+        return Some(format!("_{cleaned}"));
+    }
+    Some(cleaned.to_owned())
+}
+
+fn is_reserved_device_name(stem: &str) -> bool {
+    const DEVICES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
+    let upper = stem.to_ascii_uppercase();
+    DEVICES.contains(&upper.as_str())
+        || upper
+            .strip_prefix("COM")
+            .or_else(|| upper.strip_prefix("LPT"))
+            .is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']))
 }
 
 /// [`sanitize_segment`], with `"track"` for a name that sanitizes to nothing.
@@ -347,5 +366,16 @@ mod tests {
 
         let long = "x".repeat(1000);
         assert!(sanitize_filename(&long).len() <= 150);
+    }
+
+    #[test]
+    fn windows_device_names_are_prefixed() {
+        assert_eq!(sanitize_filename("CON"), "_CON");
+        assert_eq!(sanitize_filename("aux.flac"), "_aux.flac");
+        assert_eq!(sanitize_filename("Com1"), "_Com1");
+        assert_eq!(sanitize_filename("LPT9"), "_LPT9");
+        assert_eq!(sanitize_filename("COM0"), "COM0");
+        assert_eq!(sanitize_filename("Console"), "Console");
+        assert_eq!(sanitize_filename("nul "), "_nul");
     }
 }

@@ -4,7 +4,7 @@
 use super::queue_memory::QueueMemory;
 use crate::config::Config;
 use crate::desktop::inhibit::InhibitToken;
-use crate::library::{Lyrics, LyricsProvider, Track};
+use crate::library::{Lyrics, LyricsProvider, LyricsQuery, Track};
 use crate::mpris::MprisHandle;
 use crate::online::scrobble::ScrobbleController;
 #[cfg(not(target_arch = "wasm32"))]
@@ -25,6 +25,15 @@ pub enum PlaybackEvent {
     /// runs a playback tick right away so the position/state catches up; the
     /// status poll corrects it otherwise.
     MpdCommand(Result<(), String>),
+    /// The command list that starts a track on the MPD server failed (the
+    /// server refused the file, or the connection dropped midway): the
+    /// optimistic "playing" state is withdrawn and the failure reported,
+    /// instead of the next status poll taking the idle server for a track
+    /// that ended and skipping through the queue.
+    MpdPlayFailed(String),
+    /// The audio output devices a scan found (see
+    /// [`Session::scan_output_devices`](super::Session::scan_output_devices)).
+    OutputDevices(Vec<crate::player::OutputDevice>),
     /// A play was written to the library history (nothing to do beyond
     /// refreshing what depends on it).
     PlayRecorded,
@@ -34,8 +43,12 @@ pub enum PlaybackEvent {
         art_key: String,
         art_url: Option<String>,
     },
-    /// An online lyrics lookup finished.
-    Lyrics(Option<Lyrics>),
+    /// A lyrics lookup for the track `source_uri` finished (the track may have
+    /// changed since: see [`PlaybackState::lyrics_loading`]).
+    Lyrics {
+        source_uri: String,
+        lyrics: Option<Lyrics>,
+    },
     /// The tags of the audio files of one
     /// [`Session::open_files`](super::Session::open_files) call were read
     /// (unreadable files are skipped); `seq` is the call's number.
@@ -100,6 +113,17 @@ impl PlaybackUpdate {
             notice: None,
             effect,
         }
+    }
+
+    /// Folds a later `other` into this update: the track changed if either
+    /// says so, the later notice wins, both effects run.
+    pub(super) fn merge(&mut self, other: PlaybackUpdate) {
+        self.track_changed |= other.track_changed;
+        if other.notice.is_some() {
+            self.notice = other.notice;
+        }
+        let first = std::mem::replace(&mut self.effect, Effect::none());
+        self.effect = Effect::batch([first, other.effect]);
     }
 
     /// Also run `effect`.
@@ -200,14 +224,17 @@ pub struct PlaybackState {
     /// unmuting restores it instead of a fixed default. `None` whenever
     /// audio is not muted-by-shortcut.
     pub pre_mute_volume: Option<f32>,
-    /// Whether a "now playing" notification has been sent for the current track.
-    pub scrobble_now_playing_sent: bool,
-    /// Whether the current track has been scrobbled (to avoid duplicates).
-    pub scrobble_sent: bool,
     /// Multi-service scrobbling (ListenBrainz / Last.fm / Libre.fm) state.
     pub scrobble: ScrobbleController,
     pub lyrics: Option<Lyrics>,
     pub lyrics_loading: bool,
+    /// The audio output devices of the last scan; `None` before the first.
+    pub output_devices: Option<Vec<crate::player::OutputDevice>>,
+    /// A device scan is running.
+    pub(super) output_devices_scanning: bool,
+    /// When the last scan finished (never set in the browser, which has no
+    /// devices to scan).
+    pub(super) output_devices_at: Option<std::time::Instant>,
     /// Ordering of the reads of files opened from outside the library.
     pub(super) open_files: OpenFilesBatch,
     /// Runtime state of the playback/desktop extras (auto-play RNG,
@@ -282,22 +309,29 @@ impl PlaybackState {
         self.position = Duration::ZERO;
     }
 
-    /// Clears the per-track state (lyrics, scrobble flags) when the current
-    /// track changed.
+    /// Clears the per-track state (lyrics) when the current track changed. A
+    /// lookup still running for the old track is ignored when it ends.
     pub(super) fn reset_for_new_track(&mut self) {
         self.lyrics = None;
-        self.scrobble_now_playing_sent = false;
-        self.scrobble_sent = false;
+        self.lyrics_loading = false;
     }
 
     /// Starts the track the optimistic MPD backend is waiting to play (see
     /// [`Self::mpd_play`]).
+    // The browser build has no MPD client: it is `()` there.
+    #[cfg_attr(target_arch = "wasm32", allow(clippy::unit_arg))]
     pub(super) fn mpd_after_play(&mut self) -> Effect<PlaybackEvent> {
         if let Some(player) = &mut self.player
             && let Some(mpd) = player.mpd_backend_mut()
-            && let Some(uri) = mpd.take_play_uri()
         {
-            return self.mpd_play(uri);
+            // The player went on to another source: the server keeps playing
+            // until told otherwise (the active client is not MPD's then).
+            if mpd.take_stop_pending() {
+                return super::mpd::stop(mpd.client());
+            }
+            if let Some(uri) = mpd.take_play_uri() {
+                return self.mpd_play(uri);
+            }
         }
         Effect::none()
     }
@@ -310,14 +344,6 @@ impl PlaybackState {
         }
     }
 
-    /// Loads the current track's embedded or sidecar `.lrc` lyrics.
-    pub fn load_embedded_lyrics(&mut self) {
-        if let Some(track) = &self.current_track {
-            self.lyrics = LyricsProvider::from_tags(&track.path)
-                .or_else(|| LyricsProvider::from_lrc_file(&track.path));
-        }
-    }
-
     /// Looks the current track's lyrics up online; the result arrives as
     /// [`PlaybackEvent::Lyrics`].
     pub fn fetch_lyrics_online(&mut self) -> Effect<PlaybackEvent> {
@@ -325,10 +351,13 @@ impl PlaybackState {
             return Effect::none();
         };
         self.lyrics_loading = true;
-        let artist = track.artist.clone();
-        let title = track.title.clone();
+        let query = LyricsQuery::from_track(track);
+        let source_uri = track.source_uri.clone();
         Effect::future(async move {
-            PlaybackEvent::Lyrics(LyricsProvider::fetch_online(&artist, &title).await)
+            PlaybackEvent::Lyrics {
+                source_uri,
+                lyrics: LyricsProvider::fetch_online(&query).await,
+            }
         })
     }
 
@@ -362,11 +391,12 @@ impl PlaybackState {
             current_track: None,
             mpris: None,
             pre_mute_volume: None,
-            scrobble_now_playing_sent: false,
-            scrobble_sent: false,
             scrobble: ScrobbleController::new(config),
             lyrics: None,
             lyrics_loading: false,
+            output_devices: None,
+            output_devices_scanning: false,
+            output_devices_at: None,
             open_files: OpenFilesBatch::default(),
             extras: PlaybackExtrasState::default(),
             window_focused: false,

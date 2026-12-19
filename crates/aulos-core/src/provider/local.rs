@@ -128,10 +128,8 @@ impl MusicProvider for LocalProvider {
         // Try embedded tags first, then .lrc sidecar file.
         // Online LRCLIB fetch is async and handled separately by the app.
         let path = track.path.clone();
-        self.blocking(move |_| {
-            Ok(LyricsProvider::from_tags(&path).or_else(|| LyricsProvider::from_lrc_file(&path)))
-        })
-        .await
+        self.blocking(move |_| Ok(LyricsProvider::from_local(&path)))
+            .await
     }
 
     async fn sync_library(&self, progress: Arc<ScanProgress>) -> Result<usize, ProviderError> {
@@ -149,6 +147,7 @@ impl MusicProvider for LocalProvider {
                     LibraryScanner::scan(&db, &shared.music_dirs, &progress)
                 }
             }
+            .map(|report| report.changed())
             .map_err(ProviderError::Database)
         })
         .await
@@ -278,7 +277,7 @@ impl MusicProvider for LocalProvider {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use crate::session::test_support::track;

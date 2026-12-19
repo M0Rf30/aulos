@@ -8,14 +8,20 @@
 //! reduced motion — it stores itself).
 
 use super::events::SessionEvent;
+use super::playback::PlaybackEvent;
 use super::{Session, SessionUpdate};
 use crate::config::Config;
 use crate::player::Player;
 use crate::task::Effect;
 
+/// How long a device scan is trusted before the settings page rescans (a DAC
+/// plugged in meanwhile shows up).
+const OUTPUT_DEVICES_FRESH: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Applies the playback settings of `config` to a freshly built `player`
 /// (also called when the player is recreated for another backend).
 pub(super) fn apply_playback_settings(player: &mut Player, config: &Config) {
+    crate::player::set_output_device(config.output_device.as_deref());
     player.set_gapless(config.gapless);
     player.set_crossfade(config.crossfade_duration_secs);
     player.set_replay_gain_mode(config.replay_gain_mode);
@@ -28,6 +34,35 @@ pub(super) fn apply_playback_settings(player: &mut Player, config: &Config) {
 }
 
 impl Session {
+    /// Picks the audio output device (`None`: the system default) and saves
+    /// it. It applies from the next track opened; the one playing keeps its
+    /// device.
+    pub fn set_output_device(&mut self, device: Option<String>) {
+        crate::player::set_output_device(device.as_deref());
+        self.config.config.output_device = device;
+        self.config.save();
+    }
+
+    /// Lists the output devices off the UI thread (probing them can take a
+    /// moment, so a scan younger than a few seconds is reused); the list arrives as [`PlaybackEvent::OutputDevices`] and is
+    /// kept in [`PlaybackState::output_devices`](super::playback::PlaybackState::output_devices).
+    pub fn scan_output_devices(&mut self) -> Effect<PlaybackEvent> {
+        let fresh = self
+            .playback
+            .output_devices_at
+            .is_some_and(|at| at.elapsed() < OUTPUT_DEVICES_FRESH);
+        if self.playback.output_devices_scanning || fresh {
+            return Effect::none();
+        }
+        self.playback.output_devices_scanning = true;
+        Effect::future(async {
+            let devices = crate::task::spawn_blocking(crate::player::list_output_devices)
+                .await
+                .unwrap_or_default();
+            PlaybackEvent::OutputDevices(devices)
+        })
+    }
+
     /// Turns gapless playback on or off and saves it.
     pub fn set_gapless(&mut self, on: bool) {
         self.config.config.gapless = on;
@@ -154,9 +189,12 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_support::{test_session, test_session_persisting, track};
+    #[cfg(not(target_arch = "wasm32"))]
+    use super::super::test_support::test_session_persisting;
+    use super::super::test_support::{test_session, track};
     use std::sync::Arc;
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn visualizer_prefs_are_clamped_stored_and_persisted() {
         let mut session = test_session_persisting();
@@ -171,6 +209,7 @@ mod tests {
         assert_eq!(saved.visualizer_preset.as_deref(), Some(preset));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn toggles_are_stored_and_persisted() {
         let mut session = test_session_persisting();

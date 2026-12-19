@@ -2,6 +2,7 @@
 name = "aulos"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "A music player built on the Aulos backend, drawn with gpui-ce"
 repository.workspace = true
@@ -26,7 +27,8 @@ wgpu = { version = "31", default-features = false }
 
 # The gpui-ce build: desktop (Linux, FreeBSD, macOS, Windows) and the browser.
 [target.'cfg(not(any(target_os = "android")))'.dependencies]
-# The visualizer feature also carries the preset catalogue the visualizer view lists.
+# The visualizer: PCM capture (the MPD PipeWire tap on Linux) and the preset catalogue its view
+# lists. Always on in the app, so every Linux build links libpipewire.
 aulos-core = { workspace = true, features = ["visualizer"] }
 chrono = "0.4"
 gpui = { package = "gpui-ce", version = "0.3.0", features = ["custom-gpu"] }
@@ -123,12 +125,6 @@ tracing-subscriber = { version = "0.3.24", default-features = false, features = 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
 
-[features]
-default = []
-# MilkDrop visualizer's PCM capture in the backend. The desktop and Android builds always
-# enable it (they draw the visualizer with lactea); the browser opts in here.
-visualizer = ["aulos-core/visualizer"]
-
 [package.metadata.bundle]
 # `cargo bundle` (cargo-bundle) builds the macOS `Aulos.app`.
 name = "Aulos"
@@ -181,7 +177,9 @@ target_sdk_version = 34
 
 [package.metadata.android.application]
 label = "Aulos"
-# classes.dex (the foreground service) is added by android/package.sh.
+# classes.dex (the foreground service) is added by android/package.sh, which also sets
+# allowBackup=false (cargo-apk has no key for it): server passwords are plain files in the app's
+# private directory, and must stay out of Auto Backup and `adb backup`.
 has_code = true
 icon = "@mipmap/icon"
 theme = "@android:style/Theme.DeviceDefault.NoActionBar"

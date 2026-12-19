@@ -2,21 +2,25 @@
 # SPDX-FileCopyrightText: 2026 Gianluca Boiano
 # SPDX-License-Identifier: GPL-3.0-only
 #
-# Adds the Java side to the APK that `cargo apk build` just produced, then aligns and signs it
-# again: classes.dex (the media service, see build_dex.py), classes2.dex (the activity, compiled
-# from java/ with javac and d8) and their manifest entries.
+# Adds the Java side to the APK that `cargo apk build` just produced, then aligns it and signs it
+# again (debug) or leaves it unsigned for sign.sh (release): classes.dex (the media service, see
+# build_dex.py), classes2.dex (the activity, the storage and audio-focus helpers, compiled from
+# java/ with javac and d8) and their manifest entries.
 #
-#   cargo apk build [--release] -p aulos --lib [--features visualizer]
+#   cargo apk build [--release] -p aulos --lib
 #   crates/aulos/android/package.sh debug|release
+#   crates/aulos/android/sign.sh target/release/apk/aulos.apk dist/aulos-<version>-android.apk
 #
 # Why: cargo-apk's manifest model has no <service>/<receiver> and cannot add a
 # classes.dex. It leaves the generated AndroidManifest.xml and the lib/<abi>
 # tree in target/<profile>/apk, so this script repeats cargo-apk's own last
 # steps (aapt package, aapt add, zipalign, apksigner) on those files with the
-# <service> inserted, the activity renamed and the dex files added. The output replaces
-# target/<profile>/apk/aulos.apk, signed with the same key cargo-apk used:
-#   release: $CARGO_APK_RELEASE_KEYSTORE + $CARGO_APK_RELEASE_KEYSTORE_PASSWORD
-#   debug:   ~/.android/debug.keystore (password "android"), made by cargo-apk.
+# <service> inserted, the activity renamed, auto backup turned off and the dex files added. The
+# output replaces target/<profile>/apk/aulos.apk:
+#   debug:   signed with ~/.android/debug.keystore (password "android"), made by cargo-apk;
+#   release: aligned and unsigned. cargo-apk insists on some key for a release build: give it a
+#            throwaway one (CARGO_APK_RELEASE_KEYSTORE of a freshly generated keystore); the
+#            real key only meets the finished APK, in sign.sh.
 # Needs ANDROID_HOME (or ANDROID_SDK_ROOT) with build-tools and platform 34, and a JDK (javac)
 # next to the java that d8 runs on.
 set -euo pipefail
@@ -65,6 +69,14 @@ if ! grep -q "android:name=\"$activity\"" AndroidManifest.xml; then
   sed -i "s#android:name=\"android.app.NativeActivity\"#android:name=\"$activity\"#" AndroidManifest.xml
 fi
 
+# Server passwords are plain files in the app's private directory (Android has no keyring this
+# app can use): keep them, the library database and the settings out of Auto Backup and
+# `adb backup`. cargo-apk's manifest model has no key for the attribute.
+if ! grep -q 'android:allowBackup=' AndroidManifest.xml; then
+  grep -q '<application ' AndroidManifest.xml
+  sed -i 's#<application #<application android:allowBackup="false" #' AndroidManifest.xml
+fi
+
 # The foreground service. `foregroundServiceType` is mandatory on Android 14
 # (target 34) and what the dex's `startForeground(id, notification)` relies on.
 service='<service android:name="io.github.m0rf30.aulos.MediaService" android:exported="false" android:foregroundServiceType="mediaPlayback"/>'
@@ -90,15 +102,13 @@ mapfile -t files < <(find lib -type f -name '*.so' | LC_ALL=C sort)
 "$tools/aapt" add ${compression[@]+"${compression[@]}"} "$unaligned" "${files[@]}" classes.dex classes2.dex
 "$tools/zipalign" -f -v 4 "$unaligned" "$apk_name.apk" > /dev/null
 
-if [ "$profile" = release ]; then
-  : "${CARGO_APK_RELEASE_KEYSTORE:?CARGO_APK_RELEASE_KEYSTORE is not set}"
-  : "${CARGO_APK_RELEASE_KEYSTORE_PASSWORD:?CARGO_APK_RELEASE_KEYSTORE_PASSWORD is not set}"
-  keystore=$CARGO_APK_RELEASE_KEYSTORE
-  export APK_KEYSTORE_PASSWORD=$CARGO_APK_RELEASE_KEYSTORE_PASSWORD
+if [ "$profile" = debug ]; then
+  APK_KEYSTORE_PASSWORD=android "$tools/apksigner" sign --ks "${HOME}/.android/debug.keystore" \
+    --ks-pass env:APK_KEYSTORE_PASSWORD "$apk_name.apk"
+  "$tools/apksigner" verify "$apk_name.apk"
+  echo "packaged and signed $dir/$apk_name.apk (debug key)"
 else
-  keystore=${HOME}/.android/debug.keystore
-  export APK_KEYSTORE_PASSWORD=android
+  # A release APK leaves here aligned but unsigned: the key must not be anywhere near the build
+  # (every build script and proc macro of the dependency tree ran in it). sign.sh signs it.
+  echo "packaged $dir/$apk_name.apk (unsigned: run sign.sh)"
 fi
-"$tools/apksigner" sign --ks "$keystore" --ks-pass env:APK_KEYSTORE_PASSWORD "$apk_name.apk"
-"$tools/apksigner" verify "$apk_name.apk"
-echo "packaged $dir/$apk_name.apk"

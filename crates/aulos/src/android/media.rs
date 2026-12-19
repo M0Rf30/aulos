@@ -83,10 +83,15 @@ fn native_command(_env: &mut Env, _class: JClass, command: jint, arg: jlong) -> 
         CMD_SEEK => MprisCommand::SetPosition(arg.saturating_mul(1000)),
         _ => return Ok(()),
     };
+    send_command(command);
+    Ok(())
+}
+
+/// Gives `command` to the app as if the user had pressed the system's button.
+pub(super) fn send_command(command: MprisCommand) {
     if let Some(sink) = SINK.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
         let _ = sink.unbounded_send(Incoming::Media(MprisEvent::Command(command)));
     }
-    Ok(())
 }
 
 /// Routes the system's transport commands to the app's incoming queue.
@@ -118,6 +123,7 @@ pub fn shutdown() {
     let backend = std::mem::replace(&mut state.backend, Backend::Untried);
     state.last = None;
     state.service_up = false;
+    super::focus::release();
     let Backend::Ready(handles) = backend else {
         return;
     };
@@ -240,6 +246,10 @@ impl State {
         self.last = Some(snapshot.clone());
         if first && snapshot.is_idle() {
             return;
+        }
+        if controls {
+            // Audio focus follows what is playing, not what the system's controls show.
+            super::focus::update(snapshot.status == MprisStatus::Playing);
         }
         let art = art_key.and_then(|key| session.cover_bytes.get(&key));
         self.apply(

@@ -2,6 +2,7 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended",
+    "helpers:pinGitHubActionDigests",
     ":dependencyDashboard",
     ":semanticCommits",
     ":separateMajorReleases"
@@ -9,53 +10,77 @@
   "schedule": [
     "before 6am on monday"
   ],
-  "labels": ["dependencies"],
-  "assignees": ["@M0Rf30"],
-  "reviewers": ["@M0Rf30"],
+  "labels": [
+    "dependencies"
+  ],
+  "assignees": [
+    "@M0Rf30"
+  ],
+  "reviewers": [
+    "@M0Rf30"
+  ],
   "packageRules": [
     {
       "description": "Rust dependencies - group minor and patch updates",
-      "matchManagers": ["cargo"],
-      "matchUpdateTypes": ["minor", "patch"],
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
       "groupName": "rust dependencies (non-major)",
       "automerge": false
     },
     {
       "description": "Rust major updates - separate PRs",
-      "matchManagers": ["cargo"],
-      "matchUpdateTypes": ["major"],
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
       "automerge": false
     },
     {
-      "description": "GitHub Actions - group all updates",
-      "matchManagers": ["github-actions"],
+      "description": "GitHub Actions - group all updates (digest-pinned; review the pinned SHA before merging)",
+      "matchManagers": [
+        "github-actions"
+      ],
       "groupName": "github-actions",
-      "automerge": true,
-      "automergeType": "pr",
-      "matchUpdateTypes": ["minor", "patch"]
+      "automerge": false,
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest"
+      ]
     },
     {
       "description": "Rust toolchain updates",
-      "matchPackageNames": ["rust"],
+      "matchPackageNames": [
+        "rust"
+      ],
       "automerge": false,
-      "schedule": ["before 6am on the first day of the month"]
+      "schedule": [
+        "before 6am on the first day of the month"
+      ]
     },
     {
       "description": "Workspace dependencies - high priority",
-      "matchManagers": ["cargo"],
-      "matchDepTypes": ["workspace.dependencies"],
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchDepTypes": [
+        "workspace.dependencies"
+      ],
       "prPriority": 10
     },
     {
-      "description": "Critical security updates - auto-merge patch/minor",
-      "matchUpdateTypes": ["patch", "minor"],
-      "matchPackagePatterns": ["*"],
-      "automerge": true,
-      "automergeType": "pr"
-    },
-    {
       "description": "Core async runtime - separate PRs",
-      "matchPackageNames": ["tokio", "futures-util"],
+      "matchPackageNames": [
+        "tokio",
+        "futures-util"
+      ],
       "groupName": "async runtime",
       "automerge": false
     },
@@ -77,13 +102,6 @@
       ],
       "groupName": "database",
       "automerge": false
-    },
-    {
-      "description": "Dev dependencies - auto-merge minor/patch",
-      "matchDepTypes": ["dev-dependencies"],
-      "matchUpdateTypes": ["minor", "patch"],
-      "automerge": true,
-      "automergeType": "pr"
     }
   ],
   "rust": {
@@ -92,15 +110,17 @@
   },
   "lockFileMaintenance": {
     "enabled": true,
-    "schedule": ["before 6am on monday"],
-    "automerge": true,
-    "automergeType": "pr"
+    "schedule": [
+      "before 6am on monday"
+    ],
+    "automerge": false
   },
   "vulnerabilityAlerts": {
     "enabled": true,
-    "labels": ["security"],
-    "automerge": true,
-    "automergeType": "pr"
+    "labels": [
+      "security"
+    ],
+    "automerge": false
   },
   "prConcurrentLimit": 10,
   "prHourlyLimit": 2,

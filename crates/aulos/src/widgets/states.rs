@@ -130,11 +130,16 @@ impl ActionsRow for gpui::Div {
 /// A pulsing placeholder block (`width` is a fraction of the parent, or `None` for full).
 pub fn skeleton(id: impl Into<ElementId>, width: Option<f32>, height: f32, cx: &App) -> AnyElement {
     let p = cx.pal();
-    div()
+    let block = div()
         .h(dp(height))
         .w(width.map_or_else(|| relative(1.0), relative))
         .rounded(dp(radius::SM))
-        .bg(p.surface_2)
+        .bg(p.surface_2);
+    if cx.reduce_motion() {
+        // Still, at the middle of the pulse.
+        return block.opacity(0.7).into_any_element();
+    }
+    block
         .with_animation(
             id,
             Animation::new(Duration::from_millis(1400))

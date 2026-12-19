@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! The tag editor's background I/O: reading and writing tags, fingerprinting,
-//! MusicBrainz and AcoustID, and refreshing the library afterwards.
+//! MusicBrainz, Discogs and AcoustID, and refreshing the library afterwards.
 //!
 //! Every job is a plain future that resolves to the [`TaggerEvent`] the UI
 //! feeds back to [`super::TaggerState`]; the UI only decides how to run it.
@@ -11,8 +11,15 @@
 //! after its files were removed or its lookup replaced is dropped by the
 //! state instead of landing on the wrong files.
 
-use super::jobs::{self, LOAD_CHUNK, LOOKUP_MIN_GAP};
-use super::state::{CoverRequest, ReleaseRequest, SearchRequest, SeedFile};
+use super::cancel::CancelToken;
+use super::cover::{self, Covers};
+use super::disk::{self, SaveError};
+use super::jobs::{self, LOAD_CHUNK};
+use super::lookup;
+use super::naming::{self, MoveOutcome, RenameOptions};
+use super::state::{
+    CoverRequest, CoverSource, ReleaseRequest, RenameJob, SearchRequest, SeedFile, VersionsRequest,
+};
 use super::{
     FileId, LoadRequest, LoadedFile, SaveJob, ScanFileResult, ScanStart, SubmitJob, SubmitResult,
     SubmitStart, TaggerEvent, edit, thumbs,
@@ -21,13 +28,11 @@ use crate::fl;
 use crate::library::{LibraryDb, LibraryScanner};
 use crate::online::musicbrainz::{self, SeedInput};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use tagcore::ImageType;
 use tagcore::acoustid::submit::{Submission, SubmissionTags};
-use tagcore::file::WriteOptions;
 use tagcore::fingerprint::{self, Fingerprint};
-use tagcore::{CoverImage, ImageType};
-use tokio::sync::{Mutex, Semaphore};
-use web_time::Instant;
+use tagcore::release::Source;
+use tokio::sync::Semaphore;
 
 /// Files being read at once (in chunks of [`LOAD_CHUNK`]).
 static LOAD_PERMITS: Semaphore = Semaphore::const_new(4);
@@ -35,11 +40,10 @@ static LOAD_PERMITS: Semaphore = Semaphore::const_new(4);
 static SAVE_PERMITS: Semaphore = Semaphore::const_new(4);
 /// Files being fingerprinted at once.
 static FINGERPRINT_PERMITS: Semaphore = Semaphore::const_new(3);
-/// When the last AcoustID lookup started, shared by every scan.
-static LAST_LOOKUP: Mutex<Option<Instant>> = Mutex::const_new(None);
-/// The scan whose files may still be fingerprinted; `0` when none (a
-/// cancelled scan's queued files stop at their next checkpoint).
-static ACTIVE_SCAN: AtomicU64 = AtomicU64::new(0);
+/// AcoustID lookups in flight at once. tagcore spaces their starts (three
+/// per second); this keeps the waiting ones from each holding a blocking
+/// thread.
+static LOOKUP_PERMITS: Semaphore = Semaphore::const_new(2);
 
 /// Runs blocking work off the UI thread.
 async fn blocking<T, F>(work: F) -> Result<T, String>
@@ -49,17 +53,20 @@ where
 {
     crate::task::spawn_blocking(work)
         .await
-        .map_err(|e| format!("background task failed: {e}"))?
+        .map_err(|e| fl!("tagger-task-failed", error = e.to_string()))?
 }
 
-/// Waits until an AcoustID lookup may start, and claims the slot.
-async fn wait_for_lookup_slot() {
-    let mut last = LAST_LOOKUP.lock().await;
-    let wait = jobs::throttle_wait(*last, Instant::now(), LOOKUP_MIN_GAP);
-    if !wait.is_zero() {
-        crate::task::sleep(wait).await;
-    }
-    *last = Some(Instant::now());
+/// [`blocking`], unless `cancel` fires first (then the error says so; a
+/// blocking call already running finishes, its result is dropped).
+async fn blocking_unless<T, F>(cancel: &CancelToken, work: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    cancel
+        .run(blocking(work))
+        .await
+        .unwrap_or_else(|| Err(fl!("tagger-cancelled")))
 }
 
 // --- Pickers' follow-ups --------------------------------------------------------
@@ -77,21 +84,29 @@ pub async fn folder_files(dir: PathBuf) -> TaggerEvent {
 /// Largest image file the picture picker reads into memory (30 MiB).
 const MAX_IMAGE_BYTES: u64 = 30 * 1024 * 1024;
 
+fn unreadable(path: &std::path::Path, error: &std::io::Error) -> String {
+    fl!(
+        "tagger-image-unreadable",
+        path = path.display().to_string(),
+        error = error.to_string()
+    )
+}
+
 /// Reads a picked image file as a picture of type `kind`.
 pub async fn read_image(path: PathBuf, kind: ImageType) -> TaggerEvent {
     let result = blocking(move || {
         let len = std::fs::metadata(&path)
-            .map_err(|e| format!("Could not read {}: {e}", path.display()))?
+            .map_err(|e| unreadable(&path, &e))?
             .len();
         if len > MAX_IMAGE_BYTES {
-            return Err(format!(
-                "{} is too large to use as a picture (over {} MiB)",
-                path.display(),
-                MAX_IMAGE_BYTES / (1024 * 1024)
+            let mib: u64 = MAX_IMAGE_BYTES / (1024 * 1024);
+            return Err(fl!(
+                "tagger-image-too-large",
+                path = path.display().to_string(),
+                mib = mib
             ));
         }
-        let data =
-            std::fs::read(&path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+        let data = std::fs::read(&path).map_err(|e| unreadable(&path, &e))?;
         edit::picture_from_bytes(data, kind)
     })
     .await;
@@ -112,17 +127,32 @@ pub async fn decode_thumb(hash: u64, bytes: Vec<u8>) -> TaggerEvent {
 /// The jobs reading the files of one load request, in chunks of
 /// [`LOAD_CHUNK`], a few chunks at a time.
 pub fn load(request: LoadRequest) -> impl Iterator<Item = impl Future<Output = TaggerEvent>> {
-    let LoadRequest { generation, paths } = request;
+    let LoadRequest {
+        generation,
+        paths,
+        cancel,
+    } = request;
     jobs::split_batches(paths, LOAD_CHUNK)
         .into_iter()
-        .map(move |chunk| load_chunk(generation, chunk))
+        .map(move |chunk| load_chunk(generation, chunk, cancel.clone()))
 }
 
-async fn load_chunk(generation: u64, chunk: Vec<PathBuf>) -> TaggerEvent {
-    let permit = LOAD_PERMITS.acquire().await;
+/// Reads one chunk. A cancelled load answers with nothing: the state has
+/// dropped the generation, so nobody waits for these files.
+async fn load_chunk(generation: u64, chunk: Vec<PathBuf>, cancel: CancelToken) -> TaggerEvent {
+    let Some(permit) = cancel.run(LOAD_PERMITS.acquire()).await else {
+        return TaggerEvent::FilesLoaded {
+            generation,
+            files: Vec::new(),
+        };
+    };
     let paths = chunk.clone();
     let files = match crate::task::spawn_blocking(move || {
-        chunk.into_iter().map(read_file).collect::<Vec<_>>()
+        chunk
+            .into_iter()
+            .take_while(|_| !cancel.is_cancelled())
+            .map(disk::read_file)
+            .collect::<Vec<_>>()
     })
     .await
     {
@@ -133,8 +163,10 @@ async fn load_chunk(generation: u64, chunk: Vec<PathBuf>) -> TaggerEvent {
             .into_iter()
             .map(|path| LoadedFile {
                 path,
-                read: Err(format!("background task failed: {e}")),
+                read: Err(fl!("tagger-task-failed", error = e.to_string())),
                 duration_secs: None,
+                stamp: None,
+                write_block: None,
             })
             .collect(),
     };
@@ -142,42 +174,33 @@ async fn load_chunk(generation: u64, chunk: Vec<PathBuf>) -> TaggerEvent {
     TaggerEvent::FilesLoaded { generation, files }
 }
 
-/// Reads one file's tags, container and duration. The hidden `~length` that
-/// `tagcore::file::load` adds is dropped: the editor only works on what is
-/// stored in the file.
-fn read_file(path: PathBuf) -> LoadedFile {
-    let loaded = tagcore::file::sniff(&path)
-        .and_then(|container| tagcore::file::load(&path).map(|file| (container, file)));
-    match loaded {
-        Ok((container, file)) => {
-            let duration_secs = file
-                .properties
-                .duration
-                .map(|d| d.as_secs_f64())
-                .filter(|d| *d > 0.0);
-            let mut tags = file.metadata;
-            tags.remove(tagcore::metadata::LENGTH);
-            LoadedFile {
-                path,
-                read: Ok((container, tags)),
-                duration_secs,
-            }
-        }
-        Err(e) => LoadedFile {
-            path,
-            read: Err(e.to_string()),
-            duration_secs: None,
-        },
-    }
-}
-
 // --- MusicBrainz ----------------------------------------------------------------
+
+/// The user's Discogs token from the keyring; `None` when there is none.
+fn discogs_token() -> Result<Option<String>, String> {
+    crate::credentials::retrieve_password(super::DISCOGS_TOKEN_ENTRY)
+        .map(|token| token.filter(|t| !t.trim().is_empty()))
+        .map_err(|e| fl!("tagger-notice-keyring-failed", error = e))
+}
 
 /// Searches releases for a lookup.
 pub async fn search(request: SearchRequest) -> TaggerEvent {
-    let SearchRequest { request, query } = request;
-    let result =
-        blocking(move || jobs::search_with_retry(&query, musicbrainz::search_releases)).await;
+    let SearchRequest {
+        request,
+        provider,
+        query,
+        context,
+        cancel,
+    } = request;
+    let token = cancel.clone();
+    let result = blocking_unless(&cancel, move || match provider {
+        Source::Discogs => {
+            let discogs = discogs_token()?;
+            lookup::search_discogs(&query, &context, discogs.as_deref(), &token)
+        }
+        Source::MusicBrainz => lookup::search(&query, &context, &token),
+    })
+    .await;
     TaggerEvent::SearchFinished { request, result }
 }
 
@@ -186,22 +209,57 @@ pub async fn release(request: ReleaseRequest) -> TaggerEvent {
     let ReleaseRequest {
         request,
         release_id,
+        settings,
+        cancel,
     } = request;
-    let result = blocking(move || musicbrainz::release(&release_id)).await;
+    let result = blocking_unless(&cancel, move || {
+        let discogs = if tagcore::mb::is_mbid(&release_id) {
+            None
+        } else {
+            discogs_token()?
+        };
+        lookup::fetch_release(&release_id, &settings, discogs.as_deref())
+    })
+    .await;
     TaggerEvent::ReleaseFetched {
         request,
         result: result.map(Box::new),
     }
 }
 
-/// Fetches a release's Cover Art Archive front cover.
+/// Lists the releases of a release group.
+pub async fn versions(request: VersionsRequest) -> TaggerEvent {
+    let VersionsRequest {
+        request,
+        release_group_id,
+        cancel,
+    } = request;
+    let result = blocking_unless(&cancel, move || {
+        tagcore::mb::release_group_versions(&release_group_id, None).map_err(|e| e.to_string())
+    })
+    .await;
+    TaggerEvent::VersionsFetched { request, result }
+}
+
+/// Fetches a release's Cover Art Archive cover art.
 pub async fn cover(request: CoverRequest) -> TaggerEvent {
     let CoverRequest {
         request,
-        release_id,
+        source,
+        settings,
+        cancel,
     } = request;
-    let result: Result<Option<CoverImage>, String> =
-        blocking(move || musicbrainz::fetch_front_cover(&release_id)).await;
+    let token = cancel.clone();
+    let result: Result<Covers, String> = blocking_unless(&cancel, move || match source {
+        CoverSource::Archive {
+            release_id,
+            release_group_id,
+        } => cover::fetch(&release_id, release_group_id.as_deref(), &settings, &token),
+        CoverSource::Discogs { url } => {
+            cover::fetch_discogs(&url, discogs_token()?.as_deref(), &token)
+        }
+    })
+    .await;
     TaggerEvent::CoverFetched { request, result }
 }
 
@@ -223,18 +281,58 @@ pub async fn open_seed(files: Vec<SeedFile>) -> TaggerEvent {
     TaggerEvent::SeedOpened(result)
 }
 
+/// Downloads the image at `url` as a picture of type `kind`.
+pub async fn fetch_image_url(url: String, kind: ImageType) -> TaggerEvent {
+    let result = blocking(move || {
+        let url = url.trim().to_owned();
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return Err(fl!("tagger-ui-image-url-invalid"));
+        }
+        let (data, _) = tagcore::http::get_bytes(&url, &[]).map_err(|e| e.to_string())?;
+        if data.len() as u64 > MAX_IMAGE_BYTES {
+            return Err(format!(
+                "{url} is too large to use as a picture (over {} MiB)",
+                MAX_IMAGE_BYTES / (1024 * 1024)
+            ));
+        }
+        let mut picture = edit::picture_from_bytes(data, kind)?;
+        picture.source = format!("URL: {url}");
+        Ok(picture)
+    })
+    .await;
+    TaggerEvent::ImagePicked(result)
+}
+
 // --- Saving ---------------------------------------------------------------------
 
 /// Writes one file's tags.
 pub async fn save(job: SaveJob) -> TaggerEvent {
-    let SaveJob { file, path, tags } = job;
-    let permit = SAVE_PERMITS.acquire().await;
-    let result = blocking(move || {
-        tagcore::file::save(&path, &tags, &WriteOptions::default(), false)
-            .map_err(|e| e.to_string())
-    })
-    .await;
-    drop(permit);
+    let SaveJob {
+        file,
+        path,
+        tags,
+        spec,
+        expected,
+        cancel,
+    } = job;
+    let result = match cancel.run(SAVE_PERMITS.acquire()).await {
+        None => Err(SaveError::Cancelled),
+        Some(permit) => {
+            let result = match crate::task::spawn_blocking(move || {
+                disk::write_file(&path, &tags, &spec, expected, &cancel)
+            })
+            .await
+            {
+                Ok(result) => result,
+                Err(e) => Err(SaveError::Failed(fl!(
+                    "tagger-task-failed",
+                    error = e.to_string()
+                ))),
+            };
+            drop(permit);
+            result
+        }
+    };
     TaggerEvent::FileSaved { file, result }
 }
 
@@ -275,20 +373,73 @@ fn refresh_library_blocking(written: &[PathBuf], album_keys: &[String]) -> usize
     })
 }
 
+// --- Renaming -------------------------------------------------------------------
+
+/// Renames the files of `job` (see [`naming::execute`]).
+pub async fn rename_files(job: RenameJob, options: RenameOptions) -> TaggerEvent {
+    let moves = job.moves.clone();
+    let outcomes = crate::task::spawn_blocking(move || naming::execute(&job.moves, &options)).await;
+    TaggerEvent::FilesRenamed(outcomes.unwrap_or_else(|e| {
+        moves
+            .into_iter()
+            .map(|m| MoveOutcome {
+                file: m.file,
+                from: m.from,
+                to: m.to,
+                result: Err(format!("background task failed: {e}")),
+                extras: 0,
+            })
+            .collect()
+    }))
+}
+
+/// Points the library's tracks at the files they were renamed to and
+/// re-reads them. Returns the number of tracks updated.
+pub async fn relocate_library(moves: Vec<(PathBuf, PathBuf)>) -> usize {
+    crate::task::spawn_blocking(move || relocate_library_blocking(&moves))
+        .await
+        .unwrap_or(0)
+}
+
+fn relocate_library_blocking(moves: &[(PathBuf, PathBuf)]) -> usize {
+    let db_path = crate::paths::library_db_path();
+    let db = match LibraryDb::open(&db_path) {
+        Ok(db) => db,
+        Err(e) => {
+            tracing::error!("Failed to open DB after renaming files: {e}");
+            return 0;
+        }
+    };
+    let moved = db.move_track_paths(moves).unwrap_or_else(|e| {
+        tracing::error!("could not move library tracks after renaming files: {e}");
+        0
+    });
+    let renamed: Vec<PathBuf> = moves.iter().map(|(_, new)| new.clone()).collect();
+    if let Err(e) = LibraryScanner::scan_paths(&db, &renamed) {
+        tracing::error!("scan_paths after renaming files failed: {e}");
+    }
+    moved
+}
+
 // --- AcoustID -------------------------------------------------------------------
 
-/// Makes the scan of `start` the active one and returns one job per file:
-/// fingerprint it and look it up with the application key `key`.
+/// One job per file of `start`: fingerprint it and look it up with the
+/// application key `key`. Cancelling the scan's token stops the queued files
+/// at their next checkpoint.
 pub fn scan(
     start: ScanStart,
     key: String,
 ) -> impl Iterator<Item = impl Future<Output = TaggerEvent>> {
-    ACTIVE_SCAN.store(start.generation, Ordering::Relaxed);
-    let generation = start.generation;
-    start.files.into_iter().map(move |(file, path)| {
+    let ScanStart {
+        generation,
+        files,
+        cancel,
+    } = start;
+    files.into_iter().map(move |(file, path)| {
         let key = key.clone();
+        let cancel = cancel.clone();
         async move {
-            let result = scan_file(generation, path, key).await;
+            let result = scan_file(path, key, &cancel).await;
             TaggerEvent::FileScanned {
                 generation,
                 file,
@@ -298,21 +449,24 @@ pub fn scan(
     })
 }
 
-/// Stops the running scan: its queued files give up at their next
-/// checkpoint.
-pub fn cancel_scan() {
-    ACTIVE_SCAN.store(0, Ordering::Relaxed);
-}
-
-/// Fingerprints one file and looks it up. A scan that was cancelled (or
-/// replaced) while the file waited stops without doing the work.
-async fn scan_file(generation: u64, path: PathBuf, key: String) -> ScanFileResult {
+/// Fingerprints one file and looks it up. A scan that was cancelled while
+/// the file waited stops without doing the work. A missing key is reported
+/// before any audio is decoded.
+async fn scan_file(path: PathBuf, key: String, cancel: &CancelToken) -> ScanFileResult {
     let cancelled = || ScanFileResult {
-        fingerprint: Err("Scan cancelled".to_owned()),
+        fingerprint: Err(fl!("tagger-cancelled")),
         lookup: None,
     };
-    let permit = FINGERPRINT_PERMITS.acquire().await;
-    if ACTIVE_SCAN.load(Ordering::Relaxed) != generation {
+    if key.trim().is_empty() {
+        return ScanFileResult {
+            fingerprint: Err(fl!("tagger-scan-no-key")),
+            lookup: None,
+        };
+    }
+    let Some(permit) = cancel.run(FINGERPRINT_PERMITS.acquire()).await else {
+        return cancelled();
+    };
+    if cancel.is_cancelled() {
         return cancelled();
     }
     let fingerprint =
@@ -327,18 +481,16 @@ async fn scan_file(generation: u64, path: PathBuf, key: String) -> ScanFileResul
             };
         }
     };
-    wait_for_lookup_slot().await;
-    if ACTIVE_SCAN.load(Ordering::Relaxed) != generation {
+    let Some(permit) = cancel.run(LOOKUP_PERMITS.acquire()).await else {
+        return cancelled();
+    };
+    if cancel.is_cancelled() {
         return cancelled();
     }
     let sent = fingerprint.clone();
-    let lookup = blocking(move || {
-        if key.trim().is_empty() {
-            return Err("No AcoustID application key configured".to_owned());
-        }
-        tagcore::acoustid::lookup(&key, &sent).map_err(|e| e.to_string())
-    })
-    .await;
+    let lookup =
+        blocking(move || tagcore::acoustid::lookup(&key, &sent).map_err(|e| e.to_string())).await;
+    drop(permit);
     ScanFileResult {
         fingerprint: Ok(fingerprint),
         lookup: Some(lookup),
@@ -352,11 +504,16 @@ struct Prepared {
     submission: Result<Submission, String>,
 }
 
-async fn prepare_submission(job: SubmitJob) -> Prepared {
+async fn prepare_submission(job: SubmitJob, cancel: CancelToken) -> Prepared {
     let (fingerprint, computed) = match &job.fingerprint {
         Some(fp) => (Ok(Fingerprint::clone(fp)), None),
         None => {
-            let permit = FINGERPRINT_PERMITS.acquire().await;
+            let Some(permit) = cancel.run(FINGERPRINT_PERMITS.acquire()).await else {
+                return Prepared {
+                    computed: None,
+                    submission: Err(fl!("tagger-cancelled")),
+                };
+            };
             let path = job.path.clone();
             let result =
                 blocking(move || fingerprint::compute(&path).map_err(|e| e.to_string())).await;
@@ -387,7 +544,11 @@ async fn prepare_submission(job: SubmitJob) -> Prepared {
 
 /// Fingerprints what needs it, then sends everything to AcoustID in batches.
 pub async fn submit(start: SubmitStart, app_key: String) -> TaggerEvent {
-    let SubmitStart { generation, jobs } = start;
+    let SubmitStart {
+        generation,
+        jobs,
+        cancel,
+    } = start;
     let aborted = |error: String| TaggerEvent::SubmitAborted { generation, error };
 
     let user_key =
@@ -400,12 +561,14 @@ pub async fn submit(start: SubmitStart, app_key: String) -> TaggerEvent {
         };
 
     let files: Vec<FileId> = jobs.iter().map(|j| j.file).collect();
-    let prepared: Vec<Option<Prepared>> =
-        futures::future::join_all(jobs.into_iter().map(prepare_submission))
-            .await
-            .into_iter()
-            .map(Some)
-            .collect();
+    let prepared: Vec<Option<Prepared>> = futures::future::join_all(
+        jobs.into_iter()
+            .map(|job| prepare_submission(job, cancel.clone())),
+    )
+    .await
+    .into_iter()
+    .map(Some)
+    .collect();
 
     let mut results: Vec<SubmitResult> = Vec::with_capacity(files.len());
     let mut ready: Vec<(FileId, Option<Fingerprint>, Submission)> = Vec::new();
@@ -426,17 +589,20 @@ pub async fn submit(start: SubmitStart, app_key: String) -> TaggerEvent {
             None => results.push(SubmitResult {
                 file,
                 fingerprint: None,
-                outcome: Err("The fingerprinting task failed".to_owned()),
+                outcome: Err(fl!("tagger-fingerprint-failed")),
             }),
         }
     }
 
+    if cancel.is_cancelled() {
+        return aborted(fl!("tagger-cancelled"));
+    }
     let (meta, items): (Vec<_>, Vec<_>) = ready
         .into_iter()
         .map(|(file, computed, submission)| ((file, computed), (file, submission)))
         .unzip();
     if !items.is_empty() {
-        let sent = blocking(move || {
+        let sent = blocking_unless(&cancel, move || {
             Ok(tagcore::acoustid::submit::submit(
                 &app_key, &user_key, items,
             ))
@@ -456,5 +622,120 @@ pub async fn submit(start: SubmitStart, app_key: String) -> TaggerEvent {
     TaggerEvent::Submitted {
         generation,
         results,
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// A scratch directory removed when dropped.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("aulos-work-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_missing_acoustid_key_is_reported_before_any_audio_is_read() {
+        for key in ["", "   "] {
+            let result = scan_file(
+                PathBuf::from("/nonexistent/song.flac"),
+                key.to_owned(),
+                &CancelToken::new(),
+            )
+            .await;
+            assert_eq!(result.fingerprint.unwrap_err(), fl!("tagger-scan-no-key"));
+            assert!(result.lookup.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_scan_skips_the_file() {
+        let cancel = CancelToken::new();
+        cancel.cancel();
+        let result = scan_file(
+            PathBuf::from("/nonexistent/song.flac"),
+            "key".into(),
+            &cancel,
+        )
+        .await;
+        assert_eq!(result.fingerprint.unwrap_err(), fl!("tagger-cancelled"));
+        assert!(result.lookup.is_none());
+    }
+
+    #[tokio::test]
+    async fn cancelled_work_never_starts() {
+        let ran = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = std::sync::Arc::clone(&ran);
+        let cancel = CancelToken::new();
+        cancel.cancel();
+        let result = blocking_unless(&cancel, move || {
+            flag.store(true, Ordering::SeqCst);
+            Ok(())
+        })
+        .await;
+        assert_eq!(result.unwrap_err(), fl!("tagger-cancelled"));
+        assert!(!ran.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn a_folder_without_audio_is_an_error_not_an_empty_pick() {
+        let dir = Scratch::new("folder");
+        std::fs::write(dir.0.join("notes.txt"), "not audio").unwrap();
+        match folder_files(dir.0.clone()).await {
+            TaggerEvent::FilesPicked(Err(error)) => {
+                assert_eq!(error, fl!("tagger-notice-no-audio"));
+            }
+            other => panic!("expected an error, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_picture_that_cannot_be_read_names_its_file() {
+        let dir = Scratch::new("image");
+        let missing = dir.0.join("missing.png");
+        match read_image(missing.clone(), ImageType::Front).await {
+            TaggerEvent::ImagePicked(Err(error)) => {
+                assert!(error.contains("missing.png"), "{error}");
+            }
+            other => panic!("expected an error, got {other:?}"),
+        }
+
+        // Too large is refused from the file's size, without reading it.
+        let huge = dir.0.join("huge.png");
+        let file = std::fs::File::create(&huge).unwrap();
+        file.set_len(MAX_IMAGE_BYTES + 1).unwrap();
+        match read_image(huge, ImageType::Front).await {
+            TaggerEvent::ImagePicked(Err(error)) => {
+                assert!(error.contains("huge.png"), "{error}");
+            }
+            other => panic!("expected an error, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn only_web_addresses_are_downloaded_as_pictures() {
+        for url in ["", "ftp://host/a.png", "/home/me/a.png", "file:///a.png"] {
+            match fetch_image_url(url.to_owned(), ImageType::Front).await {
+                TaggerEvent::ImagePicked(Err(error)) => {
+                    assert_eq!(error, fl!("tagger-ui-image-url-invalid"), "{url:?}");
+                }
+                other => panic!("expected an error for {url:?}, got {other:?}"),
+            }
+        }
     }
 }

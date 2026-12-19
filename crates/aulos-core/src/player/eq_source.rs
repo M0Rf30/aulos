@@ -17,6 +17,9 @@ use super::equalizer::BAND_FREQUENCIES;
 /// Number of EQ bands (fixed at 10).
 pub const NUM_BANDS: usize = 10;
 
+/// A band gain below this (dB) is the identity filter ([`compute_peaking_eq`]).
+const FLAT_BAND_DB: f32 = 0.001;
+
 /// Bandwidth of each peaking EQ filter in octaves.
 const BANDWIDTH_OCTAVES: f32 = 1.0;
 
@@ -281,6 +284,10 @@ pub struct EqFilter {
     channel_idx: u16,
     /// Linear preamp gain reached at the end of the previous buffer.
     preamp_gain: f32,
+    /// The bands whose gain is not zero: a flat band is the identity, so it
+    /// is not run (`active[..active_len]`).
+    active: [usize; NUM_BANDS],
+    active_len: usize,
 }
 
 impl EqFilter {
@@ -306,17 +313,29 @@ impl EqFilter {
             channels,
             channel_idx: 0,
             preamp_gain: 1.0,
+            active: [0; NUM_BANDS],
+            active_len: 0,
         }
+    }
+
+    /// Whether the last buffer was really shaped: the EQ is on and some band
+    /// or the preamp is off zero. A flat EQ is transparent and must stay so
+    /// (no limiting of a bit-perfect signal).
+    pub fn is_shaping(&self) -> bool {
+        !self.bypass.load(Ordering::Relaxed)
+            && (self.active_len > 0 || (self.preamp_gain - 1.0).abs() > f32::EPSILON)
     }
 
     /// Recompute the coefficients of every band whose shared gain changed
     /// since the last call.
     fn refresh_coeffs(&mut self) {
+        let mut changed = false;
         for (band, slot) in self.shared.gains.iter().enumerate() {
             let bits = slot.load(Ordering::Relaxed);
             if bits == self.applied_gains[band] {
                 continue;
             }
+            changed = true;
             self.applied_gains[band] = bits;
             self.coeffs[band] = compute_peaking_eq(
                 BAND_FREQUENCIES[band],
@@ -324,6 +343,21 @@ impl EqFilter {
                 self.sample_rate,
                 BANDWIDTH_OCTAVES,
             );
+            // A band joining the cascade must not start from the state it
+            // was left in when it last ran.
+            for state in &mut self.states[band] {
+                state.reset();
+            }
+        }
+        if changed {
+            let mut len = 0;
+            for band in 0..NUM_BANDS {
+                if clamp_band_db(f32::from_bits(self.applied_gains[band])).abs() >= FLAT_BAND_DB {
+                    self.active[len] = band;
+                    len += 1;
+                }
+            }
+            self.active_len = len;
         }
     }
 
@@ -347,6 +381,9 @@ impl playcore::filter::AudioFilter for EqFilter {
         // The preamp is part of the EQ: it does not apply while bypassed.
         if self.bypass.load(Ordering::Relaxed) {
             self.preamp_gain = 1.0;
+            self.active_len = 0;
+            // Everything is recomputed when the EQ comes back on.
+            self.applied_gains = [0.0_f32.to_bits(); NUM_BANDS];
             return;
         }
 
@@ -354,6 +391,8 @@ impl playcore::filter::AudioFilter for EqFilter {
         // UI updates them at most a few times a second.
         self.refresh_coeffs();
         let coeffs = self.coeffs;
+        let active = self.active;
+        let active = &active[..self.active_len];
 
         // Ramp the preamp linearly across the buffer to avoid zipper noise.
         let target = f32::from_bits(self.shared.preamp.load(Ordering::Relaxed));
@@ -372,8 +411,8 @@ impl playcore::filter::AudioFilter for EqFilter {
             // Preamp first, then cascade through all 10 bands.
             gain += step;
             let mut out = *sample * gain;
-            for (band_idx, c) in coeffs.iter().enumerate() {
-                out = self.states[band_idx][ch].process(out, c);
+            for &band in active {
+                out = self.states[band][ch].process(out, &coeffs[band]);
             }
             *sample = out;
         }
@@ -425,6 +464,35 @@ mod tests {
         let all = [1.0, -2.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -6.0];
         controller.set_all(&all);
         assert_eq!(controller.gains(), all);
+    }
+
+    #[test]
+    fn only_bands_with_a_gain_run_and_a_flat_eq_is_not_shaping() {
+        let coeffs = new_shared_coeffs();
+        let bypass = Arc::new(AtomicBool::new(false));
+        let controller = EqController::new(Arc::clone(&coeffs), Arc::clone(&bypass));
+        let channels = std::num::NonZero::new(1u16).unwrap();
+        let mut filter = EqFilter::new(channels, 44_100, coeffs, bypass);
+        let signal =
+            |n: usize| -> Vec<f32> { (0..n).map(|i| (i as f32 * 0.3).sin() * 0.5).collect() };
+
+        let mut flat = signal(256);
+        let expected = flat.clone();
+        filter.apply(&mut flat);
+        assert_eq!(flat, expected, "a flat EQ leaves the signal bit-exact");
+        assert!(!filter.is_shaping());
+
+        controller.set_band(4, 6.0);
+        let mut boosted = signal(256);
+        filter.apply(&mut boosted);
+        assert_ne!(boosted, expected);
+        assert!(filter.is_shaping());
+
+        // Back to flat: the band leaves the cascade again.
+        controller.set_band(4, 0.0);
+        let mut again = signal(256);
+        filter.apply(&mut again);
+        assert!(!filter.is_shaping());
     }
 
     #[test]

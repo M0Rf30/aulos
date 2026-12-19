@@ -20,17 +20,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use web_time::Instant;
 
+/// Settings messages. The token and secret typed into the settings card are
+/// read from the text fields when connecting, never carried in a message, so
+/// a logged message cannot leak them.
 #[derive(Debug, Clone)]
 pub enum ScrobbleMessage {
     SetEnabled(Service, bool),
     SetStreams(bool),
+    /// Report Subsonic plays to their server.
+    SetSubsonicServer(bool),
+    /// Also scrobble Subsonic plays to the connected services.
+    SetSubsonicDirect(bool),
     SetLoveSync(bool),
-    LbTokenInput(String),
     LbConnect,
-    /// The validated ListenBrainz user name, or an error.
-    LbValidated(Result<String, String>),
+    /// The validated ListenBrainz `(user name, server URL)`, or an error.
+    LbValidated(Result<(String, String), String>),
     LastFmKeyInput(String),
-    LastFmSecretInput(String),
     SaveLastFmKeys,
     LastFmKeysSaved(Result<(), String>),
     /// Request a token and open the browser to authorise it.
@@ -67,12 +72,29 @@ struct ImportRun {
     progress: ImportProgress,
 }
 
+/// What the Subsonic server should hear about the playing track, decided by
+/// the same play-time rules as the other services (30 s minimum, half the
+/// track or four minutes, seeks earn nothing).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ServerPlay {
+    /// Announce the track as now playing.
+    pub now_playing: bool,
+    /// Scrobble the track: when its listen started, in Unix seconds.
+    pub scrobble_at: Option<i64>,
+}
+
 pub struct ScrobbleController {
     handle: WorkerHandle,
     tracker: PlayTracker,
+    /// The same accounting for the Subsonic server's own scrobbles, which
+    /// run whether or not a scrobbling service is connected.
+    server_tracker: PlayTracker,
     /// Wall-clock reference for streams, whose playback position is unreliable.
     stream_clock: Option<(String, Instant)>,
     pub lb_token_input: String,
+    /// The ListenBrainz server typed into the settings card (empty: the
+    /// default one).
+    pub lb_url_input: String,
     pub lastfm_key_input: String,
     pub lastfm_secret_input: String,
     /// Request tokens waiting for browser authorisation.
@@ -88,6 +110,10 @@ pub struct ScrobbleController {
     active: bool,
     allow_streams: bool,
     love_enabled: bool,
+    /// Report Subsonic plays to their server.
+    subsonic_server: bool,
+    /// Also scrobble Subsonic plays to the connected services.
+    subsonic_direct: bool,
 }
 
 impl ScrobbleController {
@@ -101,8 +127,10 @@ impl ScrobbleController {
         let mut c = Self {
             handle: WorkerHandle::spawn(queue_path),
             tracker: PlayTracker::new(),
+            server_tracker: PlayTracker::new(),
             stream_clock: None,
             lb_token_input: String::new(),
+            lb_url_input: config.scrobble_listenbrainz_url.clone(),
             lastfm_key_input: config.scrobble_lastfm_api_key.clone(),
             lastfm_secret_input: String::new(),
             pending: HashMap::new(),
@@ -113,6 +141,8 @@ impl ScrobbleController {
             active: false,
             allow_streams: false,
             love_enabled: false,
+            subsonic_server: true,
+            subsonic_direct: true,
         };
         c.reconfigure(config);
         c
@@ -122,15 +152,24 @@ impl ScrobbleController {
     pub fn reconfigure(&mut self, config: &Config) {
         self.active = Service::ALL.iter().any(|s| is_active(config, *s));
         self.allow_streams = config.scrobble_streams;
-        self.love_enabled = is_active(config, Service::LastFm) && config.scrobble_lastfm_love_sync;
+        self.love_enabled = Service::ALL
+            .iter()
+            .any(|s| s.supports_love() && is_active(config, *s))
+            && config.scrobble_lastfm_love_sync;
+        self.subsonic_server = config.scrobble_subsonic_server;
+        self.subsonic_direct = config.scrobble_subsonic_direct;
         self.handle.send(Cmd::Configure(WorkerSettings {
             listenbrainz: is_active(config, Service::ListenBrainz),
             lastfm: is_active(config, Service::LastFm),
             librefm: is_active(config, Service::LibreFm),
             lastfm_api_key: config.scrobble_lastfm_api_key.clone(),
+            listenbrainz_url: config.scrobble_listenbrainz_url.clone(),
         }));
         if !self.active {
             self.tracker.reset();
+        }
+        if !self.subsonic_server {
+            self.server_tracker.reset();
         }
     }
 
@@ -172,15 +211,39 @@ impl ScrobbleController {
         self.active
     }
 
-    /// Feed the current playback state. Sends now-playing once per track and
-    /// queues a scrobble when the track has been played long enough.
-    pub fn on_playback(&mut self, track: &crate::library::Track, position: Duration) {
-        if !self.active {
-            return;
+    /// Feed the current playback state of `track` (`subsonic`: it comes from
+    /// a Subsonic server). Sends now-playing once per track and queues a
+    /// scrobble when the track has been played long enough to the connected
+    /// services; what the track's own server should hear is returned.
+    pub fn on_playback(
+        &mut self,
+        track: &crate::library::Track,
+        position: Duration,
+        subsonic: bool,
+    ) -> ServerPlay {
+        let now = unix_now();
+        let mut server = ServerPlay::default();
+        if subsonic && self.subsonic_server {
+            let key = format!("{}|{}", track.provider_id, track.source_uri);
+            let out = self
+                .server_tracker
+                .tick(&key, position, track.duration, now, false);
+            server = ServerPlay {
+                now_playing: out.send_now_playing,
+                scrobble_at: out.scrobble_at,
+            };
+        } else {
+            self.server_tracker.reset();
+        }
+        // A server that forwards its plays to the services would count
+        // them twice next to the direct scrobble.
+        if !self.active || (subsonic && !self.subsonic_direct) {
+            self.tracker.reset();
+            return server;
         }
         let Some(mut listen) = ScrobbleTrack::from_track(track, self.allow_streams) else {
             self.tracker.reset();
-            return;
+            return server;
         };
         let stream = is_stream_provider(&track.provider_id);
         let key = format!(
@@ -200,13 +263,16 @@ impl ScrobbleController {
         } else {
             position
         };
-        let now = unix_now();
         let out = self
             .tracker
             .tick(&key, position, track.duration, now, stream);
+        // The tags of a local file hold the MusicBrainz ids.
+        let file = (&*track.provider_id == crate::library::history::LOCAL_PROVIDER)
+            .then(|| track.path.clone());
         if out.send_now_playing {
             listen.timestamp = 0;
-            self.handle.send(Cmd::NowPlaying(listen.clone()));
+            self.handle
+                .send(Cmd::NowPlaying(listen.clone(), file.clone()));
         }
         if let Some(started) = out.scrobble_at {
             listen.timestamp = if stream {
@@ -214,8 +280,9 @@ impl ScrobbleController {
             } else {
                 started
             };
-            self.handle.send(Cmd::Scrobble(listen));
+            self.handle.send(Cmd::Scrobble(listen, file));
         }
+        server
     }
 
     /// Mirror a favorite toggle to Last.fm. Returns without doing anything
@@ -292,34 +359,45 @@ impl ScrobbleController {
                 changed = true;
                 Effect::none()
             }
+            ScrobbleMessage::SetSubsonicServer(on) => {
+                config.scrobble_subsonic_server = on;
+                changed = true;
+                Effect::none()
+            }
+            ScrobbleMessage::SetSubsonicDirect(on) => {
+                config.scrobble_subsonic_direct = on;
+                changed = true;
+                Effect::none()
+            }
             ScrobbleMessage::SetLoveSync(on) => {
                 config.scrobble_lastfm_love_sync = on;
                 changed = true;
                 Effect::none()
             }
-            ScrobbleMessage::LbTokenInput(v) => {
-                self.lb_token_input = v;
-                Effect::none()
-            }
             ScrobbleMessage::LbConnect => {
                 let token = self.lb_token_input.trim().to_string();
+                let url = listenbrainz::base_url_or_default(&self.lb_url_input);
                 if token.is_empty() {
+                    Effect::none()
+                } else if crate::online::validate_http_url(&url).is_err() {
+                    self.status.insert(
+                        Service::ListenBrainz,
+                        (fl!("scrobble-error-server-url"), true),
+                    );
                     Effect::none()
                 } else {
                     self.busy.insert(Service::ListenBrainz);
                     self.status.remove(&Service::ListenBrainz);
                     Effect::blocking(
                         move || {
-                            let user = listenbrainz::validate_token(
-                                listenbrainz::DEFAULT_BASE_URL,
-                                &token,
-                            )
-                            .map_err(|e| e.to_string())?;
-                            crate::credentials::store_password(
+                            let user = listenbrainz::validate_token(&url, &token)
+                                .map_err(|e| e.to_string())?;
+                            crate::credentials::store_required_secret(
+                                "ListenBrainz token",
                                 &keys::listenbrainz_token(),
                                 &token,
                             )?;
-                            Ok(user)
+                            Ok((user, url))
                         },
                         ScrobbleMessage::LbValidated,
                     )
@@ -328,8 +406,15 @@ impl ScrobbleController {
             ScrobbleMessage::LbValidated(res) => {
                 self.busy.remove(&Service::ListenBrainz);
                 match res {
-                    Ok(user) => {
+                    Ok((user, url)) => {
                         config.scrobble_listenbrainz_user = user;
+                        // The default server is stored as "no server".
+                        config.scrobble_listenbrainz_url = if url == listenbrainz::DEFAULT_BASE_URL
+                        {
+                            String::new()
+                        } else {
+                            url
+                        };
                         config.scrobble_listenbrainz_enabled = true;
                         self.lb_token_input.clear();
                         self.status.remove(&Service::ListenBrainz);
@@ -353,10 +438,6 @@ impl ScrobbleController {
                 self.lastfm_key_input = v;
                 Effect::none()
             }
-            ScrobbleMessage::LastFmSecretInput(v) => {
-                self.lastfm_secret_input = v;
-                Effect::none()
-            }
             ScrobbleMessage::SaveLastFmKeys => {
                 config.scrobble_lastfm_api_key = self.lastfm_key_input.trim().to_string();
                 changed = true;
@@ -365,7 +446,13 @@ impl ScrobbleController {
                     Effect::none()
                 } else {
                     Effect::blocking(
-                        move || crate::credentials::store_password(&keys::lastfm_secret(), &secret),
+                        move || {
+                            crate::credentials::store_required_secret(
+                                "Last.fm secret",
+                                &keys::lastfm_secret(),
+                                &secret,
+                            )
+                        },
                         ScrobbleMessage::LastFmKeysSaved,
                     )
                 }
@@ -551,6 +638,7 @@ impl ScrobbleController {
             service,
             user,
             lastfm_api_key: config.scrobble_lastfm_api_key.clone(),
+            listenbrainz_url: config.scrobble_listenbrainz_url.clone(),
             db_path: crate::paths::library_db_path(),
         };
         Effect::stream(import_stream(request, cancel))
@@ -596,7 +684,11 @@ impl ScrobbleController {
                 let (key, secret) = credentials_for(service, &api_key);
                 let (user, session) = audioscrobbler::get_session(&endpoint, &key, &secret, &token)
                     .map_err(|e| e.to_string())?;
-                crate::credentials::store_password(&keys::session_key(service), &session)?;
+                crate::credentials::store_required_secret(
+                    "session key",
+                    &keys::session_key(service),
+                    &session,
+                )?;
                 Ok(user)
             },
             move |r| ScrobbleMessage::AuthCompleted(service, r),

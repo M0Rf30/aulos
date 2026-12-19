@@ -3,6 +3,8 @@
 
 //! One file loaded into the tag editor.
 
+use super::disk::DiskStamp;
+use crate::fl;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tagcore::file::Container;
@@ -83,6 +85,19 @@ pub struct TagFile {
     pub fingerprint: Option<Arc<Fingerprint>>,
     pub acoustid: Option<AcoustIdHit>,
     pub submission: SubmissionState,
+    /// What the file looked like on disk when it was read or last written;
+    /// a save refuses to overwrite a file that no longer matches.
+    pub stamp: Option<DiskStamp>,
+    /// Why a file that was read cannot be written (the platform's reason,
+    /// e.g. a folder Android gave the app no write access to).
+    pub write_block: Option<String>,
+    /// The last save found the file changed on disk; the edits are kept.
+    /// Cleared by reloading the file or by saving over it on purpose.
+    pub conflict: bool,
+    /// Fields the last save wrote that did not come back as written.
+    pub altered: Vec<String>,
+    /// The tags the file had before its last save, for undoing it.
+    pub before_save: Option<Metadata>,
 }
 
 impl TagFile {
@@ -125,6 +140,11 @@ impl TagFile {
             fingerprint: None,
             acoustid: None,
             submission: SubmissionState::NotSubmitted,
+            stamp: None,
+            write_block: None,
+            conflict: false,
+            altered: Vec::new(),
+            before_save: None,
         }
     }
 
@@ -146,7 +166,9 @@ impl TagFile {
     /// its container is one the tag writer supports.
     #[must_use]
     pub fn is_editable(&self) -> bool {
-        self.read_error.is_none() && self.container.is_some_and(Container::is_writable)
+        self.read_error.is_none()
+            && self.write_block.is_none()
+            && self.container.is_some_and(Container::is_writable)
     }
 
     /// The reason the file is read-only, when it is.
@@ -156,8 +178,8 @@ impl TagFile {
             return Some(error.clone());
         }
         match self.container {
-            Some(c) if !c.is_writable() => Some("this file format can't be written".to_owned()),
-            _ => None,
+            Some(c) if !c.is_writable() => Some(fl!("tagger-read-only-format")),
+            _ => self.write_block.clone(),
         }
     }
 

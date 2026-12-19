@@ -21,11 +21,13 @@
 //! Gapless: [`PlaybackBackend::queue_next`] loads the next track in the
 //! background; when the current one runs out of data its chunks continue with
 //! the next track's, frame-exact, and the position/duration flip at the
-//! boundary. The backend reports that crossing as "finished" once (the player
-//! then advances its queue), and a last track that runs out as finished until
-//! the player stops or restarts. The player learns about
-//! failures that happen after `play` returned (a missing file, an unreachable
-//! server, an undecodable format) through [`PlaybackBackend::take_error`].
+//! boundary. The backend reports that crossing once as
+//! [`PlaybackEvent::Advanced`] with the token the track was queued under
+//! (the player then advances its queue), and a last track that runs out as
+//! [`PlaybackEvent::Ended`] until the player stops or restarts. Failures that
+//! happen after `play` returned (a missing file, an unreachable server, an
+//! undecodable format) arrive as [`PlaybackEvent::Failed`]; a queued track
+//! that cannot be loaded is only reported once the current one has run out.
 //!
 //! The visualizer (feature `visualizer`) is fed by reading back the chunks
 //! already scheduled: while one is on screen ([`LocalBackend::set_pcm_capture`])
@@ -40,16 +42,16 @@
 //! few milliseconds' ramp regardless).
 
 use super::PlaybackState;
-use super::backend::{PlaybackBackend, PlayerError, extension_hint};
+use super::backend::{PlaybackBackend, PlaybackEvent, PlayerError, extension_hint};
 use super::eq_source::{EqController, NUM_BANDS, new_shared_coeffs};
 use super::equalizer::BAND_FREQUENCIES;
+use super::gain::{self, replay_gain_linear};
 #[cfg(feature = "visualizer")]
 use super::pcm::PcmBuffer;
 #[cfg(feature = "visualizer")]
 use super::web_tap;
 use super::web_timeline::Timeline;
 use crate::library::TrackSource;
-use playcore::convert::db_to_linear;
 use playcore::decoder::{DecoderOptions, SymphoniaDecoder};
 use playcore::resample::{ResamplerQuality, StreamResampler};
 use std::cell::RefCell;
@@ -278,20 +280,28 @@ impl PlaybackBackend for LocalBackend {
             .map_or(Duration::ZERO, Duration::from_secs_f64)
     }
 
-    fn is_finished(&self) -> Result<bool, PlayerError> {
+    fn poll_event(&mut self) -> Option<PlaybackEvent> {
         let mut shared = self.shared.borrow_mut();
         shared.poll_clock();
-        Ok(shared.take_finished())
+        shared.settle_failed_look_ahead();
+        if let Some(message) = shared.error.take() {
+            return Some(PlaybackEvent::Failed(message));
+        }
+        if let Some(token) = shared.crossed.take() {
+            return Some(PlaybackEvent::Advanced { token });
+        }
+        shared.ended().then_some(PlaybackEvent::Ended)
     }
 
-    fn queue_next(&mut self, source: TrackSource) -> Result<(), PlayerError> {
+    fn queue_next(&mut self, source: TrackSource, token: u64) -> Result<(), PlayerError> {
         check_source(&source)?;
         let weak = Rc::downgrade(&self.shared);
         let mut shared = self.shared.borrow_mut();
         shared.next_epoch += 1;
         shared.next = Next::Loading;
+        shared.queued_token = token;
         // Queuing a next track un-signals "finished", as in the native engine.
-        shared.crossed = false;
+        shared.crossed = None;
         let (epoch, rg_db) = (shared.next_epoch, shared.replay_gain_db);
         drop(shared);
         spawn_local(async move {
@@ -301,10 +311,6 @@ impl PlaybackBackend for LocalBackend {
             }
         });
         Ok(())
-    }
-
-    fn take_error(&mut self) -> Option<String> {
-        self.shared.borrow_mut().error.take()
     }
 }
 
@@ -420,8 +426,11 @@ fn js_message(error: &JsValue) -> String {
 /// Decodes one track into context-rate PCM chunks.
 struct Feeder {
     decoder: SymphoniaDecoder,
-    /// The decoder's output rate (the DSD decimation rate for DSD).
+    /// The decoder's output rate (the DSD decimation rate for DSD); follows
+    /// the stream when its format changes mid-way.
     src_rate: u32,
+    /// The decoder's `format_generation` the rate and the resampler belong to.
+    format_generation: u64,
     out_rate: u32,
     /// Converts to `out_rate`; created with the first chunk, when the channel
     /// count is certain.
@@ -456,11 +465,12 @@ impl Feeder {
         }
         Ok(Self {
             src_rate: decoder.sample_rate(),
+            format_generation: decoder.format_generation(),
             decoder,
             out_rate,
             resampler: None,
             resampler_ready: false,
-            gain: data.rg_db.map_or(1.0, db_to_linear),
+            gain: replay_gain_linear(data.rg_db),
             fresh: true,
             eof: false,
             channels: 2,
@@ -503,6 +513,17 @@ impl Feeder {
         if read < self.buf.len() {
             self.eof = true;
         }
+        // A read never mixes formats: when the stream changed format (a
+        // chained Ogg, say) everything this call returned is in the new one,
+        // so the rate and the resampler switch over (the old resampler's few
+        // buffered milliseconds are dropped with it).
+        let generation = self.decoder.format_generation();
+        if generation != self.format_generation {
+            self.format_generation = generation;
+            self.src_rate = self.decoder.sample_rate();
+            self.resampler = None;
+            self.resampler_ready = false;
+        }
         // The channel count is certain once something was decoded.
         let channels = usize::from(self.decoder.channels()).max(1);
         self.channels = channels;
@@ -530,6 +551,11 @@ impl Feeder {
         if self.gain != 1.0 {
             for sample in &mut out {
                 *sample *= self.gain;
+            }
+            if self.gain > 1.0 {
+                // The EQ and the volume come after this in the graph; a
+                // ReplayGain boost must not clip before them.
+                gain::soft_limit_buffer(&mut out);
             }
         }
         Ok(out)
@@ -718,6 +744,10 @@ enum Next {
     None,
     Loading,
     Ready(TrackData),
+    /// Loading or opening it failed. Not an error yet: the current track
+    /// still plays; the failure is reported when it runs out and the queued
+    /// track would have started.
+    Failed(String),
 }
 
 struct Shared {
@@ -743,10 +773,14 @@ struct Shared {
     next_epoch: u64,
     /// The current track's bytes are being read.
     loading: bool,
-    /// A gapless boundary was crossed since the player last asked (or since
-    /// the last `play`/`queue_next`). A pulse: reading it clears it, so the
-    /// player advances once per boundary, not on every tick afterwards.
-    crossed: bool,
+    /// The token `queue_next` was given: the identity of the track queued
+    /// behind the current one.
+    queued_token: u64,
+    /// The token of a gapless boundary crossed since the player last asked
+    /// (or since the last `play`/`queue_next`). A pulse: reading it clears
+    /// it, so the player advances once per boundary, not on every tick
+    /// afterwards.
+    crossed: Option<u64>,
     /// Bumped on pause/resume: a pending suspend checks it is still wanted.
     pause_epoch: u64,
     error: Option<String>,
@@ -775,7 +809,8 @@ impl Shared {
             generation: 0,
             next_epoch: 0,
             loading: false,
-            crossed: false,
+            queued_token: 0,
+            crossed: None,
             pause_epoch: 0,
             error: None,
             planar: Vec::new(),
@@ -866,7 +901,7 @@ impl Shared {
         self.next = Next::None;
         self.next_epoch += 1;
         self.loading = false;
-        self.crossed = false;
+        self.crossed = None;
         self.error = None;
     }
 
@@ -924,8 +959,8 @@ impl Shared {
         match loaded {
             Ok(data) => self.next = Next::Ready(data),
             Err(message) => {
-                self.next = Next::None;
-                self.error = Some(message);
+                tracing::warn!("the queued track failed to load: {message}");
+                self.next = Next::Failed(message);
             }
         }
     }
@@ -1009,7 +1044,7 @@ impl Shared {
         let now = self.now().unwrap_or(0.0);
         self.timeline.start(now, LEAD, secs, duration);
         // Seeking a track that had ended resumes it.
-        self.crossed = false;
+        self.crossed = None;
         feeder.eof = false;
         self.feeder = Some(feeder);
         if fade {
@@ -1020,19 +1055,27 @@ impl Shared {
         Ok(())
     }
 
-    /// What `is_finished` reports: a gapless boundary just crossed (once), or
-    /// the last track ran out with nothing queued behind it (until the player
-    /// stops or restarts). While a next track is still loading the current
-    /// one is not finished: the player would skip over the track about to
-    /// start.
-    fn take_finished(&mut self) -> bool {
-        if self.state != PlaybackState::Playing {
-            return false;
+    /// Whether the last track ran out with nothing queued behind it (until
+    /// the player stops or restarts). While a next track is still loading
+    /// the current one is not finished: the player would skip over the track
+    /// about to start.
+    fn ended(&self) -> bool {
+        self.state == PlaybackState::Playing
+            && matches!(self.next, Next::None)
+            && self.now().is_some_and(|now| self.timeline.ended(now))
+    }
+
+    /// The current track ran out and the one queued behind it never became
+    /// playable: that is the failure to report (the current track itself
+    /// played fine, so it was not one before).
+    fn settle_failed_look_ahead(&mut self) {
+        if self.state == PlaybackState::Playing
+            && matches!(self.next, Next::Failed(_))
+            && self.now().is_some_and(|now| self.timeline.ended(now))
+            && let Next::Failed(message) = std::mem::replace(&mut self.next, Next::None)
+        {
+            self.fail(format!("The next track could not be played: {message}"));
         }
-        if std::mem::take(&mut self.crossed) {
-            return true;
-        }
-        matches!(self.next, Next::None) && self.now().is_some_and(|now| self.timeline.ended(now))
     }
 
     /// Moves the clock-derived state on: the heard track changes at a gapless
@@ -1043,7 +1086,7 @@ impl Shared {
         };
         let had_upcoming = self.timeline.has_upcoming();
         if self.timeline.advance(now) {
-            self.crossed = true;
+            self.crossed = Some(self.queued_token);
         }
         if had_upcoming && !self.timeline.has_upcoming() {
             self.current = self.upcoming.take();
@@ -1213,7 +1256,8 @@ impl Shared {
                 true
             }
             Err(message) => {
-                self.error = Some(message);
+                tracing::warn!("the queued track cannot be decoded: {message}");
+                self.next = Next::Failed(message);
                 false
             }
         }

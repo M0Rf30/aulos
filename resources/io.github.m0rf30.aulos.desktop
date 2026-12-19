@@ -4,6 +4,7 @@ Comment=A modern music player
 Exec=aulos %U
 Icon=io.github.m0rf30.aulos
 Terminal=false
+StartupWMClass=io.github.m0rf30.aulos
 Type=Application
 Categories=Audio;Music;Player;
 Keywords=music;audio;player;mp3;flac;aulos;

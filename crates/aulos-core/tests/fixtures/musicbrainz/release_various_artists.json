@@ -1,0 +1,302 @@
+{
+  "id": "cccccccc-0000-4000-8000-000000000001",
+  "title": "Summer Mix",
+  "date": "2020-06-19",
+  "country": "XW",
+  "status": "Official",
+  "status-id": "4e304316-386d-3409-af2e-78857eec5cfe",
+  "quality": "normal",
+  "barcode": "",
+  "packaging": null,
+  "disambiguation": "",
+  "asin": null,
+  "text-representation": {
+    "language": "eng",
+    "script": "Latn"
+  },
+  "release-events": [
+    {
+      "date": "2020-06-19",
+      "area": {
+        "id": "525d4e18-3d00-31b9-a58b-a146a916de8f",
+        "name": "[Worldwide]",
+        "sort-name": "[Worldwide]",
+        "iso-3166-1-codes": [
+          "XW"
+        ],
+        "disambiguation": "",
+        "type": null,
+        "type-id": null
+      }
+    }
+  ],
+  "artist-credit": [
+    {
+      "name": "Various Artists",
+      "joinphrase": "",
+      "artist": {
+        "id": "89ad4ac3-39f7-470e-963a-56509c546377",
+        "name": "Various Artists",
+        "sort-name": "Various Artists",
+        "disambiguation": "add compilations to this artist",
+        "type": null,
+        "type-id": null,
+        "country": null
+      }
+    }
+  ],
+  "release-group": {
+    "id": "dddddddd-0000-4000-8000-000000000001",
+    "title": "Summer Mix",
+    "primary-type": "Album",
+    "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+    "secondary-types": [
+      "Compilation"
+    ],
+    "secondary-type-ids": [
+      "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1"
+    ],
+    "first-release-date": "2020-06-19",
+    "disambiguation": "",
+    "artist-credit": [
+      {
+        "name": "Various Artists",
+        "joinphrase": "",
+        "artist": {
+          "id": "89ad4ac3-39f7-470e-963a-56509c546377",
+          "name": "Various Artists",
+          "sort-name": "Various Artists",
+          "disambiguation": "add compilations to this artist",
+          "type": null,
+          "type-id": null,
+          "country": null
+        }
+      }
+    ]
+  },
+  "media": [
+    {
+      "id": "eeeeeeee-0000-4000-8000-000000000001",
+      "position": 1,
+      "title": "",
+      "format": "Digital Media",
+      "format-id": "907a28d9-b3b2-3ef6-89a8-1b2a1d79c0f6",
+      "track-count": 3,
+      "track-offset": 0,
+      "discs": [],
+      "tracks": [
+        {
+          "id": "bbbbbbbb-0000-4000-8000-000000000001",
+          "number": "1",
+          "position": 1,
+          "title": "Open Windows",
+          "length": 181000,
+          "artist-credit": [
+            {
+              "name": "Ana Lima",
+              "joinphrase": "",
+              "artist": {
+                "id": "11111111-1111-4111-8111-111111111111",
+                "name": "Ana Lima",
+                "sort-name": "Lima, Ana",
+                "disambiguation": "",
+                "type": "Person",
+                "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+                "country": null
+              }
+            }
+          ],
+          "recording": {
+            "id": "aaaaaaaa-0000-4000-8000-000000000001",
+            "title": "Open Windows",
+            "length": 181000,
+            "video": false,
+            "disambiguation": "",
+            "first-release-date": "2020-06",
+            "isrcs": [],
+            "artist-credit": [
+              {
+                "name": "Ana Lima",
+                "joinphrase": "",
+                "artist": {
+                  "id": "11111111-1111-4111-8111-111111111111",
+                  "name": "Ana Lima",
+                  "sort-name": "Lima, Ana",
+                  "disambiguation": "",
+                  "type": "Person",
+                  "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+                  "country": null
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "bbbbbbbb-0000-4000-8000-000000000002",
+          "number": "2",
+          "position": 2,
+          "title": "Slow Tide",
+          "length": 182000,
+          "artist-credit": [
+            {
+              "name": "Bo Chen",
+              "joinphrase": " feat. ",
+              "artist": {
+                "id": "22222222-2222-4222-8222-222222222222",
+                "name": "Bo Chen",
+                "sort-name": "Chen, Bo",
+                "disambiguation": "",
+                "type": "Person",
+                "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+                "country": null
+              }
+            },
+            {
+              "name": "Cy Dalton",
+              "joinphrase": "",
+              "artist": {
+                "id": "33333333-3333-4333-8333-333333333333",
+                "name": "Cy Dalton",
+                "sort-name": "Dalton, Cy",
+                "disambiguation": "",
+                "type": "Person",
+                "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+                "country": null
+              }
+            }
+          ],
+          "recording": {
+            "id": "aaaaaaaa-0000-4000-8000-000000000002",
+            "title": "Slow Tide",
+            "length": 182000,
+            "video": false,
+            "disambiguation": "",
+            "first-release-date": "2020-06",
+            "isrcs": [],
+            "artist-credit": [
+              {
+                "name": "Bo Chen",
+                "joinphrase": " feat. ",
+                "artist": {
+                  "id": "22222222-2222-4222-8222-222222222222",
+                  "name": "Bo Chen",
+                  "sort-name": "Chen, Bo",
+                  "disambiguation": "",
+                  "type": "Person",
+                  "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+                  "country": null
+                }
+              },
+              {
+                "name": "Cy Dalton",
+                "joinphrase": "",
+                "artist": {
+                  "id": "33333333-3333-4333-8333-333333333333",
+                  "name": "Cy Dalton",
+                  "sort-name": "Dalton, Cy",
+                  "disambiguation": "",
+                  "type": "Person",
+                  "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+                  "country": null
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "bbbbbbbb-0000-4000-8000-000000000003",
+          "number": "3",
+          "position": 3,
+          "title": "Night Bus",
+          "length": 183000,
+          "artist-credit": [
+            {
+              "name": "Ana Lima",
+              "joinphrase": " & ",
+              "artist": {
+                "id": "11111111-1111-4111-8111-111111111111",
+                "name": "Ana Lima",
+                "sort-name": "Lima, Ana",
+                "disambiguation": "",
+                "type": "Person",
+                "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+                "country": null
+              }
+            },
+            {
+              "name": "Bo Chen",
+              "joinphrase": "",
+              "artist": {
+                "id": "22222222-2222-4222-8222-222222222222",
+                "name": "Bo Chen",
+                "sort-name": "Chen, Bo",
+                "disambiguation": "",
+                "type": "Person",
+                "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+                "country": null
+              }
+            }
+          ],
+          "recording": {
+            "id": "aaaaaaaa-0000-4000-8000-000000000003",
+            "title": "Night Bus",
+            "length": 183000,
+            "video": false,
+            "disambiguation": "",
+            "first-release-date": "2020-06",
+            "isrcs": [],
+            "artist-credit": [
+              {
+                "name": "Ana Lima",
+                "joinphrase": " & ",
+                "artist": {
+                  "id": "11111111-1111-4111-8111-111111111111",
+                  "name": "Ana Lima",
+                  "sort-name": "Lima, Ana",
+                  "disambiguation": "",
+                  "type": "Person",
+                  "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+                  "country": null
+                }
+              },
+              {
+                "name": "Bo Chen",
+                "joinphrase": "",
+                "artist": {
+                  "id": "22222222-2222-4222-8222-222222222222",
+                  "name": "Bo Chen",
+                  "sort-name": "Chen, Bo",
+                  "disambiguation": "",
+                  "type": "Person",
+                  "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+                  "country": null
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "label-info": [
+    {
+      "catalog-number": "SUM001",
+      "label": {
+        "id": "ffffffff-0000-4000-8000-000000000001",
+        "name": "Sunny Records",
+        "sort-name": "Sunny Records",
+        "label-code": null,
+        "disambiguation": "",
+        "type": null,
+        "type-id": null
+      }
+    }
+  ],
+  "cover-art-archive": {
+    "count": 1,
+    "darkened": false,
+    "back": false,
+    "artwork": true,
+    "front": true
+  }
+}

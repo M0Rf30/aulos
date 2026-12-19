@@ -21,6 +21,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.Charset;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -54,6 +55,13 @@ import java.util.Set;
  * finished file from it into the folder through the persisted tree grant and the
  * ContentResolver.
  *
+ * <p><b>Rewriting an existing file</b> (the tag editor). {@link #editPlan} says how: by path
+ * when the app can create files beside it, through a staging directory and the folder's tree
+ * grant otherwise, and for a copy made by a file picker, through that copy's staging directory
+ * and a write back into the document it was copied from (the document's URI is kept next to the
+ * copy). {@link #commitEdit} delivers the finished file. A copy whose document cannot be
+ * written is refused, never silently edited.
+ *
  * <p>Compiled by crates/aulos/android/package.sh (javac + d8) into the APK's classes2.dex.
  */
 public final class Storage {
@@ -66,6 +74,11 @@ public final class Storage {
     private static final String EXTERNAL_STORAGE = "com.android.externalstorage.documents";
     private static final String DOWNLOADS = "com.android.providers.downloads.documents";
     private static final long KEEP_MS = 24L * 3600L * 1000L;
+    /** Next to a picked copy: the URI of the document it was copied from. */
+    private static final String SOURCE_FILE = ".source";
+    /** What {@link #editPlan} answers when the file cannot be written ({@code E} + code). */
+    public static final String NO_GRANT = "no-grant";
+    public static final String NO_SOURCE = "no-source";
 
     /** Implemented in Rust, registered with RegisterNatives. */
     private static native void nativeResult(int id, String payload);
@@ -120,6 +133,11 @@ public final class Storage {
             intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
+            // Writable when the provider allows it, so tags can be written back to a copy's
+            // document (see editPlan).
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             Set<String> mimes = new LinkedHashSet<String>();
             for (String extension : extensions) {
                 String mime = MimeTypeMap.getSingleton()
@@ -280,7 +298,48 @@ public final class Storage {
             target.delete();
             throw error;
         }
+        rememberSource(context, target, uri);
         return target.getPath();
+    }
+
+    /**
+     * Keeps the document a picked copy came from, and holds on to the grant when the provider
+     * gave a writable one, so tags edited in the copy can be written back after a restart.
+     */
+    private static void rememberSource(Context context, File copy, Uri uri) {
+        for (int flags : new int[] {
+                Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION}) {
+            try {
+                context.getContentResolver().takePersistableUriPermission(uri, flags);
+                break;
+            } catch (SecurityException error) {
+                // Not persistable (or not writable) for this provider: try the weaker grant.
+            }
+        }
+        try {
+            FileOutputStream out = new FileOutputStream(new File(copy.getParentFile(), SOURCE_FILE));
+            out.write(uri.toString().getBytes(Charset.forName("UTF-8")));
+            out.close();
+        } catch (IOException error) {
+            // No source on record: the copy is refused for editing.
+        }
+    }
+
+    /** The document {@code copy} was copied from, or {@code null}. */
+    private static Uri sourceOf(File copy) {
+        File marker = new File(copy.getParentFile(), SOURCE_FILE);
+        if (!marker.isFile()) {
+            return null;
+        }
+        try {
+            java.io.FileInputStream in = new java.io.FileInputStream(marker);
+            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+            copy(in, bytes);
+            return Uri.parse(new String(bytes.toByteArray(), Charset.forName("UTF-8")));
+        } catch (IOException error) {
+            return null;
+        }
     }
 
     // ------------------------------------------------------------------ writes
@@ -294,27 +353,14 @@ public final class Storage {
         if (writable(new File(dir))) {
             return null;
         }
-        Uri best = null;
-        String bestRoot = null;
-        for (UriPermission grant : context.getContentResolver().getPersistedUriPermissions()) {
-            Uri tree = grant.getUri();
-            if (!grant.isWritePermission() || !DocumentsContract.isTreeUri(tree)) {
-                continue;
-            }
-            String root = documentPath(context, tree);
-            if (root != null && covers(root, dir)
-                    && (bestRoot == null || root.length() > bestRoot.length())) {
-                best = tree;
-                bestRoot = root;
-            }
-        }
-        if (best == null) {
+        Target grant = grantFor(context, dir);
+        if (grant == null) {
             return null;
         }
         File staging = new File(new File(context.getCacheDir(), "saf-out"), digest(dir));
         staging.mkdirs();
         synchronized (LOCK) {
-            TARGETS.put(staging.getPath(), new Target(best, bestRoot, dir));
+            TARGETS.put(staging.getPath(), grant);
         }
         return staging.getPath();
     }
@@ -322,7 +368,8 @@ public final class Storage {
     /**
      * Moves {@code file}, finished inside the staging directory {@code stagedDir} handed out by
      * {@link #redirectDir}, to the same place under the folder it stands in for. Does nothing for
-     * a directory that is not a staging one. Returns an error message, or {@code null}.
+     * a directory that is not a staging one. A document that exists already is kept and the new
+     * one gets a free name. Returns an error message, or {@code null}.
      */
     public static String commitFile(Context context, String stagedDir, String file) {
         Target target;
@@ -332,6 +379,20 @@ public final class Storage {
         if (target == null) {
             return null;
         }
+        return deliverToTree(context, target, stagedDir, file, false);
+    }
+
+    /**
+     * Writes the finished {@code file} of the staging directory {@code stagedDir} over the
+     * document of the same name in the folder it stands in for, creating it when missing.
+     */
+    private static String replaceInTree(Context context, Target target, String stagedDir,
+                                        String file) {
+        return deliverToTree(context, target, stagedDir, file, true);
+    }
+
+    private static String deliverToTree(Context context, Target target, String stagedDir,
+                                        String file, boolean replace) {
         try {
             if (!covers(stagedDir, file) || file.equals(stagedDir)) {
                 throw new IOException(file + " is not in " + stagedDir);
@@ -342,6 +403,7 @@ public final class Storage {
             ContentResolver resolver = context.getContentResolver();
             String leaf = segments[segments.length - 1];
             Uri parent;
+            Uri document = null;
             synchronized (LOCK) {
                 // Parallel jobs share folders: only one may create a missing one.
                 parent = DocumentsContract.buildDocumentUriUsingTree(target.tree,
@@ -351,14 +413,94 @@ public final class Storage {
                         parent = childFolder(resolver, target.tree, parent, segments[i]);
                     }
                 }
+                if (replace) {
+                    document = childFile(resolver, target.tree, parent, leaf);
+                }
             }
-            Uri document = DocumentsContract.createDocument(resolver, parent, mimeFor(leaf), leaf);
+            if (document == null) {
+                document = DocumentsContract.createDocument(resolver, parent, mimeFor(leaf), leaf);
+            }
             if (document == null) {
                 throw new IOException("cannot create " + leaf);
             }
             writeInto(resolver, document, new File(file));
             new File(file).delete();
             return null;
+        } catch (Throwable error) {
+            return describe(error);
+        }
+    }
+
+    // ------------------------------------------------------------------ edits
+
+    /**
+     * How to rewrite the existing file {@code file}: {@code null} to do it by path, {@code "S"}
+     * plus a staging directory (copy the file there, change the copy, then call
+     * {@link #commitEdit}), or {@code "E"} plus {@link #NO_GRANT} / {@link #NO_SOURCE} when the
+     * app cannot change it.
+     */
+    public static String editPlan(Context context, String file) {
+        File picked = new File(context.getFilesDir(), "saf-picked");
+        if (covers(picked.getPath(), file)) {
+            // A copy: the edit is written back to the document it came from.
+            if (sourceOf(new File(file)) == null) {
+                return "E" + NO_SOURCE;
+            }
+            File staging = new File(new File(context.getCacheDir(), "saf-edit"), digest(file));
+            staging.mkdirs();
+            return "S" + staging.getPath();
+        }
+        File parent = new File(file).getParentFile();
+        if (parent != null && writable(parent)) {
+            return null;
+        }
+        String dir = parent == null ? "/" : parent.getPath();
+        Target grant = grantFor(context, dir);
+        if (grant == null) {
+            return "E" + NO_GRANT;
+        }
+        File staging = new File(new File(context.getCacheDir(), "saf-out"), digest(dir));
+        staging.mkdirs();
+        synchronized (LOCK) {
+            TARGETS.put(staging.getPath(), grant);
+        }
+        return "S" + staging.getPath();
+    }
+
+    /**
+     * Replaces {@code original} with {@code staged}, a file finished inside the staging directory
+     * {@link #editPlan} handed out for it. Returns an error message, or {@code null}; the
+     * original is untouched on failure.
+     */
+    public static String commitEdit(Context context, String original, String staged) {
+        File picked = new File(context.getFilesDir(), "saf-picked");
+        try {
+            if (covers(picked.getPath(), original)) {
+                Uri source = sourceOf(new File(original));
+                if (source == null) {
+                    return NO_SOURCE;
+                }
+                try {
+                    writeInto(context.getContentResolver(), source, new File(staged));
+                } catch (Exception error) {
+                    // A read-only document, or a grant that is gone.
+                    return NO_SOURCE;
+                }
+                // The library and the queue keep using the copy: it follows the document.
+                copy(new FileInputStream(staged), new FileOutputStream(original));
+                return null;
+            }
+            String stagedDir = new File(staged).getParent();
+            Target target;
+            synchronized (LOCK) {
+                target = TARGETS.get(stagedDir);
+            }
+            if (target == null) {
+                return "unknown staging directory " + stagedDir;
+            }
+            return replaceInTree(context, target, stagedDir, staged);
+        } catch (SecurityException error) {
+            return NO_GRANT;
         } catch (Throwable error) {
             return describe(error);
         }
@@ -392,6 +534,49 @@ public final class Storage {
             throw new IOException("cannot write " + document);
         }
         copy(new FileInputStream(file), out);
+    }
+
+    /** The persisted tree grant with write access that covers {@code dir}, or {@code null}. */
+    private static Target grantFor(Context context, String dir) {
+        Uri best = null;
+        String bestRoot = null;
+        for (UriPermission grant : context.getContentResolver().getPersistedUriPermissions()) {
+            Uri tree = grant.getUri();
+            if (!grant.isWritePermission() || !DocumentsContract.isTreeUri(tree)) {
+                continue;
+            }
+            String root = documentPath(context, tree);
+            if (root != null && covers(root, dir)
+                    && (bestRoot == null || root.length() > bestRoot.length())) {
+                best = tree;
+                bestRoot = root;
+            }
+        }
+        return best == null ? null : new Target(best, bestRoot, dir);
+    }
+
+    /** The file called {@code name} in {@code parent}, or {@code null}. */
+    private static Uri childFile(ContentResolver resolver, Uri tree, Uri parent, String name) {
+        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree,
+                DocumentsContract.getDocumentId(parent));
+        Cursor cursor = resolver.query(children, new String[] {
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE}, null, null, null);
+        if (cursor == null) {
+            return null;
+        }
+        try {
+            while (cursor.moveToNext()) {
+                if (name.equals(cursor.getString(1))
+                        && !DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(2))) {
+                    return DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(0));
+                }
+            }
+        } finally {
+            cursor.close();
+        }
+        return null;
     }
 
     /** The folder called {@code name} in {@code parent}, created when missing. */

@@ -7,7 +7,9 @@
 use std::rc::Rc;
 use web_time::Instant;
 
-use gpui::{AnyElement, Bounds, Context, Pixels, Point, Subscription, Window};
+use gpui::{
+    AnyElement, Bounds, Context, FocusHandle, Pixels, Point, ScrollHandle, Subscription, Window,
+};
 
 use crate::app::AulosApp;
 use crate::toast::{ACTION_LIFE, Toast, ToastAction, ToastKind};
@@ -190,6 +192,17 @@ pub enum MenuAnchor {
     Below(Bounds<Pixels>),
 }
 
+/// A key that moves the keyboard cursor of an open menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuKey {
+    Up,
+    Down,
+    /// Leaves the submenu.
+    Left,
+    /// Enters the row's submenu.
+    Right,
+}
+
 pub struct OpenMenu {
     pub menu: Menu,
     pub anchor: MenuAnchor,
@@ -197,9 +210,106 @@ pub struct OpenMenu {
     pub sub: Option<usize>,
     /// Which opening this is (a fresh bottom-sheet slide-in on compact layouts).
     pub serial: u64,
+    /// The keyboard cursor in the main panel; the pointer moves it too.
+    pub cursor: Option<usize>,
+    /// The keyboard cursor in the open submenu; `None` while the main panel has it.
+    pub sub_cursor: Option<usize>,
+    /// Scrolls a long plain list to the cursor.
+    pub scroll: ScrollHandle,
+}
+
+/// The enabled row next to `from` in `entries` (wrapping round), or the first (`forward`) or
+/// last one without a `from`. `None` when no row can be picked.
+pub fn step_item(entries: &[MenuEntry], from: Option<usize>, forward: bool) -> Option<usize> {
+    let n = entries.len();
+    let enabled = |ix: usize| matches!(&entries[ix], MenuEntry::Item(item) if item.enabled);
+    (1..=n)
+        .map(|k| match (from, forward) {
+            (Some(from), true) => (from + k) % n,
+            (Some(from), false) => (from + n - k % n) % n,
+            (None, true) => k - 1,
+            (None, false) => n - k,
+        })
+        .find(|&ix| enabled(ix))
 }
 
 impl OpenMenu {
+    fn sub_entries(&self, row: usize) -> Option<&[MenuEntry]> {
+        match self.menu.entries.get(row)? {
+            MenuEntry::Item(item) => item.submenu_entries(),
+            _ => None,
+        }
+    }
+
+    /// Whether the keyboard cursor is in a submenu. On compact layouts the submenu replaces the
+    /// list, so there it is whenever one is showing.
+    fn in_sub(&self, compact: bool) -> bool {
+        if compact {
+            self.sub.is_some()
+        } else {
+            self.sub.is_some() && self.sub_cursor.is_some()
+        }
+    }
+
+    /// Moves the cursor for an arrow key.
+    pub fn navigate(&mut self, key: MenuKey, compact: bool) {
+        let forward = key == MenuKey::Down;
+        match key {
+            MenuKey::Up | MenuKey::Down => {
+                if self.in_sub(compact) {
+                    let sub = self.sub.and_then(|row| self.sub_entries(row));
+                    self.sub_cursor =
+                        sub.and_then(|entries| step_item(entries, self.sub_cursor, forward));
+                } else {
+                    self.cursor = step_item(&self.menu.entries, self.cursor, forward);
+                    if self.sub != self.cursor {
+                        self.sub = None;
+                    }
+                    if let Some(row) = self.cursor {
+                        self.scroll.scroll_to_item(row);
+                    }
+                }
+            }
+            MenuKey::Right => {
+                if !self.in_sub(compact) {
+                    self.open_sub();
+                }
+            }
+            MenuKey::Left => {
+                if self.in_sub(compact) || self.sub.is_some() {
+                    self.sub_cursor = None;
+                    self.sub = None;
+                }
+            }
+        }
+    }
+
+    /// Opens the submenu of the cursor row, with its first row under the cursor.
+    fn open_sub(&mut self) -> bool {
+        let Some(row) = self.cursor else {
+            return false;
+        };
+        let Some(entries) = self.sub_entries(row) else {
+            return false;
+        };
+        self.sub_cursor = step_item(entries, None, true);
+        self.sub = Some(row);
+        true
+    }
+
+    /// Enter: the path of the row to pick, or `None` when it opened a submenu instead.
+    pub fn activate(&mut self, compact: bool) -> Option<Vec<usize>> {
+        if self.in_sub(compact) {
+            return Some(vec![self.sub?, self.sub_cursor?]);
+        }
+        let row = self.cursor?;
+        if self.open_sub() {
+            None
+        } else {
+            Some(vec![row])
+        }
+    }
+
     /// The entry at `path` (a row of the panel, then a row of its submenu).
     fn entry_mut(&mut self, path: &[usize]) -> Option<&mut MenuItem> {
         let mut entries = &mut self.menu.entries;
@@ -262,6 +372,8 @@ pub enum Dialog {
 pub struct Overlays {
     pub menu: Option<OpenMenu>,
     pub dialog: Option<Dialog>,
+    /// Holds focus while a dialog is open: Tab cycles inside it.
+    pub dialog_focus: Option<FocusHandle>,
     pub toasts: Vec<Toast>,
     next_toast: u64,
     menu_serial: u64,
@@ -281,14 +393,22 @@ impl AulosApp {
         if menu.is_empty() {
             return;
         }
-        // Esc and the arrows reach the app, not a text field that had focus.
-        window.focus(&self.focus, cx);
+        // Esc and the arrows reach the app, not a text field that had focus; over a dialog the
+        // focus stays inside it.
+        if self.dialog_open() {
+            self.focus_dialog(window, cx);
+        } else {
+            window.focus(&self.focus, cx);
+        }
         self.overlays.menu_serial += 1;
         self.overlays.menu = Some(OpenMenu {
             menu,
             anchor,
             sub: None,
             serial: self.overlays.menu_serial,
+            cursor: None,
+            sub_cursor: None,
+            scroll: ScrollHandle::new(),
         });
         cx.notify();
     }
@@ -321,6 +441,27 @@ impl AulosApp {
     pub fn close_menu(&mut self, cx: &mut Context<Self>) {
         if self.overlays.menu.take().is_some() {
             cx.notify();
+        }
+    }
+
+    /// An arrow key in the open menu.
+    pub fn menu_navigate(&mut self, key: MenuKey, cx: &mut Context<Self>) {
+        let compact = self.compact();
+        if let Some(open) = self.overlays.menu.as_mut() {
+            open.navigate(key, compact);
+            cx.notify();
+        }
+    }
+
+    /// Enter in the open menu: picks the cursor row, or opens its submenu.
+    pub fn menu_activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let compact = self.compact();
+        let Some(open) = self.overlays.menu.as_mut() else {
+            return;
+        };
+        match open.activate(compact) {
+            Some(path) => self.pick_menu_item(&path, window, cx),
+            None => cx.notify(),
         }
     }
 
@@ -376,7 +517,7 @@ impl AulosApp {
             danger,
             on_confirm: Some(Box::new(on_confirm)),
         }));
-        window.focus(&self.focus, cx);
+        self.focus_dialog(window, cx);
         cx.notify();
     }
 
@@ -394,6 +535,7 @@ impl AulosApp {
     ) {
         self.overlays.menu = None;
         let input = InputField::new(cx);
+        self.dialog_focus_handle(cx);
         input.focus(window, cx);
         let subscription = cx.subscribe_in(
             &input.state(),
@@ -421,8 +563,37 @@ impl AulosApp {
     ) {
         self.overlays.menu = None;
         self.overlays.dialog = Some(Dialog::Custom(dialog));
-        window.focus(&self.focus, cx);
+        self.focus_dialog(window, cx);
         cx.notify();
+    }
+
+    /// The dialog's focus scope, made on first use.
+    pub(crate) fn dialog_focus_handle(&mut self, cx: &mut Context<Self>) -> FocusHandle {
+        self.overlays
+            .dialog_focus
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone()
+    }
+
+    /// Called every frame: a dialog that closed leaves focus where the dialog was, a place that
+    /// no longer exists, and every shortcut with it; hand it back to the app.
+    pub(crate) fn release_dialog_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.overlays.dialog.is_none()
+            && self
+                .overlays
+                .dialog_focus
+                .as_ref()
+                .is_some_and(|dialog| dialog.contains_focused(window, cx))
+        {
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    /// Puts focus into the dialog that just opened, so Tab cycles inside it and Esc / Enter
+    /// still reach the app's key context.
+    fn focus_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = self.dialog_focus_handle(cx);
+        window.focus(&handle, cx);
     }
 
     /// The open dialog's primary action (Enter, or its button): accepts a confirm, submits
@@ -540,7 +711,7 @@ impl AulosApp {
             let frame = std::time::Duration::from_millis(16);
             let mut left = fade + std::time::Duration::from_millis(50);
             while left > std::time::Duration::ZERO {
-                this.update(cx, |_, cx| cx.notify()).ok();
+                this.update(cx, |app, cx| app.notify_toasts(cx)).ok();
                 cx.background_executor().timer(frame).await;
                 left = left.saturating_sub(frame);
             }
@@ -552,5 +723,95 @@ impl AulosApp {
             .ok();
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(label: &str) -> MenuEntry {
+        MenuEntry::Item(MenuItem::new(None, label))
+    }
+
+    fn menu() -> OpenMenu {
+        let sub = vec![
+            MenuEntry::Heading("h".into()),
+            item("s0"),
+            MenuEntry::Item(MenuItem::new(None, "s1").enabled(false)),
+            item("s2"),
+        ];
+        let entries = vec![
+            MenuEntry::Heading("heading".into()),
+            item("a"),
+            MenuEntry::Separator,
+            MenuEntry::Item(MenuItem::new(None, "more").submenu(sub)),
+            MenuEntry::Item(MenuItem::new(None, "off").enabled(false)),
+            item("z"),
+        ];
+        OpenMenu {
+            menu: Menu {
+                entries,
+                width: 200.0,
+            },
+            anchor: MenuAnchor::At(Point::default()),
+            sub: None,
+            serial: 1,
+            cursor: None,
+            sub_cursor: None,
+            scroll: ScrollHandle::new(),
+        }
+    }
+
+    #[test]
+    fn the_cursor_skips_what_cannot_be_picked_and_wraps() {
+        let mut open = menu();
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            open.navigate(MenuKey::Down, false);
+            seen.push(open.cursor);
+        }
+        assert_eq!(seen, [Some(1), Some(3), Some(5), Some(1)]);
+        open.navigate(MenuKey::Up, false);
+        assert_eq!(open.cursor, Some(5));
+        // From nothing, Up lands on the last row.
+        let mut open = menu();
+        open.navigate(MenuKey::Up, false);
+        assert_eq!(open.cursor, Some(5));
+    }
+
+    #[test]
+    fn right_enters_a_submenu_and_left_leaves_it() {
+        let mut open = menu();
+        open.cursor = Some(3);
+        open.navigate(MenuKey::Right, false);
+        assert_eq!((open.sub, open.sub_cursor), (Some(3), Some(1)));
+        open.navigate(MenuKey::Down, false);
+        assert_eq!(open.sub_cursor, Some(3), "the disabled row is skipped");
+        open.navigate(MenuKey::Left, false);
+        assert_eq!((open.sub, open.sub_cursor), (None, None));
+        assert_eq!(open.cursor, Some(3));
+    }
+
+    #[test]
+    fn enter_picks_a_row_or_opens_its_submenu() {
+        let mut open = menu();
+        assert_eq!(open.activate(false), None, "no cursor yet");
+        open.cursor = Some(1);
+        assert_eq!(open.activate(false), Some(vec![1]));
+        open.cursor = Some(3);
+        assert_eq!(open.activate(false), None);
+        assert_eq!(open.sub, Some(3));
+        assert_eq!(open.activate(false), Some(vec![3, 1]));
+    }
+
+    #[test]
+    fn a_compact_submenu_takes_the_arrows_as_soon_as_it_shows() {
+        let mut open = menu();
+        open.cursor = Some(3);
+        open.sub = Some(3);
+        open.navigate(MenuKey::Down, true);
+        assert_eq!(open.sub_cursor, Some(1));
+        assert_eq!(open.activate(true), Some(vec![3, 1]));
     }
 }

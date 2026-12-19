@@ -6,11 +6,13 @@
 //! Where the browser has `showDirectoryPicker` (Chromium), the user can pick
 //! a folder the page may write into; files land there under the folders the
 //! name pattern made, never replacing a file already there. The choice lasts
-//! for this page session. Without a chosen folder every file is offered as a
-//! download.
+//! for this page session. Without a chosen folder the files wait in a queue
+//! until [`download_queued`]: one is offered as a download, several as one
+//! zip (a download per file makes the browser ask for permission to download
+//! multiple files, and loses the folders the name pattern made).
 
 use std::cell::RefCell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use js_sys::{Array, Object, Reflect, Uint8Array};
 use wasm_bindgen::prelude::*;
@@ -25,6 +27,8 @@ use super::roots::picker_function;
 
 thread_local! {
     static FOLDER: RefCell<Option<FileSystemDirectoryHandle>> = const { RefCell::new(None) };
+    /// Outputs waiting for [`download_queued`].
+    static QUEUED: RefCell<Vec<(PathBuf, Vec<u8>)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Whether this browser can write into a folder the user picks.
@@ -68,19 +72,70 @@ pub async fn pick_folder() -> Result<Option<String>, String> {
     Ok(Some(name))
 }
 
-/// Saves `bytes` as `relative` (folders included) in the chosen folder, or
-/// downloads them under the file name alone when none is chosen.
+/// Saves every `(relative path, contents)` of `files` (folders included) in the
+/// chosen folder. Without one they are queued for [`download_queued`].
 ///
 /// # Errors
-/// A message when the folder cannot be written or the download not started.
-pub async fn save(relative: &Path, bytes: Vec<u8>) -> Result<(), String> {
-    let name = relative
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or("output without a file name")?;
-    match FOLDER.with(|folder| folder.borrow().clone()) {
-        Some(root) => write_into(root, relative, name, &bytes).await,
-        None => download(name, &bytes),
+/// The first message when the folder cannot be written; the files after the
+/// failed one are still saved.
+pub async fn save_all(files: Vec<(PathBuf, Vec<u8>)>) -> Result<(), String> {
+    let Some(root) = FOLDER.with(|folder| folder.borrow().clone()) else {
+        QUEUED.with(|queued| queued.borrow_mut().extend(files));
+        return Ok(());
+    };
+    let mut first_error = None;
+    for (relative, bytes) in &files {
+        let name = relative
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or("output without a file name")?;
+        if let Err(error) = write_into(root.clone(), relative, name, bytes).await {
+            first_error.get_or_insert(error);
+        }
+    }
+    first_error.map_or(Ok(()), Err)
+}
+
+/// Downloads what [`save_all`] queued: a single file under its file name,
+/// several as one zip that keeps their folders. Nothing happens when the
+/// queue is empty.
+///
+/// # Errors
+/// A message when the zip cannot be made or the download not started.
+pub fn download_queued() -> Result<(), String> {
+    let files = QUEUED.with(|queued| std::mem::take(&mut *queued.borrow_mut()));
+    match files.as_slice() {
+        [] => Ok(()),
+        [(relative, bytes)] => {
+            let name = relative
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or("output without a file name")?;
+            download(name, bytes)
+        }
+        many => {
+            let entries: Vec<(&Path, &[u8])> = many
+                .iter()
+                .map(|(relative, bytes)| (relative.as_path(), bytes.as_slice()))
+                .collect();
+            let zip = crate::zip_store::store(&entries)?;
+            download(&format!("{}.zip", archive_name(&entries)), &zip)
+        }
+    }
+}
+
+/// The archive's name: the one folder every file is in (an album's folder), else a generic name.
+fn archive_name(entries: &[(&Path, &[u8])]) -> String {
+    let top = |path: &Path| {
+        let mut parts = path.iter();
+        let first = parts.next()?;
+        parts.next()?;
+        first.to_str().map(str::to_owned)
+    };
+    let mut tops = entries.iter().map(|(path, _)| top(path));
+    match tops.next().flatten() {
+        Some(name) if tops.all(|other| other.as_deref() == Some(name.as_str())) => name,
+        _ => "aulos-converted".to_owned(),
     }
 }
 
