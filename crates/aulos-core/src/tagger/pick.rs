@@ -5,16 +5,21 @@
 //!
 //! A fingerprint resolves to recordings, and a recording appears on many
 //! releases (the album, singles, compilations, regional editions…). For a
-//! cluster the right release is the one most of its files appear on; ties
-//! go to the release whose size fits the cluster (the same number of tracks
-//! as files), then to the one AcoustID is surest
-//! about, then to the earliest release.
+//! cluster the right release is the one most of its files appear on. Ties
+//! go to the release most files individually prefer: each file's own
+//! `album`, `date` and `totaltracks`, the preferred countries, formats and
+//! release types of the settings and AcoustID's own score decide that
+//! (`tagcore::matching::best_acoustid_match`), so a single never beats the
+//! album a track is already tagged with. Then come releases whose size fits
+//! a cluster of several files, the surer AcoustID score and the earliest
+//! release.
 
 use super::file::FileId;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use tagcore::acoustid::{LookupResult, ReleaseRef};
-use tagcore::keys;
+use tagcore::settings::MetadataSettings;
+use tagcore::{Metadata, keys};
 
 /// Results below this score are guesses and ignored.
 pub const MIN_SCORE: f32 = 0.8;
@@ -42,9 +47,19 @@ pub struct ReleaseChoice {
     pub covered: Vec<FileId>,
 }
 
+/// One identified file: its tags on disk and what AcoustID answered.
+#[derive(Debug, Clone, Copy)]
+pub struct Hit<'a> {
+    pub file: FileId,
+    pub tags: &'a Metadata,
+    pub result: &'a LookupResult,
+}
+
 struct Candidate<'a> {
     release: &'a ReleaseRef,
     covered: Vec<FileId>,
+    /// Files whose best release (by their own tags and the preferences) this is.
+    preferred_by: usize,
     score_sum: f32,
 }
 
@@ -53,9 +68,10 @@ impl Candidate<'_> {
         self.release.metadata.get(keys::DATE)
     }
 
-    /// The release has as many tracks as there are files.
+    /// The release has as many tracks as there are files. A single file
+    /// says nothing about the release's size.
     fn fits(&self, file_count: usize) -> bool {
-        self.track_count() as usize == file_count
+        file_count > 1 && self.track_count() as usize == file_count
     }
 
     fn track_count(&self) -> u32 {
@@ -84,22 +100,37 @@ fn date_order(a: Option<&str>, b: Option<&str>) -> Ordering {
 /// `file_count` is the number of files that were scanned (hit or not).
 /// `None` when no file has a hit with a release.
 #[must_use]
-pub fn choose_release(hits: &[(FileId, LookupResult)], file_count: usize) -> Option<ReleaseChoice> {
+pub fn choose_release(
+    hits: &[Hit<'_>],
+    file_count: usize,
+    settings: &MetadataSettings,
+) -> Option<ReleaseChoice> {
     let mut candidates: Vec<Candidate<'_>> = Vec::new();
-    for (file, result) in hits {
+    for hit in hits {
+        let Hit { file, tags, result } = *hit;
+        let preferred = tagcore::matching::best_acoustid_match(
+            tags,
+            std::slice::from_ref(result),
+            settings,
+            0.0,
+        )
+        .map(|(_, release)| release);
         let mut seen: HashSet<&str> = HashSet::new();
         for release in result.recordings.iter().flat_map(|r| &r.releases) {
             if release.id.is_empty() || !seen.insert(release.id.as_str()) {
                 continue;
             }
+            let vote = usize::from(preferred.as_deref() == Some(release.id.as_str()));
             match candidates.iter_mut().find(|c| c.release.id == release.id) {
                 Some(c) => {
-                    c.covered.push(*file);
+                    c.covered.push(file);
+                    c.preferred_by += vote;
                     c.score_sum += result.score;
                 }
                 None => candidates.push(Candidate {
                     release,
-                    covered: vec![*file],
+                    covered: vec![file],
+                    preferred_by: vote,
                     score_sum: result.score,
                 }),
             }
@@ -112,6 +143,7 @@ pub fn choose_release(hits: &[(FileId, LookupResult)], file_count: usize) -> Opt
             a.covered
                 .len()
                 .cmp(&b.covered.len())
+                .then(a.preferred_by.cmp(&b.preferred_by))
                 .then(a.fits(file_count).cmp(&b.fits(file_count)))
                 .then(a.score_sum.total_cmp(&b.score_sum))
                 // `max_by`: the *better* candidate must compare greater, so
@@ -165,6 +197,46 @@ mod tests {
         }
     }
 
+    /// `choose_release` for files that carry no tags.
+    fn pick(hits: &[(FileId, LookupResult)], file_count: usize) -> Option<ReleaseChoice> {
+        let tags = Metadata::new();
+        pick_tagged(
+            &hits
+                .iter()
+                .map(|(file, result)| (*file, tags.clone(), result.clone()))
+                .collect::<Vec<_>>(),
+            file_count,
+        )
+    }
+
+    fn pick_tagged(
+        hits: &[(FileId, Metadata, LookupResult)],
+        file_count: usize,
+    ) -> Option<ReleaseChoice> {
+        let hits: Vec<Hit<'_>> = hits
+            .iter()
+            .map(|(file, tags, result)| Hit {
+                file: *file,
+                tags,
+                result,
+            })
+            .collect();
+        choose_release(&hits, file_count, &MetadataSettings::default())
+    }
+
+    #[test]
+    fn a_lone_track_keeps_the_album_it_is_tagged_with_not_a_single() {
+        // Both releases hold the recording; the file says it is on the album.
+        // The single has one track, which used to "fit" a one-file scan.
+        let album = release("album", 12, Some("2013"));
+        let single = release("single", 1, Some("2012"));
+        let mut tags = Metadata::new();
+        tags.set(keys::ALBUM, "Release album");
+        tags.set(keys::DATE, "2013");
+        let hit = (1, tags, result(0.97, vec![single, album]));
+        assert_eq!(pick_tagged(&[hit], 1).unwrap().release_id, "album");
+    }
+
     #[test]
     fn the_release_covering_most_files_wins() {
         let album = release("album", 12, Some("2013"));
@@ -174,7 +246,7 @@ mod tests {
             (2, result(0.95, vec![album.clone()])),
             (3, result(0.99, vec![album.clone(), single])),
         ];
-        let choice = choose_release(&hits, 12).unwrap();
+        let choice = pick(&hits, 12).unwrap();
         assert_eq!(choice.release_id, "album");
         assert_eq!(choice.title, "Release album");
         assert_eq!(choice.date.as_deref(), Some("2013"));
@@ -192,23 +264,31 @@ mod tests {
             (1, result(0.9, vec![deluxe.clone(), standard.clone()])),
             (2, result(0.9, vec![standard, deluxe])),
         ];
-        assert_eq!(choose_release(&hits, 10).unwrap().release_id, "standard");
+        assert_eq!(pick(&hits, 10).unwrap().release_id, "standard");
         assert_eq!(
-            choose_release(&hits, 20).unwrap().release_id,
+            pick(&hits, 20).unwrap().release_id,
             "deluxe",
             "fit is relative to the number of files"
         );
     }
 
     #[test]
-    fn then_the_surer_score_then_the_earlier_release() {
+    fn when_files_disagree_the_earlier_release_wins() {
+        // Each file lists a different release first, so each prefers another
+        // one; nothing else tells them apart.
         let early = release("early", 10, Some("2001"));
         let late = release("late", 10, Some("2005"));
-        let hits = vec![(1, result(0.9, vec![late.clone(), early.clone()]))];
-        assert_eq!(choose_release(&hits, 10).unwrap().release_id, "early");
+        let hits = vec![
+            (1, result(0.9, vec![late.clone(), early.clone()])),
+            (2, result(0.9, vec![early, late.clone()])),
+        ];
+        assert_eq!(pick(&hits, 10).unwrap().release_id, "early");
         let undated = release("undated", 10, None);
-        let hits = vec![(1, result(0.9, vec![undated, late]))];
-        assert_eq!(choose_release(&hits, 10).unwrap().release_id, "late");
+        let hits = vec![
+            (1, result(0.9, vec![undated.clone(), late.clone()])),
+            (2, result(0.9, vec![late, undated])),
+        ];
+        assert_eq!(pick(&hits, 10).unwrap().release_id, "late");
     }
 
     #[test]
@@ -221,15 +301,15 @@ mod tests {
             sources: 1,
             releases: vec![album],
         });
-        let choice = choose_release(&[(1, r)], 10).unwrap();
+        let choice = pick(&[(1, r)], 10).unwrap();
         assert_eq!(choice.covered, vec![1]);
     }
 
     #[test]
     fn no_hits_no_release() {
-        assert!(choose_release(&[], 5).is_none());
+        assert!(pick(&[], 5).is_none());
         let no_releases = result(0.99, vec![]);
-        assert!(choose_release(&[(1, no_releases)], 5).is_none());
+        assert!(pick(&[(1, no_releases)], 5).is_none());
     }
 
     #[test]

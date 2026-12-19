@@ -550,6 +550,11 @@ tagger-status-modified = Modificări nesalvate
 tagger-status-saving = Se salvează…
 tagger-status-saved = Salvat
 tagger-status-error = Nu s-a putut salva: { $error }
+tagger-save-cancelled = Salvare anulată.
+tagger-cancelled = Anulat.
+tagger-save-changed-on-disk = Fișierul s-a modificat pe disc după ce a fost deschis. Reîncarcă-l sau salvează din nou pentru a-l suprascrie.
+tagger-save-readback-failed = Fișierul a fost scris, dar recitirea lui pentru verificare a eșuat: { $error }
+tagger-read-only-format = Acest format de fișier nu poate fi scris.
 tagger-assignment = → { $number } { $title } { $score }%
 tagger-unmatched = Nicio piesă corespunzătoare în ediție
 tagger-acoustid-open = Deschide acest AcoustID pe acoustid.org
@@ -712,6 +717,12 @@ tagger-field-replaygain-album-peak = Vârf ReplayGain album
 tagger-notice-no-audio = Nu s-a găsit niciun fișier audio în acel dosar.
 tagger-notice-no-user-key = Salvează cheia ta API AcoustID în Setări pentru a trimite amprente.
 tagger-notice-keyring-failed = Nu s-a putut citi cheia AcoustID din keyring: { $error }
+tagger-task-failed = O sarcină din fundal a eșuat: { $error }
+tagger-fingerprint-failed = Calcularea amprentei a eșuat.
+tagger-scan-no-key = Nu este configurată nicio cheie de aplicație AcoustID.
+tagger-lookup-bad-release-id = „{ $id }” nu este un id de ediție MusicBrainz.
+tagger-cover-too-large = Coperta este mai mare de 20 MiB.
+tagger-cover-not-an-image = Cover Art Archive a răspuns cu ceva ce nu este o imagine.
 
 language = Limbă
 language-desc = Limba interfeței. Modificările se aplică imediat.
@@ -1686,6 +1697,9 @@ widgets-column-rating = EVALUARE
 ## notices
 tagger-ui-add-files-failed = Fișierele nu au putut fi adăugate: { $error }
 tagger-ui-add-image-failed = Imaginea nu a putut fi adăugată: { $error }
+tagger-image-unreadable = Nu s-a putut citi { $path }: { $error }
+tagger-image-too-large = { $path } este prea mare pentru a fi folosit ca imagine (peste { $mib } MiB).
+tagger-image-unsupported = Fișierul nu este o imagine acceptată.
 tagger-ui-job-failed = O sarcină din fundal s-a oprit neașteptat. Încearcă din nou.
 tagger-ui-scan-unrecognised = AcoustID nu a recunoscut destule dintre aceste fișiere pentru a alege o ediție.
 tagger-ui-submitted =
@@ -1710,6 +1724,9 @@ tagger-ui-saved =
        *[other] { $count } de fișiere salvate.
     }
 tagger-ui-save-partial = { $saved } salvate, { $failed } eșuate.
+tagger-ui-save-conflicts = { $saved } salvate. { $conflicts } s-au modificat pe disc de la deschidere și au fost lăsate neatinse.
+tagger-ui-save-stopped = Salvare oprită: { $saved } salvate, { $remaining } nescrise.
+tagger-ui-save-altered = Salvat, dar unele câmpuri au fost stocate diferit față de cum au fost introduse: { $fields }.
 
 ## file dialogs
 tagger-ui-filter-audio = Fișiere audio

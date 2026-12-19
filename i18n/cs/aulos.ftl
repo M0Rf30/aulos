@@ -579,6 +579,11 @@ tagger-status-modified = Neuložené změny
 tagger-status-saving = Ukládá se…
 tagger-status-saved = Uloženo
 tagger-status-error = Uložení se nezdařilo: { $error }
+tagger-save-cancelled = Ukládání zrušeno.
+tagger-cancelled = Zrušeno.
+tagger-save-changed-on-disk = Soubor se po otevření na disku změnil. Načtěte jej znovu, nebo jej uložte znovu a přepište.
+tagger-save-readback-failed = Soubor byl zapsán, ale jeho zpětné načtení pro ověření selhalo: { $error }
+tagger-read-only-format = Tento formát souboru nelze zapisovat.
 tagger-assignment = → { $number } { $title } { $score } %
 tagger-unmatched = Na vydání není odpovídající skladba
 tagger-acoustid-open = Otevřít toto AcoustID na acoustid.org
@@ -745,6 +750,12 @@ tagger-field-replaygain-album-peak = ReplayGain – špička alba
 tagger-notice-no-audio = V této složce nebyly nalezeny žádné zvukové soubory.
 tagger-notice-no-user-key = Pro odesílání otisků uložte svůj klíč API AcoustID v Nastavení.
 tagger-notice-keyring-failed = Nepodařilo se přečíst váš klíč AcoustID ze správce klíčů: { $error }
+tagger-task-failed = Úloha na pozadí selhala: { $error }
+tagger-fingerprint-failed = Úloha vytvoření otisku selhala.
+tagger-scan-no-key = Není nastaven aplikační klíč AcoustID.
+tagger-lookup-bad-release-id = „{ $id }“ není ID vydání MusicBrainz.
+tagger-cover-too-large = Obal je větší než 20 MiB.
+tagger-cover-not-an-image = Cover Art Archive odpověděl něčím, co není obrázek.
 
 language = Jazyk
 language-desc = Jazyk rozhraní. Změny se projeví okamžitě.
@@ -1751,6 +1762,9 @@ widgets-column-rating = HODNOCENÍ
 ## notices
 tagger-ui-add-files-failed = Soubory se nepodařilo přidat: { $error }
 tagger-ui-add-image-failed = Obrázek se nepodařilo přidat: { $error }
+tagger-image-unreadable = Soubor { $path } nelze přečíst: { $error }
+tagger-image-too-large = Soubor { $path } je příliš velký na použití jako obrázek (přes { $mib } MiB).
+tagger-image-unsupported = Soubor není podporovaný obrázek.
 tagger-ui-job-failed = Úloha na pozadí se neočekávaně zastavila. Zkuste to znovu.
 tagger-ui-scan-unrecognised = AcoustID nerozpoznal dostatek těchto souborů, aby mohl vybrat vydání.
 tagger-ui-submitted =
@@ -1777,6 +1791,9 @@ tagger-ui-saved =
        *[other] Uloženo { $count } souborů.
     }
 tagger-ui-save-partial = Uloženo: { $saved }, selhalo: { $failed }.
+tagger-ui-save-conflicts = Uloženo: { $saved }. Soubory změněné na disku od otevření ({ $conflicts }) zůstaly beze změny.
+tagger-ui-save-stopped = Ukládání zastaveno: uloženo { $saved }, nezapsáno { $remaining }.
+tagger-ui-save-altered = Uloženo, ale některá pole se uložila jinak, než byla zadána: { $fields }.
 
 ## file dialogs
 tagger-ui-filter-audio = Zvukové soubory

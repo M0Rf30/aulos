@@ -8,8 +8,7 @@ use std::sync::Arc;
 use aulos_core::online::{acoustid, musicbrainz};
 use aulos_core::tagger::edit::PICTURE_KINDS;
 use aulos_core::tagger::{
-    ClusterKey, LookupSource, SaveSummary, ScanStep, TagAction, TaggerEvent, TaggerMessage,
-    is_taggable, work,
+    ClusterKey, SaveSummary, ScanStep, TagAction, TaggerEvent, TaggerMessage, is_taggable, work,
 };
 use gpui::Context;
 
@@ -60,6 +59,13 @@ fn notice(app: &mut AulosApp, error: bool, text: impl Into<String>) {
     app.session.tagger.set_notice(error, text.into());
 }
 
+/// Hands the app's tag editor settings to the editor before it starts jobs.
+fn sync_settings(app: &mut AulosApp) {
+    app.session
+        .tagger
+        .sync_settings(&app.session.config.config.tagger);
+}
+
 /// Applies the results of decoding for pictures the table shows for the first time.
 pub(super) fn decode_thumbs(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     let wanted = app.views.tagger.thumbs.take_missing(&app.session.tagger);
@@ -83,6 +89,7 @@ pub fn open_tracks(
     if paths.is_empty() {
         return;
     }
+    sync_settings(app);
     app.navigate(Route::Tagger, cx);
     start_load(app, paths, true, Some(action), cx);
     run_ready_action(app, cx);
@@ -90,6 +97,7 @@ pub fn open_tracks(
 
 /// Files or folders dropped on the page.
 pub(super) fn dropped(app: &mut AulosApp, paths: &[PathBuf], cx: &mut Context<AulosApp>) {
+    sync_settings(app);
     let (dirs, files): (Vec<_>, Vec<_>) = paths.iter().cloned().partition(|p| p.is_dir());
     for dir in dirs {
         spawn(app, cx, work::folder_files(dir));
@@ -102,6 +110,7 @@ pub(super) fn dropped(app: &mut AulosApp, paths: &[PathBuf], cx: &mut Context<Au
 
 pub(super) fn dispatch(app: &mut AulosApp, msg: TaggerMessage, cx: &mut Context<AulosApp>) {
     use TaggerMessage as M;
+    sync_settings(app);
     match msg {
         // Files.
         M::AddFiles => pick_files(app, cx),
@@ -159,6 +168,8 @@ pub(super) fn dispatch(app: &mut AulosApp, msg: TaggerMessage, cx: &mut Context<
 
         // Save / revert.
         M::Save => start_save(app, cx),
+        M::CancelSave => app.session.tagger.cancel_save(),
+        M::CancelLoad => app.session.tagger.cancel_load(),
         M::RevertSelected => app.session.tagger.revert_selected(),
         M::RevertAll => app.session.tagger.revert_all(),
 
@@ -193,10 +204,9 @@ pub(super) fn dispatch(app: &mut AulosApp, msg: TaggerMessage, cx: &mut Context<
             app.session.tagger.select_cluster(&key);
             start_scan(app, cx);
         }
-        M::CancelScan => {
-            work::cancel_scan();
-            app.session.tagger.cancel_scan();
-        }
+        M::CancelScan => app.session.tagger.cancel_scan(),
+        M::CancelSubmit => app.session.tagger.cancel_submit(),
+        M::CancelLookup => app.session.tagger.cancel_lookup(),
         M::SubmitAcoustIds => start_submit(app, cx),
 
         // Page chrome.
@@ -207,6 +217,7 @@ pub(super) fn dispatch(app: &mut AulosApp, msg: TaggerMessage, cx: &mut Context<
 }
 
 fn handle_event(app: &mut AulosApp, event: TaggerEvent, cx: &mut Context<AulosApp>) {
+    sync_settings(app);
     apply_event(app, event, cx);
     cx.notify();
 }
@@ -249,22 +260,12 @@ fn apply_event(app: &mut AulosApp, event: TaggerEvent, cx: &mut Context<AulosApp
         }
         E::SearchFinished { request, result } => app.session.tagger.finish_search(request, result),
         E::ReleaseFetched { request, result } => {
-            app.session
-                .tagger
-                .finish_release(request, result.map(|release| *release));
-            if app
-                .session
-                .tagger
-                .lookup()
-                .is_some_and(|l| l.source == LookupSource::AcoustId)
-            {
-                app.session.tagger.finish_scan_release();
-            }
-            if let Some(request) = app
-                .session
-                .tagger
-                .take_cover_request(app.session.config.config.tagger_use_caa_cover)
-            {
+            let use_cover = app.session.config.config.tagger_use_caa_cover;
+            if let Some(request) = app.session.tagger.finish_release(
+                request,
+                result.map(|release| *release),
+                use_cover,
+            ) {
                 spawn(app, cx, work::cover(request));
             }
         }
@@ -411,21 +412,53 @@ fn start_save(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
 /// to date with the written files.
 fn after_save(app: &mut AulosApp, summary: SaveSummary, cx: &mut Context<AulosApp>) {
     let saved = summary.written.len();
-    if summary.failed == 0 {
+    let unwritten = summary.failed + summary.conflicts + summary.cancelled;
+    if unwritten == 0 {
+        let mut fields: Vec<&str> = summary
+            .altered
+            .iter()
+            .flat_map(|(_, fields)| fields.iter().map(String::as_str))
+            .collect();
+        fields.sort_unstable();
+        fields.dedup();
+        if fields.is_empty() {
+            notice(
+                app,
+                false,
+                aulos_core::fl!("tagger-ui-saved", count = saved),
+            );
+        } else {
+            notice(
+                app,
+                true,
+                aulos_core::fl!("tagger-ui-save-altered", fields = fields.join(", ")),
+            );
+        }
+    } else if summary.cancelled > 0 {
         notice(
             app,
-            false,
-            aulos_core::fl!("tagger-ui-saved", count = saved),
+            true,
+            aulos_core::fl!(
+                "tagger-ui-save-stopped",
+                saved = saved,
+                remaining = unwritten
+            ),
+        );
+    } else if summary.failed == 0 {
+        notice(
+            app,
+            true,
+            aulos_core::fl!(
+                "tagger-ui-save-conflicts",
+                saved = saved,
+                conflicts = summary.conflicts
+            ),
         );
     } else {
         notice(
             app,
             true,
-            aulos_core::fl!(
-                "tagger-ui-save-partial",
-                saved = saved,
-                failed = summary.failed
-            ),
+            aulos_core::fl!("tagger-ui-save-partial", saved = saved, failed = unwritten),
         );
     }
     // Covers of the albums the files left or joined are stale now.

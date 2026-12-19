@@ -505,6 +505,11 @@ tagger-status-modified = Μη αποθηκευμένες αλλαγές
 tagger-status-saving = Αποθήκευση…
 tagger-status-saved = Αποθηκεύτηκε
 tagger-status-error = Δεν ήταν δυνατή η αποθήκευση: { $error }
+tagger-save-cancelled = Η αποθήκευση ακυρώθηκε.
+tagger-cancelled = Ακυρώθηκε.
+tagger-save-changed-on-disk = Το αρχείο άλλαξε στον δίσκο μετά το άνοιγμά του. Φορτώστε το ξανά ή αποθηκεύστε ξανά για να το αντικαταστήσετε.
+tagger-save-readback-failed = Το αρχείο γράφτηκε, αλλά η επανανάγνωσή του για επαλήθευση απέτυχε: { $error }
+tagger-read-only-format = Αυτή η μορφή αρχείου δεν μπορεί να εγγραφεί.
 tagger-assignment = → { $number } { $title } { $score }%
 tagger-unmatched = Δεν υπάρχει αντίστοιχο κομμάτι στην κυκλοφορία
 tagger-acoustid-open = Άνοιγμα αυτού του AcoustID στο acoustid.org
@@ -663,6 +668,12 @@ tagger-field-replaygain-album-peak = Κορυφή άλμπουμ ReplayGain
 tagger-notice-no-audio = Δεν βρέθηκαν αρχεία ήχου σε αυτόν τον φάκελο.
 tagger-notice-no-user-key = Αποθηκεύστε το κλειδί API σας για το AcoustID στις Ρυθμίσεις για να υποβάλετε αποτυπώματα.
 tagger-notice-keyring-failed = Δεν ήταν δυνατή η ανάγνωση του κλειδιού AcoustID από το keyring: { $error }
+tagger-task-failed = Μια εργασία παρασκηνίου απέτυχε: { $error }
+tagger-fingerprint-failed = Η εργασία δημιουργίας αποτυπώματος απέτυχε.
+tagger-scan-no-key = Δεν έχει ρυθμιστεί κλειδί εφαρμογής AcoustID.
+tagger-lookup-bad-release-id = Το «{ $id }» δεν είναι αναγνωριστικό έκδοσης του MusicBrainz.
+tagger-cover-too-large = Το εξώφυλλο είναι μεγαλύτερο από 20 MiB.
+tagger-cover-not-an-image = Το Cover Art Archive απάντησε με κάτι που δεν είναι εικόνα.
 
 language = Γλώσσα
 language-desc = Γλώσσα της διεπαφής. Οι αλλαγές εφαρμόζονται αμέσως.
@@ -1605,6 +1616,9 @@ widgets-column-rating = ΒΑΘΜΟΛΟΓΙΑ
 ## notices
 tagger-ui-add-files-failed = Δεν ήταν δυνατή η προσθήκη των αρχείων: { $error }
 tagger-ui-add-image-failed = Δεν ήταν δυνατή η προσθήκη της εικόνας: { $error }
+tagger-image-unreadable = Δεν ήταν δυνατή η ανάγνωση του { $path }: { $error }
+tagger-image-too-large = Το { $path } είναι πολύ μεγάλο για να χρησιμοποιηθεί ως εικόνα (πάνω από { $mib } MiB).
+tagger-image-unsupported = Το αρχείο δεν είναι υποστηριζόμενη εικόνα.
 tagger-ui-job-failed = Μια εργασία παρασκηνίου σταμάτησε απροσδόκητα. Δοκιμάστε ξανά.
 tagger-ui-scan-unrecognised = Το AcoustID δεν αναγνώρισε αρκετά από αυτά τα αρχεία για να επιλέξει κυκλοφορία.
 tagger-ui-submitted =
@@ -1627,6 +1641,9 @@ tagger-ui-saved =
        *[other] Αποθηκεύτηκαν { $count } αρχεία.
     }
 tagger-ui-save-partial = { $saved } αποθηκεύτηκαν, { $failed } απέτυχαν.
+tagger-ui-save-conflicts = Αποθηκεύτηκαν { $saved }. Τα { $conflicts } άλλαξαν στον δίσκο μετά το άνοιγμα και δεν τροποποιήθηκαν.
+tagger-ui-save-stopped = Η αποθήκευση σταμάτησε: αποθηκεύτηκαν { $saved }, δεν γράφτηκαν { $remaining }.
+tagger-ui-save-altered = Αποθηκεύτηκε, αλλά ορισμένα πεδία αποθηκεύτηκαν διαφορετικά από ό,τι πληκτρολογήθηκαν: { $fields }.
 
 ## file dialogs
 tagger-ui-filter-audio = Αρχεία ήχου

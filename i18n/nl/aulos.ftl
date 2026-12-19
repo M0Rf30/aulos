@@ -505,6 +505,11 @@ tagger-status-modified = Niet-opgeslagen wijzigingen
 tagger-status-saving = Opslaan…
 tagger-status-saved = Opgeslagen
 tagger-status-error = Opslaan mislukt: { $error }
+tagger-save-cancelled = Opslaan geannuleerd.
+tagger-cancelled = Geannuleerd.
+tagger-save-changed-on-disk = Het bestand is na het openen op schijf gewijzigd. Laad het opnieuw of sla opnieuw op om het te overschrijven.
+tagger-save-readback-failed = Het bestand is geschreven, maar het teruglezen ter controle is mislukt: { $error }
+tagger-read-only-format = Dit bestandsformaat kan niet worden geschreven.
 tagger-assignment = → { $number } { $title } { $score }%
 tagger-unmatched = Geen overeenkomend nummer op de release
 tagger-acoustid-open = Deze AcoustID openen op acoustid.org
@@ -663,6 +668,12 @@ tagger-field-replaygain-album-peak = ReplayGain-albumpiek
 tagger-notice-no-audio = In die map zijn geen audiobestanden gevonden.
 tagger-notice-no-user-key = Sla je AcoustID API-sleutel op in de instellingen om vingerafdrukken in te dienen.
 tagger-notice-keyring-failed = Je AcoustID-sleutel kon niet uit de sleutelhanger worden gelezen: { $error }
+tagger-task-failed = Een achtergrondtaak is mislukt: { $error }
+tagger-fingerprint-failed = Het berekenen van de vingerafdruk is mislukt.
+tagger-scan-no-key = Er is geen AcoustID-toepassingssleutel ingesteld.
+tagger-lookup-bad-release-id = “{ $id }” is geen MusicBrainz-release-id.
+tagger-cover-too-large = De albumhoes is groter dan 20 MiB.
+tagger-cover-not-an-image = Het Cover Art Archive antwoordde met iets dat geen afbeelding is.
 
 language = Taal
 language-desc = Taal van de interface. Wijzigingen worden direct toegepast.
@@ -1605,6 +1616,9 @@ widgets-column-rating = BEOORDELING
 ## notices
 tagger-ui-add-files-failed = De bestanden konden niet worden toegevoegd: { $error }
 tagger-ui-add-image-failed = De afbeelding kon niet worden toegevoegd: { $error }
+tagger-image-unreadable = { $path } kon niet worden gelezen: { $error }
+tagger-image-too-large = { $path } is te groot om als afbeelding te gebruiken (meer dan { $mib } MiB).
+tagger-image-unsupported = Het bestand is geen ondersteunde afbeelding.
 tagger-ui-job-failed = Een achtergrondtaak is onverwacht gestopt. Probeer het opnieuw.
 tagger-ui-scan-unrecognised = AcoustID herkende te weinig van deze bestanden om een release te kiezen.
 tagger-ui-submitted =
@@ -1627,6 +1641,9 @@ tagger-ui-saved =
        *[other] { $count } bestanden opgeslagen.
     }
 tagger-ui-save-partial = { $saved } opgeslagen, { $failed } mislukt.
+tagger-ui-save-conflicts = { $saved } opgeslagen. { $conflicts } zijn na het openen op schijf gewijzigd en met rust gelaten.
+tagger-ui-save-stopped = Opslaan gestopt: { $saved } opgeslagen, { $remaining } niet geschreven.
+tagger-ui-save-altered = Opgeslagen, maar sommige velden zijn anders opgeslagen dan ingevoerd: { $fields }.
 
 ## file dialogs
 tagger-ui-filter-audio = Audiobestanden

@@ -538,6 +538,9 @@ pub struct Config {
     /// Prefer the Cover Art Archive front cover when applying a release in
     /// the tag editor.
     pub tagger_use_caa_cover: bool,
+    /// How the tag editor writes files, builds tags from MusicBrainz data and
+    /// picks cover art.
+    pub tagger: crate::tagger::settings::TaggerSettings,
     /// The desktop window's last size and position; `None` until it has
     /// been shown once. Unused on the web and Android.
     pub window: Option<WindowGeometry>,
@@ -643,6 +646,7 @@ impl Default for Config {
             home_online_suggestions: true,
             acoustid_api_key: String::new(),
             tagger_use_caa_cover: true,
+            tagger: crate::tagger::settings::TaggerSettings::default(),
             window: None,
         }
     }
@@ -942,6 +946,7 @@ mod startup_provider_tests {
     fn tagger_defaults_and_acoustid_key_trimming() {
         let mut config = Config::default();
         assert!(config.tagger_use_caa_cover);
+        assert!(config.tagger.verify_after_save && !config.tagger.preserve_timestamps);
         assert_eq!(config.acoustid_key(), None);
         config.acoustid_api_key = "   ".into();
         assert_eq!(config.acoustid_key(), None);

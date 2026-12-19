@@ -13,11 +13,12 @@
 //! (`tagcore::matching::assign_files`).
 
 use super::file::{AcoustIdHit, FileId, TagFile, TrackAssignment};
+use super::lookup::LookupQuery;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 use tagcore::metadata::split_position;
-use tagcore::{Metadata, Release, ReleaseQuery, keys};
+use tagcore::{Metadata, Release, keys};
 
 /// Files below this similarity to every free track stay unmatched.
 const MATCH_THRESHOLD: f32 = 0.35;
@@ -62,23 +63,138 @@ pub fn diff_keys(before: &Metadata, after: &Metadata) -> Vec<String> {
     changed
 }
 
+/// Fields that describe one particular release (or the people credited on
+/// its tracks) rather than the music or the user's own notes.
+const RELEASE_SCOPED: &[&str] = &[
+    keys::ORIGINALDATE,
+    keys::ORIGINALYEAR,
+    keys::DISCSUBTITLE,
+    keys::COMPOSER,
+    keys::LYRICIST,
+    keys::CONDUCTOR,
+    keys::ARRANGER,
+    keys::PRODUCER,
+    keys::ENGINEER,
+    keys::MIXER,
+    keys::REMIXER,
+    keys::LABEL,
+    keys::CATALOGNUMBER,
+    keys::BARCODE,
+    keys::ISRC,
+    keys::ASIN,
+    keys::MEDIA,
+    keys::RELEASECOUNTRY,
+    keys::RELEASESTATUS,
+    keys::RELEASETYPE,
+    keys::SCRIPT,
+    keys::LANGUAGE,
+    keys::COMPILATION,
+    keys::TOTALTRACKS,
+    keys::TOTALDISCS,
+    keys::ARTISTSORT,
+    keys::ALBUMARTISTSORT,
+    keys::ALBUMSORT,
+    keys::TITLESORT,
+    keys::COMPOSERSORT,
+];
+
+/// Whether `key` is a field of the release that was tagged before.
+fn is_release_scoped(key: &str) -> bool {
+    RELEASE_SCOPED.contains(&key)
+        || key.starts_with("musicbrainz_") && key != keys::MUSICBRAINZ_RECORDINGID
+        || key.starts_with("performer:")
+}
+
+/// `existing` without the fields of the release it was tagged from (see
+/// [`RELEASE_SCOPED`]), except `preserved` ones. Without this, a barcode,
+/// label or performer credit of the old release would sit next to the new
+/// release's ids.
+#[must_use]
+pub fn without_release_tags(existing: &Metadata, preserved: &[String]) -> Metadata {
+    let mut tags = existing.clone();
+    let stale: Vec<String> = existing
+        .visible_keys()
+        .filter(|k| is_release_scoped(k) && !preserved.iter().any(|p| p == k))
+        .map(str::to_owned)
+        .collect();
+    for key in stale {
+        tags.set_all(&key, std::iter::empty::<String>());
+    }
+    tags
+}
+
 /// A file's tags after taking track `assignment` of `release`, starting
-/// from `baseline`. An AcoustID hit adds its `acoustid_id`.
+/// from `baseline`: the old release's fields are dropped, the track's are
+/// laid over what is left, and the `preserved` fields keep the file's value.
+/// An AcoustID hit adds its `acoustid_id`.
 #[must_use]
 pub fn tags_for(
     baseline: &Metadata,
     release: &Release,
     assignment: &TrackAssignment,
     acoustid: Option<&AcoustIdHit>,
+    preserved: &[String],
 ) -> Metadata {
     let mut tags = match release.tracks.get(assignment.track) {
-        Some(track) => overlay(baseline, &track.metadata),
+        Some(track) => overlay(&without_release_tags(baseline, preserved), &track.metadata),
         None => baseline.clone(),
     };
+    for key in preserved {
+        let kept = baseline.get_all(key);
+        if !kept.is_empty() {
+            tags.set_all(key, kept.iter().cloned());
+        }
+    }
     if let Some(hit) = acoustid {
         tags.set(keys::ACOUSTID_ID, hit.acoustid.as_str());
     }
     tags
+}
+
+/// What the user changed by hand since `applied`: the fields whose value
+/// differs (an empty list meaning "removed"), and the pictures when they
+/// differ. [`reapply`] puts those changes back on a fresh release.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ManualEdits {
+    fields: Vec<(String, Vec<String>)>,
+    images: Option<Vec<tagcore::CoverImage>>,
+}
+
+impl ManualEdits {
+    /// The edits that turn `applied` into `current`.
+    #[must_use]
+    pub fn between(applied: &Metadata, current: &Metadata) -> Self {
+        let rating = (applied.get_all(super::edit::RATING) != current.get_all(super::edit::RATING))
+            .then(|| super::edit::RATING.to_owned());
+        Self {
+            fields: diff_keys(applied, current)
+                .into_iter()
+                .chain(rating)
+                .map(|key| {
+                    let values = current.get_all(&key).to_vec();
+                    (key, values)
+                })
+                .collect(),
+            images: (applied.images != current.images).then(|| current.images.clone()),
+        }
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.fields.is_empty() && self.images.is_none()
+    }
+
+    /// `tags` with these edits made again.
+    #[must_use]
+    pub fn reapply(&self, mut tags: Metadata) -> Metadata {
+        for (key, values) in &self.fields {
+            tags.set_all(key, values.iter().cloned());
+        }
+        if let Some(images) = &self.images {
+            tags.images.clone_from(images);
+        }
+        tags
+    }
 }
 
 /// How the files of a lookup line up with a release.
@@ -278,12 +394,40 @@ fn most_common(values: impl Iterator<Item = String>) -> Option<String> {
         .map(|(_, value, _)| value)
 }
 
-/// What to search MusicBrainz for to find the release of `files`: the most
-/// common album artist (or artist) and album of their on-disk tags, and the
-/// track count when they say how many tracks the release has (single-disc
-/// only: `totaltracks` counts one disc).
+/// The most common value of `key` in the files' on-disk tags.
+fn common(files: &[&TagFile], key: &str) -> Option<String> {
+    most_common(
+        files
+            .iter()
+            .filter_map(|f| f.original.get(key).map(str::to_owned)),
+    )
+}
+
+/// What the files say about their release, for scoring search candidates:
+/// album, artist and date.
 #[must_use]
-pub fn lookup_query(files: &[&TagFile]) -> ReleaseQuery {
+pub fn cluster_metadata(files: &[&TagFile], query: &LookupQuery) -> Metadata {
+    let mut cluster = Metadata::new();
+    if !query.album.trim().is_empty() {
+        cluster.set(keys::ALBUM, query.album.trim());
+    }
+    if !query.artist.trim().is_empty() {
+        cluster.set(keys::ALBUMARTIST, query.artist.trim());
+    }
+    if let Some(date) = common(files, keys::DATE) {
+        cluster.set(keys::DATE, date);
+    }
+    cluster
+}
+
+/// What to search MusicBrainz for to find the release of `files`: the most
+/// common album artist (or artist) and album of their on-disk tags, the
+/// track count when they say how many tracks the release has (single-disc
+/// only: `totaltracks` counts one disc), the identifiers they carry
+/// (release id, barcode, catalogue number) and, for a lone track with no
+/// album, its title.
+#[must_use]
+pub fn lookup_query(files: &[&TagFile]) -> LookupQuery {
     let artist = most_common(files.iter().filter_map(|f| {
         f.original
             .get(keys::ALBUMARTIST)
@@ -316,10 +460,30 @@ pub fn lookup_query(files: &[&TagFile]) -> ReleaseQuery {
             .max()
             .filter(|&n| n > 0)
     };
-    ReleaseQuery {
+    let release_id = most_common(files.iter().filter_map(|f| {
+        f.original
+            .get_all(keys::MUSICBRAINZ_ALBUMID)
+            .iter()
+            .find(|id| tagcore::mb::is_mbid(id))
+            .cloned()
+    }))
+    .unwrap_or_default();
+    let title = match files {
+        [only] if album.is_empty() => only
+            .original
+            .get(keys::TITLE)
+            .map(str::to_owned)
+            .unwrap_or_default(),
+        _ => String::new(),
+    };
+    LookupQuery {
         artist,
         album,
         tracks,
+        title,
+        release_id,
+        barcode: common(files, keys::BARCODE).unwrap_or_default(),
+        catalog_number: common(files, keys::CATALOGNUMBER).unwrap_or_default(),
     }
 }
 
@@ -519,7 +683,7 @@ mod tests {
             acoustid: "11111111-2222-3333-4444-555555555555".into(),
             recording_ids: vec![],
         };
-        let tags = tags_for(&baseline, &release, assignment, Some(&hit));
+        let tags = tags_for(&baseline, &release, assignment, Some(&hit), &[]);
         assert_eq!(tags.get(keys::TITLE), Some("Bad Kingdom"));
         assert_eq!(tags.get(keys::DISCNUMBER), Some("1"));
         assert_eq!(tags.get(keys::TOTALDISCS), Some("2"));

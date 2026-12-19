@@ -505,6 +505,11 @@ tagger-status-modified = Osparade ändringar
 tagger-status-saving = Sparar…
 tagger-status-saved = Sparad
 tagger-status-error = Kunde inte spara: { $error }
+tagger-save-cancelled = Sparandet avbröts.
+tagger-cancelled = Avbrutet.
+tagger-save-changed-on-disk = Filen ändrades på disken efter att den öppnades. Läs in den igen eller spara igen för att skriva över den.
+tagger-save-readback-failed = Filen skrevs, men det gick inte att läsa tillbaka den för kontroll: { $error }
+tagger-read-only-format = Det här filformatet kan inte skrivas.
 tagger-assignment = → { $number } { $title } { $score }%
 tagger-unmatched = Inget matchande spår på utgåvan
 tagger-acoustid-open = Öppna det här AcoustID på acoustid.org
@@ -663,6 +668,12 @@ tagger-field-replaygain-album-peak = ReplayGain albumtopp
 tagger-notice-no-audio = Inga ljudfiler hittades i den mappen.
 tagger-notice-no-user-key = Spara din AcoustID API-nyckel i Inställningar för att skicka in fingeravtryck.
 tagger-notice-keyring-failed = Kunde inte läsa din AcoustID-nyckel från nyckelringen: { $error }
+tagger-task-failed = En bakgrundsuppgift misslyckades: { $error }
+tagger-fingerprint-failed = Det gick inte att beräkna fingeravtrycket.
+tagger-scan-no-key = Ingen AcoustID-programnyckel är konfigurerad.
+tagger-lookup-bad-release-id = ”{ $id }” är inget MusicBrainz-utgivnings-id.
+tagger-cover-too-large = Omslaget är större än 20 MiB.
+tagger-cover-not-an-image = Cover Art Archive svarade med något som inte är en bild.
 
 language = Språk
 language-desc = Gränssnittets språk. Ändringar tillämpas direkt.
@@ -1605,6 +1616,9 @@ widgets-column-rating = BETYG
 ## notices
 tagger-ui-add-files-failed = Kunde inte lägga till filerna: { $error }
 tagger-ui-add-image-failed = Kunde inte lägga till bilden: { $error }
+tagger-image-unreadable = Det gick inte att läsa { $path }: { $error }
+tagger-image-too-large = { $path } är för stor för att användas som bild (över { $mib } MiB).
+tagger-image-unsupported = Filen är ingen bild som stöds.
 tagger-ui-job-failed = En bakgrundsuppgift stoppades oväntat. Försök igen.
 tagger-ui-scan-unrecognised = AcoustID kände inte igen tillräckligt många av de här filerna för att välja en utgåva.
 tagger-ui-submitted =
@@ -1627,6 +1641,9 @@ tagger-ui-saved =
        *[other] { $count } filer sparades.
     }
 tagger-ui-save-partial = { $saved } sparade, { $failed } misslyckades.
+tagger-ui-save-conflicts = { $saved } sparade. { $conflicts } ändrades på disken efter att de öppnats och lämnades orörda.
+tagger-ui-save-stopped = Sparandet stoppades: { $saved } sparade, { $remaining } inte skrivna.
+tagger-ui-save-altered = Sparat, men vissa fält lagrades annorlunda än de skrevs in: { $fields }.
 
 ## file dialogs
 tagger-ui-filter-audio = Ljudfiler

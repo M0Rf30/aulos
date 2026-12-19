@@ -505,6 +505,11 @@ tagger-status-modified = Alterações não salvas
 tagger-status-saving = Salvando…
 tagger-status-saved = Salvo
 tagger-status-error = Não foi possível salvar: { $error }
+tagger-save-cancelled = Salvamento cancelado.
+tagger-cancelled = Cancelado.
+tagger-save-changed-on-disk = O arquivo foi alterado no disco depois de aberto. Recarregue-o ou salve novamente para sobrescrevê-lo.
+tagger-save-readback-failed = O arquivo foi gravado, mas a releitura para verificá-lo falhou: { $error }
+tagger-read-only-format = Este formato de arquivo não pode ser gravado.
 tagger-assignment = → { $number } { $title } { $score }%
 tagger-unmatched = Nenhuma faixa correspondente no lançamento
 tagger-acoustid-open = Abrir este AcoustID em acoustid.org
@@ -663,6 +668,12 @@ tagger-field-replaygain-album-peak = Pico do álbum (ReplayGain)
 tagger-notice-no-audio = Nenhum arquivo de áudio foi encontrado nessa pasta.
 tagger-notice-no-user-key = Salve sua chave de API do AcoustID em Configurações para enviar impressões digitais.
 tagger-notice-keyring-failed = Não foi possível ler sua chave do AcoustID no chaveiro: { $error }
+tagger-task-failed = Uma tarefa em segundo plano falhou: { $error }
+tagger-fingerprint-failed = Falha ao calcular a impressão digital.
+tagger-scan-no-key = Nenhuma chave de aplicativo do AcoustID está configurada.
+tagger-lookup-bad-release-id = “{ $id }” não é um id de lançamento do MusicBrainz.
+tagger-cover-too-large = A capa tem mais de 20 MiB.
+tagger-cover-not-an-image = O Cover Art Archive respondeu com algo que não é uma imagem.
 
 language = Idioma
 language-desc = Idioma da interface. As alterações são aplicadas imediatamente.
@@ -1607,6 +1618,9 @@ widgets-column-rating = AVALIAÇÃO
 ## notices
 tagger-ui-add-files-failed = Não foi possível adicionar os arquivos: { $error }
 tagger-ui-add-image-failed = Não foi possível adicionar a imagem: { $error }
+tagger-image-unreadable = Não foi possível ler { $path }: { $error }
+tagger-image-too-large = { $path } é grande demais para ser usado como imagem (mais de { $mib } MiB).
+tagger-image-unsupported = O arquivo não é uma imagem compatível.
 tagger-ui-job-failed = Uma tarefa em segundo plano parou inesperadamente. Tente novamente.
 tagger-ui-scan-unrecognised = O AcoustID não reconheceu arquivos suficientes para escolher um lançamento.
 tagger-ui-submitted =
@@ -1629,6 +1643,9 @@ tagger-ui-saved =
        *[other] { $count } arquivos salvos.
     }
 tagger-ui-save-partial = { $saved } salvos, { $failed } com falha.
+tagger-ui-save-conflicts = { $saved } salvos. { $conflicts } foram alterados no disco desde que foram abertos e não foram tocados.
+tagger-ui-save-stopped = Salvamento interrompido: { $saved } salvos, { $remaining } não gravados.
+tagger-ui-save-altered = Salvo, mas alguns campos foram armazenados de forma diferente do digitado: { $fields }.
 
 ## file dialogs
 tagger-ui-filter-audio = Arquivos de áudio

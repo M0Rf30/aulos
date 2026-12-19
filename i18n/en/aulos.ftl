@@ -505,6 +505,11 @@ tagger-status-modified = Unsaved changes
 tagger-status-saving = Saving…
 tagger-status-saved = Saved
 tagger-status-error = Could not save: { $error }
+tagger-save-cancelled = Save cancelled.
+tagger-cancelled = Cancelled.
+tagger-save-changed-on-disk = The file changed on disk after it was opened. Reload it, or save again to overwrite it.
+tagger-save-readback-failed = The file was written, but reading it back to verify it failed: { $error }
+tagger-read-only-format = This file format can't be written.
 tagger-assignment = → { $number } { $title } { $score }%
 tagger-unmatched = No matching track on the release
 tagger-acoustid-open = Open this AcoustID on acoustid.org
@@ -663,6 +668,12 @@ tagger-field-replaygain-album-peak = ReplayGain album peak
 tagger-notice-no-audio = No audio files were found in that folder.
 tagger-notice-no-user-key = Save your AcoustID API key in Settings to submit fingerprints.
 tagger-notice-keyring-failed = Couldn't read your AcoustID key from the keyring: { $error }
+tagger-task-failed = A background task failed: { $error }
+tagger-fingerprint-failed = The fingerprinting task failed.
+tagger-scan-no-key = No AcoustID application key is configured.
+tagger-lookup-bad-release-id = “{ $id }” is not a MusicBrainz release id.
+tagger-cover-too-large = The cover art is larger than 20 MiB.
+tagger-cover-not-an-image = The Cover Art Archive answered with something that is not an image.
 
 language = Language
 language-desc = Language of the interface. Changes apply immediately.
@@ -1605,6 +1616,9 @@ widgets-column-rating = RATING
 ## notices
 tagger-ui-add-files-failed = Couldn't add the files: { $error }
 tagger-ui-add-image-failed = Couldn't add the image: { $error }
+tagger-image-unreadable = Could not read { $path }: { $error }
+tagger-image-too-large = { $path } is too large to use as a picture (over { $mib } MiB).
+tagger-image-unsupported = The file is not a supported image.
 tagger-ui-job-failed = A background task stopped unexpectedly. Try again.
 tagger-ui-scan-unrecognised = AcoustID didn't recognise enough of these files to pick a release.
 tagger-ui-submitted =
@@ -1627,6 +1641,9 @@ tagger-ui-saved =
        *[other] Saved { $count } files.
     }
 tagger-ui-save-partial = { $saved } saved, { $failed } failed.
+tagger-ui-save-conflicts = { $saved } saved. { $conflicts } changed on disk since they were opened and were left alone.
+tagger-ui-save-stopped = Save stopped: { $saved } saved, { $remaining } not written.
+tagger-ui-save-altered = Saved, but some fields were stored differently than typed: { $fields }.
 
 ## file dialogs
 tagger-ui-filter-audio = Audio files

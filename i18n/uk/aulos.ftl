@@ -579,6 +579,11 @@ tagger-status-modified = Незбережені зміни
 tagger-status-saving = Збереження…
 tagger-status-saved = Збережено
 tagger-status-error = Не вдалося зберегти: { $error }
+tagger-save-cancelled = Збереження скасовано.
+tagger-cancelled = Скасовано.
+tagger-save-changed-on-disk = Файл змінився на диску після відкриття. Перезавантажте його або збережіть ще раз, щоб перезаписати.
+tagger-save-readback-failed = Файл записано, але не вдалося прочитати його назад для перевірки: { $error }
+tagger-read-only-format = Цей формат файлу не можна записати.
 tagger-assignment = → { $number } { $title } { $score }%
 tagger-unmatched = У релізі немає відповідної композиції
 tagger-acoustid-open = Відкрити цей AcoustID на acoustid.org
@@ -745,6 +750,12 @@ tagger-field-replaygain-album-peak = ReplayGain альбому (пік)
 tagger-notice-no-audio = У цій теці не знайдено аудіофайлів.
 tagger-notice-no-user-key = Збережіть свій ключ API AcoustID у налаштуваннях, щоб надсилати відбитки.
 tagger-notice-keyring-failed = Не вдалося прочитати ваш ключ AcoustID зі сховища ключів: { $error }
+tagger-task-failed = Фонове завдання завершилося помилкою: { $error }
+tagger-fingerprint-failed = Не вдалося обчислити відбиток.
+tagger-scan-no-key = Ключ застосунку AcoustID не налаштовано.
+tagger-lookup-bad-release-id = «{ $id }» не є ідентифікатором випуску MusicBrainz.
+tagger-cover-too-large = Обкладинка більша за 20 МіБ.
+tagger-cover-not-an-image = Cover Art Archive відповів чимось, що не є зображенням.
 
 language = Мова
 language-desc = Мова інтерфейсу. Зміни застосовуються негайно.
@@ -1751,6 +1762,9 @@ widgets-column-rating = ОЦІНКА
 ## notices
 tagger-ui-add-files-failed = Не вдалося додати файли: { $error }
 tagger-ui-add-image-failed = Не вдалося додати зображення: { $error }
+tagger-image-unreadable = Не вдалося прочитати { $path }: { $error }
+tagger-image-too-large = Файл { $path } завеликий для зображення (понад { $mib } МіБ).
+tagger-image-unsupported = Файл не є підтримуваним зображенням.
 tagger-ui-job-failed = Фонове завдання неочікувано зупинилося. Спробуйте ще раз.
 tagger-ui-scan-unrecognised = AcoustID не розпізнав достатньо цих файлів, щоб вибрати реліз.
 tagger-ui-submitted =
@@ -1777,6 +1791,9 @@ tagger-ui-saved =
        *[other] Збережено { $count } файлу.
     }
 tagger-ui-save-partial = Збережено: { $saved }, помилок: { $failed }.
+tagger-ui-save-conflicts = Збережено: { $saved }. Файли, що змінилися на диску після відкриття ({ $conflicts }), не чіпали.
+tagger-ui-save-stopped = Збереження зупинено: збережено { $saved }, не записано { $remaining }.
+tagger-ui-save-altered = Збережено, але деякі поля записано інакше, ніж було введено: { $fields }.
 
 ## file dialogs
 tagger-ui-filter-audio = Аудіофайли

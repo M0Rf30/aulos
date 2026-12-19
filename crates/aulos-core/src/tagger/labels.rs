@@ -266,7 +266,7 @@ mod tests {
 
     #[test]
     fn picture_choices_append_a_kind_the_editor_does_not_offer() {
-        let (names, selected) = picture_kind_choices(ImageType::Obi);
+        let (names, selected) = picture_kind_choices(ImageType::Unknown);
         assert_eq!(names.len(), super::super::edit::PICTURE_KINDS.len() + 1);
         assert_eq!(selected, Some(names.len() - 1));
     }
