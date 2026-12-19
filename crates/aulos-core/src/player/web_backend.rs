@@ -45,7 +45,7 @@ use super::PlaybackState;
 use super::backend::{PlaybackBackend, PlaybackEvent, PlayerError, extension_hint};
 use super::eq_source::{EqController, NUM_BANDS, new_shared_coeffs};
 use super::equalizer::BAND_FREQUENCIES;
-use super::gain::replay_gain_linear;
+use super::gain::{self, replay_gain_linear};
 #[cfg(feature = "visualizer")]
 use super::pcm::PcmBuffer;
 #[cfg(feature = "visualizer")]
@@ -551,6 +551,11 @@ impl Feeder {
         if self.gain != 1.0 {
             for sample in &mut out {
                 *sample *= self.gain;
+            }
+            if self.gain > 1.0 {
+                // The EQ and the volume come after this in the graph; a
+                // ReplayGain boost must not clip before them.
+                gain::soft_limit_buffer(&mut out);
             }
         }
         Ok(out)

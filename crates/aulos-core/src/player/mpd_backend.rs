@@ -39,6 +39,12 @@ mod web {
             match self.0 {}
         }
 
+        /// The session's stand-in for an MPD client in the browser
+        /// (`session::mpd::Client`).
+        pub fn client(&self) {
+            match self.0 {}
+        }
+
         pub fn update_status(
             &mut self,
             _position: Duration,
