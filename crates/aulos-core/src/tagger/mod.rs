@@ -49,6 +49,7 @@ pub use state::{
     SubmitJob, SubmitResult, SubmitStart, TaggerState,
 };
 pub use tagcore::keys;
+pub use tagcore::{ImageType, settings::MetadataSettings};
 
 use crate::library::Track;
 
