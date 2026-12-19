@@ -108,9 +108,7 @@ pub(super) fn run_dsd(
                 Ok(()) => {
                     // Raw DSD starts at the packet boundary the seek landed
                     // on, not at the requested time.
-                    let landed = decoder
-                        .landed_position()
-                        .unwrap_or_else(|| pos.as_secs_f64());
+                    let landed = decoder.landed_position().unwrap_or(pos.as_secs_f64());
                     total_bytes = (landed * bytes_per_second as f64) as u64;
                     ctx.status.position_nanos.store(
                         units_to_nanos(total_bytes, bytes_per_second),
