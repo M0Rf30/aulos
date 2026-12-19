@@ -33,20 +33,11 @@ use std::sync::Arc;
 use std::time::Duration;
 use web_time::Instant;
 
-/// A track is scrobbled to Subsonic after half its length or this long,
-/// whichever comes first.
-const SCROBBLE_MAX_THRESHOLD: Duration = Duration::from_secs(240);
-
 /// How far the seek shortcuts jump.
 pub const SEEK_STEP: Duration = Duration::from_secs(5);
 
 /// Volume change of one volume-up/down shortcut press.
 pub const VOLUME_STEP: f32 = 0.05;
-
-/// Playback time after which a Subsonic play counts as a scrobble.
-fn scrobble_threshold(duration: Duration) -> Duration {
-    (duration / 2).min(SCROBBLE_MAX_THRESHOLD)
-}
 
 /// The seek-bar fraction an MPRIS `Seek` (`relative`, an offset from
 /// `position`) or `SetPosition` (absolute) request names; `None` when the
@@ -865,63 +856,40 @@ impl Session {
     }
 
     /// Scrobbling for the current track: the multi-service scrobblers
-    /// (ListenBrainz / Last.fm / Libre.fm) while playing, and the Subsonic
-    /// server's own "now playing" (once per track) and scrobble (at 50% of
-    /// the duration or 4 minutes, whichever comes first).
+    /// (ListenBrainz / Last.fm / Libre.fm) while playing, and, for a track
+    /// from a Subsonic server, that server's own "now playing" and scrobble,
+    /// which follow the same play-time rules.
     fn handle_scrobble(&mut self, track: Track) -> Effect<PlaybackEvent> {
-        // A restored track has not started: nothing to report to a server.
-        if self.playback.is_parked() {
+        // A restored track has not started, a paused one is not being heard.
+        if self.playback.is_parked() || !self.playback.is_playing() {
             return Effect::none();
         }
-        if self.playback.is_playing() {
-            self.playback
-                .scrobble
-                .on_playback(&track, self.playback.position);
-        }
-        self.scrobble_to_subsonic(&track)
-    }
-
-    /// The Subsonic half of [`Self::handle_scrobble`]: the server's own
-    /// "now playing" and scrobble, when `track` comes from a Subsonic server.
-    fn scrobble_to_subsonic(&mut self, track: &Track) -> Effect<PlaybackEvent> {
-        let Some(provider) = self
+        let provider = self
             .providers
             .subsonic_providers
             .iter()
             .find(|p| p.id() == &*track.provider_id)
-            .cloned()
-        else {
+            .cloned();
+        let play =
+            self.playback
+                .scrobble
+                .on_playback(&track, self.playback.position, provider.is_some());
+        let Some(provider) = provider else {
             return Effect::none();
         };
-
+        if !play.now_playing && play.scrobble_at.is_none() {
+            return Effect::none();
+        }
         // The Subsonic song ID is stored in track.path (set by child_to_track).
         let song_id = track.path.to_string_lossy().to_string();
-
-        let now_playing = if self.playback.scrobble_now_playing_sent {
-            false
-        } else {
-            self.playback.scrobble_now_playing_sent = true;
-            true
-        };
-
-        let mut scrobble = false;
-        if !self.playback.scrobble_sent {
-            let threshold = scrobble_threshold(track.duration);
-            if self.playback.position >= threshold && threshold > Duration::ZERO {
-                self.playback.scrobble_sent = true;
-                scrobble = true;
-            }
-        }
-
-        if !now_playing && !scrobble {
-            return Effect::none();
-        }
         Effect::future(async move {
-            if now_playing {
+            if play.now_playing {
                 provider.now_playing(&song_id).await;
             }
-            if scrobble {
-                provider.scrobble(&song_id).await;
+            if let Some(started) = play.scrobble_at {
+                provider
+                    .scrobble(&song_id, started.saturating_mul(1000))
+                    .await;
             }
             PlaybackEvent::ServerScrobbled
         })
@@ -980,9 +948,18 @@ impl Session {
                 }
                 PlaybackUpdate::effect(self.publish_mpris())
             }
-            PlaybackEvent::Lyrics(lyrics) => {
-                self.playback.lyrics_loading = false;
-                self.playback.lyrics = lyrics;
+            PlaybackEvent::Lyrics { source_uri, lyrics } => {
+                // Only for the track still playing: a late answer about the
+                // previous one would show its words.
+                if self
+                    .playback
+                    .current_track
+                    .as_ref()
+                    .is_some_and(|t| t.source_uri == source_uri)
+                {
+                    self.playback.lyrics_loading = false;
+                    self.playback.lyrics = lyrics;
+                }
                 PlaybackUpdate::none()
             }
             PlaybackEvent::FilesRead { seq, tracks } => {
@@ -1530,14 +1507,6 @@ mod tests {
 
     fn secs(s: u64) -> Duration {
         Duration::from_secs(s)
-    }
-
-    #[test]
-    fn scrobble_threshold_is_half_the_track_capped_at_four_minutes() {
-        assert_eq!(scrobble_threshold(secs(100)), secs(50));
-        assert_eq!(scrobble_threshold(secs(480)), secs(240));
-        assert_eq!(scrobble_threshold(secs(3600)), secs(240));
-        assert_eq!(scrobble_threshold(Duration::ZERO), Duration::ZERO);
     }
 
     #[test]

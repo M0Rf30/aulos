@@ -731,6 +731,7 @@ dependencies = [
  "send_wrapper",
  "serde",
  "serde_json",
+ "socket2",
  "souvlaki",
  "sqlite-wasm-rs",
  "symphonia",

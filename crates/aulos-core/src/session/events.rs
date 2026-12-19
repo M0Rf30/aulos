@@ -166,6 +166,8 @@ pub enum SessionNotice {
         reason: String,
         unauthorized: bool,
     },
+    /// A Subsonic server accepted the request to rescan its music folders.
+    SubsonicScanStarted(String),
     /// Playlist files were imported, one summary per file.
     PlaylistsImported(Vec<ImportSummary>),
     /// Importing playlist files failed.

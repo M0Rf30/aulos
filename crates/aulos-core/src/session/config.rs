@@ -84,11 +84,13 @@ impl ConfigState {
         let credentials = needs_credential_check(&self.config).then(|| {
             let mpd_servers = self.config.mpd_servers.clone();
             let subsonic_servers = self.config.subsonic_servers.clone();
+            let soulseek_servers = self.config.soulseek_servers.clone();
             Effect::future(async move {
                 let updates = crate::task::spawn_blocking(move || {
                     run_credential_check(
                         &mpd_servers,
                         &subsonic_servers,
+                        &soulseek_servers,
                         crate::credentials::is_keyring_available,
                         crate::credentials::retrieve_password,
                         crate::credentials::store_password,
@@ -119,7 +121,9 @@ impl ConfigState {
                 if key.is_empty() {
                     crate::credentials::delete_password(entry).map(|()| false)
                 } else {
-                    crate::credentials::store_password(entry, &key).map(|()| true)
+                    crate::online::acoustid::validate_key(&key)?;
+                    crate::credentials::store_required_secret("AcoustID key", entry, &key)
+                        .map(|()| true)
                 }
             },
             ConfigEvent::AcoustidKeyStored,
@@ -138,7 +142,7 @@ impl ConfigState {
             ConfigEvent::AcoustidKeyStored(Ok(stored)) => self.acoustid_key_stored = Some(stored),
             ConfigEvent::AcoustidKeyStored(Err(e)) => {
                 tracing::warn!("AcoustID key keyring access failed: {e}");
-                self.acoustid_key_stored = None;
+                self.acoustid_key_stored = Some(false);
             }
         }
     }

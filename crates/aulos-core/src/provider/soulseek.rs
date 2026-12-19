@@ -89,7 +89,7 @@ pub fn stream_source(track: &Track) -> TrackSource {
 }
 
 fn open_stream(endpoint: &Endpoint, request: &StreamRequest) -> Result<StreamInfo, String> {
-    let mut call = crate::http::blocking_client()
+    let mut call = crate::http::blocking_stream()
         .post(format!("{}{API_PREFIX}/streams", endpoint.base))
         // Runs on the player's thread: an unreachable daemon must not stall playback.
         .timeout(STREAM_OPEN_TIMEOUT)

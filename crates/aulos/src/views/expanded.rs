@@ -629,7 +629,8 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
         state.online_asked = false;
         state.scroll_target = None;
         if app.session.playback.lyrics.is_none() {
-            app.session.playback.load_embedded_lyrics();
+            let effect = app.session.load_lyrics();
+            app.run(effect, cx);
         }
     }
 

@@ -4,11 +4,21 @@
 //! ListenBrainz backend (`/1/submit-listens`, user-token auth).
 
 use super::{
-    CLIENT_NAME, ScrobbleError, ScrobbleTrack, Scrobbler, Service, http_client, net_error,
+    CLIENT_NAME, ScrobbleError, ScrobbleTrack, Scrobbler, Service, net_error, requested_wait,
+    with_requested_wait,
 };
 use serde_json::{Value, json};
 
 pub const DEFAULT_BASE_URL: &str = "https://api.listenbrainz.org";
+
+/// The ListenBrainz server to talk to: the configured one (a self-hosted
+/// instance) without a trailing slash, or listenbrainz.org when none is set.
+pub fn base_url_or_default(configured: &str) -> String {
+    match configured.trim().trim_end_matches('/') {
+        "" => DEFAULT_BASE_URL.to_string(),
+        url => url.to_string(),
+    }
+}
 
 /// ListenBrainz accepts up to 1000 listens per request; stay well below.
 pub const MAX_BATCH: usize = 100;
@@ -28,16 +38,17 @@ impl ListenBrainz {
     }
 
     fn submit_payload(&self, body: &Value) -> Result<(), ScrobbleError> {
-        let resp = http_client()
+        let resp = crate::http::blocking_service()
             .post(format!("{}/1/submit-listens", self.base_url))
             .header("Authorization", format!("Token {}", self.token))
             .json(body)
             .send()
             .map_err(net_error)?;
         let status = resp.status().as_u16();
+        let wait = requested_wait(resp.headers());
         let text =
             crate::online::read_capped_text(resp, crate::online::API_MAX_BYTES).unwrap_or_default();
-        classify_response(status, &text)
+        classify_response(status, &text).map_err(|e| with_requested_wait(e, wait))
     }
 }
 
@@ -53,6 +64,16 @@ pub fn track_metadata(t: &ScrobbleTrack) -> Value {
     }
     if t.track_number > 0 {
         info["tracknumber"] = json!(t.track_number);
+    }
+    // MusicBrainz ids let ListenBrainz match the listen exactly.
+    if !t.recording_mbid.is_empty() {
+        info["recording_mbid"] = json!(t.recording_mbid);
+    }
+    if !t.release_mbid.is_empty() {
+        info["release_mbid"] = json!(t.release_mbid);
+    }
+    if !t.artist_mbids.is_empty() {
+        info["artist_mbids"] = json!(t.artist_mbids);
     }
     let mut meta = json!({
         "artist_name": t.artist,
@@ -103,7 +124,10 @@ pub fn classify_response(status: u16, body: &str) -> Result<(), ScrobbleError> {
         .unwrap_or_else(|| format!("HTTP {status}"));
     match status {
         401 | 403 => Err(ScrobbleError::Auth(detail)),
-        429 | 500..=599 => Err(ScrobbleError::Transient(detail)),
+        // 408: the request timed out on the way, the same listens may pass
+        // next time. (413 stays a refusal: the batch is retried listen by
+        // listen, which fits.)
+        408 | 429 | 500..=599 => Err(ScrobbleError::Transient(detail)),
         400..=499 => Err(ScrobbleError::Rejected(detail)),
         _ => Err(ScrobbleError::Transient(detail)),
     }
@@ -111,15 +135,16 @@ pub fn classify_response(status: u16, body: &str) -> Result<(), ScrobbleError> {
 
 /// Validate a user token; returns the ListenBrainz user name.
 pub fn validate_token(base_url: &str, token: &str) -> Result<String, ScrobbleError> {
-    let resp = http_client()
+    let resp = crate::http::blocking_service()
         .get(format!("{base_url}/1/validate-token"))
         .header("Authorization", format!("Token {token}"))
         .send()
         .map_err(net_error)?;
     let status = resp.status().as_u16();
+    let wait = requested_wait(resp.headers());
     let body = crate::online::read_capped_text(resp, crate::online::API_MAX_BYTES)
         .map_err(super::ScrobbleError::Transient)?;
-    parse_validate_response(status, &body)
+    parse_validate_response(status, &body).map_err(|e| with_requested_wait(e, wait))
 }
 
 pub fn parse_validate_response(status: u16, body: &str) -> Result<String, ScrobbleError> {
@@ -168,10 +193,10 @@ mod tests {
             artist: "Artist".into(),
             title: title.into(),
             album: "Album".into(),
-            album_artist: String::new(),
             duration_secs: 200,
             track_number: 2,
             timestamp: ts,
+            ..ScrobbleTrack::default()
         }
     }
 
@@ -216,7 +241,38 @@ mod tests {
     }
 
     #[test]
+    fn the_configured_server_replaces_the_default() {
+        assert_eq!(base_url_or_default(""), DEFAULT_BASE_URL);
+        assert_eq!(base_url_or_default("  "), DEFAULT_BASE_URL);
+        assert_eq!(
+            base_url_or_default(" https://lb.example.org/ "),
+            "https://lb.example.org"
+        );
+    }
+
+    #[test]
+    fn musicbrainz_ids_ride_along_when_known() {
+        let mut tr = t("Song", 1);
+        assert!(
+            track_metadata(&tr)["additional_info"]
+                .get("recording_mbid")
+                .is_none()
+        );
+        tr.recording_mbid = "rec".into();
+        tr.release_mbid = "rel".into();
+        tr.artist_mbids = vec!["a1".into(), "a2".into()];
+        let info = &track_metadata(&tr)["additional_info"];
+        assert_eq!(info["recording_mbid"], "rec");
+        assert_eq!(info["release_mbid"], "rel");
+        assert_eq!(info["artist_mbids"][1], "a2");
+    }
+
+    #[test]
     fn response_classification() {
+        assert!(matches!(
+            classify_response(408, ""),
+            Err(ScrobbleError::Transient(_))
+        ));
         assert!(classify_response(200, "{}").is_ok());
         assert!(matches!(
             classify_response(401, r#"{"error":"Invalid authorization token."}"#),

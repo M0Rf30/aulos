@@ -120,6 +120,9 @@ hound = "3.5"
 tokio = { workspace = true, features = ["full"] }
 cpal = "0.18"
 mpd_client.workspace = true
+# TCP keepalive on the MPD sockets, so a half-open connection (suspend, NAT
+# drop) is noticed instead of hanging forever. Already in the tree via tokio.
+socket2 = { version = "0.6", features = ["all"] }
 notify = "9"
 # Opens URLs in the default browser (the web build uses `window.open`).
 open.workspace = true

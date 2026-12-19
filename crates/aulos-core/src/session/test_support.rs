@@ -84,8 +84,6 @@ fn session_with(config_path: Option<PathBuf>, config: Config) -> Session {
             current_track: None,
             mpris: None,
             pre_mute_volume: None,
-            scrobble_now_playing_sent: false,
-            scrobble_sent: false,
             scrobble: ScrobbleController::with_queue_path(&config, scratch.join("scrobbles.json")),
             lyrics: None,
             lyrics_loading: false,

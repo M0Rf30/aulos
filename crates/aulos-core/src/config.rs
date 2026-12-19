@@ -96,6 +96,10 @@ pub struct SoulseekConfigEntry {
     /// The daemon's API key (`X-API-Key`); none when it runs without authentication.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<String>,
+    /// The API key lives in the system keyring (under this entry's `id`);
+    /// `api_key` stays `None` once this is set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub api_key_in_keyring: bool,
     /// Peers whose shared folders make up the library (each folder is an album).
     #[serde(default)]
     pub users: Vec<String>,
@@ -108,6 +112,7 @@ impl std::fmt::Debug for SoulseekConfigEntry {
             .field("name", &self.name)
             .field("url", &self.url)
             .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
+            .field("api_key_in_keyring", &self.api_key_in_keyring)
             .field("users", &self.users)
             .finish()
     }
@@ -529,6 +534,16 @@ pub struct Config {
     pub scrobble_lastfm_love_sync: bool,
     /// Import a service's listening history right after connecting it.
     pub scrobble_import_on_connect: bool,
+    /// Report plays of Subsonic tracks to their own server (its play counts,
+    /// "now playing" and recently played).
+    pub scrobble_subsonic_server: bool,
+    /// Also scrobble plays of Subsonic tracks to ListenBrainz / Last.fm /
+    /// Libre.fm. Turn it off when the server forwards its plays to them
+    /// already, or they would count twice.
+    pub scrobble_subsonic_direct: bool,
+    /// Base URL of the ListenBrainz server for a self-hosted instance; empty
+    /// for listenbrainz.org.
+    pub scrobble_listenbrainz_url: String,
     /// Show "Because you listened to…" shelves (similar artists from
     /// Last.fm / ListenBrainz) on Home. Only effective while a scrobbling
     /// service is connected.
@@ -644,6 +659,9 @@ impl Default for Config {
             scrobble_streams: false,
             scrobble_lastfm_love_sync: true,
             scrobble_import_on_connect: false,
+            scrobble_subsonic_server: true,
+            scrobble_subsonic_direct: true,
+            scrobble_listenbrainz_url: String::new(),
             home_online_suggestions: true,
             acoustid_api_key: String::new(),
             tagger_use_caa_cover: true,

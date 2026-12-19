@@ -49,7 +49,7 @@ pub use db::{
     ExportSummary, LATEST_SCHEMA_VERSION, LibraryDb, MissingTrack, ProbeFailure, UserData,
     UserDataSummary,
 };
-pub use lyrics::{LyricsProvider, find_current_line_index, parse_lrc};
+pub use lyrics::{LyricsProvider, LyricsQuery, find_current_line_index, parse_lrc};
 pub use scanner::LibraryScanner;
 
 use std::path::PathBuf;

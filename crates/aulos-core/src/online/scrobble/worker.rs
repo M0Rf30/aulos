@@ -11,6 +11,8 @@
 #[cfg(not(target_arch = "wasm32"))]
 use super::audioscrobbler::{self, Audioscrobbler, Endpoint};
 #[cfg(not(target_arch = "wasm32"))]
+use super::ids;
+#[cfg(not(target_arch = "wasm32"))]
 use super::keys;
 #[cfg(not(target_arch = "wasm32"))]
 use super::listenbrainz::ListenBrainz;
@@ -27,6 +29,9 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 use web_time::Instant;
 
+/// Pause between batches of one flush, so a long backlog does not hammer a
+/// service (and a rate limit has time to show up in a response).
+const FLUSH_PAUSE: Duration = Duration::from_millis(500);
 const BASE_BACKOFF: Duration = Duration::from_secs(30);
 const MAX_BACKOFF: Duration = Duration::from_secs(30 * 60);
 /// Bad credentials won't fix themselves quickly: retry rarely.
@@ -49,12 +54,16 @@ pub struct WorkerSettings {
     pub lastfm: bool,
     pub librefm: bool,
     pub lastfm_api_key: String,
+    /// Base URL of a self-hosted ListenBrainz; empty for listenbrainz.org.
+    pub listenbrainz_url: String,
 }
 
 pub enum Cmd {
     Configure(WorkerSettings),
-    NowPlaying(ScrobbleTrack),
-    Scrobble(ScrobbleTrack),
+    /// With the audio file the track plays from, when there is one: its
+    /// MusicBrainz ids are read from the tags (off the UI thread).
+    NowPlaying(ScrobbleTrack, Option<PathBuf>),
+    Scrobble(ScrobbleTrack, Option<PathBuf>),
     Love {
         artist: String,
         title: String,
@@ -133,6 +142,7 @@ impl WorkerHandle {
 #[cfg(not(target_arch = "wasm32"))]
 fn run(engine: &mut Engine, rx: mpsc::Receiver<Cmd>) {
     let mut settings: Option<WorkerSettings> = None;
+    let mut ids = ids::Cache::default();
     // Re-read the credentials of services that had none (a locked keyring
     // may be open by now) so their queued listens can go out.
     let rebuild = |engine: &mut Engine, settings: &Option<WorkerSettings>| {
@@ -150,15 +160,21 @@ fn run(engine: &mut Engine, rx: mpsc::Receiver<Cmd>) {
                 engine.flush_all(Instant::now(), true);
                 settings = Some(new);
             }
-            Ok(Cmd::NowPlaying(t)) => engine.now_playing(&t),
-            Ok(Cmd::Scrobble(t)) => engine.scrobble(t, Instant::now()),
+            Ok(Cmd::NowPlaying(mut t, file)) => {
+                ids.fill(&mut t, file.as_deref());
+                engine.now_playing(&t, Instant::now());
+            }
+            Ok(Cmd::Scrobble(mut t, file)) => {
+                ids.fill(&mut t, file.as_deref());
+                engine.scrobble(t, Instant::now());
+            }
             Ok(Cmd::Love {
                 artist,
                 title,
                 loved,
                 bulk,
             }) => {
-                engine.love(&artist, &title, loved);
+                engine.love(&artist, &title, loved, Instant::now());
                 if bulk {
                     std::thread::sleep(BULK_LOVE_PAUSE);
                 }
@@ -200,7 +216,10 @@ fn build_backends(settings: &WorkerSettings) -> (Vec<Box<dyn Scrobbler>>, Vec<Un
     let mut missing: Vec<Unavailable> = Vec::new();
     if settings.listenbrainz {
         match secret(keys::listenbrainz_token()) {
-            Ok(Some(token)) => out.push(Box::new(ListenBrainz::new(token))),
+            Ok(Some(token)) => out.push(Box::new(ListenBrainz::with_base_url(
+                super::listenbrainz::base_url_or_default(&settings.listenbrainz_url),
+                token,
+            ))),
             Ok(None) => missing.push((Service::ListenBrainz, "Not signed in".into())),
             Err(e) => missing.push((Service::ListenBrainz, e)),
         }
@@ -256,6 +275,8 @@ pub struct Engine {
     queue: Queue,
     backoff: HashMap<Service, Backoff>,
     shared: Arc<Mutex<Shared>>,
+    /// Pause between the batches of one flush.
+    flush_pause: Duration,
 }
 
 impl Engine {
@@ -267,6 +288,7 @@ impl Engine {
             queue,
             backoff: HashMap::new(),
             shared,
+            flush_pause: FLUSH_PAUSE,
         };
         engine.publish();
         engine
@@ -320,8 +342,14 @@ impl Engine {
         }
     }
 
-    pub fn now_playing(&self, track: &ScrobbleTrack) {
+    /// Announce `track` to every service that is not waiting out a failure:
+    /// a "now playing" is worthless late, and a request to a service that
+    /// is down or rate limiting only delays the listens it should get.
+    pub fn now_playing(&self, track: &ScrobbleTrack, now: Instant) {
         for b in &self.backends {
+            if self.backoff.get(&b.service()).is_some_and(|b| b.next > now) {
+                continue;
+            }
             if let Err(e) = b.now_playing(track) {
                 tracing::debug!("{} now-playing failed: {e}", b.service().display_name());
                 if let ScrobbleError::Auth(m) = e {
@@ -347,15 +375,30 @@ impl Engine {
         }
     }
 
-    pub fn love(&self, artist: &str, title: &str, loved: bool) {
-        for b in self
+    /// Queue a love (or unlove) for every service that has loves and try to
+    /// send it; one that cannot be delivered now stays queued.
+    pub fn love(&mut self, artist: &str, title: &str, loved: bool, now: Instant) {
+        let live: Vec<Service> = self
             .backends
             .iter()
-            .filter(|b| b.supports_love() && b.service() == Service::LastFm)
-        {
-            if let Err(e) = b.set_loved(artist, title, loved) {
-                tracing::warn!("{} love failed: {e}", b.service().display_name());
-            }
+            .filter(|b| b.supports_love())
+            .map(|b| b.service())
+            .collect();
+        let targets: Vec<Service> = live
+            .iter()
+            .chain(self.unavailable.iter().filter(|s| s.supports_love()))
+            .copied()
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
+        for service in targets {
+            self.queue
+                .push_love(service, artist.to_owned(), title.to_owned(), loved);
+        }
+        self.save();
+        for service in live {
+            self.flush_service(service, now, false);
         }
     }
 
@@ -384,7 +427,7 @@ impl Engine {
         self.backends
             .iter()
             .map(|b| b.service())
-            .filter(|s| self.queue.count(*s) > 0)
+            .filter(|s| self.queue.waiting(*s) > 0)
             .filter_map(|s| self.backoff.get(&s))
             .map(|b| b.next.saturating_duration_since(now))
             .min()
@@ -401,49 +444,81 @@ impl Engine {
             return;
         };
         let mut changed = false;
+        let mut failure = None;
+        let mut first = true;
         loop {
             let batch = self.queue.pending(service, self.backends[idx].max_batch());
             if batch.is_empty() {
-                self.backoff.remove(&service);
-                self.set_error(service, None);
                 break;
+            }
+            if !std::mem::take(&mut first) {
+                std::thread::sleep(self.flush_pause);
             }
             let (done, error) = submit_batch(self.backends[idx].as_ref(), &batch);
             if done > 0 {
                 self.queue.remove_front(service, done);
                 changed = true;
             }
-            match error {
-                None => {
-                    self.backoff.remove(&service);
-                    self.set_error(service, None);
-                }
-                Some(e) => {
-                    let attempts = self.backoff.get(&service).map_or(0, |b| b.attempts) + 1;
-                    let mut delay = backoff_delay(attempts);
-                    if matches!(e, ScrobbleError::Auth(_)) {
-                        delay = delay.max(AUTH_BACKOFF);
-                    }
-                    tracing::warn!(
-                        "{} submit failed (attempt {attempts}, retry in {delay:?}): {e}",
-                        service.display_name()
-                    );
-                    self.backoff.insert(
-                        service,
-                        Backoff {
-                            attempts,
-                            next: now + delay,
-                        },
-                    );
-                    self.set_error(service, Some(e.to_string()));
-                    break;
-                }
+            if error.is_some() {
+                failure = error;
+                break;
             }
+        }
+        if failure.is_none() {
+            failure = self.flush_loves(idx, &mut changed);
+        }
+        match failure {
+            None => {
+                self.backoff.remove(&service);
+                self.set_error(service, None);
+            }
+            Some(e) => self.record_failure(service, &e, now),
         }
         if changed {
             self.save();
         }
         self.publish();
+    }
+
+    /// Send the queued loves of the backend at `idx`; returns the error that
+    /// stopped progress, if any.
+    fn flush_loves(&mut self, idx: usize, changed: &mut bool) -> Option<ScrobbleError> {
+        let service = self.backends[idx].service();
+        while let Some(love) = self.queue.next_love(service) {
+            match self.backends[idx].set_loved(&love.artist, &love.title, love.loved) {
+                Ok(()) => {}
+                Err(ScrobbleError::Rejected(m)) => {
+                    tracing::warn!("{} love rejected, dropping: {m}", service.display_name());
+                }
+                Err(e) => return Some(e),
+            }
+            self.queue.remove_love(&love);
+            *changed = true;
+        }
+        None
+    }
+
+    /// Schedule the next attempt for `service` after `error`.
+    fn record_failure(&mut self, service: Service, error: &ScrobbleError, now: Instant) {
+        let attempts = self.backoff.get(&service).map_or(0, |b| b.attempts) + 1;
+        let delay = match error {
+            ScrobbleError::Auth(_) => backoff_delay(attempts).max(AUTH_BACKOFF),
+            // The service said how long to wait: that, not a guess.
+            ScrobbleError::Throttled(_, wait) => *wait,
+            _ => backoff_delay(attempts),
+        };
+        tracing::warn!(
+            "{} submit failed (attempt {attempts}, retry in {delay:?}): {error}",
+            service.display_name()
+        );
+        self.backoff.insert(
+            service,
+            Backoff {
+                attempts,
+                next: now + delay,
+            },
+        );
+        self.set_error(service, Some(error.to_string()));
     }
 }
 
@@ -488,13 +563,33 @@ mod tests {
         batch: usize,
         /// Titles that are rejected when submitted alone.
         poison: Vec<&'static str>,
+        /// Delivered loves as `artist/title/loved`.
+        loves: Arc<Mutex<Vec<String>>>,
+        /// Pops one result per `set_loved` call (default Ok).
+        love_script: Mutex<Vec<Result<(), ScrobbleError>>>,
+        /// Titles announced as now playing.
+        now_playing: Arc<Mutex<Vec<String>>>,
     }
 
     impl Scrobbler for Fake {
         fn service(&self) -> Service {
             self.service
         }
-        fn now_playing(&self, _: &ScrobbleTrack) -> Result<(), ScrobbleError> {
+        fn now_playing(&self, t: &ScrobbleTrack) -> Result<(), ScrobbleError> {
+            self.now_playing.lock().push(t.title.clone());
+            Ok(())
+        }
+        fn supports_love(&self) -> bool {
+            true
+        }
+        fn set_loved(&self, artist: &str, title: &str, loved: bool) -> Result<(), ScrobbleError> {
+            if let Some(r) = {
+                let mut s = self.love_script.lock();
+                (!s.is_empty()).then(|| s.remove(0))
+            } {
+                r?;
+            }
+            self.loves.lock().push(format!("{artist}/{title}/{loved}"));
             Ok(())
         }
         fn submit(&self, tracks: &[ScrobbleTrack]) -> Result<(), ScrobbleError> {
@@ -528,13 +623,27 @@ mod tests {
         accepted: Arc<Mutex<Vec<String>>>,
         calls: Arc<AtomicUsize>,
         shared: Arc<Mutex<Shared>>,
+        loves: Arc<Mutex<Vec<String>>>,
+        announced: Arc<Mutex<Vec<String>>>,
     }
 
     fn rig(script: Vec<Result<(), ScrobbleError>>, poison: Vec<&'static str>, batch: usize) -> Rig {
+        rig_with_loves(script, poison, batch, Vec::new())
+    }
+
+    fn rig_with_loves(
+        script: Vec<Result<(), ScrobbleError>>,
+        poison: Vec<&'static str>,
+        batch: usize,
+        love_script: Vec<Result<(), ScrobbleError>>,
+    ) -> Rig {
+        let loves = Arc::new(Mutex::new(Vec::new()));
+        let announced = Arc::new(Mutex::new(Vec::new()));
         let shared = Arc::new(Mutex::new(Shared::default()));
         let accepted = Arc::new(Mutex::new(Vec::new()));
         let calls = Arc::new(AtomicUsize::new(0));
         let mut engine = Engine::new(Queue::in_memory(), Arc::clone(&shared));
+        engine.flush_pause = Duration::ZERO;
         engine.set_backends(vec![Box::new(Fake {
             service: Service::LastFm,
             script: Mutex::new(script),
@@ -542,12 +651,17 @@ mod tests {
             calls: Arc::clone(&calls),
             batch,
             poison,
+            loves: Arc::clone(&loves),
+            love_script: Mutex::new(love_script),
+            now_playing: Arc::clone(&announced),
         })]);
         Rig {
             engine,
             accepted,
             calls,
             shared,
+            loves,
+            announced,
         }
     }
 
@@ -555,11 +669,9 @@ mod tests {
         ScrobbleTrack {
             artist: "A".into(),
             title: title.into(),
-            album: String::new(),
-            album_artist: String::new(),
             duration_secs: 200,
-            track_number: 0,
             timestamp: unix_now(),
+            ..ScrobbleTrack::default()
         }
     }
 
@@ -661,6 +773,74 @@ mod tests {
         r.engine.flush_all(t0 + Duration::from_secs(60), true);
         assert_eq!(queued(&r), 0);
         assert_eq!(*r.accepted.lock(), vec!["a", "c"]);
+    }
+
+    #[test]
+    fn a_service_that_asks_to_wait_is_not_asked_again_before_then() {
+        let mut r = rig(
+            vec![Err(ScrobbleError::Throttled(
+                "slow down".into(),
+                Duration::from_secs(300),
+            ))],
+            vec![],
+            50,
+        );
+        let t0 = Instant::now();
+        r.engine.scrobble(tr("one"), t0);
+        // Exactly what the service asked for, not the 30 s guess.
+        assert_eq!(r.engine.next_retry_in(t0), Some(Duration::from_secs(300)));
+        let calls = r.calls.load(Ordering::SeqCst);
+        r.engine.flush_all(t0 + Duration::from_secs(299), false);
+        assert_eq!(r.calls.load(Ordering::SeqCst), calls);
+        r.engine.flush_all(t0 + Duration::from_secs(301), false);
+        assert_eq!(*r.accepted.lock(), vec!["one"]);
+    }
+
+    #[test]
+    fn now_playing_is_skipped_while_a_service_waits_out_a_failure() {
+        let mut r = rig(
+            vec![Err(ScrobbleError::Transient("offline".into()))],
+            vec![],
+            50,
+        );
+        let t0 = Instant::now();
+        r.engine.now_playing(&tr("before"), t0);
+        r.engine.scrobble(tr("one"), t0);
+        r.engine
+            .now_playing(&tr("during"), t0 + Duration::from_secs(5));
+        r.engine
+            .now_playing(&tr("after"), t0 + Duration::from_secs(31));
+        assert_eq!(*r.announced.lock(), vec!["before", "after"]);
+    }
+
+    #[test]
+    fn a_love_given_offline_is_delivered_later_and_only_its_last_word_counts() {
+        let mut r = rig_with_loves(
+            vec![],
+            vec![],
+            50,
+            vec![Err(ScrobbleError::Transient("offline".into()))],
+        );
+        let t0 = Instant::now();
+        r.engine.love("A", "T", true, t0);
+        assert!(r.loves.lock().is_empty(), "first delivery failed");
+        // Unloved while still queued: only the unlove is sent.
+        r.engine.love("A", "T", false, t0 + Duration::from_secs(1));
+        assert!(r.loves.lock().is_empty(), "inside the backoff window");
+        r.engine.flush_all(t0 + Duration::from_secs(31), false);
+        assert_eq!(*r.loves.lock(), vec!["A/T/false"]);
+        assert_eq!(r.engine.next_retry_in(t0), None);
+    }
+
+    #[test]
+    fn loves_are_kept_for_a_service_without_credentials_yet() {
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let mut e = Engine::new(Queue::in_memory(), shared);
+        e.unavailable = vec![Service::LibreFm, Service::ListenBrainz];
+        e.love("A", "T", true, Instant::now());
+        assert_eq!(e.queue.waiting(Service::LibreFm), 1);
+        // ListenBrainz has no loves in this backend.
+        assert_eq!(e.queue.waiting(Service::ListenBrainz), 0);
     }
 
     #[test]

@@ -283,8 +283,10 @@ impl PodcastsState {
     /// podcast and its episodes into the online store.
     ///
     /// # Errors
-    /// The URL is empty or not `http(s)`; nothing was started.
+    /// The URL is empty or not `http(s)` (after mapping `feed://`, `itpc://`
+    /// and `pcast://`); nothing was started.
     pub fn subscribe(&self, feed_url: String) -> Result<Effect<PodcastEvent>, UrlError> {
+        let feed_url = crate::online::normalize_feed_url(&feed_url);
         validate_http_url(&feed_url)?;
         Ok(Effect::future(async move {
             PodcastEvent::Subscribed {
@@ -709,6 +711,7 @@ mod tests {
             position_ms,
             played,
             downloaded_path: String::new(),
+            search_key: String::new(),
         }
     }
 

@@ -7,15 +7,35 @@
 //! browses the library via the ID3-based API, and streams audio via HTTP URLs
 //! decoded locally by the `LocalBackend`.
 
+mod lyrics;
+mod scrobble;
+mod stream;
+mod sync;
+mod tech_info;
+
 use super::{MusicProvider, ProviderError, ProviderType};
 use crate::library::scan_progress::ScanProgress;
-use crate::library::{Album, Artist, CoverSource, LyricLine, Lyrics, Playlist, Track, TrackSource};
+use crate::library::{Album, Artist, CoverSource, Lyrics, Playlist, Track};
 use opensubsonic::{Auth, Client};
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock, Mutex, Weak};
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+pub use stream::stream_source;
+pub use sync::{AlbumPage, KnownAlbums};
+
+/// How long the artist name index is reused.
+const ARTIST_INDEX_TTL: Duration = Duration::from_secs(300);
+
+/// Songs a search asks the server for.
+const SEARCH_SONGS: i32 = 100;
+/// Albums a search asks the server for, and how many of the best matches get
+/// their songs added to the results.
+const SEARCH_ALBUMS: i32 = 5;
+const SEARCH_ALBUMS_EXPANDED: usize = 3;
 
 /// Concurrent `getAlbum` requests per page.
 const ALBUM_FETCH_CONCURRENCY: usize = 8;
@@ -293,127 +313,19 @@ impl SubsonicConfig {
     }
 }
 
-/// Signs a provider's stream URLs when a track is played. A track holds only
-/// the song id (in `path`): the signed URL carries the user name and a login
-/// token that stays valid as long as the password does, so it is never stored
-/// in a [`Track`], the library database or a queue.
-struct StreamSigner {
-    client: Client,
-    options: opensubsonic::StreamOptions,
-    /// What tells the decoder the container of the stream.
-    format: StreamFormat,
-    /// The provider's "accept invalid certificates" option, which the player
-    /// needs to open the stream of a self-signed server.
-    accept_invalid_certs: bool,
-}
-
-/// How the player learns the container of a streamed song.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum StreamFormat {
-    /// Original quality: the song's own suffix.
-    Song,
-    /// The server converts to this format (a file extension: `"opus"`).
-    Transcoded(String),
-    /// The server converts, in a format of its own choosing (only a bitrate
-    /// limit is set): the response's content type says which.
-    Unknown,
-}
-
-/// The `stream` parameters and the matching decoder hint for a server's
-/// transcoding settings.
-///
-/// A converted stream has no exact length, so `estimateContentLength` is
-/// asked for whenever the server converts: the player then sees a length
-/// (for the duration and the seek bar) instead of a chunked body. A server
-/// that cannot serve ranges for the conversion in progress (Navidrome until
-/// it is cached) gets that length withheld from the format probe, see
-/// `playcore::range::RangeReader::probe_length`.
-/// `raw` as the format means no conversion (the Subsonic API's own word for
-/// it); a zero bitrate means no limit.
-fn stream_options(config: &SubsonicConfig) -> (opensubsonic::StreamOptions, StreamFormat) {
-    let format = config
-        .transcoding_format
-        .as_deref()
-        .map(str::trim)
-        .filter(|f| !f.is_empty());
-    let converted = format.filter(|f| !f.eq_ignore_ascii_case("raw"));
-    let bitrate = config.transcoding_max_bitrate.filter(|&b| b > 0);
-
-    let mut options = opensubsonic::StreamOptions::new();
-    if let Some(bitrate) = bitrate {
-        options = options.max_bit_rate(i32::try_from(bitrate).unwrap_or(i32::MAX));
-    }
-    if let Some(format) = format {
-        options = options.format(format);
-    }
-    if converted.is_some() || bitrate.is_some() {
-        options = options.estimate_content_length(true);
-    }
-    let stream_format = match (converted, bitrate) {
-        (Some(format), _) => StreamFormat::Transcoded(format.to_ascii_lowercase()),
-        (None, Some(_)) => StreamFormat::Unknown,
-        (None, None) => StreamFormat::Song,
-    };
-    (options, stream_format)
-}
-
-/// The live provider's signer by provider id. Weak: a replaced or removed
-/// provider takes its signer (and credentials) with it.
-static SIGNERS: LazyLock<Mutex<HashMap<String, Weak<StreamSigner>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
-/// The `source_uri` of a Subsonic track: a stable identity for the song that
-/// holds no credential (the player signs the real URL, see [`stream_url`]).
 /// A server's star rating: `None` when unrated (0) or out of range.
 fn rating_from_server(rating: i32) -> Option<u8> {
     u8::try_from(rating).ok().filter(|&r| r > 0)
 }
 
+/// The `source_uri` of a Subsonic track: a stable identity for the song that
+/// holds no credential (the player signs the real URL, see [`stream_source`]).
 fn track_locator(provider_id: &str, song_id: &str) -> String {
     format!("subsonic://{provider_id}/{song_id}")
 }
 
-/// What the player streams for a Subsonic `track`: the authenticated URL,
-/// signed now by its provider, with the provider's certificate option. With
-/// no such provider connected it is the track's own `source_uri` and the
-/// default certificate checks.
-#[must_use]
-pub fn stream_source(track: &Track) -> TrackSource {
-    let signer = SIGNERS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&*track.provider_id)
-        .and_then(Weak::upgrade);
-    let Some(signer) = signer else {
-        return TrackSource::HttpStream {
-            url: track.source_uri.clone(),
-            accept_invalid_certs: false,
-            format_hint: None,
-            progressive: false,
-        };
-    };
-    let url = signer
-        .client
-        .stream_url(&track.path.to_string_lossy(), &signer.options)
-        .map_or_else(
-            |e| {
-                tracing::warn!("Cannot sign the stream of {}: {e}", track.source_uri);
-                track.source_uri.clone()
-            },
-            |url| url.to_string(),
-        );
-    let format_hint = match &signer.format {
-        StreamFormat::Song => Some(track.suffix.clone()).filter(|s| !s.is_empty()),
-        StreamFormat::Transcoded(format) => Some(format.clone()),
-        StreamFormat::Unknown => None,
-    };
-    TrackSource::HttpStream {
-        url,
-        accept_invalid_certs: signer.accept_invalid_certs,
-        format_hint,
-        progressive: false,
-    }
-}
+/// When the artist-name index was fetched, and the index (lower-cased name -> id).
+type ArtistIndex = (Instant, Arc<HashMap<String, String>>);
 
 /// Subsonic music provider backed by the `opensubsonic` crate.
 ///
@@ -424,8 +336,12 @@ pub struct SubsonicProvider {
     /// Shared provider ID for zero-copy assignment to tracks.
     provider_id: Arc<str>,
     client: Client,
-    /// Registered under the provider id for [`stream_url`].
-    _signer: Arc<StreamSigner>,
+    /// Registered under the provider id for [`stream_source`].
+    _signer: Arc<stream::StreamSigner>,
+    /// Finished listens the server has not accepted yet.
+    pending: Arc<Mutex<scrobble::PendingListens>>,
+    /// Artist name (lowercased) to id, read once per [`ARTIST_INDEX_TTL`].
+    artist_index: Mutex<Option<ArtistIndex>>,
     /// Shared HTTP client for cover art fetches (avoids creating a new
     /// connection pool per request).
     http_client: reqwest::Client,
@@ -445,26 +361,49 @@ impl SubsonicProvider {
 
         let provider_id: Arc<str> = Arc::from(config.id.as_str());
         let http_client = http_client(config.accept_invalid_certs);
-        // Transcoding parameters from the config, applied to every stream.
-        let (options, format) = stream_options(&config);
-        let signer = Arc::new(StreamSigner {
-            client: client.clone(),
-            options,
-            format,
-            accept_invalid_certs: config.accept_invalid_certs,
-        });
-        {
-            let mut signers = SIGNERS.lock().unwrap_or_else(|e| e.into_inner());
-            signers.retain(|_, signer| signer.strong_count() > 0);
-            signers.insert(config.id.clone(), Arc::downgrade(&signer));
-        }
+        let signer = stream::register(&config, &client);
         Ok(Self {
             config,
             provider_id,
             client,
             _signer: signer,
+            pending: scrobble::shared(),
+            artist_index: Mutex::new(None),
             http_client,
         })
+    }
+
+    /// The id of the artist called `name` (case-insensitive, any script).
+    /// The name index is read once per [`ARTIST_INDEX_TTL`], not once per
+    /// artist page opened.
+    async fn artist_id(&self, name: &str) -> Result<Option<String>, ProviderError> {
+        let cached = self
+            .artist_index
+            .lock()
+            .as_ref()
+            .filter(|(at, _)| at.elapsed() < ARTIST_INDEX_TTL)
+            .map(|(_, index)| Arc::clone(index));
+        let index = match cached {
+            Some(index) => index,
+            None => {
+                let indexes = self
+                    .client
+                    .get_artists(None)
+                    .await
+                    .map_err(self.err("getArtists"))?;
+                let index: Arc<HashMap<String, String>> = Arc::new(
+                    indexes
+                        .index
+                        .iter()
+                        .flat_map(|idx| idx.artist.iter())
+                        .map(|a| (a.name.to_lowercase(), a.id.clone()))
+                        .collect(),
+                );
+                *self.artist_index.lock() = Some((Instant::now(), Arc::clone(&index)));
+                index
+            }
+        };
+        Ok(index.get(&name.to_lowercase()).cloned())
     }
 
     /// Maps a failed request of operation `op` to the error shown to the
@@ -572,140 +511,6 @@ impl SubsonicProvider {
             favorited_at: iso_secs(child.starred.as_deref()),
         }
     }
-
-    /// Fetch a single page of albums with full details (songs, cover art).
-    ///
-    /// Returns `(albums, has_more)`. Each page fetches up to `page_size` album
-    /// stubs from `getAlbumList2`, then fetches full details (with songs) for each.
-    /// This is the building block for incremental library loading.
-    pub async fn browse_albums_page(
-        &self,
-        offset: i32,
-        page_size: i32,
-    ) -> Result<(Vec<Album>, bool), ProviderError> {
-        let album_list = self.fetch_album_list(page_size, offset).await?;
-
-        let count = album_list.len();
-        let details = self
-            .fetch_album_details(album_list.iter().map(|a| a.id.clone()).collect())
-            .await?;
-
-        let mut albums = Vec::with_capacity(count);
-        for album_detail in details {
-            let release_type = release_type_tag(&album_detail);
-            let mut tracks: Vec<Track> = album_detail
-                .song
-                .iter()
-                .map(|s| {
-                    let mut track = self.child_to_track(s);
-                    track.release_type.clone_from(&release_type);
-                    track
-                })
-                .collect();
-            Track::sort_by_disc_and_track(&mut tracks);
-
-            let cover_source = self.cover_source_from_id(&album_detail.cover_art);
-
-            let mut album = Album::from_tracks(album_detail.name.clone(), tracks, cover_source);
-            // Override artist from album metadata (more reliable than first track).
-            if let Some(artist) = &album_detail.artist {
-                album.artist = artist.clone();
-            }
-            album.year = super::non_negative(album_detail.year.unwrap_or(0));
-            album.refresh_derived();
-            albums.push(album);
-        }
-
-        let has_more = count >= page_size as usize;
-        Ok((albums, has_more))
-    }
-
-    /// `getAlbum` (songs included) for each of `ids`, in order. `buffered`
-    /// keeps the server's order while overlapping the round trips (one
-    /// serial request per album made a first sync cost hundreds of RTTs).
-    async fn fetch_album_details(
-        &self,
-        ids: Vec<String>,
-    ) -> Result<Vec<opensubsonic::data::AlbumWithSongsId3>, ProviderError> {
-        use futures::StreamExt;
-        let this = self;
-        futures::stream::iter(ids)
-            .map(|id| async move {
-                this.client
-                    .get_album(&id)
-                    .await
-                    .map_err(this.err("getAlbum"))
-            })
-            .buffered(ALBUM_FETCH_CONCURRENCY)
-            .collect::<Vec<_>>()
-            .await
-            .into_iter()
-            .collect()
-    }
-
-    /// The server's library-change marker (`getIndexes` `lastModified`,
-    /// the last scan time on Navidrome and OpenSubsonic servers); `None`
-    /// when the server does not report one or the request fails.
-    pub async fn library_marker(&self) -> Option<i64> {
-        self.client
-            .get_indexes(None, None)
-            .await
-            .ok()
-            .and_then(|indexes| indexes.last_modified)
-    }
-
-    /// Build a `CoverSource` from a Subsonic cover art ID.
-    fn cover_source_from_id(&self, cover_id: &Option<String>) -> Option<CoverSource> {
-        cover_id.as_ref().and_then(|id| {
-            self.client
-                .cover_art_url(id, Some(300))
-                .ok()
-                .map(|url| CoverSource::Url(url.to_string()))
-        })
-    }
-
-    /// Fetch a page of album stubs from `getAlbumList2`.
-    async fn fetch_album_list(
-        &self,
-        page_size: i32,
-        offset: i32,
-    ) -> Result<Vec<opensubsonic::data::AlbumId3>, ProviderError> {
-        self.client
-            .get_album_list2(
-                opensubsonic::AlbumListType::AlphabeticalByName,
-                &opensubsonic::AlbumListOptions::new()
-                    .size(page_size)
-                    .offset(offset),
-            )
-            .await
-            .map_err(self.err("getAlbumList2"))
-    }
-
-    /// Scrobble a track (mark as played) on the Subsonic server; failures
-    /// are only logged.
-    ///
-    /// The `song_id` is the Subsonic song ID (not the stream URL).
-    /// Call this when a track reaches 50% or 4 minutes of playback.
-    pub async fn scrobble(&self, song_id: &str) {
-        match self.client.scrobble(song_id, None, Some(true)).await {
-            Ok(_) => tracing::debug!("Scrobbled song '{song_id}'"),
-            Err(e) => tracing::warn!(
-                "Subsonic scrobble failed for '{song_id}': {}",
-                describe_error(&self.config.url, "scrobble", &e)
-            ),
-        }
-    }
-
-    /// Send a "now playing" notification to the Subsonic server; failures
-    /// are only logged.
-    pub async fn now_playing(&self, song_id: &str) {
-        if let Err(e) = self.client.scrobble(song_id, None, Some(false)).await {
-            tracing::debug!(
-                "Subsonic now-playing failed for '{song_id}': {}",
-                describe_error(&self.config.url, "now playing", &e)
-            );
-        }
-    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
@@ -725,138 +530,56 @@ impl MusicProvider for SubsonicProvider {
 
     #[tracing::instrument(skip(self), level = "debug")]
     async fn browse_albums(&self) -> Result<Vec<Album>, ProviderError> {
-        let mut all_albums = Vec::new();
-        let mut offset = 0;
-        let page_size = 500;
-
-        for _ in 0..MAX_LIST_PAGES {
-            let (batch, has_more) = self.browse_albums_page(offset, page_size).await?;
-            if batch.is_empty() {
-                break;
-            }
-            let count = batch.len();
-            all_albums.extend(batch);
-            if !has_more {
-                break;
-            }
-            offset += count as i32;
-        }
-
-        all_albums.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(all_albums)
+        self.albums().await
     }
 
     #[tracing::instrument(skip(self), level = "debug")]
     async fn browse_artists(&self) -> Result<Vec<Artist>, ProviderError> {
-        let artists_id3 = self
-            .client
-            .get_artists(None)
-            .await
-            .map_err(self.err("getArtists"))?;
-
-        let mut artists = Vec::new();
-
-        for index in &artists_id3.index {
-            for artist_id3 in &index.artist {
-                // Get artist details with album list.
-                let artist_detail = self
-                    .client
-                    .get_artist(&artist_id3.id)
-                    .await
-                    .map_err(self.err("getArtist"))?;
-
-                let mut artist_albums = Vec::new();
-
-                // Full albums (with songs), fetched concurrently.
-                let details = self
-                    .fetch_album_details(artist_detail.album.iter().map(|a| a.id.clone()).collect())
-                    .await?;
-                for album_detail in details {
-                    let release_type = release_type_tag(&album_detail);
-                    let mut tracks: Vec<Track> = album_detail
-                        .song
-                        .iter()
-                        .map(|s| {
-                            let mut track = self.child_to_track(s);
-                            track.release_type.clone_from(&release_type);
-                            track
-                        })
-                        .collect();
-                    Track::sort_by_disc_and_track(&mut tracks);
-
-                    let cover_source = self.cover_source_from_id(&album_detail.cover_art);
-
-                    let mut album =
-                        Album::from_tracks(album_detail.name.clone(), tracks, cover_source);
-                    album.artist = artist_id3.name.clone();
-                    album.year = super::non_negative(album_detail.year.unwrap_or(0));
-                    album.refresh_derived();
-                    artist_albums.push(Arc::new(album));
-                }
-
-                artist_albums.sort_by_key(|a| a.year);
-
-                artists.push(Artist::new(artist_id3.name.clone(), artist_albums));
-            }
-        }
-
-        artists.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(artists)
+        self.artists().await
     }
 
     #[tracing::instrument(skip(self), level = "debug")]
     async fn browse_tracks(&self) -> Result<Vec<Track>, ProviderError> {
-        let mut all_tracks = Vec::new();
-        let page_size = 500;
-        let mut offset = 0;
-
-        for _ in 0..MAX_LIST_PAGES {
-            let album_list = self.fetch_album_list(page_size, offset).await?;
-
-            let count = album_list.len();
-            if count == 0 {
-                break;
-            }
-
-            let details = self
-                .fetch_album_details(album_list.iter().map(|a| a.id.clone()).collect())
-                .await?;
-            for album_detail in &details {
-                for song in &album_detail.song {
-                    all_tracks.push(self.child_to_track(song));
-                }
-            }
-
-            if count < page_size as usize {
-                break;
-            }
-            offset += page_size;
-        }
-
-        all_tracks.sort_by(|a, b| a.title.cmp(&b.title));
-        Ok(all_tracks)
+        self.tracks().await
     }
 
     #[tracing::instrument(skip(self), level = "debug")]
     async fn search(&self, query: &str) -> Result<Vec<Track>, ProviderError> {
-        let query_owned = query.to_string();
         let results = self
             .client
             .search3(
-                &query_owned,
+                query,
                 &opensubsonic::Search3Options::new()
-                    .artist_count(0) // no artists
-                    .album_count(0) // no albums
-                    .song_count(50), // up to 50 songs
+                    .artist_count(0)
+                    .album_count(SEARCH_ALBUMS)
+                    .song_count(SEARCH_SONGS),
             )
             .await
             .map_err(self.err("search3"))?;
 
-        let tracks: Vec<Track> = results
+        let mut tracks: Vec<Track> = results
             .song
             .iter()
             .map(|s| self.child_to_track(s))
             .collect();
+        // A query that names an album or an artist matches the album row,
+        // not its songs: add the songs of the best matches.
+        let mut seen: std::collections::HashSet<String> =
+            results.song.iter().map(|s| s.id.clone()).collect();
+        for album in results.album.iter().take(SEARCH_ALBUMS_EXPANDED) {
+            match self.client.get_album(&album.id).await {
+                Ok(detail) => {
+                    for song in detail.song.iter().filter(|s| seen.insert(s.id.clone())) {
+                        tracks.push(self.child_to_track(song));
+                    }
+                }
+                Err(e) => tracing::debug!(
+                    "Subsonic search: album '{}' not expanded: {}",
+                    album.name,
+                    describe_error(&self.config.url, "getAlbum", &e)
+                ),
+            }
+        }
         Ok(tracks)
     }
 
@@ -905,40 +628,13 @@ impl MusicProvider for SubsonicProvider {
     }
 
     async fn get_lyrics(&self, track: &Track) -> Result<Option<Lyrics>, ProviderError> {
-        // Extract the Subsonic song ID from the stream URL path.
+        // The Subsonic song id lives in `path` (see `child_to_track`).
         let song_id = track.path.to_string_lossy();
         // Try getLyricsBySongId first (OpenSubsonic extension).
         match self.client.get_lyrics_by_song_id(&song_id, None).await {
-            Ok(lyrics_list) => {
-                if let Some(structured) = lyrics_list.structured_lyrics.first() {
-                    if structured.synced {
-                        // Build synced lyrics from timestamps.
-                        let offset_ms = structured.offset.unwrap_or(0.0);
-                        let lines: Vec<LyricLine> = structured
-                            .line
-                            .iter()
-                            .filter_map(|l| {
-                                l.start.map(|start| LyricLine {
-                                    timestamp_ms: (start + offset_ms).max(0.0) as u64,
-                                    text: l.value.clone(),
-                                    translations: Vec::new(),
-                                })
-                            })
-                            .collect();
-                        if !lines.is_empty() {
-                            return Ok(Some(Lyrics::Synced(lines)));
-                        }
-                    }
-                    // Unsynced structured lyrics — join lines.
-                    let text: String = structured
-                        .line
-                        .iter()
-                        .map(|l| l.value.as_str())
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    if !text.is_empty() {
-                        return Ok(Some(Lyrics::Unsynced(text)));
-                    }
+            Ok(list) => {
+                if let Some(lyrics) = lyrics::choose(&list) {
+                    return Ok(Some(lyrics));
                 }
             }
             Err(e) => {
@@ -957,7 +653,7 @@ impl MusicProvider for SubsonicProvider {
         {
             Ok(lyrics) => {
                 if let Some(text) = lyrics.value
-                    && !text.is_empty()
+                    && !text.trim().is_empty()
                 {
                     return Ok(Some(Lyrics::Unsynced(text)));
                 }
@@ -973,18 +669,9 @@ impl MusicProvider for SubsonicProvider {
         Ok(None)
     }
 
-    #[tracing::instrument(skip(self), level = "debug")]
+    /// Does nothing: the catalogue is read from the server on demand, and a
+    /// server rescan is [`SubsonicProvider::start_scan`], an explicit action.
     async fn sync_library(&self, _progress: Arc<ScanProgress>) -> Result<usize, ProviderError> {
-        // Subsonic servers manage their own library scanning.
-        // We can trigger a scan via startScan, but the actual library
-        // data is fetched on demand via browse_*() methods.
-        match self.client.start_scan().await {
-            Ok(_) => tracing::info!("Triggered Subsonic library scan"),
-            Err(e) => tracing::warn!(
-                "Subsonic startScan: {}",
-                describe_error(&self.config.url, "startScan", &e)
-            ),
-        }
         Ok(0)
     }
 
@@ -1226,21 +913,9 @@ impl MusicProvider for SubsonicProvider {
         &self,
         name: &str,
     ) -> Result<Option<crate::library::ArtistInfoResult>, ProviderError> {
-        let indexes = self
-            .client
-            .get_artists(None)
-            .await
-            .map_err(self.err("getArtists"))?;
-
-        let Some(artist_ref) = indexes
-            .index
-            .iter()
-            .flat_map(|idx| idx.artist.iter())
-            .find(|a| a.name.eq_ignore_ascii_case(name))
-        else {
+        let Some(artist_id) = self.artist_id(name).await? else {
             return Ok(None);
         };
-        let artist_id = artist_ref.id.clone();
 
         let detail = self
             .client
@@ -1314,64 +989,7 @@ impl MusicProvider for SubsonicProvider {
             .get_song(&song_id)
             .await
             .map_err(self.err("getSong"))?;
-        Ok(Some(song_to_tech_info(&song)))
-    }
-}
-
-/// Convert a `getSong` response into the Properties drawer's display model.
-///
-/// Servers report zero for values they could not determine, so every
-/// numeric field is kept only when positive — the drawer then shows an em
-/// dash instead of a misleading `0`. Bit depth is dropped for lossy formats
-/// (it is meaningless there and the drawer shows "n/a" instead).
-fn song_to_tech_info(song: &opensubsonic::data::Child) -> crate::library::tech_info::TechInfo {
-    use crate::library::tech_info::{ReplayGain, TechInfo};
-
-    let positive = |v: Option<i32>| v.and_then(|v| u32::try_from(v).ok()).filter(|&v| v > 0);
-    let suffix = remote_suffix(song);
-    let suffix = suffix.as_str();
-    let lossless = super::lossless_from_suffix(suffix);
-    let bitrate = positive(song.bit_rate);
-    let channels = positive(song.channel_count);
-    let bits = super::server_bit_depth(suffix, song.bit_depth, song.bit_rate);
-    let gain = |v: Option<f64>| v.map(|g| format!("{g:.2} dB"));
-    let peak = |v: Option<f64>| v.map(|p| format!("{p:.6}"));
-    let replay_gain = song
-        .replay_gain
-        .as_ref()
-        .map(|rg| ReplayGain {
-            track_gain: gain(rg.track_gain),
-            track_peak: peak(rg.track_peak),
-            album_gain: gain(rg.album_gain),
-            album_peak: peak(rg.album_peak),
-        })
-        .unwrap_or_default();
-
-    TechInfo {
-        container: super::container_from_suffix(suffix),
-        codec_short: (!suffix.is_empty()).then(|| suffix.to_ascii_lowercase()),
-        sample_rate: positive(song.sampling_rate),
-        bits_per_sample: bits,
-        lossless,
-        channels,
-        channel_layout: channels.and_then(super::channel_layout_name),
-        duration: song
-            .duration
-            .and_then(|d| u64::try_from(d).ok())
-            .filter(|&d| d > 0)
-            .map(Duration::from_secs),
-        file_size: song
-            .size
-            .and_then(|s| u64::try_from(s).ok())
-            .filter(|&s| s > 0),
-        bitrate_kbps: bitrate,
-        nominal_bitrate_kbps: bitrate,
-        replay_gain,
-        date: song.year.filter(|y| *y > 0).map(|y| y.to_string()),
-        mime_type: song.content_type.clone().filter(|m| !m.is_empty()),
-        remote_path: song.path.clone().filter(|p| !p.is_empty()),
-        composer: song.display_composer.clone().filter(|c| !c.is_empty()),
-        ..TechInfo::default()
+        Ok(Some(tech_info::song_to_tech_info(&song)))
     }
 }
 
@@ -1442,46 +1060,6 @@ mod timestamp_tests {
         assert_eq!(iso_secs(Some("2024-05-01T14:00:00+02:00")), 1_714_564_800);
         assert_eq!(iso_secs(Some("garbage")), 0);
         assert_eq!(iso_secs(None), 0);
-    }
-}
-
-#[cfg(test)]
-mod tech_info_tests {
-    use super::song_to_tech_info;
-    use opensubsonic::data::Child;
-
-    fn song(json: &str) -> Child {
-        serde_json::from_str(json).expect("valid Child JSON")
-    }
-
-    #[test]
-    fn lossless_song_keeps_bit_depth_and_server_fields() {
-        let info = song_to_tech_info(&song(
-            r#"{"id":"1","title":"t","suffix":"flac","contentType":"audio/flac",
-                "bitRate":900,"bitDepth":24,"samplingRate":96000,"channelCount":2,
-                "size":1000,"duration":10,"path":"A/B/c.flac","year":1999}"#,
-        ));
-        assert_eq!(info.container.as_deref(), Some("FLAC"));
-        assert_eq!(info.bits_per_sample, Some(24));
-        assert_eq!(info.sample_rate, Some(96_000));
-        assert_eq!(info.channel_layout.as_deref(), Some("Stereo"));
-        assert_eq!(info.bitrate_kbps, Some(900));
-        assert_eq!(info.remote_path.as_deref(), Some("A/B/c.flac"));
-        assert_eq!(info.date.as_deref(), Some("1999"));
-    }
-
-    #[test]
-    fn zero_and_missing_values_become_none_and_lossy_drops_bit_depth() {
-        let info = song_to_tech_info(&song(
-            r#"{"id":"1","title":"t","suffix":"mp3","bitRate":0,"bitDepth":16,
-                "samplingRate":0,"size":0,"duration":0}"#,
-        ));
-        assert_eq!(info.lossless, Some(false));
-        assert_eq!(info.bits_per_sample, None);
-        assert_eq!(info.bitrate_kbps, None);
-        assert_eq!(info.sample_rate, None);
-        assert_eq!(info.file_size, None);
-        assert_eq!(info.duration, None);
     }
 }
 
@@ -1602,163 +1180,6 @@ mod connection_tests {
         );
         assert!(!message.contains("secret"), "{message}");
         assert!(!message.contains("salt"), "{message}");
-    }
-}
-
-#[cfg(test)]
-mod stream_url_tests {
-    use super::*;
-    use opensubsonic::data::Child;
-
-    fn provider(id: &str) -> SubsonicProvider {
-        SubsonicProvider::new(SubsonicConfig {
-            id: id.to_owned(),
-            url: "https://music.example.com".to_owned(),
-            username: "alice".to_owned(),
-            password: "hunter2".to_owned(),
-            transcoding_format: Some("mp3".to_owned()),
-            ..SubsonicConfig::default()
-        })
-        .expect("valid config")
-    }
-
-    fn song() -> Child {
-        serde_json::from_str(r#"{"id":"song-7","title":"t"}"#).expect("valid Child")
-    }
-
-    fn http_stream(track: &Track) -> (String, bool) {
-        let (url, accept_invalid_certs, _) = http_stream_hinted(track);
-        (url, accept_invalid_certs)
-    }
-
-    fn http_stream_hinted(track: &Track) -> (String, bool, Option<String>) {
-        match stream_source(track) {
-            TrackSource::HttpStream {
-                url,
-                accept_invalid_certs,
-                format_hint,
-                ..
-            } => (url, accept_invalid_certs, format_hint),
-            other => panic!("not an HTTP stream: {other:?}"),
-        }
-    }
-
-    /// The signed stream URL and decoder hint of a FLAC song played through a
-    /// server configured with `format` and `bitrate`.
-    fn stream_with(
-        id: &str,
-        format: Option<&str>,
-        bitrate: Option<u32>,
-    ) -> (String, Option<String>) {
-        let provider = SubsonicProvider::new(SubsonicConfig {
-            id: id.to_owned(),
-            url: "https://music.example.com".to_owned(),
-            username: "alice".to_owned(),
-            password: "hunter2".to_owned(),
-            transcoding_format: format.map(str::to_owned),
-            transcoding_max_bitrate: bitrate,
-            ..SubsonicConfig::default()
-        })
-        .expect("valid config");
-        let song = serde_json::from_str(r#"{"id":"song-7","title":"t","suffix":"flac"}"#)
-            .expect("valid Child");
-        let (url, _, hint) = http_stream_hinted(&provider.child_to_track(&song));
-        (url, hint)
-    }
-
-    #[test]
-    fn tracks_hold_no_credential_and_the_player_signs_at_playback() {
-        let provider = provider("subsonic-signing-test");
-        let track = provider.child_to_track(&song());
-        assert_eq!(track.path, PathBuf::from("song-7"));
-        assert_eq!(track.source_uri, "subsonic://subsonic-signing-test/song-7");
-        assert!(!track.source_uri.contains("alice"));
-        let (url, accept_invalid_certs) = http_stream(&track);
-        assert!(!accept_invalid_certs);
-        assert!(
-            url.starts_with("https://music.example.com/rest/stream"),
-            "{url}"
-        );
-        assert!(url.contains("id=song-7"), "{url}");
-        assert!(url.contains("u=alice"), "{url}");
-        assert!(url.contains("format=mp3"), "{url}");
-        assert!(!url.contains("hunter2"), "{url}");
-    }
-
-    #[test]
-    fn original_quality_streams_ask_for_no_conversion_and_hint_the_songs_suffix() {
-        let (url, hint) = stream_with("subsonic-original-test", None, None);
-        assert!(!url.contains("format="), "{url}");
-        assert!(!url.contains("maxBitRate"), "{url}");
-        assert!(!url.contains("estimateContentLength"), "{url}");
-        assert_eq!(hint.as_deref(), Some("flac"));
-
-        // `raw` is the API's word for no conversion, and a zero bitrate for
-        // no limit: neither changes what the server sends.
-        let (url, hint) = stream_with("subsonic-raw-test", Some("raw"), Some(0));
-        assert!(url.contains("format=raw"), "{url}");
-        assert!(!url.contains("maxBitRate"), "{url}");
-        assert!(!url.contains("estimateContentLength"), "{url}");
-        assert_eq!(hint.as_deref(), Some("flac"));
-    }
-
-    #[test]
-    fn converted_streams_estimate_their_length_and_hint_the_new_format() {
-        let (url, hint) = stream_with("subsonic-opus-test", Some("opus"), Some(128));
-        assert!(url.contains("format=opus"), "{url}");
-        assert!(url.contains("maxBitRate=128"), "{url}");
-        assert!(url.contains("estimateContentLength=true"), "{url}");
-        assert_eq!(hint.as_deref(), Some("opus"));
-
-        let (url, hint) = stream_with("subsonic-mp3-test", Some("mp3"), None);
-        assert!(!url.contains("maxBitRate"), "{url}");
-        assert!(url.contains("estimateContentLength=true"), "{url}");
-        assert_eq!(hint.as_deref(), Some("mp3"));
-    }
-
-    #[test]
-    fn a_bitrate_limit_alone_leaves_the_format_to_the_server() {
-        let (url, hint) = stream_with("subsonic-bitrate-test", None, Some(192));
-        assert!(!url.contains("format="), "{url}");
-        assert!(url.contains("maxBitRate=192"), "{url}");
-        assert!(url.contains("estimateContentLength=true"), "{url}");
-        assert_eq!(hint, None, "the response's content type decides");
-    }
-
-    #[test]
-    fn without_a_live_provider_the_stored_uri_is_used() {
-        let mut track = provider("subsonic-gone-test").child_to_track(&song());
-        track.provider_id = Arc::from("subsonic-never-registered");
-        track.source_uri = "https://old.example.com/rest/stream?id=x".to_owned();
-        assert_eq!(http_stream(&track), (track.source_uri.clone(), false));
-    }
-
-    #[test]
-    fn the_stream_carries_the_providers_certificate_option() {
-        let provider = SubsonicProvider::new(SubsonicConfig {
-            id: "subsonic-self-signed-test".to_owned(),
-            username: "alice".to_owned(),
-            password: "hunter2".to_owned(),
-            accept_invalid_certs: true,
-            ..SubsonicConfig::default()
-        })
-        .expect("valid config");
-        let track = provider.child_to_track(&song());
-        let (url, accept_invalid_certs) = http_stream(&track);
-        assert!(url.contains("id=song-7"), "{url}");
-        assert!(accept_invalid_certs);
-    }
-
-    #[test]
-    fn debug_output_hides_the_password() {
-        let text = format!(
-            "{:?}",
-            SubsonicConfig {
-                password: "hunter2".to_owned(),
-                ..SubsonicConfig::default()
-            }
-        );
-        assert!(!text.contains("hunter2"), "{text}");
     }
 }
 

@@ -128,10 +128,8 @@ impl MusicProvider for LocalProvider {
         // Try embedded tags first, then .lrc sidecar file.
         // Online LRCLIB fetch is async and handled separately by the app.
         let path = track.path.clone();
-        self.blocking(move |_| {
-            Ok(LyricsProvider::from_tags(&path).or_else(|| LyricsProvider::from_lrc_file(&path)))
-        })
-        .await
+        self.blocking(move |_| Ok(LyricsProvider::from_local(&path)))
+            .await
     }
 
     async fn sync_library(&self, progress: Arc<ScanProgress>) -> Result<usize, ProviderError> {
