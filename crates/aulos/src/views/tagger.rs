@@ -8,24 +8,31 @@
 
 mod files;
 mod jobs;
+mod keys;
+mod matching;
 mod meta;
 mod side;
+mod tools;
 mod ui;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use aulos_core::tagger::thumbs::ThumbCache;
-use aulos_core::tagger::{Confirm, Facts, FileId, ScanPhase, TagFile, TaggerMessage, keys};
+use aulos_core::tagger::{
+    Confirm, Facts, FileId, MatchField, ScanPhase, TagFile, TaggerMessage, keys as tag_keys,
+};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, ExternalPaths, FontWeight, InteractiveElement,
-    IntoElement, ListAlignment, ListState, ParentElement, RenderImage, StatefulInteractiveElement,
-    Styled, Window, div, px,
+    AnyElement, App, ClickEvent, Context, Div, ExternalPaths, FocusHandle, FontWeight,
+    InteractiveElement, IntoElement, ListAlignment, ListState, ParentElement, RenderImage,
+    StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div, px,
 };
 use gpui_ce_elements::editable_text::TextChanged;
 
 pub use jobs::open_tracks;
+pub use keys::bind as bind_keys;
+use keys::focus_page;
 
 use super::PageKey;
 use crate::app::AulosApp;
@@ -33,8 +40,11 @@ use crate::theme::dp;
 use crate::widgets::{Icon, InputField, Seg, Segmented};
 use ui::{Bar, GAP, Handler, Look, banner, busy_rail, spinner, tool_button, tool_icon};
 
-const FILES_W: f32 = 240.0;
-const FILES_W_NARROW: f32 = 200.0;
+/// The files table takes this share of the page, within these bounds.
+const FILES_SHARE: f32 = 0.42;
+const FILES_W_MIN: f32 = 280.0;
+const FILES_W_MAX: f32 = 620.0;
+const FILES_W_NARROW: f32 = 220.0;
 const SIDE_W: f32 = 280.0;
 /// Below this width the right column's cards move under the field table.
 const NARROW_BELOW: f32 = 940.0;
@@ -46,6 +56,17 @@ enum Item {
     /// The header of the cluster at this index.
     Head(usize),
     File(FileId),
+}
+
+/// What the centre column shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Center {
+    Fields,
+    Rename,
+    Filename,
+    Batch,
+    /// Reviewing the applied MusicBrainz release.
+    Match,
 }
 
 /// A text input kept in step with a value of the editor state.
@@ -77,6 +98,30 @@ pub struct State {
     inputs: HashMap<String, Synced>,
     /// Ids of the inputs the last frame drew; the others are dropped at the next one.
     drawn: HashSet<String>,
+    /// The tab of the centre column.
+    center: Center,
+    /// Settings and previews of the rename, file name and batch tabs.
+    tools: tools::Tools,
+    /// The sorted column and whether it ascends; `None`: grouped by album.
+    sort: Option<(files::Col, bool)>,
+    /// Every file in the order the table shows them (filter ignored).
+    order: Vec<FileId>,
+    /// What `items` and `order` were built for.
+    rows_key: Option<files::RowsKey>,
+    /// The visible columns of the table and their widths.
+    cols: Vec<(files::Col, f32)>,
+    /// Keeps the page on the focus path so its shortcuts work with no field focused.
+    page_focus: Option<FocusHandle>,
+    /// The page takes the focus at the next frame.
+    focus_pending: bool,
+    /// The input (by id) the next frame focuses.
+    pending_focus: Option<String>,
+    /// The field input being typed into, so a new field starts a new undo step.
+    typing: Option<String>,
+    /// Scrolls the field rows to the one a key moved to.
+    rows_scroll: UniformListScrollHandle,
+    /// The release's per-field changes for an editor revision.
+    matching: Option<(u64, Vec<MatchField>)>,
 }
 
 impl Default for State {
@@ -93,6 +138,18 @@ impl Default for State {
             unmatched: HashSet::new(),
             inputs: HashMap::new(),
             drawn: HashSet::new(),
+            center: Center::Fields,
+            tools: tools::Tools::default(),
+            sort: None,
+            order: Vec::new(),
+            rows_key: None,
+            cols: Vec::new(),
+            page_focus: None,
+            focus_pending: false,
+            pending_focus: None,
+            typing: None,
+            rows_scroll: UniformListScrollHandle::new(),
+            matching: None,
         }
     }
 }
@@ -101,6 +158,7 @@ impl Default for State {
 
 /// The route was entered: pick up results that arrived meanwhile.
 pub fn enter(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
+    app.views.tagger.focus_pending = true;
     ensure_filter(app, cx);
     jobs::decode_thumbs(app, cx);
 }
@@ -110,8 +168,26 @@ pub fn pump(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     jobs::decode_thumbs(app, cx);
 }
 
-/// The editor has no page-level keys: arrows and Enter belong to its text fields.
-pub fn on_key(_app: &mut AulosApp, _key: PageKey, _cx: &mut Context<AulosApp>) {}
+/// Up and Down step through the files; Enter starts editing the first field. (Inside a field
+/// they belong to it: see `keys`.)
+pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {
+    match key {
+        PageKey::Up => files::step_selection(app, -1),
+        PageKey::Down => files::step_selection(app, 1),
+        PageKey::Confirm => {
+            let st = &app.session.tagger;
+            let first = st
+                .rows()
+                .iter()
+                .find(|r| !r.multiline)
+                .map(|r| r.key.clone());
+            if let Some(first) = first.filter(|_| st.selection_editable()) {
+                keys::focus_row(app, &first, cx);
+            }
+        }
+    }
+    cx.notify();
+}
 
 fn ensure_filter(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     if app.views.tagger.filter.is_none() {
@@ -151,6 +227,9 @@ fn wanted(app: &AulosApp, id: &str) -> Option<String> {
             .find(|r| r.key == key)
             .map(|r| st.input_text(r));
     }
+    if id.starts_with("t:") {
+        return Some(app.views.tagger.tools.text(id).to_owned());
+    }
     match id {
         "add-custom" => Some(st.add_field().custom.clone()),
         "add-value" => Some(st.add_field().value.clone()),
@@ -168,6 +247,14 @@ fn on_input(app: &mut AulosApp, id: &str, cx: &mut Context<AulosApp>) {
     let text = entry.field.text(cx);
     let Some(want) = wanted(app, id) else { return };
     if text != want {
+        // Typing in a field different from the last one starts a new undo step.
+        if id.starts_with("f:") && app.views.tagger.typing.as_deref() != Some(id) {
+            app.session.tagger.seal_edit();
+            app.views.tagger.typing = Some(id.to_owned());
+        }
+        if id.starts_with("t:") {
+            app.views.tagger.tools.set_text(id, &text);
+        }
         let st = &mut app.session.tagger;
         if let Some(key) = id.strip_prefix("f:") {
             st.set_field_text(key, text);
@@ -255,8 +342,19 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
     release_stale(app, window);
     jobs::decode_thumbs(app, cx);
     let facts = Facts::compute(&app.session.tagger);
+    let handle = app
+        .views
+        .tagger
+        .page_focus
+        .get_or_insert_with(|| cx.focus_handle())
+        .clone();
+    if std::mem::take(&mut app.views.tagger.focus_pending) {
+        window.focus(&handle, cx);
+    }
 
-    let mut page = div()
+    let page = div()
+        .id("tagger-page")
+        .track_focus(&handle)
         .size_full()
         .flex()
         .flex_col()
@@ -268,6 +366,7 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
             cx.notify();
         }))
         .child(header(app, &facts, cx));
+    let mut page = keys::install(page, cx);
     for banner in banners(app, &facts, cx) {
         page = page.child(banner);
     }
@@ -327,7 +426,11 @@ fn body(
     }
 
     let narrow = content_w < NARROW_BELOW;
-    let files_w = if narrow { FILES_W_NARROW } else { FILES_W };
+    let files_w = if narrow {
+        FILES_W_NARROW
+    } else {
+        (content_w * FILES_SHARE).clamp(FILES_W_MIN, FILES_W_MAX)
+    };
     let files = files::panel(app, facts.busy, facts.unsaved, files_w, cx);
     if narrow {
         let rest = content_w - files_w - GAP;
@@ -336,16 +439,8 @@ fn body(
             .child(stacked(app, window, facts, rest, cx))
             .into_any_element();
     }
-    let meta_w = content_w - files_w - SIDE_W - 2.0 * GAP;
-    let meta = meta::card(
-        app,
-        window,
-        editable,
-        facts.selected_dirty,
-        true,
-        meta_w,
-        cx,
-    );
+    let meta_w = (content_w - files_w - SIDE_W - 2.0 * GAP).max(360.0);
+    let meta = center(app, window, facts, true, meta_w, cx);
     let side = side::cards(app, window, editable, SIDE_W, cx);
     frame()
         .child(files)
@@ -365,6 +460,55 @@ fn body(
         .into_any_element()
 }
 
+/// The centre column: the tab bar over the tab's content. `pinned`: it fills its parent's
+/// height (the content scrolls inside); else it grows with its content.
+fn center(
+    app: &mut AulosApp,
+    window: &mut Window,
+    facts: &Facts,
+    pinned: bool,
+    width: f32,
+    cx: &mut Context<AulosApp>,
+) -> AnyElement {
+    let with_match = app
+        .session
+        .tagger
+        .lookup()
+        .is_some_and(|l| l.plan.is_some());
+    if !with_match && app.views.tagger.center == Center::Match {
+        app.views.tagger.center = Center::Fields;
+    }
+    let tab = app.views.tagger.center;
+    let bar = tools::tab_bar(app, with_match, cx);
+    let content = match tab {
+        Center::Fields => meta::card(
+            app,
+            window,
+            facts.selection_editable,
+            facts.selected_dirty,
+            pinned,
+            width,
+            cx,
+        ),
+        Center::Match => matching::panel(app, pinned, width, cx),
+        tool => tools::panel(app, window, tool, pinned, width, cx),
+    };
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w(dp(width))
+        .gap(dp(GAP))
+        .when(pinned, |d| d.h_full())
+        .child(div().flex_none().w_full().child(bar))
+        .child(if pinned {
+            div().flex_1().min_h_0().child(content)
+        } else {
+            div().child(content)
+        })
+        .into_any_element()
+}
+
 /// The metadata card with the side cards under it, in one scrolling column `width` dp wide.
 fn stacked(
     app: &mut AulosApp,
@@ -374,15 +518,7 @@ fn stacked(
     cx: &mut Context<AulosApp>,
 ) -> AnyElement {
     let editable = facts.selection_editable;
-    let meta = meta::card(
-        app,
-        window,
-        editable,
-        facts.selected_dirty,
-        false,
-        width,
-        cx,
-    );
+    let meta = center(app, window, facts, false, width, cx);
     let side = side::cards(app, window, editable, width, cx);
     div()
         .id("tagger-stacked")
@@ -492,6 +628,22 @@ fn header(app: &AulosApp, facts: &Facts, cx: &mut Context<AulosApp>) -> Div {
         })
         .children(scan_ui)
         .child(div().flex_1())
+        .child(tool_icon(
+            "tagger-undo",
+            Icon::ArrowCounterClockwise,
+            aulos_core::fl!("tagger-undo"),
+            st.can_undo() && !st.is_saving(),
+            &pal,
+            act(cx, TaggerMessage::Undo),
+        ))
+        .child(tool_icon(
+            "tagger-redo",
+            Icon::ArrowClockwise,
+            aulos_core::fl!("tagger-redo"),
+            st.can_redo() && !st.is_saving(),
+            &pal,
+            act(cx, TaggerMessage::Redo),
+        ))
         .child(tool_button(
             "tagger-save",
             save_label,
@@ -625,7 +777,7 @@ fn banners(app: &AulosApp, facts: &Facts, cx: &mut Context<AulosApp>) -> Vec<Div
     // Selected files whose Album artist differs from the selection's majority.
     let selected = st.selected_files();
     if selected.len() > 1 {
-        let artist = |f: &TagFile| f.edited.get(keys::ALBUMARTIST).unwrap_or("").to_owned();
+        let artist = |f: &TagFile| f.edited.get(tag_keys::ALBUMARTIST).unwrap_or("").to_owned();
         let mut counts: HashMap<String, usize> = HashMap::new();
         for f in &selected {
             *counts.entry(artist(f)).or_default() += 1;

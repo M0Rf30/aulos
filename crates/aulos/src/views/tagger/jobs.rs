@@ -102,6 +102,11 @@ pub(super) fn dropped(app: &mut AulosApp, paths: &[PathBuf], cx: &mut Context<Au
 
 pub(super) fn dispatch(app: &mut AulosApp, msg: TaggerMessage, cx: &mut Context<AulosApp>) {
     use TaggerMessage as M;
+    // Anything but typing ends the typing session: the next keystroke is a new undo step.
+    if !matches!(msg, M::EditField { .. }) {
+        app.session.tagger.seal_edit();
+        app.views.tagger.typing = None;
+    }
     match msg {
         // Files.
         M::AddFiles => pick_files(app, cx),
@@ -110,6 +115,8 @@ pub(super) fn dispatch(app: &mut AulosApp, msg: TaggerMessage, cx: &mut Context<
         M::ToggleFile(id) => app.session.tagger.toggle(id),
         M::SelectCluster(key) => app.session.tagger.select_cluster(&key),
         M::ToggleCluster(key) => app.session.tagger.toggle_cluster(&key),
+        M::SelectFiles(ids) => app.session.tagger.select_files(&ids),
+        M::ExtendSelection(ids) => app.session.tagger.extend_selection(&ids),
         M::SelectAll => app.session.tagger.select_all(),
         M::ClearSelection => app.session.tagger.clear_selection(),
         M::RemoveSelected => {
@@ -137,8 +144,52 @@ pub(super) fn dispatch(app: &mut AulosApp, msg: TaggerMessage, cx: &mut Context<
             }
         }
 
+        // History.
+        M::Undo => {
+            app.session.tagger.undo();
+        }
+        M::Redo => {
+            app.session.tagger.redo();
+        }
+
+        // Tools over the selection.
+        M::ApplyBatch { op, ids } => match app.session.tagger.apply_batch(&op, &ids) {
+            Ok(count) => tool_done(app, count),
+            Err(error) => notice(app, true, super::tools::batch_error_text(&error)),
+        },
+        M::ApplyFilename {
+            pattern,
+            underscores,
+            ids,
+        } => {
+            let count = app
+                .session
+                .tagger
+                .apply_filename(&pattern, underscores, &ids);
+            tool_done(app, count);
+        }
+        M::RenameFiles {
+            script,
+            base,
+            options,
+            ids,
+        } => {
+            let plan = app
+                .session
+                .tagger
+                .rename_plan(&script, base.as_deref(), &ids);
+            match app.session.tagger.begin_rename(&plan) {
+                Some(job) => spawn(app, cx, work::rename_files(job, options)),
+                None => notice(app, false, aulos_core::fl!("tagger-tool-nochange")),
+            }
+        }
+
         // Cover art.
         M::AddPicture => pick_image(app, cx),
+        M::AddPictureUrl(url) => {
+            let kind = app.session.tagger.new_picture_kind();
+            spawn(app, cx, work::fetch_image_url(url, kind));
+        }
         M::NewPictureKind(index) => {
             if let Some(&kind) = PICTURE_KINDS.get(index) {
                 app.session.tagger.set_new_picture_kind(kind);
@@ -156,6 +207,12 @@ pub(super) fn dispatch(app: &mut AulosApp, msg: TaggerMessage, cx: &mut Context<
                 spawn(app, cx, work::cover(request));
             }
         }
+
+        // MusicBrainz match review.
+        M::ToggleKeep(key) => app.session.tagger.toggle_keep(&key),
+        M::KeepAll(keep) => app.session.tagger.set_keep_all(keep),
+        M::AssignTrack { file, track } => app.session.tagger.reassign_track(file, track),
+        M::ReapplyRelease => app.session.tagger.reapply_release(),
 
         // Save / revert.
         M::Save => start_save(app, cx),
@@ -230,7 +287,10 @@ fn apply_event(app: &mut AulosApp, event: TaggerEvent, cx: &mut Context<AulosApp
             aulos_core::fl!("tagger-ui-add-files-failed", error = error.to_string()),
         ),
         E::FolderPicked(Ok(dir)) => spawn(app, cx, work::folder_files(dir)),
-        E::ImagePicked(Ok(picture)) => app.session.tagger.add_picture(&picture),
+        E::ImagePicked(Ok(picture)) => {
+            app.session.tagger.add_picture(&picture);
+            app.views.tagger.tools.set_text("t:cover-url", "");
+        }
         E::ImagePicked(Err(error)) => notice(
             app,
             true,
@@ -252,6 +312,15 @@ fn apply_event(app: &mut AulosApp, event: TaggerEvent, cx: &mut Context<AulosApp
             app.session
                 .tagger
                 .finish_release(request, result.map(|release| *release));
+            // A release that was applied is reviewed in the Match tab.
+            if app
+                .session
+                .tagger
+                .lookup()
+                .is_some_and(|l| l.plan.is_some())
+            {
+                app.views.tagger.center = super::Center::Match;
+            }
             if app
                 .session
                 .tagger
@@ -311,6 +380,34 @@ fn apply_event(app: &mut AulosApp, event: TaggerEvent, cx: &mut Context<AulosApp
         E::SubmitAborted { generation, error } => {
             app.session.tagger.abort_submit(generation, &error);
             notice(app, true, error);
+        }
+        E::FilesRenamed(outcomes) => {
+            let summary = app.session.tagger.finish_rename(&outcomes);
+            if summary.failed == 0 {
+                notice(
+                    app,
+                    false,
+                    aulos_core::fl!("tagger-ui-renamed", count = summary.moved),
+                );
+            } else {
+                notice(
+                    app,
+                    true,
+                    aulos_core::fl!(
+                        "tagger-ui-rename-partial",
+                        moved = summary.moved,
+                        failed = summary.failed,
+                        error = summary.first_error.clone().unwrap_or_default()
+                    ),
+                );
+            }
+            if !summary.relocated.is_empty() {
+                // The library follows the files to their new paths.
+                let effect = app
+                    .session
+                    .rescan_local(work::relocate_library(summary.relocated));
+                app.run(effect, cx);
+            }
         }
         E::SeedOpened(Ok(())) => {}
         E::SeedOpened(Err(error)) => notice(
@@ -405,6 +502,19 @@ fn start_save(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
         return;
     }
     spawn_all(app, cx, jobs.into_iter().map(work::save));
+}
+
+/// Reports how many files a tool changed.
+fn tool_done(app: &mut AulosApp, count: usize) {
+    if count == 0 {
+        notice(app, false, aulos_core::fl!("tagger-tool-nochange"));
+    } else {
+        notice(
+            app,
+            false,
+            aulos_core::fl!("tagger-ui-tool-applied", count = count),
+        );
+    }
 }
 
 /// The last write of a save batch finished: report it and bring the library (and its covers) up

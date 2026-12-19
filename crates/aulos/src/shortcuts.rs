@@ -89,6 +89,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("8", Go8, typing),
         KeyBinding::new("secondary-q", Quit, None),
     ]);
+    views::tagger::bind_keys(cx);
 }
 
 impl AulosApp {

@@ -333,6 +333,7 @@ pub struct TagInput {
     leading: Option<Icon>,
     right_pad: f32,
     on_submit: Option<Submit>,
+    on_cancel: Option<Submit>,
 }
 
 impl TagInput {
@@ -345,6 +346,7 @@ impl TagInput {
             leading: None,
             right_pad: 0.0,
             on_submit: None,
+            on_cancel: None,
         }
     }
 
@@ -373,6 +375,12 @@ impl TagInput {
         self.on_submit = Some(Rc::new(handler));
         self
     }
+
+    /// What Escape does; without one it just leaves the field.
+    pub fn on_cancel(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_cancel = Some(Rc::new(handler));
+        self
+    }
 }
 
 impl RenderOnce for TagInput {
@@ -383,6 +391,7 @@ impl RenderOnce for TagInput {
         let id = ElementId::from(self.id);
         let field = self.field.clone();
         let on_submit = self.on_submit;
+        let on_cancel = self.on_cancel;
         let input = text_input(id.clone())
             .state(state.downgrade())
             .placeholder(self.placeholder)
@@ -421,7 +430,10 @@ impl RenderOnce for TagInput {
             .text_size(dp(12.5))
             .text_color(pal.text)
             .cursor_text()
-            .on_action(|_: &InputCancel, window, cx| window.blur(cx))
+            .on_action(move |_: &InputCancel, window, cx| match &on_cancel {
+                Some(handler) => handler(window, cx),
+                None => window.blur(cx),
+            })
             .on_action(move |_: &Enter, window, cx| {
                 if let Some(handler) = &on_submit {
                     handler(window, cx);
