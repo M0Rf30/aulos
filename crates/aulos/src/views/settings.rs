@@ -19,9 +19,9 @@ use aulos_core::settings_search::{SearchQuery, keywords};
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{
-    AnyElement, context::AppContextEntity as _, ColorExt as _, Context, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, ScrollHandle, StatefulInteractiveElement, Styled, Subscription,
-    Task, Window, div,
+    AnyElement, ColorExt as _, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    ScrollHandle, StatefulInteractiveElement, Styled, Subscription, Task, Window,
+    context::AppContextEntity as _, div,
 };
 use gpui_ce_elements::editable_text::TextChanged;
 

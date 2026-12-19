@@ -9,8 +9,8 @@ use web_time::{Duration, Instant};
 use aulos_core::config::ViewMode;
 use aulos_core::format::format_duration_coarse;
 use aulos_core::library::{Track, genre};
-use gpui::context::AppContextTask as _;
 use gpui::ColorExt as _;
+use gpui::context::AppContextTask as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ListAlignment, ListState,
     ObjectFit, ParentElement, RenderImage, StatefulInteractiveElement, Styled, StyledImage,

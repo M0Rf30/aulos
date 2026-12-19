@@ -42,7 +42,7 @@ pub trait ControlExt: StatefulInteractiveElement + Sized {
             .key_context("Control")
             .role(role)
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .focus_visible(focus_ring(pal))
+            .focus_visible_style(focus_ring(pal))
     }
 }
 

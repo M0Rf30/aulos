@@ -10,10 +10,10 @@ use aulos_core::player::pcm::PcmBuffer;
 use aulos_core::visualizer::browser::{Row, build_rows, current_row};
 use aulos_core::visualizer::presets::PresetEntry;
 use gpui::{
-    AnyElement, App, context::AppContextEntity as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
-    FontWeight, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, ParentElement,
-    Render, ScrollStrategy, SharedString, StatefulInteractiveElement, Styled,
-    UniformListScrollHandle, Window, div, rgba,
+    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, FontWeight,
+    InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, ParentElement, Render,
+    ScrollStrategy, SharedString, StatefulInteractiveElement, Styled, UniformListScrollHandle,
+    Window, context::AppContextEntity as _, div, rgba,
 };
 use gpui_ce_elements::editable_text::TextChanged;
 

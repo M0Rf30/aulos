@@ -56,7 +56,6 @@ impl Default for SystemLook {
     }
 }
 
-
 impl SystemLook {
     /// The accent colour: the palette's, else the one of `org.freedesktop.appearance`.
     pub fn accent_fill(&self) -> Option<Rgba> {

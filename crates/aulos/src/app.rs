@@ -20,9 +20,9 @@ use aulos_core::task::{Effect, Spawner, TaskHandle};
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{
-    App, context::AppContextEntity as _, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    MouseButton, NavigationDirection, ParentElement, RenderImage, Styled, Subscription, Task,
-    Window,
+    App, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton,
+    NavigationDirection, ParentElement, RenderImage, Styled, Subscription, Task, Window,
+    context::AppContextEntity as _,
 };
 
 use crate::art::is_dark;

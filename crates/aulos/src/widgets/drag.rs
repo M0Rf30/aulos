@@ -10,9 +10,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, context::AppContextEntity as _, Bounds, Context, DragMoveEvent, ElementId,
-    InteractiveElement, IntoElement, ListState, ParentElement, Pixels, Render, SharedString,
-    StatefulInteractiveElement, Styled, TouchPhase, Window, canvas, div, px,
+    AnyElement, App, Bounds, Context, DragMoveEvent, ElementId, InteractiveElement, IntoElement,
+    ListState, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled,
+    TouchPhase, Window, canvas, context::AppContextEntity as _, div, px,
 };
 
 use super::gesture;

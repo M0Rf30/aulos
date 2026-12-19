@@ -1,8 +1,8 @@
 //! Hover tooltips: `element.tooltip(tip("Back"))`.
 
 use gpui::{
-    AnyView, App, context::AppContextEntity as _, Context, IntoElement, ParentElement, Render, SharedString, Styled,
-    Window, div,
+    AnyView, App, Context, IntoElement, ParentElement, Render, SharedString, Styled, Window,
+    context::AppContextEntity as _, div,
 };
 
 use crate::theme::{ThemeExt, dp, font, radius};

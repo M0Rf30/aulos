@@ -10,10 +10,10 @@ use aulos_core::format::{format_duration, format_duration_coarse};
 use aulos_core::library::{Lyrics, Track};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, context::AppContextEntity as _, BoxShadow, ColorExt, Context, Entity, FontWeight,
-    InteractiveElement, IntoElement, ListAlignment, ListState, ObjectFit, ParentElement,
-    RenderImage, Rgba, ScrollHandle, StatefulInteractiveElement, Styled, StyledImage as _,
-    Subscription, Window, div, img, linear_color_stop, linear_gradient, list, point, px,
+    AnyElement, App, BoxShadow, ColorExt, Context, Entity, FontWeight, InteractiveElement,
+    IntoElement, ListAlignment, ListState, ObjectFit, ParentElement, RenderImage, Rgba,
+    ScrollHandle, StatefulInteractiveElement, Styled, StyledImage as _, Subscription, Window,
+    context::AppContextEntity as _, div, img, linear_color_stop, linear_gradient, list, point, px,
 };
 
 use super::chrome::{Tween, window_height};

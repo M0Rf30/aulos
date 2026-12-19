@@ -5,7 +5,10 @@
 
 use std::any::TypeId;
 
-use gpui::{App, context::AppContextGlobal as _};
+use gpui::{
+    App,
+    context::{AppContextEntity as _, AppContextGlobal as _},
+};
 
 /// The value of type `T` set with [`set_global`]; panics when none was.
 #[track_caller]

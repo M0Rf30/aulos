@@ -20,9 +20,10 @@ use gpui::ColorExt as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gpui::{
-    AnyElement, App, context::AppContextEntity as _, Bounds, ElementId, Entity, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, LongPressEvent, ParentElement, Pixels, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, TouchPhase, Window, actions, canvas, div,
+    AnyElement, App, Bounds, ElementId, Entity, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, LongPressEvent, ParentElement, Pixels, RenderOnce, SharedString,
+    StatefulInteractiveElement, Styled, TouchPhase, Window, actions, canvas,
+    context::AppContextEntity as _, div,
 };
 use gpui_ce_elements::editable_text::{
     EditableTextState, StringStorage,
@@ -50,7 +51,6 @@ pub struct EditMenuRequest {
     pub field: InputField,
     pub bounds: Bounds<Pixels>,
 }
-
 
 type Callback = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 
