@@ -6,7 +6,7 @@
 //!
 //! Aulos only remote-controls MPD (see `mpd_backend`/`provider::mpd`): no PCM
 //! passes through the in-process decode/output engine that feeds the
-//! visualizer tap for local playback (`engine::playback_engine::tap_visualizer`).
+//! visualizer tap for local playback (`engine::output::CpalOutput::set_viz_tap`).
 //! Instead, when MPD is playing, this module opens its own PipeWire client,
 //! watches the registry for MPD's own audio output stream, and links an
 //! input stream directly to it — the same trick `pw-record --target`/
