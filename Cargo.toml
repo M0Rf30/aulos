@@ -5,7 +5,7 @@ default-members = ["crates/aulos-core", "crates/aulos"]
 resolver = "3"
 
 [workspace.package]
-version = "0.28.0"
+version = "0.29.0"
 edition = "2024"
 license = "GPL-3.0-only"
 # The newest of the dependencies' own `rust-version`s (parlance 1.96, gpui-ce 1.95, orf-api 1.95);
