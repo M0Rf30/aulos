@@ -5,24 +5,58 @@
 //! default → re-resolve-on-busy" fallback chain, plus DoP's stricter
 //! `hw:`-only device search.
 //!
-//! `configured_device` is currently a stub that always returns `None` since
-//! aulos has no output-device-selection setting today. The resolution
-//! functions still accept the configured device as a plain `Option<&str>`
-//! parameter so wiring a real "preferred output device" setting later is a
-//! one-line change at the call sites, not a rewrite of the algorithm.
+//! The configured device (the user's output-device setting) is pushed in
+//! with [`set_configured_device`] and read back by the resolution functions,
+//! which fall back to the system default when it is unset or gone.
 
 use crate::player::backend::PlayerError;
 use cpal::traits::{DeviceTrait, HostTrait};
 use cpal::{Device, SampleFormat, SampleRate, StreamConfig};
+use parking_lot::RwLock;
 
 pub type Result<T, E = PlayerError> = std::result::Result<T, E>;
 
-/// The output device configured via aulos's settings, if any. Currently
-/// always `None` — aulos has no output-device-selection setting today. Kept
-/// as its own function (rather than inlining `None` at each call site) so
-/// wiring a real setting later only needs to change this one function.
+/// The output device chosen in the settings (`None` = the system default).
+static CONFIGURED_DEVICE: RwLock<Option<String>> = RwLock::new(None);
+
+/// Use `device` (an id or description from [`list_output_devices`]) for the
+/// tracks opened from now on; `None` selects the system default.
+pub fn set_configured_device(device: Option<String>) {
+    *CONFIGURED_DEVICE.write() = device.filter(|d| !d.trim().is_empty());
+}
+
+/// The output device configured via the settings, if any.
 pub fn configured_device() -> Option<String> {
-    None
+    CONFIGURED_DEVICE.read().clone()
+}
+
+/// An output device the user can pick.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputDeviceInfo {
+    /// The value to store and hand to [`set_configured_device`] (cpal's id,
+    /// e.g. the ALSA PCM name).
+    pub id: String,
+    /// What to show: the device's human-readable description.
+    pub description: String,
+}
+
+/// The output devices of the default audio host. May take a moment (the
+/// backends probe every device): call it off the UI thread.
+#[must_use]
+pub fn list_output_devices() -> Vec<OutputDeviceInfo> {
+    let host = cpal::default_host();
+    let Ok(devices) = host.output_devices() else {
+        return Vec::new();
+    };
+    devices
+        .filter_map(|device| {
+            let id = device.id().ok()?.id().to_owned();
+            Some(OutputDeviceInfo {
+                id,
+                description: device.to_string(),
+            })
+        })
+        .collect()
 }
 
 /// Whether an explicit output device is configured. Used to decide auto-DoP:
@@ -177,6 +211,19 @@ fn find_dop_device(host: &cpal::Host, rate: SampleRate, channels: u16) -> Option
     best.map(|(device, id, _, _)| (device, id))
 }
 
+/// The channel count to open an output device with for a source of `wanted`
+/// channels, given the counts the device offers: the source's own when
+/// offered (or when nothing is known), else stereo — the player folds the
+/// source into it (see `channel_mix`) — else the source's count and whatever
+/// the device makes of it.
+pub(crate) fn choose_channels(wanted: u16, supported: &[u16]) -> u16 {
+    if supported.is_empty() || supported.contains(&wanted) || !supported.contains(&2) {
+        wanted
+    } else {
+        2
+    }
+}
+
 impl CpalDeviceConfig {
     /// Create a new device configuration with the given sample rate and channels.
     pub fn new(sample_rate: SampleRate, channels: u16) -> Result<Self> {
@@ -203,6 +250,7 @@ impl CpalDeviceConfig {
         // When they differ the caller resamples to bridge the gap, so playback
         // never fails just because the exact rate is unsupported.
         let rate = Self::device_supported_rate(&device, sample_rate);
+        let channels = choose_channels(channels, &Self::device_channel_counts(&device));
 
         let config = StreamConfig {
             channels,
@@ -274,6 +322,14 @@ impl CpalDeviceConfig {
             .default_output_config()
             .map(|c| c.sample_rate())
             .unwrap_or(requested)
+    }
+
+    /// The channel counts `device` can open with.
+    fn device_channel_counts(device: &Device) -> Vec<u16> {
+        device
+            .supported_output_configs()
+            .map(|configs| configs.into_iter().map(|c| c.channels()).collect())
+            .unwrap_or_default()
     }
 
     /// Whether `device` advertises support for `rate`.
@@ -380,5 +436,37 @@ impl CpalDeviceConfig {
 
         self.sample_format = format;
         Ok(format)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_supported_channel_count_is_kept() {
+        assert_eq!(choose_channels(6, &[2, 6, 8]), 6);
+        assert_eq!(choose_channels(1, &[1, 2]), 1);
+    }
+
+    #[test]
+    fn an_unsupported_count_falls_back_to_stereo() {
+        assert_eq!(choose_channels(6, &[2]), 2);
+        assert_eq!(choose_channels(1, &[2]), 2);
+    }
+
+    #[test]
+    fn an_unknown_or_stereo_less_device_gets_the_source_count() {
+        assert_eq!(choose_channels(6, &[]), 6);
+        assert_eq!(choose_channels(6, &[8]), 6);
+    }
+
+    #[test]
+    fn the_configured_device_round_trips_and_blank_clears_it() {
+        set_configured_device(Some("hw:CARD=1,DEV=0".to_owned()));
+        assert_eq!(configured_device().as_deref(), Some("hw:CARD=1,DEV=0"));
+        assert!(output_device_configured());
+        set_configured_device(Some("  ".to_owned()));
+        assert_eq!(configured_device(), None);
     }
 }
