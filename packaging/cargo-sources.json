@@ -38,8 +38,8 @@
     {
         "type": "git",
         "url": "https://github.com/m0rf30/tagcore",
-        "commit": "3f359bc1a5645e58067754eb36df9f8fcd4dcb62",
-        "dest": "flatpak-cargo/git/tagcore-3f359bc"
+        "commit": "396fd8d4e95b1fd6339796aa2fe846f08e726ae4",
+        "dest": "flatpak-cargo/git/tagcore-396fd8d"
     },
     {
         "type": "archive",
@@ -11023,12 +11023,12 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/tagcore-3f359bc/.\" \"cargo/vendor/tagcore\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/tagcore-396fd8d/.\" \"cargo/vendor/tagcore\""
         ]
     },
     {
         "type": "inline",
-        "contents": "[package]\nname = \"tagcore\"\nversion = \"0.1.5\"\nedition = \"2024\"\ndescription = \"Shared music-tagging core: tag I/O, MusicBrainz, AcoustID, Discogs, matching.\"\nlicense = \"GPL-3.0-or-later\"\nrepository = \"https://github.com/M0Rf30/tagcore\"\n\n[dependencies]\nlog = \"0.4.35\"\nregex = \"1.13.1\"\nserde_json = \"1.0.157\"\nstrsim = \"0.11.1\"\nthiserror = \"2.0.21\"\nunicode-general-category = \"1.1.0\"\nunicode-normalization = \"0.1.26\"\nunicode-script = \"0.5.9\"\n\n[dependencies.chromaprint-next]\ngit = \"https://github.com/attilagyorffy/chromaprint-next\"\nrev = \"6eb8d2aba5ff171a2d54bd613e9342c26654d25c\"\nversion = \"0.1.0\"\n\n[dependencies.image]\nversion = \"0.25.10\"\ndefault-features = false\nfeatures = [\"jpeg\", \"png\", \"gif\", \"webp\", \"tiff\"]\n\n[dependencies.playcore]\ngit = \"https://github.com/M0Rf30/playcore\"\ntag = \"v0.3.0\"\n\n[dependencies.serde]\nversion = \"1.0.230\"\nfeatures = [\"derive\"]\n\n[dependencies.symphonia]\ngit = \"https://github.com/M0Rf30/Symphonia\"\nbranch = \"rmpd-next\"\nversion = \"0.6.1\"\nfeatures = [\"all\", \"dsd\"]\n\n[dependencies.symphonia-core]\ngit = \"https://github.com/M0Rf30/Symphonia\"\nbranch = \"rmpd-next\"\nversion = \"0.6.1\"\n\n[dependencies.symphonia-tagging]\ngit = \"https://github.com/M0Rf30/Symphonia\"\nbranch = \"rmpd-next\"\nversion = \"0.6.1\"\n",
+        "contents": "[package]\nname = \"tagcore\"\nversion = \"0.2.0\"\nedition = \"2024\"\ndescription = \"Shared music-tagging core: tag I/O, MusicBrainz, AcoustID, Discogs, matching.\"\nlicense = \"GPL-3.0-or-later\"\nrepository = \"https://github.com/M0Rf30/tagcore\"\n\n[dependencies]\nebur128 = \"0.1\"\ngetrandom = \"0.4\"\nlog = \"0.4.35\"\nmd-5 = \"0.11\"\nregex = \"1.13.1\"\nserde_json = \"1.0.157\"\nstrsim = \"0.11.1\"\nthiserror = \"2.0.21\"\nunicode-general-category = \"1.1.0\"\nunicode-normalization = \"0.1.26\"\nunicode-script = \"0.5.9\"\n\n[dependencies.chromaprint-next]\ngit = \"https://github.com/attilagyorffy/chromaprint-next\"\nrev = \"6eb8d2aba5ff171a2d54bd613e9342c26654d25c\"\nversion = \"0.1.0\"\n\n[dependencies.image]\nversion = \"0.25.10\"\ndefault-features = false\nfeatures = [\"jpeg\", \"png\", \"gif\", \"webp\", \"tiff\"]\n\n[dependencies.playcore]\ngit = \"https://github.com/M0Rf30/playcore\"\ntag = \"v0.3.0\"\n\n[dependencies.serde]\nversion = \"1.0.230\"\nfeatures = [\"derive\"]\n\n[dependencies.symphonia]\ngit = \"https://github.com/M0Rf30/Symphonia\"\nbranch = \"rmpd-next\"\nversion = \"0.6.1\"\nfeatures = [\"all\", \"dsd\"]\n\n[dependencies.symphonia-core]\ngit = \"https://github.com/M0Rf30/Symphonia\"\nbranch = \"rmpd-next\"\nversion = \"0.6.1\"\n\n[dependencies.symphonia-tagging]\ngit = \"https://github.com/M0Rf30/Symphonia\"\nbranch = \"rmpd-next\"\nversion = \"0.6.1\"\n\n[target.\"cfg(all(target_arch = \\\"wasm32\\\", target_os = \\\"unknown\\\"))\".dependencies.getrandom]\nversion = \"0.4\"\nfeatures = [\"wasm_js\"]\n",
         "dest": "cargo/vendor/tagcore",
         "dest-filename": "Cargo.toml"
     },
@@ -14238,7 +14238,7 @@
     },
     {
         "type": "inline",
-        "contents": "[source.vendored-sources]\ndirectory = \"cargo/vendor\"\n\n[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n[source.\"https://github.com/attilagyorffy/chromaprint-next\"]\ngit = \"https://github.com/attilagyorffy/chromaprint-next\"\nreplace-with = \"vendored-sources\"\nrev = \"6eb8d2aba5ff171a2d54bd613e9342c26654d25c\"\n\n[source.\"https://github.com/m0rf30/gpui-ce\"]\ngit = \"https://github.com/m0rf30/gpui-ce\"\nreplace-with = \"vendored-sources\"\nrev = \"95c4afa554ed8f0d071a19b88fd3affc04af5a03\"\n\n[source.\"https://github.com/m0rf30/mpd_client\"]\ngit = \"https://github.com/m0rf30/mpd_client\"\nreplace-with = \"vendored-sources\"\nrev = \"49b12544278f6f149bbde8d74bf8d7d907653803\"\n\n[source.\"https://github.com/m0rf30/opensubsonic-rs\"]\ngit = \"https://github.com/m0rf30/opensubsonic-rs\"\nreplace-with = \"vendored-sources\"\ntag = \"v0.7.1\"\n\n[source.\"https://github.com/m0rf30/playcore\"]\ngit = \"https://github.com/m0rf30/playcore\"\nreplace-with = \"vendored-sources\"\ntag = \"v0.3.0\"\n\n[source.\"https://github.com/m0rf30/symphonia\"]\ngit = \"https://github.com/m0rf30/symphonia\"\nreplace-with = \"vendored-sources\"\nbranch = \"rmpd-next\"\n\n[source.\"https://github.com/m0rf30/tagcore\"]\ngit = \"https://github.com/m0rf30/tagcore\"\nreplace-with = \"vendored-sources\"\ntag = \"v0.1.5\"\n",
+        "contents": "[source.vendored-sources]\ndirectory = \"cargo/vendor\"\n\n[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n[source.\"https://github.com/attilagyorffy/chromaprint-next\"]\ngit = \"https://github.com/attilagyorffy/chromaprint-next\"\nreplace-with = \"vendored-sources\"\nrev = \"6eb8d2aba5ff171a2d54bd613e9342c26654d25c\"\n\n[source.\"https://github.com/m0rf30/gpui-ce\"]\ngit = \"https://github.com/m0rf30/gpui-ce\"\nreplace-with = \"vendored-sources\"\nrev = \"95c4afa554ed8f0d071a19b88fd3affc04af5a03\"\n\n[source.\"https://github.com/m0rf30/mpd_client\"]\ngit = \"https://github.com/m0rf30/mpd_client\"\nreplace-with = \"vendored-sources\"\nrev = \"49b12544278f6f149bbde8d74bf8d7d907653803\"\n\n[source.\"https://github.com/m0rf30/opensubsonic-rs\"]\ngit = \"https://github.com/m0rf30/opensubsonic-rs\"\nreplace-with = \"vendored-sources\"\ntag = \"v0.7.1\"\n\n[source.\"https://github.com/m0rf30/playcore\"]\ngit = \"https://github.com/m0rf30/playcore\"\nreplace-with = \"vendored-sources\"\ntag = \"v0.3.0\"\n\n[source.\"https://github.com/m0rf30/symphonia\"]\ngit = \"https://github.com/m0rf30/symphonia\"\nreplace-with = \"vendored-sources\"\nbranch = \"rmpd-next\"\n\n[source.\"https://github.com/m0rf30/tagcore\"]\ngit = \"https://github.com/m0rf30/tagcore\"\nreplace-with = \"vendored-sources\"\ntag = \"v0.2.0\"\n",
         "dest": "cargo",
         "dest-filename": "config"
     }
