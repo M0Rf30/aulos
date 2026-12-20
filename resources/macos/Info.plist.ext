@@ -1,7 +1,5 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
+	<!-- cargo-bundle pastes this fragment as-is into the generated Info.plist's top-level <dict>,
+	     so it holds only keys and values: no XML declaration, DOCTYPE, <plist> or <dict> wrapper. -->
 	<!-- Lists Aulos under Finder's "Open With" for audio files. -->
 	<key>CFBundleDocumentTypes</key>
 	<array>
@@ -18,5 +16,3 @@
 			</array>
 		</dict>
 	</array>
-</dict>
-</plist>
