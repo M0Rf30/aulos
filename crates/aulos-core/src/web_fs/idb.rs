@@ -211,9 +211,7 @@ pub(super) fn put_bytes_now(key: &str, bytes: &[u8]) -> Option<Result<(), String
         // SAFETY: as in `put_bytes`: the view is handed straight to `put`, which clones it
         // synchronously, with no wasm allocation or call while it is alive.
         let value: JsValue = unsafe { js_sys::Uint8Array::view(bytes) }.into();
-        store
-            .put_with_key(&value, &key)
-            .map_err(|e| describe(&e))?;
+        store.put_with_key(&value, &key).map_err(|e| describe(&e))?;
         // web-sys marks `commit` deprecated, but every current engine has it, and it is what
         // makes the write survive the page going away.
         #[allow(deprecated)]
