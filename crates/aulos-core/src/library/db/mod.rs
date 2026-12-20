@@ -170,7 +170,7 @@ impl LibraryDb {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(db_path);
-        let kept_as = crate::fs_atomic::set_aside(db_path)
+        let kept_as = tagcore::fsutil::set_aside(db_path)
             .map_err(|e| format!("{reason}; and the file could not be moved aside: {e}"))?;
         for suffix in ["-wal", "-shm"] {
             let mut leftover = db_path.as_os_str().to_owned();

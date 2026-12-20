@@ -6,8 +6,8 @@
 //! Layout:
 //! - this file: shared types (`Service`, `ScrobbleTrack`, `ScrobbleError`),
 //!   the [`Scrobbler`] backend trait and the pure scrobble-eligibility rules;
-//! - [`sign`]: Audioscrobbler `api_sig` signing;
-//! - [`audioscrobbler`] / [`listenbrainz`]: the HTTP backends;
+//! - [`audioscrobbler`] / [`listenbrainz`]: the HTTP backends (requests and
+//!   responses are built and parsed by `tagcore::scrobble`);
 //! - [`queue`]: persistent offline queue (JSON in the data dir);
 //! - [`tracker`]: per-track play-time accounting (now-playing / scrobble
 //!   triggers);
@@ -34,7 +34,6 @@ pub mod import;
 pub mod listenbrainz;
 pub mod loved;
 pub mod queue;
-pub mod sign;
 pub mod tracker;
 pub mod worker;
 
@@ -90,34 +89,7 @@ impl Service {
     }
 }
 
-/// One listen, in service-neutral form.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ScrobbleTrack {
-    pub artist: String,
-    pub title: String,
-    #[serde(default)]
-    pub album: String,
-    #[serde(default)]
-    pub album_artist: String,
-    /// Track length in seconds (0 = unknown).
-    #[serde(default)]
-    pub duration_secs: u32,
-    #[serde(default)]
-    pub track_number: u32,
-    /// Unix time (seconds) at which playback of the track started.
-    #[serde(default)]
-    pub timestamp: i64,
-    /// MusicBrainz recording id from the file's tags (empty when unknown).
-    /// Lets the service match the listen exactly instead of by name.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub recording_mbid: String,
-    /// MusicBrainz release id (empty when unknown).
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub release_mbid: String,
-    /// MusicBrainz ids of the track's artists.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub artist_mbids: Vec<String>,
-}
+pub use tagcore::scrobble::ScrobbleTrack;
 
 /// Why a submission failed; drives the queue's retry policy.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,6 +103,17 @@ pub enum ScrobbleError {
     Auth(String),
     /// The service refused the data itself: retrying cannot help, drop it.
     Rejected(String),
+}
+
+impl From<tagcore::scrobble::Failure> for ScrobbleError {
+    fn from(failure: tagcore::scrobble::Failure) -> Self {
+        use tagcore::scrobble::Failure;
+        match failure {
+            Failure::Transient(m) => ScrobbleError::Transient(m),
+            Failure::Auth(m) => ScrobbleError::Auth(m),
+            Failure::Rejected(m) => ScrobbleError::Rejected(m),
+        }
+    }
 }
 
 impl std::fmt::Display for ScrobbleError {
@@ -238,39 +221,37 @@ pub fn is_scrobble_eligible(duration: Duration, played: Duration, allow_unknown:
     scrobble_threshold(duration, allow_unknown).is_some_and(|t| played >= t)
 }
 
-impl ScrobbleTrack {
-    /// Build from a library track. Returns `None` when artist or title is
-    /// missing (services reject such listens; the library's "Unknown
-    /// Artist" placeholder counts as missing) or the source is a stream and
-    /// `allow_streams` is off.
-    pub fn from_track(track: &crate::library::Track, allow_streams: bool) -> Option<Self> {
-        if !source_allowed(&track.provider_id, allow_streams) {
-            return None;
-        }
-        let mut artist = real_name(&track.artist);
-        let mut title = track.title.trim().to_string();
-        if &*track.provider_id == "radio"
-            && let Some((a, t)) = split_icy_title(&title)
-        {
-            artist = a;
-            title = t;
-        }
-        if artist.is_empty() {
-            artist = real_name(&track.album_artist);
-        }
-        if artist.is_empty() || title.is_empty() {
-            return None;
-        }
-        Some(Self {
-            artist,
-            title,
-            album: real_name(&track.album),
-            album_artist: real_name(&track.album_artist),
-            duration_secs: track.duration.as_secs().min(u32::MAX as u64) as u32,
-            track_number: track.track_number,
-            ..Self::default()
-        })
+/// Build a listen from a library track. Returns `None` when artist or title is
+/// missing (services reject such listens; the library's "Unknown
+/// Artist" placeholder counts as missing) or the source is a stream and
+/// `allow_streams` is off.
+pub fn scrobble_track(track: &crate::library::Track, allow_streams: bool) -> Option<ScrobbleTrack> {
+    if !source_allowed(&track.provider_id, allow_streams) {
+        return None;
     }
+    let mut artist = real_name(&track.artist);
+    let mut title = track.title.trim().to_string();
+    if &*track.provider_id == "radio"
+        && let Some((a, t)) = split_icy_title(&title)
+    {
+        artist = a;
+        title = t;
+    }
+    if artist.is_empty() {
+        artist = real_name(&track.album_artist);
+    }
+    if artist.is_empty() || title.is_empty() {
+        return None;
+    }
+    Some(ScrobbleTrack {
+        artist,
+        title,
+        album: real_name(&track.album),
+        album_artist: real_name(&track.album_artist),
+        duration_secs: track.duration.as_secs().min(u32::MAX as u64) as u32,
+        track_number: track.track_number,
+        ..ScrobbleTrack::default()
+    })
 }
 
 /// The names a library falls back to for a missing tag; sent to a service
@@ -384,7 +365,7 @@ mod tests {
 
     #[test]
     fn placeholder_names_are_never_sent_to_a_service() {
-        let t = ScrobbleTrack::from_track(
+        let t = scrobble_track(
             &library_track("Real", "Unknown Album", "unknown artist"),
             false,
         )
@@ -396,11 +377,10 @@ mod tests {
 
         // The album artist stands in for a missing artist, unless it is a
         // placeholder too.
-        let t = ScrobbleTrack::from_track(&library_track("Unknown Artist", "A", "Band"), false)
-            .unwrap();
+        let t = scrobble_track(&library_track("Unknown Artist", "A", "Band"), false).unwrap();
         assert_eq!(t.artist, "Band");
         assert!(
-            ScrobbleTrack::from_track(
+            scrobble_track(
                 &library_track("Unknown Artist", "A", "Unknown Artist"),
                 false
             )

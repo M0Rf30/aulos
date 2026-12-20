@@ -110,16 +110,14 @@ impl SimilarArtists for LastFmSimilar {
         let status = resp.status().as_u16();
         let body = crate::online::read_capped_text(resp, crate::online::API_MAX_BYTES)
             .map_err(SimilarError::Network)?;
-        use crate::online::scrobble::ScrobbleError;
-        match crate::online::scrobble::audioscrobbler::parse_response(status, &body) {
+        use tagcore::scrobble::Failure;
+        match tagcore::scrobble::audioscrobbler::parse_response(status, &body) {
             Ok(v) => Ok(parse_lastfm_similar(&v)),
-            Err(ScrobbleError::Transient(e) | ScrobbleError::Throttled(e, _)) => {
-                Err(SimilarError::Network(e))
-            }
+            Err(Failure::Transient(e)) => Err(SimilarError::Network(e)),
             // Invalid / suspended key: this provider is out of the game.
-            Err(ScrobbleError::Auth(_)) => Err(SimilarError::Unavailable),
+            Err(Failure::Auth(_)) => Err(SimilarError::Unavailable),
             // "Artist not found" and friends.
-            Err(ScrobbleError::Rejected(_)) => Ok(Vec::new()),
+            Err(Failure::Rejected(_)) => Ok(Vec::new()),
         }
     }
 }

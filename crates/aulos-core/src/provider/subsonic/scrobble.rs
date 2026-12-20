@@ -70,7 +70,7 @@ impl PendingListens {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn set_aside(path: &std::path::Path) -> std::collections::VecDeque<Listen> {
-        match crate::fs_atomic::set_aside(path) {
+        match tagcore::fsutil::set_aside(path) {
             Ok(bad) => tracing::error!(
                 "Unusable Subsonic scrobble queue {}; kept as {}",
                 path.display(),
@@ -92,7 +92,7 @@ impl PendingListens {
                 listens: self.listens.iter().cloned().collect(),
             })
             .map_err(std::io::Error::other)
-            .and_then(|data| crate::fs_atomic::write(path, &data, false));
+            .and_then(|data| tagcore::fsutil::atomic_write(path, &data, false));
             if let Err(e) = result {
                 tracing::warn!("Subsonic scrobble queue not saved: {e}");
             }

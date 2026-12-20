@@ -9,6 +9,10 @@
 
 use std::path::PathBuf;
 
+/// Files kept in a cover cache directory (the notification and MPRIS covers): the one just
+/// handed out plus a few recent ones.
+pub(crate) const COVER_CACHE_KEEP: usize = 8;
+
 pub mod autoeq;
 pub mod channel_mix;
 pub mod config;
@@ -17,7 +21,6 @@ pub mod credentials;
 pub mod desktop;
 pub mod edit_staging;
 pub mod format;
-mod fs_atomic;
 pub mod http;
 pub mod i18n;
 pub mod library;

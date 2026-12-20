@@ -77,7 +77,7 @@ impl FileCredential {
     fn write(&self, secret: &[u8]) -> Result<()> {
         // Written beside the target and renamed: a crash never leaves half a
         // password behind.
-        crate::fs_atomic::write(&self.path(), secret, true).map_err(|e| failure("write", &e))
+        tagcore::fsutil::atomic_write(&self.path(), secret, true).map_err(|e| failure("write", &e))
     }
 }
 

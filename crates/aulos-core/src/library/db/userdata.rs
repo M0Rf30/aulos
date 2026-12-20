@@ -499,7 +499,7 @@ impl LibraryDb {
             playlists: data.playlists.len(),
             smart_playlists: data.smart_playlists.len(),
         };
-        crate::fs_atomic::write(dest, data.to_json()?.as_bytes(), false)
+        tagcore::fsutil::atomic_write(dest, data.to_json()?.as_bytes(), false)
             .map_err(|e| format!("Export error: {e}"))?;
         Ok(summary)
     }

@@ -504,7 +504,7 @@ impl Target {
             Self::Nowhere => Ok(()),
             #[cfg(not(target_arch = "wasm32"))]
             Self::File(base) => {
-                crate::fs_atomic::write(&slot_path(base, slot), json.as_bytes(), true)
+                tagcore::fsutil::atomic_write(&slot_path(base, slot), json.as_bytes(), true)
                     .map_err(|e| e.to_string())
             }
             #[cfg(target_arch = "wasm32")]

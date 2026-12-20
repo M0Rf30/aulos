@@ -8786,12 +8786,15 @@ dependencies = [
 
 [[package]]
 name = "tagcore"
-version = "0.1.5"
-source = "git+https://github.com/M0Rf30/tagcore?tag=v0.1.5#3f359bc1a5645e58067754eb36df9f8fcd4dcb62"
+version = "0.2.0"
+source = "git+https://github.com/M0Rf30/tagcore?tag=v0.2.0#396fd8d4e95b1fd6339796aa2fe846f08e726ae4"
 dependencies = [
  "chromaprint-next",
+ "ebur128",
+ "getrandom 0.4.4",
  "image",
  "log",
+ "md-5 0.11.0",
  "playcore",
  "regex",
  "serde",

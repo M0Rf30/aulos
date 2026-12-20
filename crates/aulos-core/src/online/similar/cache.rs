@@ -46,7 +46,7 @@ impl SimilarCache {
     pub fn save(&mut self, path: &Path, now: i64) -> std::io::Result<()> {
         self.prune(now);
         let json = serde_json::to_vec(self).map_err(std::io::Error::other)?;
-        crate::fs_atomic::write(path, &json, false)
+        tagcore::fsutil::atomic_write(path, &json, false)
     }
 
     /// The entry for `artist` if it is younger than [`CACHE_TTL_SECS`].

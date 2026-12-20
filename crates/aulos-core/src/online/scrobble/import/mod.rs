@@ -19,8 +19,8 @@
 //! - **merging** ([`run_import`]): matched listens are written through
 //!   `LibraryDb::import_plays`, which is idempotent.
 
-use super::audioscrobbler::{self, Endpoint, encode_form};
-use super::{ScrobbleError, Service, keys, net_error};
+use super::audioscrobbler::{self, Endpoint};
+use super::{Service, keys, listenbrainz, net_error};
 use crate::fl;
 use crate::library::LibraryDb;
 use crate::library::history::{ImportPlay, ImportTrack, LOCAL_PROVIDER};
@@ -54,14 +54,7 @@ pub use sources::*;
 // ---------------------------------------------------------------------
 
 /// One listen reported by a service.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Listen {
-    pub artist: String,
-    pub title: String,
-    pub album: String,
-    /// Unix seconds.
-    pub timestamp: i64,
-}
+pub use tagcore::scrobble::Listen;
 
 /// Running counters of an import.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -193,7 +186,7 @@ fn source_for(req: &ImportRequest) -> Result<Box<dyn ListenSource>, String> {
                 .ok()
                 .flatten();
             Ok(Box::new(ListenBrainzSource::new(
-                &super::listenbrainz::base_url_or_default(&req.listenbrainz_url),
+                &listenbrainz::base_url_or_default(&req.listenbrainz_url),
                 &req.user,
                 token,
             )))
@@ -225,7 +218,6 @@ pub fn run_request(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     fn track(id: i64, artist: &str, title: &str, album: &str) -> ImportTrack {
         ImportTrack {
@@ -323,48 +315,6 @@ mod tests {
             Some(Duration::from_secs(9))
         );
         assert_eq!(rate_limit_delay(Some(1), Some(3600)), Some(MAX_RATE_WAIT));
-    }
-
-    #[test]
-    fn parses_listenbrainz_listens() {
-        let v = json!({"payload": {
-        "count": 3, "oldest_listen_ts": 100,
-        "listens": [
-            {"listened_at": 300, "track_metadata": {
-                "artist_name": "A", "track_name": "T", "release_name": "R"}},
-            {"listened_at": 200, "track_metadata": {"artist_name": "B", "track_name": "U"}},
-            {"listened_at": 150, "track_metadata": {"artist_name": "", "track_name": "V"}},
-        ]}});
-        let (listens, oldest, user_oldest) = parse_lb_listens(&v);
-        assert_eq!(listens.len(), 2, "listen without artist is dropped");
-        assert_eq!(listens[0].album, "R");
-        assert_eq!(listens[1].album, "");
-        assert_eq!(oldest, Some(150));
-        assert_eq!(user_oldest, Some(100));
-        assert_eq!(parse_lb_listens(&json!({})).1, None);
-    }
-
-    #[test]
-    fn parses_recent_tracks_skipping_now_playing() {
-        let v = json!({"recenttracks": {
-        "@attr": {"page": "1", "totalPages": "7", "total": "1234"},
-        "track": [
-            {"name": "Live", "artist": {"#text": "A"}, "album": {"#text": "X"},
-             "@attr": {"nowplaying": "true"}},
-            {"name": "Done", "artist": {"#text": "B"}, "album": {"#text": ""},
-             "date": {"uts": "1700000000", "#text": "14 Nov 2023"}},
-        ]}});
-        let (listens, pages, total) = parse_recent_tracks(&v);
-        assert_eq!((pages, total), (7, Some(1234)));
-        assert_eq!(listens.len(), 1);
-        assert_eq!(listens[0].timestamp, 1_700_000_000);
-        assert_eq!(listens[0].artist, "B");
-
-        // A single track arrives as a bare object.
-        let single = json!({"recenttracks": {"track": {
-            "name": "Solo", "artist": {"#text": "C"}, "date": {"uts": "5"}}}});
-        let (listens, pages, total) = parse_recent_tracks(&single);
-        assert_eq!((listens.len(), pages, total), (1, 1, None));
     }
 
     /// In-memory source: fixed pages, no network.

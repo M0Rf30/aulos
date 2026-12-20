@@ -9,7 +9,7 @@ use super::import::{self, ImportOutcome, ImportProgress, ImportRequest};
 use super::listenbrainz;
 use super::tracker::PlayTracker;
 use super::worker::{Cmd, WorkerHandle, WorkerSettings};
-use super::{ScrobbleTrack, Service, is_stream_provider, keys, queue};
+use super::{Service, is_stream_provider, keys, queue, scrobble_track};
 use crate::config::Config;
 use crate::fl;
 use crate::task::Effect;
@@ -241,7 +241,7 @@ impl ScrobbleController {
             self.tracker.reset();
             return server;
         }
-        let Some(mut listen) = ScrobbleTrack::from_track(track, self.allow_streams) else {
+        let Some(mut listen) = scrobble_track(track, self.allow_streams) else {
             self.tracker.reset();
             return server;
         };
@@ -296,7 +296,7 @@ impl ScrobbleController {
         if self.suppress_love.remove(track_id) || !self.love_enabled {
             return;
         }
-        if let Some(l) = ScrobbleTrack::from_track(track, true) {
+        if let Some(l) = scrobble_track(track, true) {
             self.handle.send(Cmd::Love {
                 artist: l.artist,
                 title: l.title,

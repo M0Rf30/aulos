@@ -18,6 +18,7 @@
 //! segments are dropped, so a tag value can never escape the output folder.
 
 use tagcore::metadata::split_position;
+use tagcore::naming::SegmentOptions;
 use tagcore::{Metadata, keys};
 
 /// Pattern used when none is configured.
@@ -164,58 +165,29 @@ fn clean_segment(segment: &str) -> Option<String> {
     sanitize_segment(trimmed)
 }
 
-/// Strips characters that are awkward, invalid, or path-traversing in
-/// filenames (path separators, NUL, other control characters); strips a
-/// leading `-` that could be misread as a flag by anything that later
-/// shells out on the name; trims surrounding `.`/whitespace so a name
-/// that's entirely dots can't resolve to `.`/`..` as a path component; and
-/// caps the result's byte length so a pathological tag can't exceed
-/// common filesystem name limits. `None` when nothing is left.
+/// The sanitising policy for converter output names: cut at 150 bytes, no leading `-` (it could
+/// be misread as a flag by anything that later shells out on the name) or `.`, Windows device
+/// names prefixed, and `None` for a name that sanitizes to nothing.
+const SEGMENT_OPTIONS: SegmentOptions<'static> = SegmentOptions {
+    max_bytes: 150,
+    strip_leading_dash: true,
+    strip_leading_dots: true,
+    avoid_device_names: true,
+    fallback: None,
+};
+
 fn sanitize_segment(name: &str) -> Option<String> {
-    const MAX_BYTES: usize = 150;
-
-    let mut cleaned = String::new();
-    for c in name.trim().chars() {
-        if c == '\0' || c.is_control() {
-            continue;
-        }
-        let c = if "/\\:*?\"<>|".contains(c) { '_' } else { c };
-        if cleaned.len() + c.len_utf8() > MAX_BYTES {
-            break;
-        }
-        cleaned.push(c);
-    }
-
-    while cleaned.starts_with('-') {
-        cleaned.remove(0);
-    }
-    let cleaned = cleaned.trim_matches('.').trim();
-    if cleaned.is_empty() {
-        return None;
-    }
-    // Windows refuses these device names with any extension (`CON.flac`), so a
-    // folder of tracks named after them would not be writable there.
-    let stem = cleaned.split('.').next().unwrap_or(cleaned).trim_end();
-    if is_reserved_device_name(stem) {
-        return Some(format!("_{cleaned}"));
-    }
-    Some(cleaned.to_owned())
-}
-
-fn is_reserved_device_name(stem: &str) -> bool {
-    const DEVICES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
-    let upper = stem.to_ascii_uppercase();
-    DEVICES.contains(&upper.as_str())
-        || upper
-            .strip_prefix("COM")
-            .or_else(|| upper.strip_prefix("LPT"))
-            .is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']))
+    tagcore::naming::sanitize_segment(name, &SEGMENT_OPTIONS)
 }
 
 /// [`sanitize_segment`], with `"track"` for a name that sanitizes to nothing.
 #[must_use]
 pub fn sanitize_filename(name: &str) -> String {
-    sanitize_segment(name).unwrap_or_else(|| "track".to_owned())
+    let options = SegmentOptions {
+        fallback: Some("track"),
+        ..SEGMENT_OPTIONS
+    };
+    tagcore::naming::sanitize_segment(name, &options).unwrap_or_default()
 }
 
 #[cfg(test)]

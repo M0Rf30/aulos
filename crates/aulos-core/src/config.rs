@@ -863,7 +863,7 @@ impl Config {
     /// that replace it are never written over the user's data.
     #[cfg(not(target_arch = "wasm32"))]
     fn set_aside(path: &Path, why: &str) {
-        match crate::fs_atomic::set_aside(path) {
+        match tagcore::fsutil::set_aside(path) {
             Ok(bad) => {
                 tracing::error!(
                     "Settings {} {why}; keeping it as {} and using defaults",
@@ -918,7 +918,7 @@ impl Config {
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
         let text = self.to_text().map_err(std::io::Error::other)?;
         // The file may hold plaintext passwords (keyring fallback): private.
-        crate::fs_atomic::write(path, text.as_bytes(), true)
+        tagcore::fsutil::atomic_write(path, text.as_bytes(), true)
     }
 
     /// See [`startup_provider_preference`].

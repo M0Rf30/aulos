@@ -129,7 +129,7 @@ impl ConvertState {
         if json == self.saved {
             return;
         }
-        if let Err(e) = crate::fs_atomic::write(path, json.as_bytes(), false) {
+        if let Err(e) = tagcore::fsutil::atomic_write(path, json.as_bytes(), false) {
             tracing::warn!("Could not save the converter queue: {e}");
         }
         self.saved = json;

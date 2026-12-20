@@ -88,9 +88,9 @@ pub fn prepare_cover(track: &Track, cover_bytes: Option<&[u8]>) -> Option<PathBu
         let digest = md5::compute(bytes);
         let path = dir.join(format!("{digest:x}.{}", image_ext(bytes)));
         if !path.exists() {
-            crate::fs_atomic::write(&path, bytes, false).ok()?;
+            tagcore::fsutil::atomic_write(&path, bytes, false).ok()?;
         }
-        crate::fs_atomic::prune_dir(&dir, &path, crate::fs_atomic::COVER_CACHE_KEEP);
+        tagcore::fsutil::prune_dir(&dir, &path, crate::COVER_CACHE_KEEP);
         return Some(path);
     }
     let url = crate::mpris::extract_art_url(&crate::mpris::art_key(track), &track.path)?;

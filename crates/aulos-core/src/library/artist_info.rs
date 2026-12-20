@@ -208,7 +208,7 @@ impl ArtistInfoStore {
         let Ok(json) = serde_json::to_string(index) else {
             return;
         };
-        if let Err(e) = crate::fs_atomic::write(&self.index_path, json.as_bytes(), false) {
+        if let Err(e) = tagcore::fsutil::atomic_write(&self.index_path, json.as_bytes(), false) {
             tracing::warn!("failed to save artist_info cache: {e}");
         }
     }
@@ -240,7 +240,7 @@ impl ArtistInfoStore {
 
     /// Saves raw (encoded) image bytes for `key` to disk. Best-effort.
     pub fn save_image(&self, key: &str, bytes: &[u8]) {
-        if let Err(e) = crate::fs_atomic::write(&self.image_path(key), bytes, false) {
+        if let Err(e) = tagcore::fsutil::atomic_write(&self.image_path(key), bytes, false) {
             tracing::warn!("failed to save artist image to cache: {e}");
         }
     }

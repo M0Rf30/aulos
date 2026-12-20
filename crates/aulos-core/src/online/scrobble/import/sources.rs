@@ -5,6 +5,9 @@
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use tagcore::scrobble::Failure;
+use tagcore::scrobble::audioscrobbler as shared;
+use tagcore::scrobble::listenbrainz as lb;
 
 // ---------------------------------------------------------------------
 // Sources
@@ -77,14 +80,6 @@ impl ListenBrainzSource {
         }
     }
 
-    fn user_url(&self, suffix: &str) -> String {
-        format!(
-            "{}/1/user/{}/{suffix}",
-            self.base_url,
-            urlencoding::encode(&self.user)
-        )
-    }
-
     /// GET with retries, honouring `Retry`/rate-limit headers.
     fn get(&self, url: &str, cancel: &AtomicBool) -> Result<Value, String> {
         let mut last_error = String::from("request failed");
@@ -144,63 +139,21 @@ impl ListenBrainzSource {
     }
 }
 
-/// Listens of a `GET /1/user/{user}/listens` response, plus the oldest
-/// `listened_at` seen and the user's overall oldest listen (when given).
-pub fn parse_lb_listens(v: &Value) -> (Vec<Listen>, Option<i64>, Option<i64>) {
-    let payload = v.get("payload");
-    let mut oldest: Option<i64> = None;
-    let mut listens = Vec::new();
-    if let Some(items) = payload
-        .and_then(|p| p.get("listens"))
-        .and_then(Value::as_array)
-    {
-        for item in items {
-            let Some(ts) = item.get("listened_at").and_then(Value::as_i64) else {
-                continue;
-            };
-            oldest = Some(oldest.map_or(ts, |o| o.min(ts)));
-            let meta = item.get("track_metadata");
-            let text = |key: &str| {
-                meta.and_then(|m| m.get(key))
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string()
-            };
-            let (artist, title) = (text("artist_name"), text("track_name"));
-            if artist.is_empty() || title.is_empty() {
-                continue;
-            }
-            listens.push(Listen {
-                artist,
-                title,
-                album: text("release_name"),
-                timestamp: ts,
-            });
-        }
-    }
-    let user_oldest = payload
-        .and_then(|p| p.get("oldest_listen_ts"))
-        .and_then(Value::as_i64);
-    (listens, oldest, user_oldest)
-}
-
 impl ListenSource for ListenBrainzSource {
     fn total(&mut self) -> Option<u64> {
         let cancel = AtomicBool::new(false);
-        let v = self.get(&self.user_url("listen-count"), &cancel).ok()?;
-        v.get("payload")?.get("count")?.as_u64()
+        let url = lb::user_url(&self.base_url, &self.user, "listen-count");
+        let v = self.get(&url, &cancel).ok()?;
+        lb::parse_listen_count(&v)
     }
 
     fn next_page(&mut self, cancel: &AtomicBool) -> Result<Option<Vec<Listen>>, String> {
         if self.done {
             return Ok(None);
         }
-        let mut query = format!("count={LB_PAGE_SIZE}");
-        if let Some(ts) = self.max_ts {
-            query.push_str(&format!("&max_ts={ts}"));
-        }
-        let v = self.get(&self.user_url(&format!("listens?{query}")), cancel)?;
-        let (listens, oldest, user_oldest) = parse_lb_listens(&v);
+        let url = lb::listens_url(&self.base_url, &self.user, LB_PAGE_SIZE, self.max_ts);
+        let v = self.get(&url, cancel)?;
+        let (listens, oldest, user_oldest) = lb::parse_listens(&v);
         match oldest {
             None => {
                 self.done = true;
@@ -244,17 +197,12 @@ impl AudioscrobblerSource {
     }
 
     fn fetch(&mut self, cancel: &AtomicBool) -> Result<Value, String> {
-        let url = format!(
-            "{}?{}",
+        let url = shared::recent_tracks_url(
             self.endpoint.url,
-            encode_form(&[
-                ("method".to_string(), "user.getRecentTracks".to_string()),
-                ("user".to_string(), self.user.clone()),
-                ("api_key".to_string(), self.api_key.clone()),
-                ("format".to_string(), "json".to_string()),
-                ("limit".to_string(), LASTFM_PAGE_SIZE.to_string()),
-                ("page".to_string(), self.page.to_string()),
-            ])
+            &self.api_key,
+            &self.user,
+            self.page,
+            LASTFM_PAGE_SIZE,
         );
         let mut last_error = String::from("request failed");
         for attempt in 0..MAX_ATTEMPTS {
@@ -274,9 +222,9 @@ impl AudioscrobblerSource {
             };
             let status = resp.status().as_u16();
             let body = crate::online::read_capped_text(resp, crate::online::API_MAX_BYTES)?;
-            match audioscrobbler::parse_response(status, &body) {
+            match shared::parse_response(status, &body) {
                 Ok(v) => return Ok(v),
-                Err(ScrobbleError::Transient(m)) => {
+                Err(Failure::Transient(m)) => {
                     last_error = m;
                     if !sleep_cancellable(Duration::from_secs(2 * u64::from(attempt + 1)), cancel) {
                         return Err("cancelled".into());
@@ -287,49 +235,6 @@ impl AudioscrobblerSource {
         }
         Err(last_error)
     }
-}
-
-/// Listens, total page count and total listen count of a
-/// `user.getRecentTracks` response. The "now playing" entry (no date) is
-/// skipped; a single-track page arrives as a bare object.
-pub fn parse_recent_tracks(v: &Value) -> (Vec<Listen>, u32, Option<u64>) {
-    let recent = v.get("recenttracks");
-    let attr = recent.and_then(|r| r.get("@attr"));
-    let num = |key: &str| -> Option<u64> {
-        let n = attr?.get(key)?;
-        n.as_u64().or_else(|| n.as_str()?.parse().ok())
-    };
-    let total_pages = num("totalPages").unwrap_or(1) as u32;
-    let total = num("total");
-    let tracks = match recent.and_then(|r| r.get("track")) {
-        Some(Value::Array(a)) => a.clone(),
-        Some(o @ Value::Object(_)) => vec![o.clone()],
-        _ => Vec::new(),
-    };
-    let text = |v: Option<&Value>| -> String {
-        v.and_then(|x| x.get("#text").or_else(|| x.get("name")))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string()
-    };
-    let listens = tracks
-        .iter()
-        .filter_map(|t| {
-            let ts = t
-                .get("date")
-                .and_then(|d| d.get("uts"))
-                .and_then(|u| u.as_i64().or_else(|| u.as_str()?.parse().ok()))?;
-            let title = t.get("name")?.as_str()?.to_string();
-            let artist = text(t.get("artist"));
-            (!artist.is_empty() && !title.is_empty()).then(|| Listen {
-                artist,
-                title,
-                album: text(t.get("album")),
-                timestamp: ts,
-            })
-        })
-        .collect();
-    (listens, total_pages, total)
 }
 
 impl ListenSource for AudioscrobblerSource {
@@ -343,7 +248,7 @@ impl ListenSource for AudioscrobblerSource {
             return Ok(None);
         }
         let v = self.fetch(cancel)?;
-        let (listens, total_pages, total) = parse_recent_tracks(&v);
+        let (listens, total_pages, total) = shared::parse_recent_tracks(&v);
         self.total_pages = Some(total_pages);
         self.total = total;
         self.page += 1;

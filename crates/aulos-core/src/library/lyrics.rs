@@ -303,7 +303,7 @@ fn write_cache(dir: &Path, query: &LyricsQuery, found: Option<Found>) {
         return;
     };
     if let Err(e) = std::fs::create_dir_all(dir)
-        .and_then(|()| crate::fs_atomic::write(&cache_file(dir, query), &data, false))
+        .and_then(|()| tagcore::fsutil::atomic_write(&cache_file(dir, query), &data, false))
     {
         tracing::debug!("Lyrics cache not written: {e}");
     }

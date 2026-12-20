@@ -109,7 +109,7 @@ impl Queue {
     /// empty queue is used.
     pub fn load(path: &Path) -> Self {
         let aside = |why: &str| {
-            match crate::fs_atomic::set_aside(path) {
+            match tagcore::fsutil::set_aside(path) {
                 Ok(bad) => tracing::error!(
                     "{why} scrobble queue {}; keeping it as {}",
                     path.display(),
@@ -153,7 +153,7 @@ impl Queue {
             return Ok(());
         };
         let data = serde_json::to_vec(&FileRef(self)).map_err(std::io::Error::other)?;
-        crate::fs_atomic::write(path, &data, false)
+        tagcore::fsutil::atomic_write(path, &data, false)
     }
 
     pub fn push(&mut self, service: Service, track: ScrobbleTrack) {

@@ -311,16 +311,11 @@ fn push_pictures(visuals: Vec<Visual>, out: &mut Vec<Picture>) {
     }
 }
 
-/// Parse a ReplayGain value string like "-6.5 dB" or "-6.5" into an f32.
+/// A ReplayGain tag value as the f32 gain the player applies; a value too large for f32 is none.
 fn parse_replay_gain(s: &str) -> Option<f32> {
-    s.trim()
-        .trim_end_matches(['B', 'b'])
-        .trim_end_matches(['D', 'd'])
-        .trim()
-        .parse::<f32>()
-        .ok()
-        // "nan"/"inf" parse, but a non-finite gain would poison the volume.
-        .filter(|g| g.is_finite())
+    tagcore::replaygain::parse_gain(s)
+        .map(|gain| gain as f32)
+        .filter(|gain| gain.is_finite())
 }
 
 /// Maps the raw `symphonia` tags collected by [`drain_metadata`] into
@@ -469,17 +464,6 @@ fn apply_tags(raw: &[SymTag], out: &mut AudioTags) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn replay_gain_parsing_rejects_non_finite_values() {
-        assert_eq!(parse_replay_gain("-6.5 dB"), Some(-6.5));
-        assert_eq!(parse_replay_gain(" 3.25"), Some(3.25));
-        assert_eq!(parse_replay_gain("-6.5dB"), Some(-6.5));
-        assert_eq!(parse_replay_gain("+1.0 db"), Some(1.0));
-        for bad in ["nan", "NaN dB", "inf", "-inf dB", "1e999", "loud"] {
-            assert_eq!(parse_replay_gain(bad), None, "{bad}");
-        }
-    }
 
     /// A mono 8 kHz 16-bit WAV with a RIFF `LIST`/`INFO` chunk of `entries`.
     fn wav_with_info(entries: &[(&[u8; 4], &str)]) -> Vec<u8> {

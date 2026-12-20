@@ -172,11 +172,11 @@ mod cache {
             Some((w, h, bgra)) => (file(dir, url, "icon"), encode(w, h, bgra)),
             None => (file(dir, url, "none"), Vec::new()),
         };
-        if let Err(e) = crate::fs_atomic::write(&path, &data, false) {
+        if let Err(e) = tagcore::fsutil::atomic_write(&path, &data, false) {
             tracing::debug!("Icon cache not written: {e}");
             return;
         }
-        crate::fs_atomic::prune_dir(dir, &path, MAX_FILES);
+        tagcore::fsutil::prune_dir(dir, &path, MAX_FILES);
     }
 
     #[cfg(test)]

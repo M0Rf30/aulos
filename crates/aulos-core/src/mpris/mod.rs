@@ -288,9 +288,9 @@ pub fn extract_art_url(art_key: &str, path: &Path) -> Option<String> {
     if !file_path.exists() {
         // Atomic, so a crash never leaves a truncated cover that `exists()`
         // would trust.
-        crate::fs_atomic::write(&file_path, &bytes, false).ok()?;
+        tagcore::fsutil::atomic_write(&file_path, &bytes, false).ok()?;
     }
-    crate::fs_atomic::prune_dir(&dir, &file_path, crate::fs_atomic::COVER_CACHE_KEEP);
+    tagcore::fsutil::prune_dir(&dir, &file_path, crate::COVER_CACHE_KEEP);
     crate::path_to_file_uri(&file_path)
 }
 
