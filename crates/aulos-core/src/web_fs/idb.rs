@@ -198,6 +198,30 @@ pub(super) async fn put_bytes(key: &str, bytes: &[u8]) -> Result<(), String> {
     .await
 }
 
+/// Stores `bytes` under `key` without awaiting: the write is placed and committed before this
+/// returns. For a page that is being hidden, reloaded or closed, which gets no later turn of the
+/// event loop to settle a promise in, so a transaction left to auto-commit is dropped with the
+/// page. `None` when no connection is open yet (opening one needs an await).
+pub(super) fn put_bytes_now(key: &str, bytes: &[u8]) -> Option<Result<(), String>> {
+    let db = DB.with(|db| db.borrow().clone())?;
+    let put = || {
+        let tx = store_tx(&db, IdbTransactionMode::Readwrite)?;
+        let store = tx.object_store(STORE).map_err(|e| describe(&e))?;
+        let key = JsValue::from_str(key);
+        // SAFETY: as in `put_bytes`: the view is handed straight to `put`, which clones it
+        // synchronously, with no wasm allocation or call while it is alive.
+        let value: JsValue = unsafe { js_sys::Uint8Array::view(bytes) }.into();
+        store
+            .put_with_key(&value, &key)
+            .map_err(|e| describe(&e))?;
+        // web-sys marks `commit` deprecated, but every current engine has it, and it is what
+        // makes the write survive the page going away.
+        #[allow(deprecated)]
+        tx.commit().map_err(|e| describe(&e))
+    };
+    Some(put())
+}
+
 /// [`put`] with the value made at the last moment, after the connection is open, so it is only
 /// alive for the synchronous `put` call.
 async fn put_with(key: &str, value: impl FnOnce() -> JsValue) -> Result<(), String> {

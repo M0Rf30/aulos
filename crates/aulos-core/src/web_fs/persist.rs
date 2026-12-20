@@ -123,6 +123,37 @@ pub async fn flush() {
     SAVING.store(false, Ordering::Relaxed);
 }
 
+/// Saves the snapshot now, synchronously, when the database changed since the last save. For the
+/// page being hidden, reloaded or closed: [`flush`] needs later turns of the event loop, which a
+/// page going away does not get, so a change made inside [`QUIET`] before a reload was lost.
+/// A save [`flush`] still has in flight wrote an older snapshot in an earlier transaction, which
+/// IndexedDB commits first, so this one wins.
+fn flush_now() {
+    if !DIRTY.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    let bytes = match memvfs().export_db(&db_name()) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            tracing::warn!("The library could not be saved: {error}");
+            mark_dirty();
+            return;
+        }
+    };
+    match idb::put_bytes_now(KEY, &bytes) {
+        Some(Ok(())) => {}
+        Some(Err(error)) => {
+            tracing::warn!("The library could not be saved: {error}");
+            mark_dirty();
+        }
+        // No IndexedDB connection yet: the asynchronous save is the only way left.
+        None => {
+            mark_dirty();
+            wasm_bindgen_futures::spawn_local(flush());
+        }
+    }
+}
+
 /// Starts the saves when due and the saves on page hide.
 pub(super) fn start() {
     wasm_bindgen_futures::spawn_local(async {
@@ -142,10 +173,10 @@ pub(super) fn start() {
             .and_then(|w| w.document())
             .is_none_or(|d| d.visibility_state() == web_sys::VisibilityState::Hidden);
         if hidden {
-            wasm_bindgen_futures::spawn_local(flush());
+            flush_now();
         }
     });
-    let on_page_hide = Closure::<dyn FnMut()>::new(|| wasm_bindgen_futures::spawn_local(flush()));
+    let on_page_hide = Closure::<dyn FnMut()>::new(flush_now);
     if let Some(document) = window.document() {
         let _ = document
             .add_event_listener_with_callback("visibilitychange", on_hide.as_ref().unchecked_ref());
