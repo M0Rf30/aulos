@@ -134,7 +134,9 @@ jobs:
     name: Build (${{ matrix.target }})
     needs: test
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # The Intel macOS runner needs ~40 min for the fat-LTO build alone, plus ~13 min to
+    # install cargo-bundle on a cache miss.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
