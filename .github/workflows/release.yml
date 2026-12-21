@@ -14,6 +14,13 @@ name: Release
 # only (a GUI app that dlopen()s wayland/GPU libraries cannot be statically linked with musl).
 # All builds are native, there is no cross-compilation.
 #
+# Gate: `test` (fmt, clippy, tests) runs next to the builds rather than before them, and nothing
+# is published unless it passed: `release` needs it, and `attach` needs `release`.
+#
+# Caching: `test` restores main's lint-test entry from ci.yml and the Flatpak jobs main's entry
+# from packaging.yml. Nothing here saves one: a cache saved on a tag can only be read by that same
+# tag, so it would never be hit and would only evict main's entries.
+#
 # Publishing: the GitHub Release is created as soon as the desktop archives are built. The
 # Flatpak bundles and the APK are slower and more fragile, so a failure in them does not hold the
 # release back: the `attach` job adds whichever of them were built.
@@ -35,8 +42,6 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  CARGO_APK_VERSION: 0.10.0
-  CARGO_BUNDLE_VERSION: 0.12.0
   # Native libraries needed by gpui-ce (xkbcommon incl. the X11 flavour, Wayland, XCB,
   # fontconfig, EGL/GLES headers; Vulkan itself is dlopen()ed at runtime), cpal (ALSA)
   # and the visualizer (MPD capture: PipeWire/SPA; the lactea engine is pure Rust on wgpu and
@@ -70,37 +75,22 @@ permissions:
   contents: read
 
 jobs:
-  # The same gate ci.yml enforces. Duplicated deliberately: a tag can point at
-  # any commit, including one that never passed CI.
-  test:
-    name: Build, test, lint
+  # Resolved once here and shared via job output so every job agrees on it. A job of its own,
+  # seconds long, so the builds start right away.
+  version:
+    name: Version
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 10
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          # ffmpeg: the converter's MP3/Vorbis/AAC/ALAC encode tests run only when it is installed.
-          # shellcheck disable=SC2086
-          sudo apt-get install -y $APT_DEPS ffmpeg
-
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
-          components: rustfmt, clippy
 
-      - name: Setup Rust cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          cache-on-failure: true
-
-      # Resolved once here and shared via job output so `build` and `release`
-      # agree on it.
       - name: Resolve crate version
         id: version
         run: |
@@ -121,6 +111,39 @@ jobs:
           fi
           echo "tag ${GITHUB_REF_NAME} matches version ${VERSION}"
 
+  # The same gate ci.yml enforces. Duplicated deliberately: a tag can point at
+  # any commit, including one that never passed CI.
+  test:
+    name: Build, test, lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # Same values as ci.yml's: rust-cache hashes CARGO_*/RUST* variables into its key, and this
+    # job restores ci.yml's lint-test entry.
+    env:
+      RUST_BACKTRACE: 1
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          # ffmpeg: the converter's MP3/Vorbis/AAC/ALAC encode tests run only when it is installed.
+          # shellcheck disable=SC2086
+          sudo apt-get install -y $APT_DEPS ffmpeg
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: lint-test
+          save-if: false
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 
@@ -132,10 +155,9 @@ jobs:
 
   build:
     name: Build (${{ matrix.target }})
-    needs: test
+    needs: version
     runs-on: ${{ matrix.os }}
-    # The Intel macOS runner needs ~40 min for the fat-LTO build alone, plus ~13 min to
-    # install cargo-bundle on a cache miss.
+    # The Intel macOS runner needs ~40 min for the fat-LTO build.
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -155,7 +177,7 @@ jobs:
           - target: x86_64-apple-darwin
             os: macos-15-intel
     env:
-      VERSION: ${{ needs.test.outputs.version }}
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -170,11 +192,6 @@ jobs:
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
-
-      - name: Setup Rust cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: release-${{ matrix.target }}
 
       - name: Build release
         shell: bash
@@ -202,17 +219,13 @@ jobs:
       # "Open With" (cargo-bundle, configured in crates/aulos/Cargo.toml). Signed ad hoc: that is
       # what lets an app of this kind start on Apple silicon; there is no Developer ID, so
       # Gatekeeper asks once on the first launch.
-      - name: Cache cargo-bundle
-        if: runner.os == 'macOS'
-        id: cargo-bundle
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ~/.cargo/bin/cargo-bundle
-          key: cargo-bundle-${{ matrix.target }}-${{ env.CARGO_BUNDLE_VERSION }}
-
+      # Prebuilt (cargo-binstall): compiling it took ~13 min on the Intel runner, and a cache
+      # saved on one tag is never seen by the next.
       - name: Install cargo-bundle
-        if: runner.os == 'macOS' && steps.cargo-bundle.outputs.cache-hit != 'true'
-        run: cargo install cargo-bundle --version "$CARGO_BUNDLE_VERSION" --locked
+        if: runner.os == 'macOS'
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2
+        with:
+          tool: cargo-bundle@0.12.0
 
       - name: Package (macOS)
         if: runner.os == 'macOS'
@@ -333,11 +346,11 @@ jobs:
   # tree never run next to the release key.
   android:
     name: Build (Android)
-    needs: test
+    needs: version
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      VERSION: ${{ needs.test.outputs.version }}
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -361,23 +374,13 @@ jobs:
           toolchain: stable
           targets: aarch64-linux-android,x86_64-linux-android
 
-      - name: Setup Rust cache
-        if: steps.key.outputs.present == 'true'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: release-android
-
-      - name: Cache cargo-apk
-        if: steps.key.outputs.present == 'true'
-        id: cargo-apk
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ~/.cargo/bin/cargo-apk
-          key: cargo-apk-${{ runner.os }}-${{ env.CARGO_APK_VERSION }}
-
+      # Prebuilt (cargo-binstall), the same version as ci.yml. It runs only in the unsigned build
+      # below, never next to the release key.
       - name: Install cargo-apk
-        if: steps.key.outputs.present == 'true' && steps.cargo-apk.outputs.cache-hit != 'true'
-        run: cargo install cargo-apk --version "$CARGO_APK_VERSION" --locked
+        if: steps.key.outputs.present == 'true'
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2
+        with:
+          tool: cargo-apk@0.10.0
 
       # No secrets in this step: the key below is generated here and signs nothing that ships.
       - name: Build APK (unsigned)
@@ -422,12 +425,12 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: aulos-android
-          path: dist/aulos-${{ needs.test.outputs.version }}-android.apk*
+          path: dist/aulos-${{ needs.version.outputs.version }}-android.apk*
           if-no-files-found: error
 
   flatpak:
     name: Flatpak bundle (${{ matrix.arch }})
-    needs: test
+    needs: version
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
@@ -439,18 +442,20 @@ jobs:
           - arch: aarch64
             os: ubuntu-24.04-arm
     env:
-      VERSION: ${{ needs.test.outputs.version }}
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Cache Flatpak runtimes and build state
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      # Restore only: packaging.yml's entry from main (runtimes and the ffmpeg modules; it builds
+      # x86_64 only, so aarch64 starts cold). One saved on this tag would never be read again.
+      - name: Restore Flatpak runtimes and build state
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.local/share/flatpak
             .flatpak-builder
-          key: flatpak-${{ matrix.arch }}-25.08-${{ hashFiles('packaging/*', 'Cargo.lock') }}
-          restore-keys: flatpak-${{ matrix.arch }}-25.08-
+          key: flatpak-ci-${{ matrix.arch }}-25.08-${{ hashFiles('packaging/*', 'Cargo.lock') }}
+          restore-keys: flatpak-ci-${{ matrix.arch }}-25.08-
 
       - name: Install Flatpak tooling
         run: |
@@ -490,12 +495,12 @@ jobs:
     # `workflow_dispatch` has no tag to attach a Release to; tarballs stay as
     # artifacts.
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [test, build]
+    needs: [version, test, build]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     env:
-      VERSION: ${{ needs.test.outputs.version }}
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -589,12 +594,12 @@ jobs:
   attach:
     name: Attach bundles
     if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/') && needs.release.result == 'success' }}
-    needs: [test, release, flatpak, android]
+    needs: [version, release, flatpak, android]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     env:
-      VERSION: ${{ needs.test.outputs.version }}
+      VERSION: ${{ needs.version.outputs.version }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Download Flatpak bundles
