@@ -10,10 +10,21 @@ on:
 permissions:
   contents: read
 
+# Caching (Swatinem/rust-cache):
+# - GitHub keeps 10 GB of caches per repository and evicts the least recently used entries past
+#   that. One entry per job kind fits (lint-test per OS, wasm, wasm-test, android, plus the
+#   Flatpak one in packaging.yml); the release-profile builds are left out, five more ~1 GB entries
+#   would push out the ones pull requests wait on.
+# - Only runs on main save (`save-if`). Pull requests and release tags restore main's entries; a
+#   pull request's own entries could not be used by anything else, they would only evict main's.
+# - No `cache-on-failure`: with `cancel-in-progress` below, a run cancelled a minute in would save
+#   an almost empty cache under the final key, and rust-cache never rewrites a key that exists.
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  CARGO_APK_VERSION: 0.10.0
+  # No debug info in CI's dev/test builds: smaller caches and faster links. Panic
+  # and assertion messages still carry file:line; only backtrace frames lose their line numbers.
+  CARGO_PROFILE_DEV_DEBUG: 0
   # Native libraries needed by gpui-ce (xkbcommon incl. the X11 flavour, Wayland, XCB,
   # fontconfig, EGL/GLES headers; Vulkan itself is dlopen()ed at runtime), cpal (ALSA)
   # and the visualizer (MPD capture: PipeWire/SPA; the lactea engine is pure Rust on wgpu and
@@ -42,9 +53,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
-    name: Check (${{ matrix.os }})
+  # Needs neither the system packages nor a cache: fails within seconds.
+  fmt:
+    name: Formatting
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          components: rustfmt
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+  # Clippy and the tests in one job per OS: one runner, one dependency download, build scripts and
+  # proc macros compiled once, one cache entry (see the note at the top), and half the macOS
+  # runners, of which an account gets only a few at a time.
+  lint-test:
+    name: Lint & test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -57,23 +89,23 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
+          # ffmpeg: the converter's MP3/Vorbis/AAC/ALAC encode tests run only when it is installed.
           # shellcheck disable=SC2086
-          sudo apt-get install -y $APT_DEPS
+          sudo apt-get install -y $APT_DEPS ffmpeg
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
-          components: rustfmt, clippy
+          components: clippy
 
+      # release.yml's `test` job restores this same entry (same shared key and cache-relevant env).
       - name: Setup Rust cache
+        id: cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          cache-on-failure: true
-
-      - name: Check formatting
-        if: runner.os == 'Linux'
-        run: cargo fmt --all -- --check
+          shared-key: lint-test
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Run clippy
         shell: bash
@@ -82,8 +114,9 @@ jobs:
       # `aulos-core` is the UI-independent backend: it must build on its own
       # (no features unified in from the app crate), with and without its optional
       # visualizer, and never pull in a UI toolkit.
+      # This and the tests run after a clippy failure too, so one run reports all three.
       - name: Check backend stays UI-free
-        if: runner.os == 'Linux'
+        if: ${{ !cancelled() && steps.cache.outcome == 'success' && runner.os == 'Linux' }}
         run: |
           cargo clippy -p aulos-core --all-targets --locked -- -D warnings
           cargo clippy -p aulos-core --all-targets --locked --features visualizer -- -D warnings
@@ -93,11 +126,18 @@ jobs:
             exit 1
           fi
 
-  # The app is also meant to run in the browser (see pages.yml). Native-only
-  # dependencies are gated by target, so no system packages are needed here.
+      - name: Run tests
+        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
+        shell: bash
+        run: cargo test --locked
+
+  # The app is also meant to run in the browser. Native-only dependencies are gated by target, so
+  # no system packages are needed here. On main the page built here is what gets deployed (the
+  # `pages` job below), so it is built once.
   wasm:
-    name: Check (wasm32)
+    name: Check & build web (wasm32)
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -112,21 +152,19 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: wasm
-          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Check
-        run: cargo check --target wasm32-unknown-unknown -p aulos --locked
-
+      # Covers `cargo check` of the same packages: clippy type-checks everything it lints.
       - name: Run clippy
         run: cargo clippy --target wasm32-unknown-unknown -p aulos -p aulos-core --locked -- -D warnings
 
-      # The page itself: the same trunk build pages.yml deploys (index.html, wasm-bindgen glue,
-      # the optimized wasm bundle).
+      # The page itself: index.html, wasm-bindgen glue, the optimized wasm bundle.
       - name: Install trunk
         uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2
         with:
           tool: trunk
 
+      # Trunk.toml (dist = "dist", public_url = "/aulos/") lives next to index.html.
       - name: Build web app
         working-directory: crates/aulos
         # wasm-bindgen reads the `target_features` section that `strip` would drop; wasm-opt
@@ -135,11 +173,40 @@ jobs:
           CARGO_PROFILE_RELEASE_STRIP: "false"
         run: trunk build --release
 
+      - name: Setup Pages
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
+
+      - name: Upload Pages artifact
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
+        with:
+          path: crates/aulos/dist
+
+  # Publishes the page the `wasm` job built (GitHub Pages, https://m0rf30.github.io/aulos/).
+  pages:
+    name: Deploy web app
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: wasm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+
   # Browser tests of the web storage layer (IndexedDB, localStorage, the converter's downloads).
   # wasm-pack fetches the wasm-bindgen runner matching Cargo.lock and a chromedriver.
   wasm-test:
     name: Test (wasm32 browser)
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -153,7 +220,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: wasm-test
-          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install wasm-pack
         uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2
@@ -170,6 +237,7 @@ jobs:
   android:
     name: Build (Android)
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -184,7 +252,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: android
-          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Clippy
         run: |
@@ -203,17 +271,12 @@ jobs:
           python3 -B crates/aulos/android/build_dex.py "$RUNNER_TEMP/classes.dex"
           cmp crates/aulos/android/classes.dex "$RUNNER_TEMP/classes.dex"
 
-      # Pinned and cached: `cargo install` compiles it from source (several minutes).
-      - name: Cache cargo-apk
-        id: cargo-apk
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ~/.cargo/bin/cargo-apk
-          key: cargo-apk-${{ runner.os }}-${{ env.CARGO_APK_VERSION }}
-
+      # Prebuilt (cargo-binstall), not compiled from source on every cache miss. Same version as
+      # release.yml.
       - name: Install cargo-apk
-        if: steps.cargo-apk.outputs.cache-hit != 'true'
-        run: cargo install cargo-apk --version "$CARGO_APK_VERSION" --locked
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2
+        with:
+          tool: cargo-apk@0.10.0
 
       - name: Build APK
         run: |
@@ -235,44 +298,14 @@ jobs:
           name: aulos-android-debug
           path: target/debug/apk/aulos.apk
 
-  test:
-    name: Test Suite (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest, macos-15-intel]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Install system dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          # ffmpeg: the converter's MP3/Vorbis/AAC/ALAC encode tests run only when it is installed.
-          # shellcheck disable=SC2086
-          sudo apt-get install -y $APT_DEPS ffmpeg
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: stable
-
-      - name: Setup Rust cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          cache-on-failure: true
-
-      - name: Run tests
-        shell: bash
-        run: cargo test --locked
-
-  # Proves the release profile builds on every target. Pull requests skip it: the check and test
-  # jobs cover them, and release.yml builds the same thing again.
+  # Proves the release profile builds on every target. Pull requests skip it: lint-test covers
+  # them, and release.yml builds the same thing again. It does not wait for lint-test: nothing here
+  # needs its results, and starting together takes the release build off the end of the run.
+  # Not cached: see the note at the top (and fat LTO relinks everything anyway).
   build:
     name: Build (${{ matrix.target }})
     if: github.event_name != 'pull_request'
-    needs: [check, test]
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -304,11 +337,6 @@ jobs:
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
-
-      - name: Setup Rust cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: ${{ matrix.target }}
 
       - name: Build release
         shell: bash

@@ -63,16 +63,21 @@ jobs:
             exit 1
           fi
 
+  # Starts with the two checks above rather than after them: they take seconds and report on
+  # their own, and waiting for them only delayed the long build.
   flatpak:
     name: Flatpak build (x86_64)
-    needs: [metadata, sources]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Cache Flatpak runtimes and build state
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      # Saved from main only (the step at the end): an entry is ~1.8 GB, and one saved by a pull
+      # request could not be read by anything else and would only evict main's. Pull requests and
+      # release.yml restore main's.
+      - name: Restore Flatpak runtimes and build state
+        id: flatpak-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.local/share/flatpak
@@ -100,3 +105,12 @@ jobs:
         run: |
           flatpak-builder --run fp-build packaging/io.github.m0rf30.aulos.yml \
             ffmpeg -hide_banner -encoders | grep -E 'libmp3lame|libvorbis'
+
+      - name: Save Flatpak runtimes and build state
+        if: github.ref == 'refs/heads/main' && steps.flatpak-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.local/share/flatpak
+            .flatpak-builder
+          key: ${{ steps.flatpak-cache.outputs.cache-primary-key }}

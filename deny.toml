@@ -4,7 +4,8 @@
 [graph]
 # Aulos targets Linux (wayland/X11, zbus, ashpd, keyutils), Windows (MSVC)
 # and macOS (Apple silicon and Intel), plus the browser build (wasm32, see
-# .github/workflows/pages.yml) and the Android APK (see ci.yml and release.yml).
+# .github/workflows/ci.yml, which also deploys it) and the Android APK (see ci.yml and
+# release.yml).
 targets = [
     { triple = "x86_64-unknown-linux-gnu" },
     { triple = "aarch64-unknown-linux-gnu" },
