@@ -19,8 +19,8 @@ repository = "https://github.com/M0Rf30/aulos"
 aulos-core = { path = "crates/aulos-core" }
 # Soulseek daemon (orfd) API client and DTOs; wasm32-ok.
 orf-api = { version = "0.6", features = ["client"] }
-tagcore = { git = "https://github.com/M0Rf30/tagcore", tag = "v0.2.1" }
-playcore = { git = "https://github.com/M0Rf30/playcore", tag = "v0.3.1", features = ["resample"] }
+tagcore = { git = "https://github.com/M0Rf30/tagcore", tag = "v0.2.2" }
+playcore = { git = "https://github.com/M0Rf30/playcore", tag = "v0.3.2", features = ["resample"] }
 
 # Features are chosen per target by each crate: the native build uses "full",
 # the browser build only the runtime-free parts (`sync`, `macros`); there are
