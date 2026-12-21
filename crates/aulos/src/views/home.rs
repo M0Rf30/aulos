@@ -203,6 +203,39 @@ fn home_page(
             cards,
         ));
     }
+    if !data.recently_added.is_empty() {
+        let cards = album_cards(app, cx, "added", &data.recently_added);
+        page = page.child(shelf(
+            app,
+            cx,
+            Head::new("added", aulos_core::fl!("home-recently-added"))
+                .see_all(SeeAll::RecentlyAdded),
+            cards,
+        ));
+    }
+    if !data.rediscover.is_empty() {
+        let cards = album_cards(app, cx, "rediscover", &data.rediscover);
+        page = page.child(shelf(
+            app,
+            cx,
+            Head::new("rediscover", aulos_core::fl!("home-rediscover"))
+                .hint(aulos_core::fl!("home-rediscover-hint"))
+                .see_all(SeeAll::Albums),
+            cards,
+        ));
+    }
+    if !data.random.is_empty() {
+        let cards = album_cards(app, cx, "random", &data.random);
+        page = page.child(shelf(
+            app,
+            cx,
+            Head::new("random", aulos_core::fl!("home-random-picks"))
+                .see_all(SeeAll::Albums)
+                .reroll(),
+            cards,
+        ));
+    }
+    // Suggestions come after the library's own shelves (#81).
     // Lent to the loop (the cards only need the app for covers) and handed back.
     let similar = std::mem::take(&mut app.session.home.similar);
     for (s_i, s) in similar.iter().enumerate() {
@@ -247,38 +280,6 @@ fn home_page(
         ));
     }
     app.session.home.similar = similar;
-    if !data.recently_added.is_empty() {
-        let cards = album_cards(app, cx, "added", &data.recently_added);
-        page = page.child(shelf(
-            app,
-            cx,
-            Head::new("added", aulos_core::fl!("home-recently-added"))
-                .see_all(SeeAll::RecentlyAdded),
-            cards,
-        ));
-    }
-    if !data.rediscover.is_empty() {
-        let cards = album_cards(app, cx, "rediscover", &data.rediscover);
-        page = page.child(shelf(
-            app,
-            cx,
-            Head::new("rediscover", aulos_core::fl!("home-rediscover"))
-                .hint(aulos_core::fl!("home-rediscover-hint"))
-                .see_all(SeeAll::Albums),
-            cards,
-        ));
-    }
-    if !data.random.is_empty() {
-        let cards = album_cards(app, cx, "random", &data.random);
-        page = page.child(shelf(
-            app,
-            cx,
-            Head::new("random", aulos_core::fl!("home-random-picks"))
-                .see_all(SeeAll::Albums)
-                .reroll(),
-            cards,
-        ));
-    }
     page_scroll(app, page)
 }
 
