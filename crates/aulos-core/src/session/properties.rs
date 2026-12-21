@@ -46,10 +46,15 @@ impl Session {
         })
     }
 
-    /// Start describing `album`, summarising its tracks in the background.
-    pub fn open_album_properties(&mut self, album: Album) -> Effect<PropertiesEvent> {
+    /// Start describing `album`, summarising its tracks in the background. `origin` is the
+    /// track it was opened from (the drawer's Album tab), which the Track tab returns to.
+    pub fn open_album_properties(
+        &mut self,
+        album: Album,
+        origin: Option<Track>,
+    ) -> Effect<PropertiesEvent> {
         let tracks = album.tracks.clone();
-        let request_id = self.properties.begin_album(album);
+        let request_id = self.properties.begin_album(album, origin);
         Effect::future(async move {
             let summary = crate::task::spawn_blocking(move || tech_info::summarize_album(&tracks))
                 .await

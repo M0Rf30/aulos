@@ -270,6 +270,9 @@ pub struct PropertiesState {
     /// Id of the latest opening; results carrying an older id are stale.
     request_id: u64,
     subject: Option<Subject>,
+    /// The track an album subject was reached from (the Album tab on a track): the Track
+    /// tab leads back to it.
+    origin: Option<Track>,
     track_info: Loadable<TechInfo>,
     album_summary: Loadable<AlbumSummary>,
 }
@@ -279,15 +282,18 @@ impl PropertiesState {
     pub fn begin_track(&mut self, track: Track, initial: Loadable<TechInfo>) -> u64 {
         self.request_id += 1;
         self.subject = Some(Subject::Track(track));
+        self.origin = None;
         self.track_info = initial;
         self.album_summary = Loadable::Idle;
         self.request_id
     }
 
-    /// Start describing `album`; returns the id its summary must carry.
-    pub fn begin_album(&mut self, album: Album) -> u64 {
+    /// Start describing `album`, reached from `origin` when it was opened from one of its
+    /// tracks; returns the id its summary must carry.
+    pub fn begin_album(&mut self, album: Album, origin: Option<Track>) -> u64 {
         self.request_id += 1;
         self.subject = Some(Subject::Album(album));
+        self.origin = origin;
         self.track_info = Loadable::Idle;
         self.album_summary = Loadable::Loading;
         self.request_id
@@ -324,6 +330,12 @@ impl PropertiesState {
     #[must_use]
     pub fn subject(&self) -> Option<&Subject> {
         self.subject.as_ref()
+    }
+
+    /// The track the current album subject was reached from, if any.
+    #[must_use]
+    pub fn origin(&self) -> Option<&Track> {
+        self.origin.as_ref()
     }
 
     /// Loading state of the current track's technical details.
@@ -445,8 +457,10 @@ mod state_tests {
     fn a_track_result_never_lands_on_an_album_subject() {
         let mut state = PropertiesState::default();
         let track_id = state.begin_track(track("local", "/a.flac"), Loadable::Loading);
-        let album_id =
-            state.begin_album(Album::new("A".into(), "B".into(), 2000, Vec::new(), None));
+        let album_id = state.begin_album(
+            Album::new("A".into(), "B".into(), 2000, Vec::new(), None),
+            None,
+        );
         state.finish_track(track_id, Ok(info(44_100)));
         assert!(matches!(state.track_info, Loadable::Idle));
 
@@ -454,6 +468,24 @@ mod state_tests {
         assert!(matches!(state.album_summary, Loadable::Loading));
         state.finish_album(album_id, AlbumSummary::default());
         assert!(matches!(state.album_summary, Loadable::Loaded(_)));
+    }
+
+    #[test]
+    fn an_album_reached_from_a_track_leads_back_to_it() {
+        let mut state = PropertiesState::default();
+        state.begin_track(track("local", "/a.mp3"), Loadable::Loading);
+        let album = Album::new("A".into(), "B".into(), 2000, Vec::new(), None);
+        state.begin_album(album.clone(), Some(track("local", "/a.mp3")));
+        assert_eq!(
+            state.origin().map(|t| t.path.as_path()),
+            Some("/a.mp3".as_ref())
+        );
+
+        // Back on the track, then an album opened on its own: no track to return to.
+        state.begin_track(track("local", "/a.mp3"), Loadable::Loading);
+        assert!(state.origin().is_none());
+        state.begin_album(album, None);
+        assert!(state.origin().is_none());
     }
 
     #[test]

@@ -16,7 +16,9 @@ use gpui::{
 
 use crate::app::AulosApp;
 use crate::theme::{Quality, dp};
-use crate::widgets::{EmptyState, Icon, IconButton, Seg, Segmented, cover, quality_badge};
+use crate::widgets::{
+    EmptyState, Icon, IconButton, Seg, Segmented, cover, quality_badge, quality_of,
+};
 
 const HEADER_H: f32 = 52.0;
 const KEY_W: f32 = 112.0;
@@ -41,12 +43,16 @@ pub fn render(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosAp
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(aulos_core::fl!("properties")),
         );
-    if let Some(subject) = &subject {
+    // The tabs switch between a track and its album. An album opened on its own has no track
+    // to go to, so it gets no tabs.
+    let tab_track = match &subject {
+        Some(Subject::Track(track)) => Some(track.clone()),
+        Some(Subject::Album(_)) => app.session.properties.origin().cloned(),
+        None => None,
+    };
+    if let (Some(subject), Some(track)) = (&subject, tab_track) {
         let entity = cx.entity();
-        let track = match subject {
-            Subject::Track(track) => Some(track.clone()),
-            Subject::Album(_) => None,
-        };
+        let on_album = matches!(subject, Subject::Album(_));
         header = header.child(
             Segmented::new(
                 "props-tabs",
@@ -54,14 +60,19 @@ pub fn render(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosAp
                     Seg::from(aulos_core::fl!("props-tab-track").as_str()),
                     Seg::from(aulos_core::fl!("props-tab-album").as_str()),
                 ],
-                usize::from(matches!(subject, Subject::Album(_))),
+                usize::from(on_album),
             )
             .height(28.0)
             .on_change(move |index, _, cx| {
-                // Choosing Album on a track opens its album; Track on an album does nothing.
-                if let (1, Some(track)) = (index, track.clone()) {
-                    entity.update(cx, |app, cx| open_album_of(app, &track, cx));
-                }
+                let track = track.clone();
+                entity.update(cx, |app, cx| {
+                    if index == 1 {
+                        open_album_of(app, track, cx);
+                    } else {
+                        let effect = app.session.open_track_properties(track);
+                        app.run(effect, cx);
+                    }
+                });
             }),
         );
     }
@@ -95,7 +106,7 @@ pub fn render(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosAp
 }
 
 /// The Album tab on a track: open the properties of the album it belongs to.
-fn open_album_of(app: &mut AulosApp, track: &Track, cx: &mut Context<AulosApp>) {
+fn open_album_of(app: &mut AulosApp, track: Track, cx: &mut Context<AulosApp>) {
     let album = app
         .session
         .library
@@ -103,7 +114,9 @@ fn open_album_of(app: &mut AulosApp, track: &Track, cx: &mut Context<AulosApp>) 
         .and_then(|index| app.session.library.albums.get(index).cloned());
     match album {
         Some(album) => {
-            let effect = app.session.open_album_properties(Album::clone(&album));
+            let effect = app
+                .session
+                .open_album_properties(Album::clone(&album), Some(track));
             app.run(effect, cx);
         }
         None => app.toast_error(
@@ -126,7 +139,7 @@ fn body(app: &mut AulosApp, subject: &Subject, cx: &mut Context<AulosApp>) -> An
             album.name.clone(),
             album.artist.clone(),
             CoverArt::album_key(&album.artist, &album.name),
-            None,
+            quality_of(album.quality),
         ),
     };
     let image = app.covers.thumb(&key, &app.session.library.covers, cx);

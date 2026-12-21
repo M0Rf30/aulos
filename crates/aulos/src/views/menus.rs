@@ -588,7 +588,7 @@ pub fn apply(
             app.open_sheet(Sheet::Properties, cx);
         }
         MenuAction::AlbumProperties(album) => {
-            let effect = app.session.open_album_properties(album);
+            let effect = app.session.open_album_properties(album, None);
             app.run(effect, cx);
             app.open_sheet(Sheet::Properties, cx);
         }
