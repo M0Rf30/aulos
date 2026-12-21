@@ -27,9 +27,9 @@ finish-args:
   - --filesystem=xdg-music
   # MPRIS2 (media keys, shell and panel integration).
   - --own-name=org.mpris.MediaPlayer2.Aulos
-  # System tray icon (StatusNotifierItem; the item name carries the pid).
+  # System tray icon (StatusNotifierItem). The item registers under its unique bus name inside
+  # the sandbox (tray.rs), so it owns no org.kde.* name.
   - --talk-name=org.kde.StatusNotifierWatcher
-  - --own-name=org.kde.*
   # Saved server passwords (Secret Service).
   - --talk-name=org.freedesktop.secrets
   # MPD visualizer: capture of MPD's own PipeWire stream.
