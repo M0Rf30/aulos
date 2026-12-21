@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Gianluca Boiano
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::queue_memory::QueueMemory;
+use super::queue_memory::{QueueMemory, RestoreSnapshot};
 use crate::config::Config;
 use crate::desktop::inhibit::InhibitToken;
 use crate::library::{Lyrics, LyricsProvider, LyricsQuery, Track};
@@ -58,6 +58,10 @@ pub enum PlaybackEvent {
     /// A write of the saved queue finished (see
     /// [`QueueMemory`](super::QueueMemory)); a failure is logged.
     QueueSaved(Result<(), String>),
+    /// The cached library tracks of the other providers named by a saved
+    /// queue were loaded for launch restore (a failure is logged and the
+    /// saved queue left untouched).
+    QueueRestoreSnapshot(Result<RestoreSnapshot, String>),
     /// A Subsonic server's now-playing / scrobble request finished (nothing
     /// to do; failures are logged where they happen).
     ServerScrobbled,

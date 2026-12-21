@@ -550,6 +550,29 @@ impl LibraryDb {
             .next())
     }
 
+    /// The live tracks of `provider` whose paths are in `paths`, for
+    /// resolving saved queue entries without loading a whole library.
+    /// Paths without a live row are left out.
+    pub fn tracks_by_paths(&self, provider: &str, paths: &[String]) -> Result<Vec<Track>, String> {
+        // Stay well below SQLite's bound-parameter limit; a queue can hold
+        // more paths than one statement accepts.
+        const CHUNK: usize = 400;
+        let mut tracks = Vec::new();
+        for chunk in paths.chunks(CHUNK) {
+            let placeholders = (0..chunk.len())
+                .map(|i| format!("?{}", i + 2))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!(
+                "SELECT {cols} FROM tracks WHERE provider = ?1 AND {LIVE} AND path IN ({placeholders})",
+                cols = track_columns!(),
+            );
+            let mut args: Vec<&dyn ToSql> = vec![&provider];
+            args.extend(chunk.iter().map(|path| path as &dyn ToSql));
+            tracks.extend(self.query_tracks(&sql, &args, "Queue tracks query")?);
+        }
+        Ok(tracks)
+    }
     /// Get a local track's mtime to determine if rescan is needed.
     pub fn get_track_mtime(&self, path: &str) -> Option<i64> {
         self.conn

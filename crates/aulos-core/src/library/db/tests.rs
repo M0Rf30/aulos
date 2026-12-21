@@ -793,6 +793,45 @@ fn two_providers_can_hold_the_same_remote_path() {
 }
 
 #[test]
+fn tracks_by_paths_is_provider_scoped_and_skips_missing_rows() {
+    let db = LibraryDb::open_memory().unwrap();
+    let local = remote_track("local", "/music/1.flac", true, None);
+    db.upsert_track(&local, 1).unwrap();
+    let mut a = remote_track("srv-a", "1234", false, None);
+    a.title = "A".into();
+    let mut gone = remote_track("srv-a", "gone", false, None);
+    gone.title = "Gone".into();
+    let mut b = remote_track("srv-b", "1234", true, Some(5));
+    b.title = "B".into();
+    db.upsert_remote_tracks(&[a, gone]).unwrap();
+    db.upsert_remote_tracks(&[b]).unwrap();
+    db.conn
+        .execute(
+            "UPDATE tracks SET missing_since = 1 WHERE provider = 'srv-a' AND path = 'gone'",
+            [],
+        )
+        .unwrap();
+
+    let paths = vec!["1234".to_string(), "gone".to_string(), "absent".to_string()];
+    let a = db.tracks_by_paths("srv-a", &paths).unwrap();
+    assert_eq!(a.len(), 1);
+    assert_eq!(
+        (a[0].provider_id.as_ref(), a[0].path.as_os_str()),
+        ("srv-a", "1234".as_ref())
+    );
+    assert_eq!(a[0].title, "A");
+    let b = db.tracks_by_paths("srv-b", &paths).unwrap();
+    assert_eq!(b.len(), 1);
+    assert_eq!(b[0].title, "B");
+    assert_eq!(b[0].rating, Some(5));
+    let local = db
+        .tracks_by_paths("local", &["/music/1.flac".to_string()])
+        .unwrap();
+    assert_eq!(local.len(), 1);
+    assert_eq!(local[0].path, PathBuf::from("/music/1.flac"));
+}
+
+#[test]
 fn migration_v18_rebuild_keeps_rows_ids_and_references() {
     let db = LibraryDb::open_memory().unwrap();
     let first = insert_local(&db, Path::new("/music/a.flac"));

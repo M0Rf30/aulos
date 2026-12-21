@@ -4,12 +4,14 @@
 //! The play queue kept between runs ("Remember queue on exit").
 //!
 //! A [`SavedQueue`] is a [`QueueParts`] reduced to what survives a restart:
-//! tracks of the active provider's library are saved by identity only (the
-//! provider and the path or song id; the library hands back the current
-//! metadata), tracks that live outside it (podcast episodes, files opened
-//! from a file manager, ad hoc URLs) are saved whole. Radio stations, MPD
-//! and Soulseek entries are never saved: live streams and a server's own
-//! queue have nothing to come back to.
+//! tracks of any library provider (the local library, any Subsonic server)
+//! are saved by identity only (the provider and the path or song id; the
+//! library hands back the current metadata), so a queue mixing sources keeps
+//! every entry separate across providers and releases. Tracks that live
+//! outside a library (podcast episodes, files opened from a file manager, ad
+//! hoc URLs) are saved whole. Radio stations, MPD and Soulseek entries are
+//! never saved: live streams and a server's own queue have nothing to come
+//! back to.
 //!
 //! [`QueueStore`] is where it lives: JSON in the data directory, or
 //! `localStorage` in the browser. The queue itself (`queue.json`) is
@@ -410,6 +412,15 @@ impl SavedQueue {
     /// How many entries it holds.
     pub fn track_count(&self) -> usize {
         self.tracks.len()
+    }
+    /// The `(provider, path)` identity of every library entry, used to
+    /// resolve tracks from other providers' cached libraries before
+    /// [`Self::restore`].
+    pub fn library_entries(&self) -> impl Iterator<Item = (&str, &Path)> {
+        self.tracks.iter().filter_map(|track| match track {
+            SavedTrack::Library { provider, path } => Some((provider.as_str(), Path::new(path))),
+            SavedTrack::Detached { .. } => None,
+        })
     }
 
     /// The queue to rebuild and the position to resume at. `lookup` finds a

@@ -3,7 +3,10 @@
 
 //! "Remember queue on exit": keeps the play queue, the current track and the
 //! position in it between runs (see [`crate::player::saved_queue`]) and puts
-//! them back, paused, once the library of the next launch has loaded.
+//! them back, paused, once the library of the next launch has loaded. A
+//! queue mixing local and Subsonic sources (several servers included) loads
+//! each provider's cached library rows off-thread and restores every entry,
+//! rather than depending on which source became active first.
 //!
 //! The queue is written when its entries change (an edit, the shuffle
 //! toggle); the position alone — with the current track's index — when the
@@ -24,16 +27,21 @@
 
 use super::Session;
 use super::playback::{PlaybackEvent, PlaybackUpdate};
-use crate::library::Track;
+use crate::library::{LibraryDb, Track};
 use crate::player::PlaybackState as PlayerState;
 use crate::player::saved_queue::{QueueStore, SavedPosition, SavedQueue};
 use crate::provider::ProviderType;
 use crate::task::Effect;
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use web_time::{Instant, SystemTime, UNIX_EPOCH};
+
+/// Cached library tracks of every provider named by a saved queue entry,
+/// keyed by provider and then path; loaded off-thread when the saved queue
+/// spans more than the active provider.
+pub(super) type RestoreSnapshot = HashMap<String, HashMap<PathBuf, Arc<Track>>>;
 
 /// While music plays, the position is saved this often, so a crash or a
 /// killed process loses little.
@@ -84,6 +92,14 @@ pub struct QueueMemory {
     store: QueueStore,
     /// The launch has not looked at the saved queue to restore it yet.
     restore_pending: bool,
+    /// Cached tracks of the providers named by the saved queue, loaded when
+    /// it mixes sources so every entry resolves against its own provider.
+    restore_snapshot: Option<Arc<RestoreSnapshot>>,
+    /// The cached-track lookup is running off-thread.
+    restore_loading: bool,
+    /// The shared library database the lookup reads cached remote tracks
+    /// from.
+    catalog_path: PathBuf,
     /// The stored queue may be one of an earlier run that this launch has not
     /// replaced: an empty queue is not written over it.
     protected: bool,
@@ -95,13 +111,26 @@ pub struct QueueMemory {
 
 impl QueueMemory {
     pub(super) fn new(store: QueueStore) -> Self {
+        Self::with_db(store, crate::paths::library_db_path())
+    }
+
+    fn with_db(store: QueueStore, catalog_path: PathBuf) -> Self {
         Self {
             store,
             restore_pending: true,
+            restore_snapshot: None,
+            restore_loading: false,
+            catalog_path,
             protected: true,
             saved: None,
             saved_at: None,
         }
+    }
+
+    /// Whether the cached tracks of the saved queue's other providers are
+    /// still loading off-thread.
+    pub(super) fn restore_loading(&self) -> bool {
+        self.restore_loading
     }
 
     /// The player was replaced by a new one (another source): its queue is
@@ -140,6 +169,8 @@ impl Session {
         let memory = &mut self.playback.queue_memory;
         // Whatever was saved is the user's to keep or drop from here on.
         memory.restore_pending = false;
+        memory.restore_snapshot = None;
+        memory.restore_loading = false;
         memory.protected = false;
         memory.saved = None;
         if !on && let Err(e) = memory.store.remove() {
@@ -149,9 +180,12 @@ impl Session {
 
     /// Once the library of the launch is loaded: puts the saved queue back
     /// (see the module docs), the track current and paused at its saved
-    /// position. Does nothing a second time, when the setting is off, when
-    /// the user already started something, or with nothing left to restore;
-    /// in those cases the saved file stays as it is.
+    /// position. A queue mixing sources resolves every library entry against
+    /// its own provider's cached rows (off-thread) before restoring, so it
+    /// is not tied to whichever source is active first. Does nothing a second
+    /// time, when the setting is off, when the user already started
+    /// something, or with nothing left to restore; in those cases the saved
+    /// file stays as it is.
     pub(super) fn restore_queue_on_launch(&mut self) -> PlaybackUpdate {
         if !self.playback.queue_memory.restore_pending {
             return PlaybackUpdate::none();
@@ -161,36 +195,79 @@ impl Session {
             self.playback.queue_memory.restore_pending = false;
             return PlaybackUpdate::none();
         }
-        // A library that has not arrived (yet) has nothing to find tracks in.
-        if self.library.tracks.is_empty() {
-            return PlaybackUpdate::none();
-        }
-        let memory = &mut self.playback.queue_memory;
-        memory.restore_pending = false;
-        let Some(player) = &mut self.playback.player else {
+        let Some(player) = &self.playback.player else {
             return PlaybackUpdate::none();
         };
         if !player.queue_is_empty() || player.state() != PlayerState::Stopped {
+            // The user got going before the saved queue came back.
+            self.playback.queue_memory.restore_pending = false;
             return PlaybackUpdate::none();
         }
-        let Some(saved) = memory.store.load() else {
+        let Some(saved) = self.playback.queue_memory.store.load() else {
+            self.playback.queue_memory.restore_pending = false;
             return PlaybackUpdate::none();
         };
-
-        let active = self.providers.registry.active_id();
+        let active = self.providers.registry.active_id().to_owned();
+        let active_id = active.as_str();
+        // The visible library can still belong to the previous provider
+        // while a provider switch stages the next one; only use it for
+        // `active_id` when it actually holds that provider's tracks.
+        let active_library = !self.library.tracks.is_empty()
+            && self
+                .library
+                .tracks
+                .iter()
+                .all(|track| track.provider_id.as_ref() == active_id);
+        let snapshot_ready = self.playback.queue_memory.restore_snapshot.is_some();
+        let needs_other_providers = saved
+            .library_entries()
+            .any(|(provider, _)| provider != active_id);
+        if needs_other_providers && !snapshot_ready {
+            if self.playback.queue_memory.restore_loading {
+                return PlaybackUpdate::none();
+            }
+            self.playback.queue_memory.restore_loading = true;
+            let wanted: Vec<(String, PathBuf)> = saved
+                .library_entries()
+                .map(|(provider, path)| (provider.to_owned(), path.to_path_buf()))
+                .collect();
+            let db_path = self.playback.queue_memory.catalog_path.clone();
+            return PlaybackUpdate::effect(Effect::blocking(
+                move || load_restore_snapshot(&db_path, &wanted),
+                PlaybackEvent::QueueRestoreSnapshot,
+            ));
+        }
+        let has_active_entries = saved
+            .library_entries()
+            .any(|(provider, _)| provider == active_id);
+        if has_active_entries && !active_library && !snapshot_ready {
+            // The active provider's library has not arrived yet.
+            return PlaybackUpdate::none();
+        }
+        self.playback.queue_memory.restore_pending = false;
+        self.playback.queue_memory.restore_loading = false;
+        let memory = &mut self.playback.queue_memory;
+        let Some(player) = &mut self.playback.player else {
+            return PlaybackUpdate::none();
+        };
         let by_path: HashMap<&Path, &Arc<Track>> = self
             .library
             .tracks
             .iter()
             .map(|t| (t.path.as_path(), t))
             .collect();
+        let snapshot = memory.restore_snapshot.clone();
         let queue_id = saved.id();
         let saved_count = saved.track_count();
         let restored = saved.restore(|provider, path| {
-            if provider == active {
+            if provider == active_id && active_library {
                 by_path.get(path).map(|&t| Arc::clone(t))
             } else {
-                None
+                snapshot
+                    .as_ref()
+                    .and_then(|tracks| tracks.get(provider))
+                    .and_then(|by_path| by_path.get(path))
+                    .cloned()
             }
         });
         let Some((parts, position)) = restored else {
@@ -344,6 +421,62 @@ impl Session {
             tracing::warn!("Could not save the queue: {e}");
         }
     }
+
+    /// Applies the cached tracks of the other providers named by the saved
+    /// queue and retries the launch restore.
+    pub(super) fn finish_queue_restore_snapshot(
+        &mut self,
+        result: Result<RestoreSnapshot, String>,
+    ) -> PlaybackUpdate {
+        if !self.playback.queue_memory.restore_pending {
+            self.playback.queue_memory.restore_loading = false;
+            return PlaybackUpdate::none();
+        }
+        match result {
+            Ok(snapshot) => {
+                self.playback.queue_memory.restore_loading = false;
+                self.playback.queue_memory.restore_snapshot = Some(Arc::new(snapshot));
+                let mut update = self.restore_queue_on_launch();
+                update.merge(self.autoplay_on_launch());
+                update
+            }
+            Err(e) => {
+                tracing::warn!("Could not load the saved queue's cached tracks: {e}");
+                self.playback.queue_memory.restore_loading = false;
+                self.playback.queue_memory.restore_pending = false;
+                self.autoplay_on_launch()
+            }
+        }
+    }
+}
+
+/// Loads the cached library rows of every `(provider, path)` the saved queue
+/// names, without depending on which provider is active.
+fn load_restore_snapshot(
+    db_path: &Path,
+    wanted: &[(String, PathBuf)],
+) -> Result<RestoreSnapshot, String> {
+    let mut wanted_by_provider: HashMap<&str, HashSet<String>> = HashMap::new();
+    for (provider, path) in wanted {
+        wanted_by_provider
+            .entry(provider.as_str())
+            .or_default()
+            .insert(path.to_string_lossy().into_owned());
+    }
+    let db = LibraryDb::open(db_path)?;
+    let mut snapshot = RestoreSnapshot::new();
+    for (provider, paths) in wanted_by_provider {
+        let paths: Vec<String> = paths.into_iter().collect();
+        let tracks = db.tracks_by_paths(provider, &paths)?;
+        if tracks.is_empty() {
+            continue;
+        }
+        let by_path = snapshot.entry(provider.to_owned()).or_default();
+        for track in tracks {
+            by_path.insert(track.path.clone(), Arc::new(track));
+        }
+    }
+    Ok(snapshot)
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -381,15 +514,93 @@ mod tests {
 
     /// Runs what an action asked for, as the UI would. The test is not
     /// async: the player owns a runtime, which cannot be dropped inside one.
-    fn run(update: PlaybackUpdate) {
+    fn collect(update: PlaybackUpdate) -> Vec<PlaybackEvent> {
         let Some(mut events) = update.effect.into_stream() else {
-            return;
+            return Vec::new();
         };
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap()
-            .block_on(async { while events.next().await.is_some() {} });
+            .block_on(async {
+                let mut out = Vec::new();
+                while let Some(event) = events.next().await {
+                    out.push(event);
+                }
+                out
+            })
+    }
+
+    fn run(update: PlaybackUpdate) {
+        drop(collect(update));
+    }
+
+    /// Runs an update's effects and feeds their playback events back to the
+    /// session, as the UI would.
+    fn run_and_apply(session: &mut Session, update: PlaybackUpdate) {
+        for event in collect(update) {
+            let follow_up = session.apply_playback_event(event);
+            run(follow_up);
+        }
+    }
+
+    fn remote_track(provider: &str, song_id: &str, title: &str) -> Track {
+        let mut t = track(0);
+        t.provider_id = provider.into();
+        t.path = PathBuf::from(song_id);
+        t.title = title.into();
+        t.source_uri = format!("subsonic://{provider}/{song_id}");
+        t.suffix = "flac".into();
+        t
+    }
+
+    fn saved_mixed(tracks: Vec<Track>, index: usize, position: Duration) -> SavedQueue {
+        let mut queue = PlayQueue::new();
+        queue.set(tracks, index);
+        SavedQueue::capture(&queue.parts(), position, |provider| {
+            provider.starts_with("subsonic") || provider == "sub"
+        })
+        .unwrap()
+        .0
+    }
+
+    /// A scratch library database with `tracks` cached under their provider.
+    fn snapshot_db(name: &str, tracks: &[Track]) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "aulos-queue-memory-db-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("library.db");
+        let db = crate::library::LibraryDb::open(&path).unwrap();
+        for track in tracks {
+            if &*track.provider_id == "local" {
+                db.upsert_track(track, 1).unwrap();
+            }
+        }
+        let remote: Vec<Track> = tracks
+            .iter()
+            .filter(|t| &*t.provider_id != "local")
+            .cloned()
+            .collect();
+        if !remote.is_empty() {
+            db.upsert_remote_tracks(&remote).unwrap();
+        }
+        path
+    }
+
+    fn session_with_db(
+        name: &str,
+        saved: &SavedQueue,
+        db_path: std::path::PathBuf,
+        local_ids: &[i64],
+    ) -> (Session, QueueStore, std::path::PathBuf) {
+        let (store, path) = scratch_store(name);
+        store.write(store.ticket(), Some(saved)).unwrap();
+        let mut session = session_with(store.clone(), local_ids);
+        session.playback.queue_memory = QueueMemory::with_db(store.clone(), db_path);
+        (session, store, path)
     }
 
     /// The titles of the stored queue in play order, its shuffle flag and
@@ -571,16 +782,201 @@ mod tests {
     }
 
     #[test]
-    fn tracks_of_another_source_are_not_restored() {
-        let (store, _) = scratch_store("source");
-        store
-            .write(store.ticket(), Some(&saved_queue(&[1], 0, Duration::ZERO)))
-            .unwrap();
-        let mut session = session_with(store, &[1]);
-        // The library on screen belongs to the Subsonic source now.
+    fn tracks_of_another_source_without_a_library_cache_are_not_restored() {
+        let saved = saved_queue(&[1], 0, Duration::ZERO);
+        let db_path = snapshot_db("empty-source-cache", &[]);
+        let (mut session, store, path) = session_with_db("source", &saved, db_path, &[1]);
+        // The library on screen belongs to the Subsonic source now, and
+        // its cache has no copy of the saved local track.
         assert!(session.providers.registry.set_active("sub"));
-        assert!(!session.restore_queue_on_launch().track_changed);
+        let update = session.restore_queue_on_launch();
+        assert!(!update.track_changed);
+        assert!(session.playback.queue_memory.restore_pending);
+        run_and_apply(&mut session, update);
         assert!(session.playback.player.as_ref().unwrap().queue_is_empty());
+        assert!(!session.playback.queue_memory.restore_pending);
+        assert!(path.exists(), "the unresolvable saved queue is kept");
+        assert!(stored(&store, &[1]).is_some());
+    }
+
+    #[test]
+    fn a_mixed_queue_restores_every_source_from_its_own_provider_cache() {
+        let local = track(1);
+        let saved = saved_mixed(
+            vec![
+                local.clone(),
+                remote_track("subsonic-0", "42", "old A"),
+                remote_track("subsonic-1", "42", "old B"),
+            ],
+            1,
+            Duration::from_secs(42),
+        );
+        let db_path = snapshot_db(
+            "mixed",
+            &[
+                local,
+                remote_track("subsonic-0", "42", "fresh A"),
+                remote_track("subsonic-1", "42", "fresh B"),
+            ],
+        );
+        let (mut session, _, _) = session_with_db("mixed", &saved, db_path, &[1]);
+
+        let update = session.restore_queue_on_launch();
+        assert!(!update.track_changed);
+        assert!(
+            session.playback.queue_memory.restore_pending,
+            "the restore waits for the other providers' cached tracks"
+        );
+        run_and_apply(&mut session, update);
+
+        let player = session.playback.player.as_ref().unwrap();
+        assert_eq!(player.state(), PlayerState::Stopped);
+        assert!(player.is_parked());
+        let queue = player.queue();
+        let titles: Vec<&str> = queue.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(titles, ["title 1", "fresh A", "fresh B"]);
+        // Both servers have the same song id, kept apart by provider.
+        assert_eq!(&*queue[1].provider_id, "subsonic-0");
+        assert_eq!(&*queue[2].provider_id, "subsonic-1");
+        assert_eq!(player.queue_index(), 1);
+        assert_eq!(
+            session.playback.current_track.as_ref().unwrap().title,
+            "fresh A"
+        );
+        assert_eq!(session.playback.position, Duration::from_secs(42));
+        assert_eq!(player.position(), Duration::from_secs(42));
+        assert!(!session.playback.queue_memory.restore_pending);
+    }
+
+    #[test]
+    fn a_subsonic_queue_restores_when_the_launch_starts_on_the_local_library() {
+        let saved_track = remote_track("subsonic-0", "song-1", "cached song");
+        let saved = saved_mixed(vec![saved_track.clone()], 0, Duration::from_secs(12));
+        let db_path = snapshot_db("keyring", &[saved_track]);
+        // The local library loaded first while the keyring-backed Subsonic
+        // provider was still being registered.
+        let (mut session, _, _) = session_with_db("keyring", &saved, db_path, &[1]);
+        assert_eq!(session.providers.registry.active_id(), "local");
+
+        let update = session.restore_queue_on_launch();
+        assert!(!update.track_changed);
+        assert!(session.playback.queue_memory.restore_pending);
+        run_and_apply(&mut session, update);
+
+        let player = session.playback.player.as_ref().unwrap();
+        let queue = player.queue();
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].title, "cached song");
+        assert_eq!(&*queue[0].provider_id, "subsonic-0");
+        assert_eq!(player.queue_index(), 0);
+        assert_eq!(
+            session.playback.current_track.as_ref().unwrap().title,
+            "cached song"
+        );
+        assert_eq!(session.playback.position, Duration::from_secs(12));
+        assert!(!session.playback.queue_memory.restore_pending);
+    }
+
+    #[test]
+    fn a_provider_switch_before_the_snapshot_does_not_use_the_previous_library() {
+        let saved_track = remote_track("sub", "7", "old remote");
+        let saved = saved_mixed(vec![saved_track.clone()], 0, Duration::from_secs(9));
+        let db_path = snapshot_db("stale-library", &[remote_track("sub", "7", "fresh remote")]);
+        let (mut session, _, _) = session_with_db("stale-library", &saved, db_path, &[1]);
+
+        // The keyring password arrives while the local library is still on
+        // screen: the Subsonic provider becomes active before its own
+        // tracks replace the staged local ones.
+        let update = session.restore_queue_on_launch();
+        assert!(session.providers.registry.set_active("sub"));
+        run_and_apply(&mut session, update);
+
+        let player = session.playback.player.as_ref().unwrap();
+        let queue = player.queue();
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].title, "fresh remote");
+        assert_eq!(&*queue[0].provider_id, "sub");
+        assert_eq!(session.playback.position, Duration::from_secs(9));
+        assert!(!session.playback.queue_memory.restore_pending);
+    }
+
+    #[test]
+    fn restore_waits_when_the_active_library_is_still_another_providers() {
+        let saved = saved_mixed(
+            vec![remote_track("sub", "7", "remote")],
+            0,
+            Duration::from_secs(3),
+        );
+        let db_path = snapshot_db("wait-stale", &[]);
+        let (mut session, _, _) = session_with_db("wait-stale", &saved, db_path, &[1]);
+        assert!(session.providers.registry.set_active("sub"));
+
+        let update = session.restore_queue_on_launch();
+        assert!(!update.track_changed);
+        assert!(session.playback.queue_memory.restore_pending);
+        assert!(session.playback.player.as_ref().unwrap().queue_is_empty());
+
+        // Once the active provider's library arrives, the queue restores.
+        session.library.tracks = vec![Arc::new(remote_track("sub", "7", "remote"))];
+        assert!(session.restore_queue_on_launch().track_changed);
+        assert_eq!(
+            session.playback.player.as_ref().unwrap().queue()[0].title,
+            "remote"
+        );
+    }
+
+    #[test]
+    fn autoplay_waits_for_the_mixed_queue_snapshot_and_then_resumes_it() {
+        let saved_track = remote_track("subsonic-0", "song-1", "cached song");
+        let saved = saved_mixed(vec![saved_track.clone()], 0, Duration::from_secs(12));
+        let db_path = snapshot_db("autoplay", &[saved_track]);
+        let (mut session, _, _) = session_with_db("autoplay", &saved, db_path, &[1]);
+        session.playback.autoplay_pending = true;
+
+        let restore = session.restore_queue_on_launch();
+        drop(session.autoplay_on_launch());
+        assert!(
+            session.playback.autoplay_pending,
+            "autoplay waits while the cached tracks load"
+        );
+        run_and_apply(&mut session, restore);
+        assert!(!session.playback.autoplay_pending);
+        let player = session.playback.player.as_ref().unwrap();
+        assert!(!player.queue_is_empty(), "the restored queue was resumed");
+        assert_eq!(player.queue()[0].title, "cached song");
+    }
+
+    #[test]
+    fn a_removed_providers_saved_tracks_are_dropped_but_other_sources_restore() {
+        let saved = saved_mixed(
+            vec![
+                track(1),
+                remote_track("subsonic-gone", "7", "gone"),
+                remote_track("subsonic-0", "42", "fresh"),
+            ],
+            2,
+            Duration::from_secs(5),
+        );
+        let db_path = snapshot_db(
+            "removed",
+            &[track(1), remote_track("subsonic-0", "42", "fresh")],
+        );
+        let (mut session, _, path) = session_with_db("removed", &saved, db_path, &[1]);
+
+        let update = session.restore_queue_on_launch();
+        run_and_apply(&mut session, update);
+
+        let player = session.playback.player.as_ref().unwrap();
+        let queue = player.queue();
+        let titles: Vec<&str> = queue.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(titles, ["title 1", "fresh"]);
+        assert_eq!(player.queue_index(), 1);
+        assert_eq!(session.playback.position, Duration::from_secs(5));
+        assert!(!session.playback.queue_memory.restore_pending);
+        assert!(
+            path.exists(),
+            "the saved file stays until the queue changes"
+        );
     }
 
     #[test]

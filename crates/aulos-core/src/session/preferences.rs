@@ -170,19 +170,27 @@ impl Session {
     /// "auto-play on launch" setting asks for it (from the first track, or
     /// a random one with shuffle on; a queue restored by "Remember queue on
     /// exit" is resumed instead). Does nothing the second time, or with
-    /// nothing to play.
-    pub(super) fn autoplay_on_launch(&mut self) -> SessionUpdate {
-        if !std::mem::take(&mut self.playback.autoplay_pending) || self.library.tracks.is_empty() {
-            return SessionUpdate::none();
+    /// nothing to play. Waits while a mixed-source saved queue's cached
+    /// tracks are still loading, so the library does not start ahead of it.
+    pub(super) fn autoplay_on_launch(&mut self) -> super::playback::PlaybackUpdate {
+        if self.playback.queue_memory.restore_loading() {
+            return super::playback::PlaybackUpdate::none();
+        }
+        if !std::mem::take(&mut self.playback.autoplay_pending) {
+            return super::playback::PlaybackUpdate::none();
+        }
+        let parked = self.playback.player.as_ref().is_some_and(Player::is_parked);
+        if self.library.tracks.is_empty() && !parked {
+            return super::playback::PlaybackUpdate::none();
         }
         let idle = self.playback.player.as_ref().is_some_and(|p| {
             (p.queue_is_empty() && p.state() == crate::player::PlaybackState::Stopped)
                 || p.is_parked()
         });
         if idle {
-            self.toggle_playback().into()
+            self.toggle_playback()
         } else {
-            SessionUpdate::none()
+            super::playback::PlaybackUpdate::none()
         }
     }
 }

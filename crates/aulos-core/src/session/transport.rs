@@ -981,6 +981,9 @@ impl Session {
                 }
                 PlaybackUpdate::none()
             }
+            PlaybackEvent::QueueRestoreSnapshot(result) => {
+                self.finish_queue_restore_snapshot(result)
+            }
             PlaybackEvent::PodcastPositionSaved
             | PlaybackEvent::InhibitReleased
             | PlaybackEvent::ServerScrobbled => PlaybackUpdate::none(),
