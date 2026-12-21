@@ -26,20 +26,20 @@
     {
         "type": "git",
         "url": "https://github.com/m0rf30/playcore",
-        "commit": "529fce55d800c4b4365ac9f1d8d87ddbf3b2d7f5",
-        "dest": "flatpak-cargo/git/playcore-529fce5"
+        "commit": "afacac6c7b28848e8be40f0834b4084f9549f359",
+        "dest": "flatpak-cargo/git/playcore-afacac6"
     },
     {
         "type": "git",
         "url": "https://github.com/m0rf30/symphonia",
-        "commit": "2902234fa7eb71419a9a4a061491d4b306a9479b",
-        "dest": "flatpak-cargo/git/symphonia-2902234"
+        "commit": "a60b24164e84d96ebf399237b673546874d9f10b",
+        "dest": "flatpak-cargo/git/symphonia-a60b241"
     },
     {
         "type": "git",
         "url": "https://github.com/m0rf30/tagcore",
-        "commit": "abc086dd7187e02415276c9446277171ff288b1a",
-        "dest": "flatpak-cargo/git/tagcore-abc086d"
+        "commit": "e0c1bdaa3fa4ced6b0343fd10f22cfeed538bb5e",
+        "dest": "flatpak-cargo/git/tagcore-e0c1bda"
     },
     {
         "type": "archive",
@@ -7432,12 +7432,12 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/playcore-529fce5/.\" \"cargo/vendor/playcore\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/playcore-afacac6/.\" \"cargo/vendor/playcore\""
         ]
     },
     {
         "type": "inline",
-        "contents": "[package]\nname = \"playcore\"\nversion = \"0.3.1\"\nedition = \"2024\"\nlicense = \"MIT OR Apache-2.0\"\nrepository = \"https://github.com/M0Rf30/playcore\"\ndescription = \"Shared Symphonia-based playback core: decoder, DSD/DoP, sample conversion, crossfade, DSP filters, resampler\"\nreadme = \"README.md\"\nkeywords = [\"audio\", \"symphonia\", \"decoder\", \"dsd\", \"dsp\"]\ncategories = [\"multimedia::audio\"]\nauthors = [\"Gianluca Boiano\"]\n\n[features]\ndefault = []\nresample = [\"dep:rubato\", \"dep:audioadapter-buffers\"]\n\n[dependencies]\nlog = \"0.4.35\"\nparking_lot = \"0.13\"\n\n[dependencies.audioadapter-buffers]\nversion = \"5.2.0\"\noptional = true\n\n[dependencies.rubato]\nversion = \"5.1.0\"\noptional = true\n\n[dependencies.symphonia]\ngit = \"https://github.com/M0Rf30/Symphonia\"\nbranch = \"rmpd-next\"\nfeatures = [\"all\", \"dsd\"]\n",
+        "contents": "[package]\nname = \"playcore\"\nversion = \"0.3.2\"\nedition = \"2024\"\nlicense = \"MIT OR Apache-2.0\"\nrepository = \"https://github.com/M0Rf30/playcore\"\ndescription = \"Shared Symphonia-based playback core: decoder, DSD/DoP, sample conversion, crossfade, DSP filters, resampler\"\nreadme = \"README.md\"\nkeywords = [\"audio\", \"symphonia\", \"decoder\", \"dsd\", \"dsp\"]\ncategories = [\"multimedia::audio\"]\nauthors = [\"Gianluca Boiano\"]\n\n[features]\ndefault = []\nresample = [\"dep:rubato\", \"dep:audioadapter-buffers\"]\n\n[dependencies]\nlog = \"0.4.35\"\nparking_lot = \"0.13\"\n\n[dependencies.audioadapter-buffers]\nversion = \"5.2.0\"\noptional = true\n\n[dependencies.rubato]\nversion = \"5.1.0\"\noptional = true\n\n[dependencies.symphonia]\ngit = \"https://github.com/M0Rf30/Symphonia\"\nbranch = \"rmpd-next\"\nfeatures = [\"all\", \"dsd\"]\n",
         "dest": "cargo/vendor/playcore",
         "dest-filename": "Cargo.toml"
     },
@@ -9569,7 +9569,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia\" \"cargo/vendor/symphonia\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia\" \"cargo/vendor/symphonia\""
         ]
     },
     {
@@ -9587,7 +9587,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-bundle-ape\" \"cargo/vendor/symphonia-bundle-ape\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-bundle-ape\" \"cargo/vendor/symphonia-bundle-ape\""
         ]
     },
     {
@@ -9605,7 +9605,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-bundle-flac\" \"cargo/vendor/symphonia-bundle-flac\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-bundle-flac\" \"cargo/vendor/symphonia-bundle-flac\""
         ]
     },
     {
@@ -9623,7 +9623,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-bundle-mp3\" \"cargo/vendor/symphonia-bundle-mp3\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-bundle-mp3\" \"cargo/vendor/symphonia-bundle-mp3\""
         ]
     },
     {
@@ -9641,7 +9641,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-bundle-musepack\" \"cargo/vendor/symphonia-bundle-musepack\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-bundle-musepack\" \"cargo/vendor/symphonia-bundle-musepack\""
         ]
     },
     {
@@ -9659,7 +9659,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-bundle-shorten\" \"cargo/vendor/symphonia-bundle-shorten\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-bundle-shorten\" \"cargo/vendor/symphonia-bundle-shorten\""
         ]
     },
     {
@@ -9677,7 +9677,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-bundle-tak\" \"cargo/vendor/symphonia-bundle-tak\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-bundle-tak\" \"cargo/vendor/symphonia-bundle-tak\""
         ]
     },
     {
@@ -9695,7 +9695,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-bundle-tta\" \"cargo/vendor/symphonia-bundle-tta\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-bundle-tta\" \"cargo/vendor/symphonia-bundle-tta\""
         ]
     },
     {
@@ -9713,7 +9713,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-aac\" \"cargo/vendor/symphonia-codec-aac\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-aac\" \"cargo/vendor/symphonia-codec-aac\""
         ]
     },
     {
@@ -9731,7 +9731,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-ac3\" \"cargo/vendor/symphonia-codec-ac3\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-ac3\" \"cargo/vendor/symphonia-codec-ac3\""
         ]
     },
     {
@@ -9749,7 +9749,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-ac4\" \"cargo/vendor/symphonia-codec-ac4\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-ac4\" \"cargo/vendor/symphonia-codec-ac4\""
         ]
     },
     {
@@ -9767,7 +9767,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-adpcm\" \"cargo/vendor/symphonia-codec-adpcm\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-adpcm\" \"cargo/vendor/symphonia-codec-adpcm\""
         ]
     },
     {
@@ -9785,7 +9785,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-alac\" \"cargo/vendor/symphonia-codec-alac\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-alac\" \"cargo/vendor/symphonia-codec-alac\""
         ]
     },
     {
@@ -9803,7 +9803,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-als\" \"cargo/vendor/symphonia-codec-als\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-als\" \"cargo/vendor/symphonia-codec-als\""
         ]
     },
     {
@@ -9821,7 +9821,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-amrnb\" \"cargo/vendor/symphonia-codec-amrnb\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-amrnb\" \"cargo/vendor/symphonia-codec-amrnb\""
         ]
     },
     {
@@ -9839,7 +9839,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-amrwb\" \"cargo/vendor/symphonia-codec-amrwb\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-amrwb\" \"cargo/vendor/symphonia-codec-amrwb\""
         ]
     },
     {
@@ -9857,7 +9857,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-aptx\" \"cargo/vendor/symphonia-codec-aptx\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-aptx\" \"cargo/vendor/symphonia-codec-aptx\""
         ]
     },
     {
@@ -9875,7 +9875,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-atrac\" \"cargo/vendor/symphonia-codec-atrac\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-atrac\" \"cargo/vendor/symphonia-codec-atrac\""
         ]
     },
     {
@@ -9893,7 +9893,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-atrac3plus\" \"cargo/vendor/symphonia-codec-atrac3plus\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-atrac3plus\" \"cargo/vendor/symphonia-codec-atrac3plus\""
         ]
     },
     {
@@ -9911,7 +9911,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-atrac9\" \"cargo/vendor/symphonia-codec-atrac9\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-atrac9\" \"cargo/vendor/symphonia-codec-atrac9\""
         ]
     },
     {
@@ -9929,7 +9929,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-cook\" \"cargo/vendor/symphonia-codec-cook\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-cook\" \"cargo/vendor/symphonia-codec-cook\""
         ]
     },
     {
@@ -9947,7 +9947,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-dca\" \"cargo/vendor/symphonia-codec-dca\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-dca\" \"cargo/vendor/symphonia-codec-dca\""
         ]
     },
     {
@@ -9965,7 +9965,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-dolby-e\" \"cargo/vendor/symphonia-codec-dolby-e\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-dolby-e\" \"cargo/vendor/symphonia-codec-dolby-e\""
         ]
     },
     {
@@ -9983,7 +9983,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-dsd\" \"cargo/vendor/symphonia-codec-dsd\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-dsd\" \"cargo/vendor/symphonia-codec-dsd\""
         ]
     },
     {
@@ -10001,7 +10001,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-evrc\" \"cargo/vendor/symphonia-codec-evrc\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-evrc\" \"cargo/vendor/symphonia-codec-evrc\""
         ]
     },
     {
@@ -10019,7 +10019,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-g7231\" \"cargo/vendor/symphonia-codec-g7231\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-g7231\" \"cargo/vendor/symphonia-codec-g7231\""
         ]
     },
     {
@@ -10037,7 +10037,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-g729\" \"cargo/vendor/symphonia-codec-g729\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-g729\" \"cargo/vendor/symphonia-codec-g729\""
         ]
     },
     {
@@ -10055,7 +10055,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-gsm\" \"cargo/vendor/symphonia-codec-gsm\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-gsm\" \"cargo/vendor/symphonia-codec-gsm\""
         ]
     },
     {
@@ -10073,7 +10073,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-hca\" \"cargo/vendor/symphonia-codec-hca\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-hca\" \"cargo/vendor/symphonia-codec-hca\""
         ]
     },
     {
@@ -10091,7 +10091,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-ilbc\" \"cargo/vendor/symphonia-codec-ilbc\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-ilbc\" \"cargo/vendor/symphonia-codec-ilbc\""
         ]
     },
     {
@@ -10109,7 +10109,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-imc\" \"cargo/vendor/symphonia-codec-imc\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-imc\" \"cargo/vendor/symphonia-codec-imc\""
         ]
     },
     {
@@ -10127,7 +10127,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-lc3\" \"cargo/vendor/symphonia-codec-lc3\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-lc3\" \"cargo/vendor/symphonia-codec-lc3\""
         ]
     },
     {
@@ -10145,7 +10145,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-ldac\" \"cargo/vendor/symphonia-codec-ldac\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-ldac\" \"cargo/vendor/symphonia-codec-ldac\""
         ]
     },
     {
@@ -10163,7 +10163,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-mace\" \"cargo/vendor/symphonia-codec-mace\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-mace\" \"cargo/vendor/symphonia-codec-mace\""
         ]
     },
     {
@@ -10181,7 +10181,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-nellymoser\" \"cargo/vendor/symphonia-codec-nellymoser\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-nellymoser\" \"cargo/vendor/symphonia-codec-nellymoser\""
         ]
     },
     {
@@ -10199,7 +10199,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-opus\" \"cargo/vendor/symphonia-codec-opus\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-opus\" \"cargo/vendor/symphonia-codec-opus\""
         ]
     },
     {
@@ -10217,7 +10217,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-pcm\" \"cargo/vendor/symphonia-codec-pcm\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-pcm\" \"cargo/vendor/symphonia-codec-pcm\""
         ]
     },
     {
@@ -10235,7 +10235,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-qcelp\" \"cargo/vendor/symphonia-codec-qcelp\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-qcelp\" \"cargo/vendor/symphonia-codec-qcelp\""
         ]
     },
     {
@@ -10253,7 +10253,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-qdesign\" \"cargo/vendor/symphonia-codec-qdesign\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-qdesign\" \"cargo/vendor/symphonia-codec-qdesign\""
         ]
     },
     {
@@ -10271,7 +10271,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-ra\" \"cargo/vendor/symphonia-codec-ra\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-ra\" \"cargo/vendor/symphonia-codec-ra\""
         ]
     },
     {
@@ -10289,7 +10289,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-ralf\" \"cargo/vendor/symphonia-codec-ralf\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-ralf\" \"cargo/vendor/symphonia-codec-ralf\""
         ]
     },
     {
@@ -10307,7 +10307,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-sbc\" \"cargo/vendor/symphonia-codec-sbc\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-sbc\" \"cargo/vendor/symphonia-codec-sbc\""
         ]
     },
     {
@@ -10325,7 +10325,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-sipr\" \"cargo/vendor/symphonia-codec-sipr\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-sipr\" \"cargo/vendor/symphonia-codec-sipr\""
         ]
     },
     {
@@ -10343,7 +10343,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-siren\" \"cargo/vendor/symphonia-codec-siren\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-siren\" \"cargo/vendor/symphonia-codec-siren\""
         ]
     },
     {
@@ -10361,7 +10361,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-speex\" \"cargo/vendor/symphonia-codec-speex\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-speex\" \"cargo/vendor/symphonia-codec-speex\""
         ]
     },
     {
@@ -10379,7 +10379,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-truehd\" \"cargo/vendor/symphonia-codec-truehd\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-truehd\" \"cargo/vendor/symphonia-codec-truehd\""
         ]
     },
     {
@@ -10397,7 +10397,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-truespeech\" \"cargo/vendor/symphonia-codec-truespeech\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-truespeech\" \"cargo/vendor/symphonia-codec-truespeech\""
         ]
     },
     {
@@ -10415,7 +10415,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-twinvq\" \"cargo/vendor/symphonia-codec-twinvq\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-twinvq\" \"cargo/vendor/symphonia-codec-twinvq\""
         ]
     },
     {
@@ -10433,7 +10433,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-vorbis\" \"cargo/vendor/symphonia-codec-vorbis\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-vorbis\" \"cargo/vendor/symphonia-codec-vorbis\""
         ]
     },
     {
@@ -10451,7 +10451,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-wavpack\" \"cargo/vendor/symphonia-codec-wavpack\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-wavpack\" \"cargo/vendor/symphonia-codec-wavpack\""
         ]
     },
     {
@@ -10469,7 +10469,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-codec-wma\" \"cargo/vendor/symphonia-codec-wma\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-codec-wma\" \"cargo/vendor/symphonia-codec-wma\""
         ]
     },
     {
@@ -10487,7 +10487,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-common\" \"cargo/vendor/symphonia-common\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-common\" \"cargo/vendor/symphonia-common\""
         ]
     },
     {
@@ -10505,7 +10505,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-core\" \"cargo/vendor/symphonia-core\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-core\" \"cargo/vendor/symphonia-core\""
         ]
     },
     {
@@ -10523,7 +10523,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-format-amr\" \"cargo/vendor/symphonia-format-amr\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-format-amr\" \"cargo/vendor/symphonia-format-amr\""
         ]
     },
     {
@@ -10541,7 +10541,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-format-asf\" \"cargo/vendor/symphonia-format-asf\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-format-asf\" \"cargo/vendor/symphonia-format-asf\""
         ]
     },
     {
@@ -10559,7 +10559,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-format-avi\" \"cargo/vendor/symphonia-format-avi\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-format-avi\" \"cargo/vendor/symphonia-format-avi\""
         ]
     },
     {
@@ -10577,7 +10577,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-format-bt\" \"cargo/vendor/symphonia-format-bt\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-format-bt\" \"cargo/vendor/symphonia-format-bt\""
         ]
     },
     {
@@ -10595,7 +10595,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-format-caf\" \"cargo/vendor/symphonia-format-caf\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-format-caf\" \"cargo/vendor/symphonia-format-caf\""
         ]
     },
     {
@@ -10613,7 +10613,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-format-dsd\" \"cargo/vendor/symphonia-format-dsd\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-format-dsd\" \"cargo/vendor/symphonia-format-dsd\""
         ]
     },
     {
@@ -10631,7 +10631,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-format-es\" \"cargo/vendor/symphonia-format-es\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-format-es\" \"cargo/vendor/symphonia-format-es\""
         ]
     },
     {
@@ -10649,7 +10649,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-format-flv\" \"cargo/vendor/symphonia-format-flv\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-format-flv\" \"cargo/vendor/symphonia-format-flv\""
         ]
     },
     {
@@ -10667,7 +10667,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-format-game\" \"cargo/vendor/symphonia-format-game\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-format-game\" \"cargo/vendor/symphonia-format-game\""
         ]
     },
     {
@@ -10685,7 +10685,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-format-isomp4\" \"cargo/vendor/symphonia-format-isomp4\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-format-isomp4\" \"cargo/vendor/symphonia-format-isomp4\""
         ]
     },
     {
@@ -10703,7 +10703,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-format-mkv\" \"cargo/vendor/symphonia-format-mkv\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-format-mkv\" \"cargo/vendor/symphonia-format-mkv\""
         ]
     },
     {
@@ -10721,7 +10721,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-format-mpegps\" \"cargo/vendor/symphonia-format-mpegps\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-format-mpegps\" \"cargo/vendor/symphonia-format-mpegps\""
         ]
     },
     {
@@ -10739,7 +10739,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-format-mpegts\" \"cargo/vendor/symphonia-format-mpegts\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-format-mpegts\" \"cargo/vendor/symphonia-format-mpegts\""
         ]
     },
     {
@@ -10757,7 +10757,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-format-ogg\" \"cargo/vendor/symphonia-format-ogg\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-format-ogg\" \"cargo/vendor/symphonia-format-ogg\""
         ]
     },
     {
@@ -10775,7 +10775,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-format-qcp\" \"cargo/vendor/symphonia-format-qcp\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-format-qcp\" \"cargo/vendor/symphonia-format-qcp\""
         ]
     },
     {
@@ -10793,7 +10793,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-format-real\" \"cargo/vendor/symphonia-format-real\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-format-real\" \"cargo/vendor/symphonia-format-real\""
         ]
     },
     {
@@ -10811,7 +10811,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-format-riff\" \"cargo/vendor/symphonia-format-riff\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-format-riff\" \"cargo/vendor/symphonia-format-riff\""
         ]
     },
     {
@@ -10829,7 +10829,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-format-sound\" \"cargo/vendor/symphonia-format-sound\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-format-sound\" \"cargo/vendor/symphonia-format-sound\""
         ]
     },
     {
@@ -10847,7 +10847,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-format-spdif\" \"cargo/vendor/symphonia-format-spdif\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-format-spdif\" \"cargo/vendor/symphonia-format-spdif\""
         ]
     },
     {
@@ -10865,7 +10865,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-format-vqf\" \"cargo/vendor/symphonia-format-vqf\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-format-vqf\" \"cargo/vendor/symphonia-format-vqf\""
         ]
     },
     {
@@ -10883,7 +10883,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-metadata\" \"cargo/vendor/symphonia-metadata\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-metadata\" \"cargo/vendor/symphonia-metadata\""
         ]
     },
     {
@@ -10901,7 +10901,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-2902234/symphonia-tagging\" \"cargo/vendor/symphonia-tagging\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/symphonia-a60b241/symphonia-tagging\" \"cargo/vendor/symphonia-tagging\""
         ]
     },
     {
@@ -11023,12 +11023,12 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/tagcore-abc086d/.\" \"cargo/vendor/tagcore\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/tagcore-e0c1bda/.\" \"cargo/vendor/tagcore\""
         ]
     },
     {
         "type": "inline",
-        "contents": "[package]\nname = \"tagcore\"\nversion = \"0.2.1\"\nedition = \"2024\"\ndescription = \"Shared music-tagging core: tag I/O, MusicBrainz, AcoustID, Discogs, matching.\"\nlicense = \"GPL-3.0-or-later\"\nrepository = \"https://github.com/M0Rf30/tagcore\"\n\n[dependencies]\nebur128 = \"0.1\"\ngetrandom = \"0.4\"\nlog = \"0.4.35\"\nmd-5 = \"0.11\"\nregex = \"1.13.1\"\nserde_json = \"1.0.157\"\nstrsim = \"0.11.1\"\nthiserror = \"2.0.21\"\nunicode-general-category = \"1.1.0\"\nunicode-normalization = \"0.1.26\"\nunicode-script = \"0.5.9\"\n\n[dependencies.chromaprint-next]\ngit = \"https://github.com/attilagyorffy/chromaprint-next\"\nrev = \"6eb8d2aba5ff171a2d54bd613e9342c26654d25c\"\nversion = \"0.1.0\"\n\n[dependencies.image]\nversion = \"0.25.10\"\ndefault-features = false\nfeatures = [\"jpeg\", \"png\", \"gif\", \"webp\", \"tiff\"]\n\n[dependencies.playcore]\ngit = \"https://github.com/M0Rf30/playcore\"\ntag = \"v0.3.1\"\n\n[dependencies.serde]\nversion = \"1.0.230\"\nfeatures = [\"derive\"]\n\n[dependencies.symphonia]\ngit = \"https://github.com/M0Rf30/Symphonia\"\nbranch = \"rmpd-next\"\nversion = \"0.6.1\"\nfeatures = [\"all\", \"dsd\"]\n\n[dependencies.symphonia-core]\ngit = \"https://github.com/M0Rf30/Symphonia\"\nbranch = \"rmpd-next\"\nversion = \"0.6.1\"\n\n[dependencies.symphonia-tagging]\ngit = \"https://github.com/M0Rf30/Symphonia\"\nbranch = \"rmpd-next\"\nversion = \"0.6.1\"\n\n[target.\"cfg(all(target_arch = \\\"wasm32\\\", target_os = \\\"unknown\\\"))\".dependencies.getrandom]\nversion = \"0.4\"\nfeatures = [\"wasm_js\"]\n",
+        "contents": "[package]\nname = \"tagcore\"\nversion = \"0.2.2\"\nedition = \"2024\"\ndescription = \"Shared music-tagging core: tag I/O, MusicBrainz, AcoustID, Discogs, matching.\"\nlicense = \"GPL-3.0-or-later\"\nrepository = \"https://github.com/M0Rf30/tagcore\"\n\n[dependencies]\nebur128 = \"0.1\"\ngetrandom = \"0.4\"\nlog = \"0.4.35\"\nmd-5 = \"0.11\"\nregex = \"1.13.1\"\nserde_json = \"1.0.157\"\nstrsim = \"0.11.1\"\nthiserror = \"2.0.21\"\nunicode-general-category = \"1.1.0\"\nunicode-normalization = \"0.1.26\"\nunicode-script = \"0.5.9\"\n\n[dependencies.chromaprint-next]\ngit = \"https://github.com/attilagyorffy/chromaprint-next\"\nrev = \"6eb8d2aba5ff171a2d54bd613e9342c26654d25c\"\nversion = \"0.1.0\"\n\n[dependencies.image]\nversion = \"0.25.10\"\ndefault-features = false\nfeatures = [\"jpeg\", \"png\", \"gif\", \"webp\", \"tiff\"]\n\n[dependencies.playcore]\ngit = \"https://github.com/M0Rf30/playcore\"\ntag = \"v0.3.2\"\n\n[dependencies.serde]\nversion = \"1.0.230\"\nfeatures = [\"derive\"]\n\n[dependencies.symphonia]\ngit = \"https://github.com/M0Rf30/Symphonia\"\nbranch = \"rmpd-next\"\nversion = \"0.6.1\"\nfeatures = [\"all\", \"dsd\"]\n\n[dependencies.symphonia-core]\ngit = \"https://github.com/M0Rf30/Symphonia\"\nbranch = \"rmpd-next\"\nversion = \"0.6.1\"\n\n[dependencies.symphonia-tagging]\ngit = \"https://github.com/M0Rf30/Symphonia\"\nbranch = \"rmpd-next\"\nversion = \"0.6.1\"\n\n[target.\"cfg(all(target_arch = \\\"wasm32\\\", target_os = \\\"unknown\\\"))\".dependencies.getrandom]\nversion = \"0.4\"\nfeatures = [\"wasm_js\"]\n",
         "dest": "cargo/vendor/tagcore",
         "dest-filename": "Cargo.toml"
     },
@@ -14238,7 +14238,7 @@
     },
     {
         "type": "inline",
-        "contents": "[source.vendored-sources]\ndirectory = \"cargo/vendor\"\n\n[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n[source.\"https://github.com/attilagyorffy/chromaprint-next\"]\ngit = \"https://github.com/attilagyorffy/chromaprint-next\"\nreplace-with = \"vendored-sources\"\nrev = \"6eb8d2aba5ff171a2d54bd613e9342c26654d25c\"\n\n[source.\"https://github.com/m0rf30/gpui-ce\"]\ngit = \"https://github.com/m0rf30/gpui-ce\"\nreplace-with = \"vendored-sources\"\nrev = \"95c4afa554ed8f0d071a19b88fd3affc04af5a03\"\n\n[source.\"https://github.com/m0rf30/mpd_client\"]\ngit = \"https://github.com/m0rf30/mpd_client\"\nreplace-with = \"vendored-sources\"\nrev = \"49b12544278f6f149bbde8d74bf8d7d907653803\"\n\n[source.\"https://github.com/m0rf30/opensubsonic-rs\"]\ngit = \"https://github.com/m0rf30/opensubsonic-rs\"\nreplace-with = \"vendored-sources\"\ntag = \"v0.7.1\"\n\n[source.\"https://github.com/m0rf30/playcore\"]\ngit = \"https://github.com/m0rf30/playcore\"\nreplace-with = \"vendored-sources\"\ntag = \"v0.3.1\"\n\n[source.\"https://github.com/m0rf30/symphonia\"]\ngit = \"https://github.com/m0rf30/symphonia\"\nreplace-with = \"vendored-sources\"\nbranch = \"rmpd-next\"\n\n[source.\"https://github.com/m0rf30/tagcore\"]\ngit = \"https://github.com/m0rf30/tagcore\"\nreplace-with = \"vendored-sources\"\ntag = \"v0.2.1\"\n",
+        "contents": "[source.vendored-sources]\ndirectory = \"cargo/vendor\"\n\n[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n[source.\"https://github.com/attilagyorffy/chromaprint-next\"]\ngit = \"https://github.com/attilagyorffy/chromaprint-next\"\nreplace-with = \"vendored-sources\"\nrev = \"6eb8d2aba5ff171a2d54bd613e9342c26654d25c\"\n\n[source.\"https://github.com/m0rf30/gpui-ce\"]\ngit = \"https://github.com/m0rf30/gpui-ce\"\nreplace-with = \"vendored-sources\"\nrev = \"95c4afa554ed8f0d071a19b88fd3affc04af5a03\"\n\n[source.\"https://github.com/m0rf30/mpd_client\"]\ngit = \"https://github.com/m0rf30/mpd_client\"\nreplace-with = \"vendored-sources\"\nrev = \"49b12544278f6f149bbde8d74bf8d7d907653803\"\n\n[source.\"https://github.com/m0rf30/opensubsonic-rs\"]\ngit = \"https://github.com/m0rf30/opensubsonic-rs\"\nreplace-with = \"vendored-sources\"\ntag = \"v0.7.1\"\n\n[source.\"https://github.com/m0rf30/playcore\"]\ngit = \"https://github.com/m0rf30/playcore\"\nreplace-with = \"vendored-sources\"\ntag = \"v0.3.2\"\n\n[source.\"https://github.com/m0rf30/symphonia\"]\ngit = \"https://github.com/m0rf30/symphonia\"\nreplace-with = \"vendored-sources\"\nbranch = \"rmpd-next\"\n\n[source.\"https://github.com/m0rf30/tagcore\"]\ngit = \"https://github.com/m0rf30/tagcore\"\nreplace-with = \"vendored-sources\"\ntag = \"v0.2.2\"\n",
         "dest": "cargo",
         "dest-filename": "config"
     }
