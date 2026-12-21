@@ -423,7 +423,7 @@ background-playback-description = Chiudenno 'a fenesta, Aulos se rriduce a icona
 ## Properties drawer
 album-properties = Pruprietà d' 'album
 props-provider-unavailable = 'O server 'e chesta traccia nun è cunnesso.
-props-not-applicable = n/d
+props-not-applicable = nun s'applica
 props-artist = Artista
 props-album = Album
 props-year = Anno
@@ -1354,7 +1354,7 @@ converter-queued-files = { $count ->
 converter-queue-estimate = { $files } · ~{ $from } → ~{ $to }
 converter-queue-target = { $files } → { $target }
 converter-more-formats = Cchiù furmate…
-converter-depth-na = n/d pe { $format }
+converter-depth-na = nun s'applica a { $format }
 converter-channels = Canale
 converter-compression = Cumpressione
 converter-compression-level = Livello { $level }

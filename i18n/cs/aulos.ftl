@@ -491,7 +491,7 @@ background-playback-description = Zavření okna během přehrávání minimaliz
 ## Properties drawer
 album-properties = Vlastnosti alba
 props-provider-unavailable = Server pro tuto skladbu není připojen.
-props-not-applicable = —
+props-not-applicable = nepoužitelné
 props-artist = Interpret
 props-album = Album
 props-year = Rok

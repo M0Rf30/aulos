@@ -423,7 +423,7 @@ background-playback-description = Το κλείσιμο του παραθύρο�
 ## Properties drawer
 album-properties = Ιδιότητες άλμπουμ
 props-provider-unavailable = Ο διακομιστής αυτού του κομματιού δεν είναι συνδεδεμένος.
-props-not-applicable = δ/α
+props-not-applicable = δεν ισχύει
 props-artist = Καλλιτέχνης
 props-album = Άλμπουμ
 props-year = Έτος
@@ -1354,7 +1354,7 @@ converter-queued-files = { $count ->
 converter-queue-estimate = { $files } · ~{ $from } → ~{ $to }
 converter-queue-target = { $files } → { $target }
 converter-more-formats = Περισσότερες μορφές…
-converter-depth-na = δ/α για { $format }
+converter-depth-na = δεν ισχύει για { $format }
 converter-channels = Κανάλια
 converter-compression = Συμπίεση
 converter-compression-level = Επίπεδο { $level }

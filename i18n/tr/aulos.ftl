@@ -423,7 +423,7 @@ background-playback-description = Müzik çalarken pencereyi kapatmak Aulos'tan 
 ## Properties drawer
 album-properties = Albüm özellikleri
 props-provider-unavailable = Bu parçanın sunucusu bağlı değil.
-props-not-applicable = yok
+props-not-applicable = geçerli değil
 props-artist = Sanatçı
 props-album = Albüm
 props-year = Yıl

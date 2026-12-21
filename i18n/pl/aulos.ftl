@@ -484,7 +484,7 @@ background-playback-description = Zamknięcie okna minimalizuje Aulos podczas od
 ## Properties drawer
 album-properties = Właściwości albumu
 props-provider-unavailable = Serwer tego utworu nie jest połączony.
-props-not-applicable = brak
+props-not-applicable = nie dotyczy
 props-artist = Wykonawca
 props-album = Album
 props-year = Rok
@@ -1467,7 +1467,7 @@ converter-queued-files = { $count ->
 converter-queue-estimate = { $files } · ~{ $from } → ~{ $to }
 converter-queue-target = { $files } → { $target }
 converter-more-formats = Więcej formatów…
-converter-depth-na = niedostępne dla { $format }
+converter-depth-na = nie dotyczy { $format }
 converter-channels = Kanały
 converter-compression = Kompresja
 converter-compression-level = Poziom { $level }

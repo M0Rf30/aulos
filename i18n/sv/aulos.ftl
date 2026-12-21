@@ -423,7 +423,7 @@ background-playback-description = När fönstret stängs minimeras Aulos medan m
 ## Properties drawer
 album-properties = Albumegenskaper
 props-provider-unavailable = Servern för det här spåret är inte ansluten.
-props-not-applicable = saknas
+props-not-applicable = ej tillämpligt
 props-artist = Artist
 props-album = Album
 props-year = År
@@ -1354,7 +1354,7 @@ converter-queued-files = { $count ->
 converter-queue-estimate = { $files } · ~{ $from } → ~{ $to }
 converter-queue-target = { $files } → { $target }
 converter-more-formats = Fler format…
-converter-depth-na = saknas för { $format }
+converter-depth-na = ej tillämpligt för { $format }
 converter-channels = Kanaler
 converter-compression = Komprimering
 converter-compression-level = Nivå { $level }

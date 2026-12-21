@@ -491,7 +491,7 @@ background-playback-description = Закриття вікна згортає Aul
 ## Properties drawer
 album-properties = Властивості альбому
 props-provider-unavailable = Сервер для цієї композиції не підключено.
-props-not-applicable = н/д
+props-not-applicable = не застосовується
 props-artist = Виконавець
 props-album = Альбом
 props-year = Рік
@@ -1474,7 +1474,7 @@ converter-queued-files = { $count ->
 converter-queue-estimate = { $files } · ~{ $from } → ~{ $to }
 converter-queue-target = { $files } → { $target }
 converter-more-formats = Більше форматів…
-converter-depth-na = н/д для { $format }
+converter-depth-na = не застосовується до { $format }
 converter-channels = Канали
 converter-compression = Стиснення
 converter-compression-level = Рівень { $level }

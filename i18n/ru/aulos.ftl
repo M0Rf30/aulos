@@ -491,7 +491,7 @@ background-playback-description = Пока играет музыка, закры
 ## Properties drawer
 album-properties = Свойства альбома
 props-provider-unavailable = Сервер для этого трека не подключён.
-props-not-applicable = н/д
+props-not-applicable = неприменимо
 props-artist = Исполнитель
 props-album = Альбом
 props-year = Год
@@ -1474,7 +1474,7 @@ converter-queued-files = { $count ->
 converter-queue-estimate = { $files } · ~{ $from } → ~{ $to }
 converter-queue-target = { $files } → { $target }
 converter-more-formats = Другие форматы…
-converter-depth-na = н/д для { $format }
+converter-depth-na = неприменимо для { $format }
 converter-channels = Каналы
 converter-compression = Сжатие
 converter-compression-level = Уровень { $level }
