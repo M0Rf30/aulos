@@ -32,8 +32,9 @@ use crate::theme::{dp, radius};
 use crate::widgets::gesture;
 use crate::widgets::{
     BackRow, Columns, ContextMenuExt, Dropdown, EmptyState, Icon, IconButton, InputField, Pill,
-    PillKind, Seg, Segmented, TextField, Toggle, TouchReorder, auto_scroll, caps_label, cover,
-    cover_track_row, drop_target, icon, placeholder, reorderable, skeleton, tip,
+    PillKind, Seg, Segmented, TextField, Toggle, TouchReorder, TrackAt, auto_scroll, caps_label,
+    cover, cover_track_row, drop_target, icon, picked, placeholder, reorderable, row_click,
+    selection_bar, skeleton, tip,
 };
 
 mod actions;
@@ -132,8 +133,6 @@ pub struct State {
     pub sel: Option<Sel>,
     /// Phone layout: the selected playlist's page is showing instead of the list.
     detail: bool,
-    /// The selected row of the track list.
-    row_sel: Option<usize>,
     /// Address of the smart-playlist list last seen: the session replaces the vector on every
     /// reload, so a change means "reloaded".
     smart_sig: usize,
@@ -158,7 +157,6 @@ impl Default for State {
         Self {
             sel: None,
             detail: false,
-            row_sel: None,
             smart_sig: 0,
             smart_meta: Vec::new(),
             select_new: None,
@@ -209,7 +207,7 @@ pub fn is_open(app: &AulosApp, smart: bool, id: &str) -> bool {
 pub fn begin_create(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp>) {
     app.navigate(Route::Playlists, cx);
     let input = Synced::new(cx);
-    input.field.focus(window, cx);
+    let field = input.field.clone();
     app.views.playlists.create = Some(CreateForm {
         smart: false,
         input,
@@ -222,6 +220,8 @@ pub fn begin_create(app: &mut AulosApp, window: &mut Window, cx: &mut Context<Au
         window,
         cx,
     );
+    // After the dialog opened: opening it focuses the dialog itself.
+    field.focus(window, cx);
 }
 
 /// Selects `sel`, discarding an open rules editor and (for a smart playlist) resolving its
@@ -239,9 +239,8 @@ fn select_with(app: &mut AulosApp, sel: Sel, cx: &mut Context<AulosApp>) {
         let effect = app.session.playlists.select_smart_playlist(idx);
         app.run(effect, cx);
     }
-    let st = &mut app.views.playlists;
-    st.sel = Some(sel);
-    st.row_sel = None;
+    app.views.playlists.sel = Some(sel);
+    app.views.selection.clear();
     cx.notify();
 }
 
@@ -365,6 +364,7 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
                     BackRow::new("playlists-back", aulos_core::fl!("playlists")).on_click(
                         cx.listener(|app, _, _, cx| {
                             app.views.playlists.detail = false;
+                            app.views.selection.clear();
                             cx.notify();
                         }),
                     ),
@@ -648,20 +648,21 @@ pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {
     let Some(sel) = app.views.playlists.sel.clone() else {
         return;
     };
-    let n = shown_tracks(app).map_or(0, <[Track]>::len);
-    if n == 0 {
+    let Some(tracks) = shown_tracks(app).filter(|t| !t.is_empty()) else {
         return;
-    }
-    let st = &mut app.views.playlists;
+    };
+    let n = tracks.len();
+    let at = app.views.selection.cursor_in(tracks, |t, k| t.has_key(k));
     match key {
         PageKey::Up | PageKey::Down => {
-            let next = match (key, st.row_sel) {
+            let next = match (key, at) {
                 (PageKey::Down, None) => 0,
                 (PageKey::Down, Some(i)) => (i + 1).min(n - 1),
                 (_, None) => n - 1,
                 (_, Some(i)) => i.saturating_sub(1),
             };
-            st.row_sel = Some(next);
+            let track = Arc::new(tracks[next].clone());
+            app.views.selection.move_to(next, track);
             let editor = usize::from(matches!(
                 (&sel, &app.session.playlists.smart_playlist_editor),
                 (Sel::Smart(id), Some(e)) if e.playlist.id == *id
@@ -673,9 +674,41 @@ pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {
             cx.notify();
         }
         PageKey::Confirm => {
-            if let Some(i) = app.views.playlists.row_sel {
+            if let Some(i) = at {
                 play(app, &sel, false, Some(i), cx);
             }
         }
     }
+}
+
+/// The shown playlist's tracks as list rows (`Ctrl+A`).
+pub(super) fn shown_rows(app: &AulosApp) -> Vec<Arc<Track>> {
+    shown_tracks(app)
+        .unwrap_or_default()
+        .iter()
+        .cloned()
+        .map(Arc::new)
+        .collect()
+}
+
+/// Whether the phone layout shows a playlist's page (or the rules editor) over the list.
+pub(super) fn can_step_back(app: &AulosApp) -> bool {
+    let st = &app.views.playlists;
+    app.compact()
+        && (app.session.playlists.smart_playlist_editor.is_some()
+            || (st.detail && st.sel.as_ref().is_some_and(|s| resolve(app, s).is_some())))
+}
+
+/// Leaves what [`can_step_back`] found: the rules editor first, then the playlist's page.
+pub(super) fn step_back(app: &mut AulosApp) -> bool {
+    if !can_step_back(app) {
+        return false;
+    }
+    if app.session.playlists.smart_playlist_editor.is_some() {
+        app.session.playlists.cancel_smart_editor();
+    } else {
+        app.views.playlists.detail = false;
+        app.views.selection.clear();
+    }
+    true
 }

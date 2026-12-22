@@ -52,6 +52,7 @@ track-rate = Rate { $stars } of 5
 track-more = More actions
 selection-count = Selected: { $count }
 selection-clear = Clear selection
+menu-select = Select
 rating-current = Rating: { $stars } of 5
 rate-track = Rate
 
@@ -178,6 +179,8 @@ queue-now-playing-label = Now playing
 queue-up-next-one = Up next · { $count } track · { $duration }
 queue-up-next-other = Up next · { $count } tracks · { $duration }
 queue-clear = Clear
+queue-cleared-toast = Queue cleared
+queue-removed-toast = Removed from the queue
 queue-play-next = Play next
 queue-add = Add to queue
 
@@ -976,8 +979,6 @@ expanded-search-online = Search online
 
 # --- library.ftl ---
 # albums (views/albums.rs)
-albums-toast-playing-next = Playing next
-albums-toast-added-to-queue = Added to queue
 albums-no-match-search-title = No albums match
 albums-no-match-search-body = Nothing in your library matches this search.
 albums-no-match-search-clear = Clear search
@@ -1005,6 +1006,7 @@ albums-search-song-count =
        *[other] { $count } songs
     }
 albums-search-clears = clears
+search-showing = Showing { $shown } of { $total }
 albums-scanning = Scanning your library…
 albums-empty-title = Nothing on the shelves yet
 albums-empty-body = Add a music folder or connect an MPD or Subsonic server. Scanning runs in the background — play the first album as soon as it lands.
@@ -1160,7 +1162,10 @@ radio-unreachable-body = { $count ->
    *[other] Discover needs the online station directory. Your { $count } saved stations still play.
 }
 radio-go-to-saved = Go to Saved
-radio-votes = { $votes } votes
+radio-votes = { $count ->
+    [one] { $votes } vote
+   *[other] { $votes } votes
+}
 radio-on-air = ON AIR
 radio-now = ♪ Now: { $title }
 radio-remove-from-saved = Remove from saved
@@ -1247,6 +1252,7 @@ converter-title = Converter
 converter-lab-badge = LAB
 converter-experimental-note = Experimental. Originals are never modified; output goes to
 converter-dir-error = Could not use the output folder: { $error }
+converter-error-replaces-source = Overwriting would replace the source file. Choose another output folder, or another option for existing files.
 converter-change-folder = Change folder
 converter-ffmpeg-missing = { $format } needs ffmpeg, which was not found on this system. Install it to convert to this format.
 converter-checking-ffmpeg = Checking for ffmpeg…
@@ -1452,7 +1458,7 @@ settings-folder-unavailable = Not available · skipped while offline, not remove
 settings-folder-result-nested = Scanned as part of { $parent }
 settings-folder-result-empty = No music files found, so nothing was removed
 settings-folder-result-mostly-gone = { $gone } of { $known } tracks were not found. Nothing was removed yet: scan again to confirm
-settings-folder-result-incomplete = Part of this folder could not be read, so nothing was removed
+settings-folder-result-incomplete = Part of this folder could not be read; the tracks in it were kept
 settings-folder-result-unreadable = { $count } files could not be read
 settings-folder-result-changes = Last scan: { $added } new, { $updated } changed, { $moved } moved, { $missing } missing
 settings-folder-add = Add folder
@@ -1465,6 +1471,11 @@ settings-missing-none = No tracks are missing
 settings-missing-more = …and { $count } more
 settings-missing-purge = Remove all missing
 settings-missing-purged = Removed missing tracks: { $count }
+settings-missing-purge-confirm =
+    { $count ->
+         [one] 1 missing track will be removed for good, with its favourite, rating, plays and playlist entries. This cannot be undone.
+        *[other] { $count } missing tracks will be removed for good, with their favourites, ratings, plays and playlist entries. This cannot be undone.
+    }
 settings-data-title = Your data
 settings-data-note = Favourites, ratings, plays and playlists are kept in the library database.
 settings-data-backup = Back up library…
@@ -1538,6 +1549,8 @@ settings-err-name-url = Give the server a name and a URL.
 settings-err-url-scheme = The URL must start with http:// or https://.
 settings-err-username = Enter the username.
 settings-server-saved = Server saved
+settings-server-remove-confirm = “{ $name }” and its saved password will be removed.
+settings-server-remove-cached-confirm = “{ $name }”, its saved password and its cached data will be removed.
 
 # Settings page: playback
 settings-off = Off
@@ -1566,6 +1579,8 @@ settings-eq-enabled-desc = Bypass it without losing your settings.
 settings-eq-preset-desc = Built-in shapes and your saved ones.
 settings-eq-modified = { $name } (modified)
 settings-eq-custom = Custom
+settings-eq-overwrite-confirm = Replace the preset “{ $name }” with the current settings?
+settings-eq-delete-confirm = The preset “{ $name }” will be deleted.
 settings-eq-preamp-desc = Lower it when boosted bands start to clip.
 settings-eq-reset-flat = Reset to flat
 settings-eq-save-preset = Save preset
@@ -1573,7 +1588,11 @@ settings-eq-delete-preset = Delete preset
 settings-eq-name-hint = Save current settings as…
 settings-eq-save-as = Save as
 settings-headphones-title = Headphone correction
-settings-headphones-desc = Applied before the ten bands. Search the OPRA database, or import a ParametricEQ.txt file from AutoEq or squig.link.
+settings-headphones-desc = Search the OPRA database, or import a ParametricEQ.txt file from AutoEq or squig.link.
+settings-headphones-uses = “Correction” applies the exact curve before the ten bands, which stay yours to adjust. “EQ preset” approximates it with the ten bands, so you can edit it.
+settings-headphones-use-correction = Correction
+settings-headphones-use-preset = EQ preset
+settings-headphones-preset-loaded = Loaded into the ten bands as the preset “{ $name }”
 settings-headphones-opra = Profiles from OPRA by Roon, an open, community-maintained directory of headphone EQ curves.
 settings-headphones-loading-list = Loading list…
 settings-headphones-load-list = Load profile list
@@ -1581,6 +1600,7 @@ settings-headphones-search-hint = Search headphones (2+ letters)
 settings-headphones-no-match = No profile matches
 settings-headphones-keep-typing = Keep typing to narrow the list.
 settings-headphones-import-failed = Could not import the profile: { $reason }
+settings-headphones-load-failed = Could not load the list: { $reason }
 
 # Settings page: scrobbling
 settings-scrobbling-note = A play counts after 50% or 4 minutes
@@ -1635,14 +1655,15 @@ settings-acoustid-app-title = AcoustID application key
 settings-acoustid-app-desc = Required for fingerprint lookups. Not a secret.
 settings-acoustid-app-hint = Application key
 settings-acoustid-user-title = AcoustID user key
-settings-acoustid-user-desc-stored = Your own key is stored in the system keyring. Enter a new one to replace it, or save an empty field to delete it.
+settings-acoustid-user-desc-stored = Your own key is stored in the system keyring. Enter a new one to replace it.
 settings-acoustid-user-desc-optional = Optional. Lets you submit fingerprints. Stored in the system keyring, never in the settings file.
 settings-acoustid-user-desc-checking = Checking the system keyring…
 settings-acoustid-user-hint = User key
 settings-discogs-title = Discogs token
-settings-discogs-desc-stored = Your personal token is stored in the system keyring. Enter a new one to replace it, or save an empty field to delete it.
+settings-discogs-desc-stored = Your personal token is stored in the system keyring. Enter a new one to replace it.
 settings-discogs-desc-missing = Needed to search Discogs; create one in your Discogs developer settings. Stored in the system keyring, never in the settings file.
 settings-discogs-hint = Personal access token
+settings-secret-remove-confirm = “{ $name }” will be removed from the system keyring.
 settings-caa-title = Prefer Cover Art Archive covers
 settings-caa-desc = When applying a MusicBrainz release in the tag editor.
 
@@ -1729,6 +1750,11 @@ app-toast-queued =
         [one] Added 1 track to the queue
        *[other] Added { $count } tracks to the queue
     }
+app-toast-added-to-playlist =
+    { $count ->
+        [one] Added 1 track to { $playlist }
+        *[other] Added { $count } tracks to { $playlist }
+    }
 app-toast-open-files-failed = Could not open those files
 app-toast-playback-failed = Playback failed: { $reason }
 app-toast-action-failed = Action failed: { $reason }
@@ -1776,6 +1802,8 @@ nowbar-play = Play
 nowbar-stop = Stop
 nowbar-next = Next
 nowbar-repeat = Repeat
+nowbar-repeat-all = Repeat all
+nowbar-repeat-one = Repeat one
 nowbar-live = LIVE
 nowbar-volume = Volume
 nowbar-mute = Mute

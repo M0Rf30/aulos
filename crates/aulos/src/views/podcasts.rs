@@ -21,7 +21,7 @@ use gpui_ce_elements::editable_text::TextChanged;
 
 use super::{PageKey, sidebar};
 use crate::app::AulosApp;
-use crate::overlay::Menu;
+use crate::overlay::{Menu, MenuAnchor};
 use crate::theme::{dp, font_mono};
 use crate::widgets::{
     Chip, ContextMenuExt, EmptyState, Icon, IconButton, InputField, Pill, PillKind, Seg, Segmented,

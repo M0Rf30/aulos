@@ -133,6 +133,13 @@ fn results(
     let single = scope != Scope::All;
     let limit = |preview: usize| if single { LIMIT } else { preview };
     let lib = &app.session.library;
+    // How many a single group matches, to say when the list is cut short.
+    let total = match scope {
+        Scope::All => 0,
+        Scope::Artists => lib.visible_artists().len(),
+        Scope::Albums => lib.visible_albums().len(),
+        Scope::Songs => lib.visible_tracks().len(),
+    };
     let artists: Vec<_> = if matches!(scope, Scope::All | Scope::Artists) {
         lib.visible_artists()
             .iter()
@@ -207,9 +214,16 @@ fn results(
                 height,
                 is_current,
                 false,
+                None,
                 move |app, _, _, cx| super::songs::play_at(app, i, cx),
             ));
         }
+    }
+    if total > LIMIT {
+        column = column.child(heading(
+            app,
+            aulos_core::fl!("search-showing", shown = LIMIT, total = total),
+        ));
     }
     div()
         .id("search-results")

@@ -158,7 +158,32 @@ pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {
     }
 }
 
-/// Ctrl+A: picks every row of the library list on screen (songs, album and genre detail).
+/// Whether the page shows a level of its own that Back leaves before the history does.
+pub fn can_step_back(app: &AulosApp) -> bool {
+    match app.route {
+        Route::Home => app.session.home.decade.is_some(),
+        Route::Folders => folders::can_step_back(app),
+        Route::Playlists => playlists::can_step_back(app),
+        _ => false,
+    }
+}
+
+/// Leaves that level; false when there is none.
+pub fn step_back(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> bool {
+    let stepped = match app.route {
+        Route::Home => app.session.home.decade.take().is_some(),
+        Route::Folders => folders::step_back(app),
+        Route::Playlists => playlists::step_back(app),
+        _ => false,
+    };
+    if stepped {
+        cx.notify();
+    }
+    stepped
+}
+
+/// Ctrl+A: picks every row of the library list on screen (songs, folders, playlists, album and
+/// genre detail).
 pub fn select_all(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     let tracks: Vec<std::sync::Arc<aulos_core::library::Track>> = match &app.route {
         Route::Songs => app.session.library.visible_tracks().to_vec(),
@@ -171,6 +196,8 @@ pub fn select_all(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
             .map(|a| a.tracks.clone())
             .unwrap_or_default(),
         Route::Genre(_) => genres::picked_rows(app),
+        Route::Folders => folders::shown_rows(app),
+        Route::Playlists => playlists::shown_rows(app),
         _ => return,
     };
     app.views

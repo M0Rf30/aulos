@@ -22,6 +22,8 @@ const SEPARATOR_H: f32 = 9.0;
 const HEADING_H: f32 = 24.0;
 const PAD: f32 = 4.0;
 const SUB_WIDTH: f32 = 200.0;
+/// Widest panel; longer entries are cut.
+const MAX_PANEL_W: f32 = 340.0;
 const SUB_GAP: f32 = 6.0;
 /// Tallest a submenu-free menu grows before it scrolls.
 const MAX_PANEL_H: f32 = 340.0;
@@ -137,11 +139,22 @@ pub fn render(
         MenuAnchor::Below(b) => point(b.left(), b.bottom() + dp(4.0).to_pixels(window.rem_size())),
     };
     let rem = window.rem_size();
-    let flip_sub = position.x + (dp(open.menu.width + SUB_WIDTH + SUB_GAP)).to_pixels(rem)
+    let width = panel_width(&open.menu.entries, open.menu.width);
+    let sub_width = open
+        .menu
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            MenuEntry::Item(item) => item.submenu_entries(),
+            _ => None,
+        })
+        .map(|entries| panel_width(entries, SUB_WIDTH))
+        .fold(SUB_WIDTH, f32::max);
+    let flip_sub = position.x + (dp(width + sub_width + SUB_GAP)).to_pixels(rem)
         > window.viewport_size().width;
     let panel = panel(
         &open.menu.entries,
-        open.menu.width,
+        width,
         &[],
         Cursors {
             row: open.cursor,
@@ -196,6 +209,33 @@ struct Cursors {
     sub_row: Option<usize>,
 }
 
+/// The width in dp a panel needs for its longest entry (estimated from its text), at least
+/// `min` and at most [`MAX_PANEL_W`].
+fn panel_width(entries: &[MenuEntry], min: f32) -> f32 {
+    let text = |s: &str, narrow: f32, wide: f32| -> f32 {
+        s.chars()
+            .map(|c| if c >= '\u{1100}' { wide } else { narrow })
+            .sum()
+    };
+    entries
+        .iter()
+        .map(|entry| match entry {
+            MenuEntry::Item(item) => {
+                let trailing = match &item.trailing {
+                    Trailing::None => 0.0,
+                    Trailing::Key(hint) => text(hint, 6.5, 12.0) + 10.0,
+                    Trailing::Check => 24.0,
+                };
+                let caret = if item.has_submenu() { 22.0 } else { 0.0 };
+                text(&item.label, 7.2, 14.0) + 56.0 + trailing + caret
+            }
+            MenuEntry::Heading(heading) => text(heading, 8.0, 12.0) + 30.0,
+            MenuEntry::Separator => 0.0,
+        })
+        .fold(min, f32::max)
+        .min(MAX_PANEL_W.max(min))
+}
+
 /// One panel of rows; `path` is the row path of its parent (empty for the main panel).
 fn panel(
     entries: &[MenuEntry],
@@ -237,7 +277,8 @@ fn panel(
                         sub: None,
                         sub_row: None,
                     };
-                    let child = panel(entries, SUB_WIDTH, &row_path, inner, None, flip, cx);
+                    let width = panel_width(entries, SUB_WIDTH);
+                    let child = panel(entries, width, &row_path, inner, None, flip, cx);
                     let mut holder = div().absolute().top(dp(top - PAD - 1.0));
                     holder = if flip {
                         holder.right(relative(1.0)).mr(dp(SUB_GAP))

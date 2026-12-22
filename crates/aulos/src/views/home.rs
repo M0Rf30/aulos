@@ -53,7 +53,6 @@ pub struct State {
 /// The route was entered: start whatever loading the page needs.
 pub fn enter(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     app.views.home.asked.clear();
-    app.views.home.scroll.set_offset(point(px(0.0), px(0.0)));
     let effect = app.session.enter_home();
     app.run(effect, cx);
 }

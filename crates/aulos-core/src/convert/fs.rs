@@ -31,6 +31,27 @@ pub fn create(path: &Path) -> io::Result<File> {
     File::create(path)
 }
 
+/// Whether `a` and `b` are the same existing file, however each is spelled
+/// (links, or another case on a file system that ignores it).
+#[cfg(unix)]
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        _ => false,
+    }
+}
+
+/// Whether `a` and `b` are the same existing file, however each is spelled
+/// (links, or another case on a file system that ignores it).
+#[cfg(not(any(unix, target_arch = "wasm32")))]
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
 /// Size of `path` in bytes.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn len(path: &Path) -> io::Result<u64> {
@@ -252,6 +273,11 @@ mod memory {
     }
 
     #[must_use]
+    /// Whether `a` and `b` name the same existing file.
+    pub fn same_file(a: &Path, b: &Path) -> bool {
+        a == b && exists(a)
+    }
+
     pub fn exists(path: &Path) -> bool {
         FILES.lock().contains_key(path)
     }

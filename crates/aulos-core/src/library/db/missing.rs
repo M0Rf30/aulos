@@ -177,6 +177,10 @@ pub(super) fn regroup(
     Ok(())
 }
 
+fn confirmation_key(root: &Path) -> String {
+    format!("mostly_gone:{}", root.to_string_lossy())
+}
+
 impl LibraryDb {
     /// Remembers that the albums named `albums` of `provider` changed, to be
     /// regrouped by [`Self::regroup_pending`].
@@ -200,6 +204,31 @@ impl LibraryDb {
             regroup(&self.conn, &provider, Some(&albums))?;
         }
         Ok(())
+    }
+
+    /// Whether the last scan of the music folder `root` found most of it
+    /// gone and left it alone, so that a scan finding the same is believed.
+    pub fn awaits_confirmation(&self, root: &Path) -> Result<bool, String> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM library_meta WHERE key = ?1)",
+                params![confirmation_key(root)],
+                |row| row.get(0),
+            )
+            .map_err(|e| format!("Confirmation query error: {e}"))
+    }
+
+    /// Records what [`Self::awaits_confirmation`] answers for `root`.
+    pub fn set_awaits_confirmation(&self, root: &Path, waiting: bool) -> Result<(), String> {
+        let sql = if waiting {
+            "INSERT OR REPLACE INTO library_meta (key, value) VALUES (?1, 1)"
+        } else {
+            "DELETE FROM library_meta WHERE key = ?1"
+        };
+        self.conn
+            .execute(sql, params![confirmation_key(root)])
+            .map(drop)
+            .map_err(|e| format!("Confirmation update error: {e}"))
     }
 
     /// The database's entry for the local file at `path`.

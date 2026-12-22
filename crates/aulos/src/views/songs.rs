@@ -168,6 +168,7 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
                             height,
                             is_current,
                             is_selected,
+                            Some(i),
                             row_click(i, track.clone(), at.clone(), move |app, cx| {
                                 play_at(app, i, cx);
                             }),

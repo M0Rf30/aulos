@@ -52,6 +52,7 @@ track-rate = 5段階中 { $stars } で評価
 track-more = その他の操作
 selection-count = 選択中: { $count }
 selection-clear = 選択を解除
+menu-select = 選択
 rating-current = 評価: 5段階中 { $stars }
 rate-track = 評価
 
@@ -178,6 +179,8 @@ queue-now-playing-label = 再生中
 queue-up-next-one = 次に再生 · { $count } トラック · { $duration }
 queue-up-next-other = 次に再生 · { $count } トラック · { $duration }
 queue-clear = クリア
+queue-cleared-toast = キューを消去しました
+queue-removed-toast = キューから削除しました
 queue-play-next = 次に再生
 queue-add = キューに追加
 
@@ -888,8 +891,6 @@ expanded-search-online = オンラインで検索
 
 # --- library.ftl ---
 # albums (views/albums.rs)
-albums-toast-playing-next = 次に再生します
-albums-toast-added-to-queue = キューに追加しました
 albums-no-match-search-title = 一致するアルバムがありません
 albums-no-match-search-body = ライブラリにこの検索に一致するものはありません。
 albums-no-match-search-clear = 検索をクリア
@@ -909,6 +910,7 @@ albums-search-match-summary = / 全 { $total } 枚のアルバムが「{ $query 
 albums-search-artist-count = { $count } 人のアーティスト
 albums-search-song-count = { $count } 曲
 albums-search-clears = クリア
+search-showing = { $total }件中{ $shown }件を表示
 albums-scanning = ライブラリをスキャン中…
 albums-empty-title = まだ棚は空です
 albums-empty-body = ミュージックフォルダーを追加するか、MPD または Subsonic サーバーに接続してください。スキャンはバックグラウンドで実行されるので、最初のアルバムが追加され次第すぐに再生できます。
@@ -1048,7 +1050,9 @@ radio-open-discover = 「見つける」を開く
 radio-unreachable-title = 放送局ディレクトリに到達できません
 radio-unreachable-body = 「見つける」にはオンラインの放送局ディレクトリが必要です。保存済みの { $count } 局は引き続き再生できます。
 radio-go-to-saved = 保存済みへ移動
-radio-votes = { $votes } 票
+radio-votes = { $count ->
+   *[other] { $votes } 票
+}
 radio-on-air = ON AIR
 radio-now = ♪ 再生中: { $title }
 radio-remove-from-saved = 保存済みから削除
@@ -1123,6 +1127,7 @@ converter-title = コンバーター
 converter-lab-badge = LAB
 converter-experimental-note = 試験的機能です。元のファイルは変更されません。出力先:
 converter-dir-error = 出力フォルダーを使用できませんでした: { $error }
+converter-error-replaces-source = 上書きすると元のファイルが置き換えられます。別の出力フォルダーを選ぶか、既存ファイルの扱いを変更してください。
 converter-change-folder = フォルダーを変更
 converter-ffmpeg-missing = { $format } には ffmpeg が必要ですが、このシステムでは見つかりませんでした。この形式に変換するにはインストールしてください。
 converter-checking-ffmpeg = ffmpeg を確認中…
@@ -1299,7 +1304,7 @@ settings-folder-unavailable = 利用できません · オフライン中はス�
 settings-folder-result-nested = { $parent } の一部としてスキャンしました
 settings-folder-result-empty = 音楽ファイルが見つからなかったため、何も削除していません
 settings-folder-result-mostly-gone = { $known } 曲中 { $gone } 曲が見つかりません。まだ何も削除していません。もう一度スキャンして確認してください
-settings-folder-result-incomplete = このフォルダーの一部が読み取れなかったため、何も削除していません
+settings-folder-result-incomplete = このフォルダーの一部を読み取れなかったため、その中の曲は保持されました
 settings-folder-result-unreadable = { $count } 個のファイルを読み取れませんでした
 settings-folder-result-changes = 前回のスキャン: 新規 { $added }、変更 { $updated }、移動 { $moved }、不明 { $missing }
 settings-folder-add = フォルダーを追加
@@ -1312,6 +1317,10 @@ settings-missing-none = 見つからない曲はありません
 settings-missing-more = …ほか { $count } 曲
 settings-missing-purge = 見つからない曲をすべて削除
 settings-missing-purged = 見つからない曲を削除しました: { $count }
+settings-missing-purge-confirm =
+    { $count ->
+        *[other] 見つからないトラック { $count } 件を、お気に入り・評価・再生履歴・プレイリスト内の項目とともに完全に削除します。元に戻せません。
+    }
 settings-data-title = あなたのデータ
 settings-data-note = お気に入り、評価、再生回数、プレイリストはライブラリのデータベースに保存されています。
 settings-data-backup = ライブラリをバックアップ…
@@ -1385,6 +1394,8 @@ settings-err-name-url = サーバーの名前と URL を入力してください
 settings-err-url-scheme = URL は http:// または https:// で始まる必要があります。
 settings-err-username = ユーザー名を入力してください。
 settings-server-saved = サーバーを保存しました
+settings-server-remove-confirm = 「{ $name }」と保存されたパスワードを削除します。
+settings-server-remove-cached-confirm = 「{ $name }」、保存されたパスワード、キャッシュデータを削除します。
 
 # Settings page: playback
 settings-off = オフ
@@ -1413,6 +1424,8 @@ settings-eq-enabled-desc = 設定を失わずにバイパスできます。
 settings-eq-preset-desc = 組み込みの設定と、保存した設定。
 settings-eq-modified = { $name }（変更済み）
 settings-eq-custom = カスタム
+settings-eq-overwrite-confirm = プリセット「{ $name }」を現在の設定で置き換えますか？
+settings-eq-delete-confirm = プリセット「{ $name }」を削除します。
 settings-eq-preamp-desc = ブーストしたバンドが音割れし始めたら下げてください。
 settings-eq-reset-flat = フラットにリセット
 settings-eq-save-preset = プリセットを保存
@@ -1420,7 +1433,11 @@ settings-eq-delete-preset = プリセットを削除
 settings-eq-name-hint = 現在の設定に名前を付けて保存…
 settings-eq-save-as = 名前を付けて保存
 settings-headphones-title = ヘッドホン補正
-settings-headphones-desc = 10 バンドの前に適用されます。OPRA データベースを検索するか、AutoEq や squig.link の ParametricEQ.txt ファイルをインポートしてください。
+settings-headphones-desc = OPRA データベースを検索するか、AutoEq や squig.link の ParametricEQ.txt ファイルをインポートしてください。
+settings-headphones-uses = 「補正」は正確なカーブを 10 バンドの前に適用し、バンドは自由に調整できます。「EQ プリセット」はカーブを 10 バンドで近似するので、編集できます。
+settings-headphones-use-correction = 補正
+settings-headphones-use-preset = EQ プリセット
+settings-headphones-preset-loaded = プリセット「{ $name }」として 10 バンドに読み込みました
 settings-headphones-opra = プロファイルは OPRA by Roon から。コミュニティが管理するヘッドホン用 EQ カーブの公開ディレクトリです。
 settings-headphones-loading-list = リストを読み込み中…
 settings-headphones-load-list = プロファイルリストを読み込む
@@ -1428,6 +1445,7 @@ settings-headphones-search-hint = ヘッドホンを検索（2 文字以上）
 settings-headphones-no-match = 一致するプロファイルがありません
 settings-headphones-keep-typing = 続けて入力すると絞り込めます。
 settings-headphones-import-failed = プロファイルをインポートできませんでした: { $reason }
+settings-headphones-load-failed = 一覧を読み込めませんでした: { $reason }
 
 # Settings page: scrobbling
 settings-scrobbling-note = 50% または 4 分を超えると再生としてカウントされます
@@ -1478,14 +1496,15 @@ settings-acoustid-app-title = AcoustID アプリケーションキー
 settings-acoustid-app-desc = フィンガープリントの検索に必要です。秘密ではありません。
 settings-acoustid-app-hint = アプリケーションキー
 settings-acoustid-user-title = AcoustID ユーザーキー
-settings-acoustid-user-desc-stored = あなた自身のキーはシステムのキーリングに保存されています。置き換えるには新しいキーを入力し、削除するには空欄のまま保存してください。
+settings-acoustid-user-desc-stored = あなた自身のキーはシステムのキーリングに保存されています。置き換えるには新しいキーを入力してください。
 settings-acoustid-user-desc-optional = 任意です。フィンガープリントを送信できるようになります。設定ファイルではなく、システムのキーリングに保存されます。
 settings-acoustid-user-desc-checking = システムのキーリングを確認中…
 settings-acoustid-user-hint = ユーザーキー
 settings-discogs-title = Discogs トークン
-settings-discogs-desc-stored = 個人用トークンはシステムのキーリングに保存されています。置き換えるには新しいトークンを入力し、削除するには空欄のまま保存してください。
+settings-discogs-desc-stored = 個人用トークンはシステムのキーリングに保存されています。置き換えるには新しいトークンを入力してください。
 settings-discogs-desc-missing = Discogs の検索に必要です。Discogs の開発者設定で作成してください。システムのキーリングに保存され、設定ファイルには保存されません。
 settings-discogs-hint = 個人用トークン
+settings-secret-remove-confirm = 「{ $name }」をシステムのキーリングから削除します。
 settings-caa-title = Cover Art Archive のカバーを優先
 settings-caa-desc = タグエディターで MusicBrainz のリリースを適用するとき。
 
@@ -1568,6 +1587,10 @@ crash-stopped = エラーのため Aulos が停止しました:
 crash-report-saved = 詳細は次の場所に保存されました:
 crash-attach = このファイルをバグ報告に添付してください。
 app-toast-queued = { $count } トラックをキューに追加しました
+app-toast-added-to-playlist =
+    { $count ->
+        *[other] { $count } トラックを { $playlist } に追加しました
+    }
 app-toast-open-files-failed = それらのファイルを開けませんでした
 app-toast-playback-failed = 再生に失敗しました: { $reason }
 app-toast-action-failed = 操作に失敗しました: { $reason }
@@ -1603,6 +1626,8 @@ nowbar-play = 再生
 nowbar-stop = 停止
 nowbar-next = 次へ
 nowbar-repeat = リピート
+nowbar-repeat-all = 全曲リピート
+nowbar-repeat-one = 1曲リピート
 nowbar-live = ライブ
 nowbar-volume = 音量
 nowbar-mute = ミュート

@@ -33,7 +33,7 @@ Navigation:
 | Mouse back / forward buttons | Back / forward |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Bigger / smaller / reset interface size |
 | `Ctrl+M` | Toggle the mini player (desktop only) |
-| `Esc` | Close the open menu or dialog, clear search, close sheets and the expanded view, then go back |
+| `Esc` | Close the open menu or dialog, close the visualizer, sheets and the expanded view (its volume control and lyrics first), clear search, then go back |
 
 Single-letter shortcuts and the arrow keys stand down while you type in a text field. `Ctrl` is `Cmd` on macOS.
 

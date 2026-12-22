@@ -77,13 +77,16 @@ pub(super) fn phone_header(
         );
     }
     let menu_track = track.clone();
+    // Between 640 and 760 dp menus are popups, not bottom sheets: they need their button.
+    let more_probe = AnchorProbe::new();
+    let probe = more_probe.clone();
     let more = IconButton::new("expanded-more", Icon::DotsThree, hex(SUB), white(0.12))
         .size(HIT, 26.0)
         .tip(aulos_core::fl!("expanded-more"))
         .on_click(cx.listener(move |app, _, window, cx| {
             let mut menu =
                 menus::track_menu(app, &menu_track, Some(app.session.stop_after_armed()));
-            if crate::viz::SUPPORTED {
+            if crate::viz::supported() {
                 menu = menu.separator().action(
                     Icon::Waveform,
                     aulos_core::fl!("viz-toggle"),
@@ -93,13 +96,14 @@ pub(super) fn phone_header(
                     },
                 );
             }
-            app.open_menu(menu, MenuAnchor::At(point(px(0.0), px(0.0))), window, cx);
+            app.open_menu(menu, MenuAnchor::Below(probe.bounds()), window, cx);
         }));
     root = root.child(center).child(
         div()
             .absolute()
             .top(dp((PHONE_HEADER_H - HIT) / 2.0))
             .right(dp(8.0))
+            .child(more_probe.element())
             .child(more),
     );
     root.into_any_element()
@@ -320,18 +324,20 @@ pub(super) fn secondary_row(
                     .children(app.views.expanded.volume.clone()),
             )
             .child(
-                button("expanded-volume-close", Icon::Check, hex(SUB)).on_click(cx.listener(
-                    |app, _, _, cx| {
+                button("expanded-volume-close", Icon::Check, hex(SUB))
+                    .tip(aulos_core::fl!("tagger-lookup-close"))
+                    .on_click(cx.listener(|app, _, _, cx| {
                         app.views.expanded.volume_open = false;
                         cx.notify();
-                    },
-                )),
+                    })),
             )
             .into_any_element();
     }
     let lyrics_open = app.views.expanded.lyrics_open;
     let rating = track.rating.unwrap_or(0);
     let rate_track = track.clone();
+    let rate_probe = AnchorProbe::new();
+    let probe = rate_probe.clone();
     row.justify_between()
         .child(
             button("expanded-volume-open", speaker, speaker_color)
@@ -356,34 +362,40 @@ pub(super) fn secondary_row(
             })),
         )
         .child(
-            button(
-                "expanded-rate",
-                Icon::Star,
-                if rating > 0 { accent.fill } else { hex(SUB) },
-            )
-            .tip(aulos_core::fl!("rate-track"))
-            .when(rating > 0, IconButton::filled)
-            .on_click(cx.listener(move |app, _, window, cx| {
-                let mut menu = Menu::new();
-                menu.entries
-                    .push(crate::overlay::MenuEntry::Heading(aulos_core::fl!(
-                        "rate-track"
-                    )));
-                for stars in (0..=5u8).rev() {
-                    let label = format!(
-                        "{}{}",
-                        "\u{2605}".repeat(usize::from(stars)),
-                        "\u{2606}".repeat(usize::from(5 - stars))
-                    );
-                    let track = rate_track.clone();
-                    menu = menu.item(
-                        MenuItem::new(None, label)
-                            .checked(stars == rating)
-                            .on_select(move |app, _, cx| app.rate(&track, stars, cx)),
-                    );
-                }
-                app.open_menu(menu, MenuAnchor::At(point(px(0.0), px(0.0))), window, cx);
-            })),
+            div()
+                .relative()
+                .flex_none()
+                .child(rate_probe.element())
+                .child(
+                    button(
+                        "expanded-rate",
+                        Icon::Star,
+                        if rating > 0 { accent.fill } else { hex(SUB) },
+                    )
+                    .tip(aulos_core::fl!("rate-track"))
+                    .when(rating > 0, IconButton::filled)
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        let mut menu = Menu::new();
+                        menu.entries
+                            .push(crate::overlay::MenuEntry::Heading(aulos_core::fl!(
+                                "rate-track"
+                            )));
+                        for stars in (0..=5u8).rev() {
+                            let label = format!(
+                                "{}{}",
+                                "\u{2605}".repeat(usize::from(stars)),
+                                "\u{2606}".repeat(usize::from(5 - stars))
+                            );
+                            let track = rate_track.clone();
+                            menu = menu.item(
+                                MenuItem::new(None, label)
+                                    .checked(stars == rating)
+                                    .on_select(move |app, _, cx| app.rate(&track, stars, cx)),
+                            );
+                        }
+                        app.open_menu(menu, MenuAnchor::Below(probe.bounds()), window, cx);
+                    })),
+                ),
         )
         .child(
             button("expanded-queue", Icon::Queue, hex(SUB))

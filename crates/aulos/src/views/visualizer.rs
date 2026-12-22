@@ -113,13 +113,6 @@ pub fn sync(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     });
 }
 
-/// Gives focus back to the app once the visualizer is closed.
-pub fn release_focus(app: &AulosApp, window: &mut Window, cx: &mut Context<AulosApp>) {
-    if app.visualizer.read(cx).has_focus(window, cx) {
-        window.focus(&app.focus, cx);
-    }
-}
-
 impl VisualizerView {
     pub fn new(settings: Settings, pal: Palette, cx: &mut Context<Self>) -> Self {
         let field = InputField::new(cx);
@@ -209,11 +202,6 @@ impl VisualizerView {
     /// The frames [`Self::close`] released, to drop from the window's atlas.
     pub fn take_stale(&mut self) -> Vec<Arc<gpui::RenderImage>> {
         self.viz.take_stale()
-    }
-
-    /// Whether the view or its search field holds the keyboard focus.
-    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
-        self.focus.is_focused(window) || self.field.is_focused(window, cx)
     }
 
     fn touch(&mut self, cx: &mut Context<Self>) {
@@ -333,7 +321,11 @@ fn hud_button(
     active: bool,
     cx: &App,
 ) -> IconButton {
-    let color = if active { cx.accent().text } else { white() };
+    let color = if active {
+        cx.accent().text_on_dark()
+    } else {
+        white()
+    };
     IconButton::new(id, glyph, color, rgba(0xFFFFFF26))
         .size(CHIP_H - 2.0, 15.0)
         .tip(tip_text)
@@ -554,7 +546,8 @@ impl VisualizerView {
             self.reveal = false;
             self.scroll.scroll_to_item(row, ScrollStrategy::Center);
         }
-        let pal = self.pal;
+        // The sheet is dark in every theme.
+        let pal = Palette::new(true);
         let hint = aulos_core::fl!("viz-search-presets", count = entries.len());
         let this = cx.entity();
         let cancel = this.clone();
@@ -599,7 +592,7 @@ impl VisualizerView {
                                     );
                                 let line = if is_current {
                                     line.bg(gpui::ColorExt::opacity(&accent.fill, 0.14))
-                                        .text_color(accent.text)
+                                        .text_color(accent.text_on_dark())
                                 } else {
                                     line.text_color(rgba(0xD6D2CAFF))
                                         .hover(|s| s.bg(rgba(0xFFFFFF0F)))

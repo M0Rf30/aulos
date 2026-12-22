@@ -52,6 +52,7 @@ track-rate = Avaliar com { $stars } de 5
 track-more = Mais ações
 selection-count = Selecionadas: { $count }
 selection-clear = Limpar seleção
+menu-select = Selecionar
 rating-current = Avaliação: { $stars } de 5
 rate-track = Avaliar
 
@@ -178,6 +179,8 @@ queue-now-playing-label = Reproduzindo agora
 queue-up-next-one = A seguir · { $count } faixa · { $duration }
 queue-up-next-other = A seguir · { $count } faixas · { $duration }
 queue-clear = Limpar
+queue-cleared-toast = Fila limpa
+queue-removed-toast = Removido da fila
 queue-play-next = Reproduzir a seguir
 queue-add = Adicionar à fila
 
@@ -976,8 +979,6 @@ expanded-search-online = Pesquisar online
 
 # --- library.ftl ---
 # albums (views/albums.rs)
-albums-toast-playing-next = Tocando a seguir
-albums-toast-added-to-queue = Adicionado à fila
 albums-no-match-search-title = Nenhum álbum correspondente
 albums-no-match-search-body = Nada na sua biblioteca corresponde a esta pesquisa.
 albums-no-match-search-clear = Limpar pesquisa
@@ -1005,6 +1006,7 @@ albums-search-song-count =
        *[other] { $count } músicas
     }
 albums-search-clears = limpa
+search-showing = Mostrando { $shown } de { $total }
 albums-scanning = Analisando sua biblioteca…
 albums-empty-title = Nada nas prateleiras ainda
 albums-empty-body = Adicione uma pasta de música ou conecte um servidor MPD ou Subsonic. A análise roda em segundo plano — toque o primeiro álbum assim que ele aparecer.
@@ -1161,7 +1163,10 @@ radio-unreachable-body = { $count ->
    *[other] Descobrir precisa do diretório online de estações. Suas { $count } estações salvas continuam tocando.
 }
 radio-go-to-saved = Ir para Salvas
-radio-votes = { $votes } votos
+radio-votes = { $count ->
+    [one] { $votes } voto
+   *[other] { $votes } votos
+}
 radio-on-air = NO AR
 radio-now = ♪ Agora: { $title }
 radio-remove-from-saved = Remover das salvas
@@ -1248,6 +1253,7 @@ converter-title = Conversor
 converter-lab-badge = LAB
 converter-experimental-note = Experimental. Os originais nunca são modificados; a saída vai para
 converter-dir-error = Não foi possível usar a pasta de saída: { $error }
+converter-error-replaces-source = Sobrescrever substituiria o arquivo de origem. Escolha outra pasta de saída ou outra opção para arquivos existentes.
 converter-change-folder = Alterar pasta
 converter-ffmpeg-missing = { $format } precisa do ffmpeg, que não foi encontrado neste sistema. Instale-o para converter para este formato.
 converter-checking-ffmpeg = Verificando o ffmpeg…
@@ -1454,7 +1460,7 @@ settings-folder-unavailable = Indisponível · ignorada enquanto estiver offline
 settings-folder-result-nested = Verificada como parte de { $parent }
 settings-folder-result-empty = Nenhum arquivo de música encontrado, então nada foi removido
 settings-folder-result-mostly-gone = { $gone } de { $known } faixas não foram encontradas. Nada foi removido ainda: verifique de novo para confirmar
-settings-folder-result-incomplete = Parte desta pasta não pôde ser lida, então nada foi removido
+settings-folder-result-incomplete = Não foi possível ler parte desta pasta; as faixas nela foram mantidas
 settings-folder-result-unreadable = { $count } arquivos não puderam ser lidos
 settings-folder-result-changes = Última verificação: { $added } novas, { $updated } alteradas, { $moved } movidas, { $missing } ausentes
 settings-folder-add = Adicionar pasta
@@ -1467,6 +1473,11 @@ settings-missing-none = Nenhuma faixa ausente
 settings-missing-more = …e mais { $count }
 settings-missing-purge = Remover todas as ausentes
 settings-missing-purged = Faixas ausentes removidas: { $count }
+settings-missing-purge-confirm =
+    { $count ->
+         [one] 1 faixa ausente será removida definitivamente, junto com favorito, avaliação, reproduções e entradas em playlists. Não é possível desfazer.
+        *[other] { $count } faixas ausentes serão removidas definitivamente, junto com favoritos, avaliações, reproduções e entradas em playlists. Não é possível desfazer.
+    }
 settings-data-title = Seus dados
 settings-data-note = Favoritos, avaliações, reproduções e playlists ficam no banco de dados da biblioteca.
 settings-data-backup = Fazer backup da biblioteca…
@@ -1540,6 +1551,8 @@ settings-err-name-url = Informe um nome e uma URL para o servidor.
 settings-err-url-scheme = A URL deve começar com http:// ou https://.
 settings-err-username = Informe o nome de usuário.
 settings-server-saved = Servidor salvo
+settings-server-remove-confirm = “{ $name }” e a senha salva serão removidos.
+settings-server-remove-cached-confirm = “{ $name }”, a senha salva e os dados em cache serão removidos.
 
 # Settings page: playback
 settings-off = Desativado
@@ -1568,6 +1581,8 @@ settings-eq-enabled-desc = Desative-o sem perder suas configurações.
 settings-eq-preset-desc = Curvas integradas e as que você salvou.
 settings-eq-modified = { $name } (modificado)
 settings-eq-custom = Personalizado
+settings-eq-overwrite-confirm = Substituir a predefinição “{ $name }” pelos ajustes atuais?
+settings-eq-delete-confirm = A predefinição “{ $name }” será excluída.
 settings-eq-preamp-desc = Reduza quando as bandas ampliadas começarem a distorcer.
 settings-eq-reset-flat = Redefinir para plano
 settings-eq-save-preset = Salvar predefinição
@@ -1575,7 +1590,11 @@ settings-eq-delete-preset = Excluir predefinição
 settings-eq-name-hint = Salvar configurações atuais como…
 settings-eq-save-as = Salvar como
 settings-headphones-title = Correção para fones de ouvido
-settings-headphones-desc = Aplicada antes das dez bandas. Pesquise no banco de dados OPRA ou importe um arquivo ParametricEQ.txt do AutoEq ou do squig.link.
+settings-headphones-desc = Pesquise no banco de dados OPRA ou importe um arquivo ParametricEQ.txt do AutoEq ou do squig.link.
+settings-headphones-uses = “Correção” aplica a curva exata antes das dez bandas, que continuam livres para ajustar. “Predefinição de EQ” a aproxima com as dez bandas, para que você possa editá-la.
+settings-headphones-use-correction = Correção
+settings-headphones-use-preset = Predefinição de EQ
+settings-headphones-preset-loaded = Carregado nas dez bandas como a predefinição “{ $name }”
 settings-headphones-opra = Perfis do OPRA by Roon, um diretório aberto de curvas de equalização para fones mantido pela comunidade.
 settings-headphones-loading-list = Carregando lista…
 settings-headphones-load-list = Carregar lista de perfis
@@ -1583,6 +1602,7 @@ settings-headphones-search-hint = Pesquisar fones (2+ letras)
 settings-headphones-no-match = Nenhum perfil correspondente
 settings-headphones-keep-typing = Continue digitando para restringir a lista.
 settings-headphones-import-failed = Não foi possível importar o perfil: { $reason }
+settings-headphones-load-failed = Não foi possível carregar a lista: { $reason }
 
 # Settings page: scrobbling
 settings-scrobbling-note = Uma reprodução conta após 50% ou 4 minutos
@@ -1637,14 +1657,15 @@ settings-acoustid-app-title = Chave de aplicativo do AcoustID
 settings-acoustid-app-desc = Necessária para consultas de impressão digital. Não é um segredo.
 settings-acoustid-app-hint = Chave do aplicativo
 settings-acoustid-user-title = Chave de usuário do AcoustID
-settings-acoustid-user-desc-stored = Sua chave própria está armazenada no chaveiro do sistema. Digite uma nova para substituí-la ou salve o campo vazio para excluí-la.
+settings-acoustid-user-desc-stored = Sua chave própria está armazenada no chaveiro do sistema. Digite uma nova para substituí-la.
 settings-acoustid-user-desc-optional = Opcional. Permite enviar impressões digitais. Armazenada no chaveiro do sistema, nunca no arquivo de configurações.
 settings-acoustid-user-desc-checking = Verificando o chaveiro do sistema…
 settings-acoustid-user-hint = Chave de usuário
 settings-discogs-title = Token do Discogs
-settings-discogs-desc-stored = Seu token pessoal está guardado no chaveiro do sistema. Digite um novo para substituí-lo ou salve o campo vazio para excluí-lo.
+settings-discogs-desc-stored = Seu token pessoal está guardado no chaveiro do sistema. Digite um novo para substituí-lo.
 settings-discogs-desc-missing = Necessário para buscar no Discogs; crie um nas configurações de desenvolvedor do Discogs. Guardado no chaveiro do sistema, nunca no arquivo de configurações.
 settings-discogs-hint = Token pessoal
+settings-secret-remove-confirm = “{ $name }” será removido do chaveiro do sistema.
 settings-caa-title = Preferir capas do Cover Art Archive
 settings-caa-desc = Ao aplicar um lançamento do MusicBrainz no editor de tags.
 
@@ -1731,6 +1752,11 @@ app-toast-queued =
         [one] 1 faixa adicionada à fila
        *[other] { $count } faixas adicionadas à fila
     }
+app-toast-added-to-playlist =
+    { $count ->
+        [one] 1 faixa adicionada a { $playlist }
+        *[other] { $count } faixas adicionadas a { $playlist }
+    }
 app-toast-open-files-failed = Não foi possível abrir esses arquivos
 app-toast-playback-failed = Falha na reprodução: { $reason }
 app-toast-action-failed = Falha na ação: { $reason }
@@ -1778,6 +1804,8 @@ nowbar-play = Reproduzir
 nowbar-stop = Parar
 nowbar-next = Próxima
 nowbar-repeat = Repetir
+nowbar-repeat-all = Repetir tudo
+nowbar-repeat-one = Repetir uma
 nowbar-live = AO VIVO
 nowbar-volume = Volume
 nowbar-mute = Silenciar

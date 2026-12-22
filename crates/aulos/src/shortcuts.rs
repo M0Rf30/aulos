@@ -12,14 +12,14 @@ use crate::app::AulosApp;
 use crate::overlay::{MenuKey, Sheet};
 use crate::route::Route;
 use crate::views::{self, PageKey};
-use crate::widgets::OpenEditMenu;
+use crate::widgets::{InputCancel, OpenEditMenu};
 
 actions!(
     aulos,
     [
         TogglePlay,
-        /// Escape: closes the topmost thing (dialog, menu, search, sheet, visualizer) or goes
-        /// back in the history.
+        /// Escape: closes the topmost thing (menu, dialog, visualizer, sheet, expanded view,
+        /// search) or goes back in the history.
         Back,
         /// Enter: accepts the open dialog, else activates the page's selection.
         Confirm,
@@ -80,8 +80,6 @@ actions!(
 const SEEK_STEP: Duration = Duration::from_secs(5);
 /// One volume step (of the 0..=1 range).
 const VOLUME_STEP: f32 = 0.05;
-/// The most controls Tab hops over to get back into a dialog.
-const FOCUS_HOPS: usize = 64;
 
 /// Which layers are up, from the front: they decide who an arrow key or Enter is for.
 #[derive(Clone, Copy, Debug, Default)]
@@ -238,21 +236,26 @@ impl AulosApp {
         // A menu opened from a dialog sits above it, so the menu goes first.
         if self.overlays.menu.is_some() {
             self.close_menu(cx);
-        } else if self.views.mini.on {
-            self.set_mini(false, window, cx);
         } else if self.dialog_open() {
             self.close_dialog(cx);
-        } else if !self.search.is_empty(cx) {
-            self.clear_search(window, cx);
-        } else if self.sheet.is_some() {
-            self.close_sheet(cx);
+        } else if self.views.mini.on {
+            self.set_mini(false, window, cx);
         } else if self.visualizer_open {
             // The browser, then full screen, then the view itself.
             if self.visualizer.update(cx, |v, cx| v.escape(window, cx)) {
                 self.set_visualizer(false, cx);
             }
+        } else if self.sheet.is_some() {
+            self.close_sheet(cx);
         } else if self.views.expanded.open {
-            self.set_expanded(false, cx);
+            if !self.dismiss_expanded_layer(window, cx) {
+                self.set_expanded(false, cx);
+            }
+        } else if self.views.chrome.volume_open && self.narrow() && !self.compact() {
+            self.views.chrome.volume_open = false;
+            cx.notify();
+        } else if !self.search.is_empty(cx) {
+            self.clear_search(window, cx);
         } else if !self.views.selection.is_empty() {
             self.views.selection.clear();
             cx.notify();
@@ -329,15 +332,28 @@ impl AulosApp {
             .dialog_focus
             .clone()
             .filter(|_| self.dialog_open());
-        for _ in 0..FOCUS_HOPS {
+        let start = window.focused(cx);
+        // The first stop landed on outside the dialog: seeing it again means a full cycle.
+        let mut first = None;
+        loop {
             if forward {
                 window.focus_next(cx);
             } else {
                 window.focus_prev(cx);
             }
-            match &trap {
-                Some(dialog) if !dialog.contains_focused(window, cx) => {}
-                _ => break,
+            let Some(dialog) = &trap else { break };
+            if dialog.contains_focused(window, cx) {
+                break;
+            }
+            // Nothing takes the focus: there is no cycle to follow.
+            let Some(now) = window.focused(cx) else { break };
+            if first.is_none() {
+                first = Some(now);
+            } else if first == Some(now) {
+                if let Some(start) = &start {
+                    window.focus(start, cx);
+                }
+                break;
             }
         }
     }
@@ -391,7 +407,14 @@ impl AulosApp {
             }
         }))
         .on_action(cx.listener(|app, _: &ToggleQueue, _, cx| {
-            if app.layers().navigation() {
+            if !app.layers().navigation() {
+                return;
+            }
+            // The sheet would open unseen under the visualizer.
+            if app.visualizer_open {
+                app.set_visualizer(false, cx);
+                app.open_sheet(Sheet::Queue, cx);
+            } else {
                 app.toggle_sheet(Sheet::Queue, cx);
             }
         }))
@@ -412,6 +435,8 @@ impl AulosApp {
                 cx.propagate();
             }
         }))
+        // Esc in a text field that has no cancel of its own.
+        .on_action(|_: &InputCancel, window, cx| window.blur(cx))
         .on_action(cx.listener(|app, _: &Confirm, window, cx| app.enter_key(window, cx)))
         .on_action(cx.listener(|app, _: &SelectPrevious, _, cx| app.page_key(PageKey::Up, cx)))
         .on_action(cx.listener(|app, _: &SelectNext, _, cx| app.page_key(PageKey::Down, cx)))
@@ -436,7 +461,7 @@ impl AulosApp {
         .on_action(cx.listener(|app, _: &TogglePresetBrowser, _, cx| {
             app.visualizer.update(cx, |v, cx| v.toggle_browser(cx));
         }))
-        .on_action(|_: &Quit, _, cx| cx.quit())
+        .on_action(cx.listener(|app, _: &Quit, window, cx| app.quit_app(window, cx)))
         .on_action(cx.listener(|app, _: &OpenEditMenu, window, cx| {
             app.open_edit_menu(window, cx);
         }))
@@ -478,6 +503,7 @@ impl AulosApp {
             return;
         }
         if let Some(route) = Route::from_digit(n) {
+            self.reveal_page(cx);
             self.navigate(route, cx);
         }
     }

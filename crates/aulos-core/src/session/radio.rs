@@ -32,6 +32,9 @@ pub enum RadioEvent {
         result: Result<i64, String>,
     },
     StreamResolved {
+        /// [`RadioState`]'s play generation when the station was chosen: a
+        /// station that resolves after something else was played is dropped.
+        generation: u64,
         name: String,
         favicon: String,
         key: String,
@@ -114,6 +117,8 @@ pub struct RadioState {
     /// Bumped on every new search/preset dispatch so a slow, since-
     /// superseded request's result can be recognized and dropped.
     pub search_generation: u64,
+    /// Bumped by every explicit play (see [`Self::supersede_play`]).
+    play_generation: u64,
     /// Country code derived once from the process locale at startup (see
     /// [`locale_country_code`]); empty when it can't be determined.
     pub locale_country: String,
@@ -136,6 +141,7 @@ impl RadioState {
             search_loading: false,
             search_error: None,
             search_generation: 0,
+            play_generation: 0,
             locale_country: locale_country_code(),
             now_playing_favicon: String::new(),
             now_playing_key: String::new(),
@@ -218,24 +224,25 @@ impl RadioState {
     /// Starts playing the saved station `id`: resolves its stream URL (a
     /// `.pls`/`.m3u` playlist is followed) and reports
     /// `RadioEvent::StreamResolved`. A no-op for an unknown id.
-    pub fn play_saved(&self, id: i64) -> Effect<RadioEvent> {
+    pub fn play_saved(&mut self, id: i64) -> Effect<RadioEvent> {
         let Some(station) = self.stations.iter().find(|s| s.id == id) else {
             return Effect::none();
         };
-        Self::resolve(
+        let (name, favicon, url) = (
             station.name.clone(),
             station.favicon_url.clone(),
             station.stream_url.clone(),
-        )
+        );
+        self.resolve(name, favicon, url)
     }
 
     /// Starts playing the directory search result `uuid` (see
     /// [`Self::play_saved`]). A no-op for an unknown one.
-    pub fn play_search_result(&self, uuid: &str) -> Effect<RadioEvent> {
+    pub fn play_search_result(&mut self, uuid: &str) -> Effect<RadioEvent> {
         let Some(result) = self.search_results.iter().find(|r| r.stationuuid == uuid) else {
             return Effect::none();
         };
-        let resolve = Self::resolve(
+        let (name, favicon, url) = (
             result.name.clone(),
             result.favicon.clone(),
             result.url.clone(),
@@ -243,6 +250,7 @@ impl RadioState {
         // The directory asks clients to report each play of one of its
         // stations; it is fire-and-forget and must not delay playback.
         let uuid = result.stationuuid.clone();
+        let resolve = self.resolve(name, favicon, url);
         Effect::batch([
             resolve,
             Effect::future(async move {
@@ -258,16 +266,25 @@ impl RadioState {
     /// (the pre-resolution stream/result URL, also the URL to resolve) so
     /// the "currently playing" row indicator keeps matching even after
     /// resolution rewrites the actual stream URL.
-    fn resolve(name: String, favicon: String, key: String) -> Effect<RadioEvent> {
+    fn resolve(&mut self, name: String, favicon: String, key: String) -> Effect<RadioEvent> {
+        self.supersede_play();
+        let generation = self.play_generation;
         let url = key.clone();
         Effect::future(async move {
             RadioEvent::StreamResolved {
+                generation,
                 result: radio::resolve_stream(&url).await,
                 name,
                 favicon,
                 key,
             }
         })
+    }
+
+    /// Something else was chosen to play: a station still resolving must not
+    /// replace it.
+    pub(super) fn supersede_play(&mut self) {
+        self.play_generation += 1;
     }
 
     /// Removes a saved station: drops it from the in-memory list right away
@@ -390,7 +407,11 @@ impl RadioState {
                 },
                 Err(reason) => RadioUpdate::notice(RadioNotice::SaveFailed { reason }),
             },
+            RadioEvent::StreamResolved { generation, .. } if generation != self.play_generation => {
+                RadioUpdate::none()
+            }
             RadioEvent::StreamResolved {
+                generation: _,
                 name,
                 favicon,
                 key,
@@ -498,6 +519,7 @@ mod tests {
     fn resolved_stream_records_identity_and_builds_the_track() {
         let mut state = RadioState::new();
         let update = state.apply_event(RadioEvent::StreamResolved {
+            generation: 0,
             name: "FM".into(),
             favicon: "http://x/i.png".into(),
             key: "http://x/list.pls".into(),
@@ -525,6 +547,7 @@ mod tests {
 
     fn resolve(state: &mut RadioState, key: &str) -> RadioUpdate {
         state.apply_event(RadioEvent::StreamResolved {
+            generation: 0,
             name: "FM".into(),
             favicon: String::new(),
             key: key.into(),

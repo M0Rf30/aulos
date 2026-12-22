@@ -20,10 +20,11 @@ use aulos_core::tagger::{TagAction, is_taggable};
 use gpui::{Context, Window};
 use web_time::{Duration, Instant};
 
+use super::selection::Mode;
 use crate::app::AulosApp;
 use crate::overlay::{Menu, MenuEntry, MenuItem, Sheet};
 use crate::route::Route;
-use crate::widgets::Icon;
+use crate::widgets::{Icon, gesture};
 
 /// UI-only state of the menus: a playlist created from a menu waits for the session to list it,
 /// then receives the tracks that were meant for it.
@@ -293,13 +294,30 @@ pub fn track_menu(app: &AulosApp, track: &Track, stop_after: Option<bool>) -> Me
 }
 
 /// The menu of a track row: the track's own, or the selection's when the row is part of a
-/// selection of several.
-pub fn row_menu(app: &AulosApp, track: &Arc<Track>) -> Menu {
+/// selection of several. On a touch screen it also offers "Select" for the row at list index
+/// `select`, the way to start a selection without modifier keys.
+pub fn row_menu(app: &AulosApp, track: &Arc<Track>, select: Option<usize>) -> Menu {
     let selection = &app.views.selection;
-    if selection.len() > 1 && selection.contains(&track.key()) {
-        tracks_menu(app, selection.items())
-    } else {
-        track_menu(app, track, None)
+    let picked = selection.contains(&track.key());
+    if picked && selection.len() > 1 {
+        return tracks_menu(app, selection.items());
+    }
+    let menu = track_menu(app, track, None);
+    match select {
+        Some(index) if !picked && gesture::touch_ui() => {
+            let track = track.clone();
+            menu.separator().action(
+                Icon::Check,
+                aulos_core::fl!("menu-select"),
+                move |app, _, cx| {
+                    app.views
+                        .selection
+                        .click(Mode::Toggle, index, track, |_| None);
+                    cx.notify();
+                },
+            )
+        }
+        _ => menu,
     }
 }
 
@@ -450,12 +468,9 @@ pub fn drop_on_playlist(
     drag: &TrackDrag,
     cx: &mut Context<AulosApp>,
 ) {
-    for track in drag.tracks.iter() {
-        let effect = app
-            .session
-            .add_to_playlist(playlist.to_owned(), playlist_track_id(track));
-        app.run(effect, cx);
-    }
+    let ids = drag.tracks.iter().map(|t| playlist_track_id(t)).collect();
+    let effect = app.session.add_to_playlist(playlist.to_owned(), ids);
+    app.run(effect, cx);
 }
 
 fn placement(next: bool) -> QueuePlacement {
@@ -567,10 +582,8 @@ pub fn apply(
             }
         }
         MenuAction::AddToPlaylist { playlist, uris } => {
-            for uri in uris {
-                let effect = app.session.add_to_playlist(playlist.clone(), uri);
-                app.run(effect, cx);
-            }
+            let effect = app.session.add_to_playlist(playlist, uris);
+            app.run(effect, cx);
         }
         MenuAction::NewPlaylist(uris) => app.prompt(
             aulos_core::fl!("menus-new-playlist-title"),
@@ -653,8 +666,6 @@ pub fn resolve_pending(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     let Some(pending) = app.views.menus.pending.take() else {
         return;
     };
-    for uri in pending.uris {
-        let effect = app.session.add_to_playlist(id.clone(), uri);
-        app.run(effect, cx);
-    }
+    let effect = app.session.add_to_playlist(id, pending.uris);
+    app.run(effect, cx);
 }

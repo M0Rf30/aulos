@@ -297,14 +297,23 @@ pub fn view(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
         .gap(dp(10.0))
         .child(add_button);
     if paths {
-        add_row = add_row
-            .child(
-                div().w(dp(240.0)).child(
-                    TextField::new(&env.f.path)
-                        .placeholder(aulos_core::fl!("settings-folder-path-hint")),
-                ),
-            )
-            .child(add_path);
+        add_row = add_row.child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_1()
+                .flex_basis(dp(260.0))
+                .max_w(dp(380.0))
+                .items_center()
+                .gap(dp(10.0))
+                .child(
+                    div().flex_1().min_w_0().child(
+                        TextField::new(&env.f.path)
+                            .placeholder(aulos_core::fl!("settings-folder-path-hint")),
+                    ),
+                )
+                .child(add_path),
+        );
     }
     sec = sec.child(add_row);
 
@@ -341,7 +350,6 @@ pub fn view(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
     );
     let delimiters = env.f.delimiters.clone();
     let reset_target = delimiters.clone();
-    let submit_target = delimiters.clone();
     let app_entity = env.app.clone();
     let reset = Pill::new(
         "delimiters-reset",
@@ -356,10 +364,7 @@ pub fn view(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
     }));
     let field = TextField::new(&delimiters)
         .placeholder("; | feat. | &")
-        .on_submit(move |_, cx| {
-            let parsed = parse_delimiters_input(&submit_target.text(cx));
-            app_entity.update(cx, |app, _| app.session.set_artist_tag_delimiters(parsed));
-        });
+        .on_submit(move |_, cx| app_entity.update(cx, commit_delimiters));
     sec = sec
         .child(div().h(dp(26.0)))
         .child(
@@ -417,6 +422,18 @@ pub fn view(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
             },
         ));
     sec
+}
+
+/// Saves what was typed as the artist tag delimiters, on Enter and when the field loses focus.
+pub fn commit_delimiters(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
+    let Some(f) = &app.views.settings.fields else {
+        return;
+    };
+    let parsed = parse_delimiters_input(&f.delimiters.text(cx));
+    if parsed != app.session.config.config.artist_tag_delimiters {
+        app.session.set_artist_tag_delimiters(parsed);
+        cx.notify();
+    }
 }
 
 /// A folder's path, track count, whether it exists, its access and the line about its last scan.
@@ -515,6 +532,7 @@ fn missing_files(
         sec = sec
             .child(note(env, aulos_core::fl!("settings-missing-more", count = more)).pt(dp(2.0)));
     }
+    let count = missing.count;
     sec.child(
         div().pt(dp(10.0)).child(
             Pill::new(
@@ -525,9 +543,19 @@ fn missing_files(
             .icon(Icon::Trash)
             .height(28.0)
             .enabled(!state.busy && !scanning)
-            .on_click(cx.listener(|app, _, _, cx| {
-                let purge = app.session.purge_missing_files();
-                app.run(purge, cx);
+            .on_click(cx.listener(move |app, _, window, cx| {
+                app.confirm(
+                    aulos_core::fl!("settings-missing-purge"),
+                    aulos_core::fl!("settings-missing-purge-confirm", count = count),
+                    aulos_core::fl!("remove"),
+                    true,
+                    |app, _, cx| {
+                        let purge = app.session.purge_missing_files();
+                        app.run(purge, cx);
+                    },
+                    window,
+                    cx,
+                );
             })),
         ),
     )

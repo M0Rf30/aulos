@@ -23,8 +23,8 @@ use crate::overlay::{Menu, MenuAnchor, MenuItem, Sheet};
 use crate::theme::{Quality, dp, font_mono, motion};
 use crate::widgets::gesture::{self, Axis, PanPhase, PanUpdate, Swipe};
 use crate::widgets::{
-    AnchorProbe, Icon, IconButton, Marquee, Pill, PillKind, RatingStars, Slider, SliderEvent,
-    cover, quality_badge, tag_badge, text_width,
+    AnchorProbe, ControlExt as _, Icon, IconButton, Marquee, Pill, PillKind, RatingStars, Slider,
+    SliderEvent, cover, quality_badge, tag_badge, text_width,
 };
 
 mod columns;
@@ -187,6 +187,22 @@ impl AulosApp {
         state.volume_open = false;
         state.slide.set(if on { 1.0 } else { 0.0 }, secs);
         cx.notify();
+    }
+
+    /// Back inside the view: closes the volume control or the phone's lyrics first. Returns
+    /// whether there was one.
+    pub fn dismiss_expanded_layer(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let phone = phone_layout(self.width, window_height(window));
+        let state = &mut self.views.expanded;
+        if state.volume_open {
+            state.volume_open = false;
+        } else if phone && state.lyrics_open {
+            state.lyrics_open = false;
+        } else {
+            return false;
+        }
+        cx.notify();
+        true
     }
 
     /// A touch pull on the view: the sheet follows the finger down; past
@@ -361,11 +377,13 @@ pub(super) fn transport_row(
         IconButton::new(
             (scope, n),
             icon,
-            if on { accent.text } else { hex(SUB) },
+            if on { accent.text_on_dark() } else { hex(SUB) },
             hover,
         )
         .size(style.side, style.side_icon)
         .filled()
+        .toggled(on)
+        .when(on, |b| b.dot(accent.text_on_dark()))
     };
     let skip = |n: usize, icon: Icon| {
         IconButton::new((scope, n), icon, gpui::rgb(0xffffff), hover)
@@ -432,7 +450,11 @@ pub(super) fn transport_row(
                 },
                 repeat != RepeatMode::None,
             )
-            .tip(aulos_core::fl!("repeat"))
+            .tip(match repeat {
+                RepeatMode::None => aulos_core::fl!("repeat"),
+                RepeatMode::All => aulos_core::fl!("nowbar-repeat-all"),
+                RepeatMode::One => aulos_core::fl!("nowbar-repeat-one"),
+            })
             .on_click(cx.listener(|app, _, _, cx| app.cycle_repeat(cx))),
         )
 }
@@ -567,6 +589,16 @@ fn subtitle(track: &Track) -> String {
 
 // -- the view ------------------------------------------------------------------------------------
 
+/// Whether the view takes the phone layout: narrow, unless there is room for two columns but not
+/// for the tall phone stack (a phone held sideways).
+pub(super) fn phone_layout(width: f32, height: f32) -> bool {
+    width < 760.0 && (width < 640.0 || height >= 540.0)
+}
+
+/// How far above the bottom edge toasts sit over the phone layout: clear of the "Up next" strip
+/// and the row of buttons over it.
+pub(super) const TOAST_CLEARANCE: f32 = PEEK_H + 16.0 + HIT + 8.0;
+
 /// The whole view, `window_h` dp tall.
 pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
     sync_sliders(app, cx);
@@ -587,7 +619,7 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
     // Touch: pull down to close. The phone layout's whole view is the handle (its lyrics keep
     // the touch for themselves); wider layouts keep the lyrics and the queue (which scroll
     // vertically) out of it and use the header and the left column.
-    let phone = width < 760.0;
+    let phone = phone_layout(width, height);
     if phone {
         root = root
             .child(pull_zone("pull", height, cx))

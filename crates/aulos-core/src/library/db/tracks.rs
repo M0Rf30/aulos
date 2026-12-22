@@ -13,7 +13,7 @@ use super::rows::{LIVE, TrackReader, track_columns};
 use crate::library::{Album, Artist, Track};
 use rusqlite::types::ToSql;
 use rusqlite::{OptionalExtension, params};
-use std::borrow::Borrow;
+use std::borrow::{Borrow, Cow};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -321,8 +321,11 @@ impl LibraryDb {
             .conn
             .unchecked_transaction()
             .map_err(|e| format!("Upsert transaction error: {e}"))?;
-        let mut providers: HashSet<&str> = HashSet::new();
+        let mut touched: HashMap<&str, HashSet<Cow<'_, str>>> = HashMap::new();
         {
+            let mut album_of = tx
+                .prepare("SELECT album FROM tracks WHERE provider = ?1 AND path = ?2")
+                .map_err(|e| format!("Upsert error: {e}"))?;
             let mut stmt = tx
                 .prepare(
                     "INSERT INTO tracks (path, title, artist, album_artist, group_artist, album,
@@ -348,7 +351,19 @@ impl LibraryDb {
                 )
                 .map_err(|e| format!("Upsert error: {e}"))?;
             for track in tracks.iter().map(Borrow::borrow) {
-                providers.insert(&track.provider_id);
+                let albums = touched.entry(&track.provider_id).or_default();
+                // The album it leaves may stop (or start) being a compilation.
+                let old: Option<String> = album_of
+                    .query_row(
+                        params![&*track.provider_id, track.path.to_string_lossy().as_ref()],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(|e| format!("Upsert error: {e}"))?;
+                if let Some(old) = old.filter(|old| *old != track.album) {
+                    albums.insert(Cow::Owned(old));
+                }
+                albums.insert(Cow::Borrowed(track.album.as_str()));
                 stmt.execute(params![
                     track.path.to_string_lossy().as_ref(),
                     track.title,
@@ -382,8 +397,11 @@ impl LibraryDb {
                 .map_err(|e| format!("Upsert error: {e}"))?;
             }
         }
-        for provider in providers {
-            super::missing::regroup(&tx, provider, None)?;
+        // Only these albums: regrouping the whole provider after every batch
+        // of a sync would get slower with every batch.
+        for (provider, albums) in touched {
+            let albums: Vec<String> = albums.into_iter().map(Cow::into_owned).collect();
+            super::missing::regroup(&tx, provider, Some(&albums))?;
         }
         tx.commit()
             .map_err(|e| format!("Upsert commit error: {e}"))?;

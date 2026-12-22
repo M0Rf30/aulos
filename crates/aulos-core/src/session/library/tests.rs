@@ -795,7 +795,7 @@ fn scan_complete(session: &mut Session, generation: u64, count: usize) -> Librar
     session.apply_library_event(LibraryEvent::ScanComplete {
         generation,
         provider_id: session.providers.registry.active_id().to_string(),
-        count,
+        count: Ok(count),
     })
 }
 
@@ -895,7 +895,7 @@ fn scan_of_another_provider_stays_stale() {
     let applied = session.apply_library_event(LibraryEvent::ScanComplete {
         generation: scan,
         provider_id: "elsewhere".into(),
-        count: 5,
+        count: Ok(5),
     });
     assert!(matches!(applied, LibraryApplied::Stale));
 }

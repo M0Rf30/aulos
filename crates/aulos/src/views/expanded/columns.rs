@@ -252,6 +252,9 @@ pub(super) fn right_column(
         tabs = tabs.child(
             div()
                 .id(("expanded-tab", i))
+                .control(&app.pal, gpui::Role::Tab)
+                .aria_label(label.clone())
+                .aria_selected(selected)
                 .flex()
                 .items_center()
                 .justify_center()

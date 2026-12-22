@@ -154,33 +154,42 @@ pub fn more_trigger(
         .absolute()
         .top(dp(8.0))
         .right(dp(8.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(dp(size))
-        .rounded(dp(size / 2.0))
-        .bg(gpui::rgba(0x0F0E0D99));
-    // Without hover (a touch screen) the circle is always shown.
+        .flex();
+    let dots = icon(Icon::DotsThree, size * 0.75, false, gpui::rgb(0xFFFFFF));
+    // Without hover (a touch screen) the circle is always shown, in the top right corner of a
+    // finger-sized hit area.
     let more = if gesture::touch_ui() {
-        more
+        more.items_start()
+            .justify_end()
+            .size(dp(crate::theme::size::TOUCH.max(size)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(dp(size))
+                    .rounded(dp(size / 2.0))
+                    .bg(gpui::rgba(0x0F0E0D99))
+                    .child(dots),
+            )
     } else {
-        more.tab_stop(false)
+        more.items_center()
+            .justify_center()
+            .size(dp(size))
+            .rounded(dp(size / 2.0))
+            .bg(gpui::rgba(0x0F0E0D99))
+            .tab_stop(false)
             .invisible()
             .group_hover(group, |s| s.visible())
+            .hover(|s| s.bg(gpui::rgba(0x0F0E0DCC)))
+            .child(dots)
     };
     more.cursor_pointer()
-        .hover(|s| s.bg(gpui::rgba(0x0F0E0DCC)))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
             let menu = build(app);
             app.open_menu(menu, MenuAnchor::At(event.position()), window, cx);
         }))
-        .child(icon(
-            Icon::DotsThree,
-            size * 0.75,
-            false,
-            gpui::rgb(0xFFFFFF),
-        ))
 }
 
 /// The scrim a hovered cover gets: transparent at the top, 45 % black at the bottom.
@@ -378,6 +387,7 @@ fn wire(
     cx: &mut Context<AulosApp>,
     track: &Arc<Track>,
     drag: TrackDrag,
+    select: Option<usize>,
     on_click: impl Fn(&mut AulosApp, &ClickEvent, &mut Window, &mut Context<AulosApp>) + 'static,
 ) -> TrackRow {
     let this = cx.entity();
@@ -398,7 +408,7 @@ fn wire(
         move |event: &ClickEvent, window: &mut Window, cx: &mut gpui::App| {
             let at = event.position();
             this.update(cx, |app, cx| {
-                let menu = menus::row_menu(app, &track);
+                let menu = menus::row_menu(app, &track, select);
                 app.open_menu(menu, MenuAnchor::At(at), window, cx);
             });
         }
@@ -407,7 +417,7 @@ fn wire(
         let (track, this) = (track.clone(), this);
         move |at: Point<Pixels>, window: &mut Window, cx: &mut gpui::App| {
             this.update(cx, |app, cx| {
-                let menu = menus::row_menu(app, &track);
+                let menu = menus::row_menu(app, &track, select);
                 app.open_menu(menu, MenuAnchor::At(at), window, cx);
             });
             cx.stop_propagation();
@@ -469,13 +479,18 @@ pub fn row_click(
             event.click_count(),
             selecting,
         );
-        let mode = match click {
-            Click::Select(mode) => mode,
-            Click::Play => Mode::Replace,
-        };
-        let mut selection = std::mem::take(&mut app.views.selection);
-        selection.click(mode, index, track.clone(), |i| at(app, i));
-        app.views.selection = selection;
+        // A tap that plays must not pick the row, or the next tap would add to a selection.
+        if click == Click::Play && gesture::touch_ui() {
+            app.views.selection.clear();
+        } else {
+            let mode = match click {
+                Click::Select(mode) => mode,
+                Click::Play => Mode::Replace,
+            };
+            let mut selection = std::mem::take(&mut app.views.selection);
+            selection.click(mode, index, track.clone(), |i| at(app, i));
+            app.views.selection = selection;
+        }
         match click {
             Click::Select(_) => cx.notify(),
             Click::Play => play(app, cx),
@@ -488,7 +503,9 @@ pub fn row_click(
 /// The caller insets it like the list it sits over.
 pub fn selection_bar(app: &AulosApp, cx: &mut Context<AulosApp>) -> Option<AnyElement> {
     let selection = &app.views.selection;
-    if selection.len() < 2 {
+    // On touch a selection only exists once asked for, so one row already gets the bar.
+    let fewest = if gesture::touch_ui() { 1 } else { 2 };
+    if selection.len() < fewest {
         return None;
     }
     let pal = app.pal;
@@ -581,7 +598,8 @@ fn owned(tracks: &[Arc<Track>]) -> Vec<Track> {
 
 /// A track row wired to the session (see [`wire`]): the table row on desktop layouts, the
 /// two-line row on phones. `on_click` decides what a click on the row does (usually select +
-/// play).
+/// play). `select` is the row's list index on pages with a selection: it adds "Select" to the
+/// menu on touch screens.
 #[allow(clippy::too_many_arguments)]
 pub fn track_row(
     app: &mut AulosApp,
@@ -593,6 +611,7 @@ pub fn track_row(
     height: f32,
     current: bool,
     selected: bool,
+    select: Option<usize>,
     on_click: impl Fn(&mut AulosApp, &ClickEvent, &mut Window, &mut Context<AulosApp>) + 'static,
 ) -> TrackRow {
     let phone = app.compact().then(|| {
@@ -624,6 +643,7 @@ pub fn track_row(
         cx,
         track,
         drag,
+        select,
         on_click,
     )
 }
@@ -650,6 +670,7 @@ pub fn cover_track_row(
     cols: Columns,
     current: bool,
     selected: bool,
+    select: Option<usize>,
     on_click: impl Fn(&mut AulosApp, &ClickEvent, &mut Window, &mut Context<AulosApp>) + 'static,
 ) -> TrackRow {
     let key = track.cover_key();
@@ -660,7 +681,7 @@ pub fn cover_track_row(
         .current(current)
         .selected(selected);
     let drag = drag_of(app, track);
-    wire(row, cx, track, drag, on_click)
+    wire(row, cx, track, drag, select, on_click)
 }
 
 /// A round artist picture: the photo when one is loaded, else the initial over its gradient.

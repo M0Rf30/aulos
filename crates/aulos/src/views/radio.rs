@@ -715,7 +715,12 @@ fn result_row(app: &AulosApp, n: usize, playing_key: Option<&str>) -> Option<Row
         parts.push(r.countrycode.clone());
     }
     if r.votes > 0 {
-        parts.push(aulos_core::fl!("radio-votes", votes = compact(r.votes)));
+        // Past a thousand the figure reads "1.2k": keep the plural of a round number.
+        parts.push(aulos_core::fl!(
+            "radio-votes",
+            count = r.votes.min(1000),
+            votes = compact(r.votes)
+        ));
     }
     Some(RowData {
         name: r.name.clone(),

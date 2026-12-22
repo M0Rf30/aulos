@@ -25,12 +25,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use walkdir::WalkDir;
+use web_time::Instant;
 
 /// Scans music directories and populates the library database.
 pub struct LibraryScanner;
 
 /// Upserts per transaction.
 const UPSERT_BATCH: usize = 200;
+
+/// A batch this old is stored even when not full, so the library and the
+/// progress keep up with a slow drive.
+const BATCH_WAIT: Duration = Duration::from_secs(1);
 
 /// A folder with at least this many tracks is held to [`MASS_GONE_SHARE`].
 const MASS_GONE_MIN_TRACKS: usize = 20;
@@ -104,8 +109,9 @@ type Visited = HashMap<DirId, PathBuf>;
 enum Walked {
     /// Every directory could be read.
     Complete,
-    /// Some part could not be read.
-    Incomplete,
+    /// Some part could not be read: what is under these paths is unknown.
+    /// `None` when a failure does not say where it happened.
+    Incomplete(Option<Vec<PathBuf>>),
     /// The folder is one an earlier folder already walked (a symlink).
     Within(PathBuf),
 }
@@ -149,7 +155,6 @@ impl LibraryScanner {
         progress: &ScanProgress,
         probe: &(dyn Fn(&Path) -> Result<Track, String> + Sync),
     ) -> Result<ScanReport, String> {
-        let previous = progress.last_report();
         progress.reset();
         let mut report = ScanReport::default();
         let known = db.known_files()?;
@@ -163,9 +168,9 @@ impl LibraryScanner {
         let mut revive: Vec<(i64, usize)> = Vec::new();
         let mut backfill: Vec<(i64, i64)> = Vec::new();
         let mut failed_seen: HashSet<String> = HashSet::new();
-        // The folders whose files are all accounted for: only those may
-        // have tracks marked missing.
-        let mut complete: Vec<usize> = Vec::new();
+        // The folders that may have tracks marked missing, each with the
+        // paths inside it that could not be read (their tracks are kept).
+        let mut retiring: Vec<(usize, Vec<PathBuf>)> = Vec::new();
 
         for dir in dirs {
             if let Some(parent) = dirs
@@ -219,7 +224,15 @@ impl LibraryScanner {
             root.files = files;
             match walked {
                 Walked::Within(owner) => root.status = RootStatus::NestedIn(owner),
-                Walked::Incomplete => root.status = RootStatus::Incomplete,
+                Walked::Incomplete(unread) => {
+                    root.status = RootStatus::Incomplete;
+                    // With no audio at all it may as well be unmounted.
+                    if let Some(unread) = unread
+                        && files > 0
+                    {
+                        retiring.push((index, unread));
+                    }
+                }
                 Walked::Complete if files == 0 => {
                     // An existing root with no audio at all is most likely
                     // an unmounted drive or share: leave its tracks alone.
@@ -229,7 +242,7 @@ impl LibraryScanner {
                     );
                     root.status = RootStatus::Empty;
                 }
-                Walked::Complete => complete.push(index),
+                Walked::Complete => retiring.push((index, Vec::new())),
             }
             progress.add_total(files);
             // Files that need no reading are done already.
@@ -239,25 +252,30 @@ impl LibraryScanner {
         // Phase 2: retire what is gone before reading what arrived, so a
         // moved file finds the entry it takes over.
         let mut marked: HashMap<i64, usize> = HashMap::new();
-        for &index in &complete {
+        // Per folder that is not believed: the sizes of the files not found.
+        let mut distrusted: HashMap<usize, HashSet<i64>> = HashMap::new();
+        for (index, unread) in &retiring {
+            let index = *index;
             let root = &mut report.roots[index];
-            let live: Vec<i64> = known
+            let live: Vec<(i64, i64)> = known
                 .iter()
-                .filter(|(path, k)| !k.missing && Path::new(path.as_str()).starts_with(&root.path))
-                .map(|(_, k)| k.id)
+                .filter(|(path, k)| {
+                    let path = Path::new(path.as_str());
+                    !k.missing
+                        && path.starts_with(&root.path)
+                        && !unread.iter().any(|skipped| path.starts_with(skipped))
+                })
+                .map(|(_, k)| (k.id, k.size))
                 .collect();
             let gone: Vec<i64> = live
                 .iter()
-                .copied()
+                .map(|&(id, _)| id)
                 .filter(|id| !seen.contains(id))
                 .collect();
             if gone.is_empty() {
                 continue;
             }
-            let confirmed = previous
-                .as_ref()
-                .and_then(|p| p.root(&root.path))
-                .is_some_and(|p| matches!(p.status, RootStatus::MostlyGone { .. }));
+            let confirmed = db.awaits_confirmation(&root.path)?;
             if live.len() >= MASS_GONE_MIN_TRACKS
                 && gone.len() as f64 > live.len() as f64 * MASS_GONE_SHARE
                 && !confirmed
@@ -272,16 +290,40 @@ impl LibraryScanner {
                     gone: gone.len(),
                     known: live.len(),
                 };
+                let sizes = live.iter().filter(|(id, _)| !seen.contains(id));
+                distrusted.insert(index, sizes.map(|&(_, size)| size).collect());
                 continue;
             }
             root.missing = db.mark_missing(&gone)?;
             marked.extend(gone.iter().map(|&id| (id, index)));
+        }
+        // Stored, so the next scan confirms even after a restart; any other
+        // outcome for the folder starts over.
+        for root in &report.roots {
+            let waiting = matches!(root.status, RootStatus::MostlyGone { .. });
+            db.set_awaits_confirmation(&root.path, waiting)?;
         }
         for &(_, index) in &revive {
             report.roots[index].revived += 1;
         }
         db.revive(&revive.iter().map(|&(id, _)| id).collect::<Vec<_>>())?;
         db.backfill_sizes(&backfill)?;
+
+        // A new file that may be one of those moved (the size relocation
+        // matches on) waits for the confirming scan: read now, it would be a
+        // second entry, and the old one (ratings, plays, playlists) could no
+        // longer be moved over to it. Everything else is read at once.
+        if !distrusted.is_empty() {
+            let before = todo.len();
+            todo.retain(|pending| {
+                distrusted.get(&pending.root).is_none_or(|sizes| {
+                    // A size of 0 is unknown: it could be any file.
+                    !(sizes.contains(&pending.stamp.size) || sizes.contains(&0))
+                        || known.contains_key(pending.path.to_string_lossy().as_ref())
+                })
+            });
+            progress.advance_by(before - todo.len());
+        }
 
         // Phase 3: read what is new or changed.
         let mut readable: HashSet<String> = HashSet::new();
@@ -329,7 +371,9 @@ impl LibraryScanner {
     /// metadata. A directory reached a second time (a symlink to one already
     /// walked) is skipped, so its files are not indexed under two paths.
     fn walk(root: &Path, visited: &mut Visited, mut each: impl FnMut(&Path, FileStamp)) -> Walked {
-        let mut complete = true;
+        let mut unread: Vec<PathBuf> = Vec::new();
+        // A failure that does not name a path could be hiding anything.
+        let mut unlocated = false;
         let mut entries = WalkDir::new(root).follow_links(true).into_iter();
         while let Some(entry) = entries.next() {
             let entry = match entry {
@@ -341,7 +385,10 @@ impl LibraryScanner {
                         "Failed to traverse music directory {}: {error}",
                         root.display()
                     );
-                    complete = false;
+                    match error.path() {
+                        Some(path) => unread.push(path.to_path_buf()),
+                        None => unlocated = true,
+                    }
                     continue;
                 }
             };
@@ -364,15 +411,15 @@ impl LibraryScanner {
                             .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {}
                     Err(error) => {
                         tracing::warn!("Cannot access track {}: {error}", entry.path().display());
-                        complete = false;
+                        unread.push(entry.path().to_path_buf());
                     }
                 }
             }
         }
-        if complete {
+        if unread.is_empty() && !unlocated {
             Walked::Complete
         } else {
-            Walked::Incomplete
+            Walked::Incomplete((!unlocated).then_some(unread))
         }
     }
 
@@ -422,53 +469,65 @@ impl LibraryScanner {
             }
             drop(sender);
 
-            let mut in_batch = 0;
-            for (i, result) in receiver {
-                let pending = &todo[i];
-                if in_batch == 0 {
-                    db.begin_batch()?;
-                }
-                let outcome = match result {
-                    Ok(track) => match db.upsert_scanned(&track, pending.stamp) {
-                        Ok(Upserted::Inserted(_)) => Outcome::Added,
-                        Ok(Upserted::Updated(_)) => Outcome::Updated,
-                        Ok(Upserted::Relocated(id)) => Outcome::Relocated(id),
-                        Err(e) => {
-                            tracing::error!(
-                                "Failed to insert track {}: {e}",
-                                pending.path.display()
-                            );
-                            Outcome::Unreadable
-                        }
-                    },
-                    Err(e) => {
-                        tracing::warn!(
-                            "Failed to read metadata for {}: {e}",
-                            pending.path.display()
-                        );
-                        if let Err(e) = db.record_probe_failure(
-                            &pending.path.to_string_lossy(),
-                            pending.stamp.mtime,
-                            pending.stamp.size,
-                            &e,
-                        ) {
-                            tracing::error!("Failed to remember an unreadable file: {e}");
-                        }
-                        Outcome::Unreadable
+            // The write lock is taken only once a batch of results is in
+            // hand: holding it while a slow drive is being read would make
+            // every other writer (a rating, a play count) give up.
+            let mut batch = Vec::with_capacity(UPSERT_BATCH.min(todo.len()));
+            let mut batch_started = Instant::now();
+            let mut results = receiver.into_iter();
+            loop {
+                let next = results.next();
+                let last = next.is_none();
+                if let Some(next) = next {
+                    if batch.is_empty() {
+                        batch_started = Instant::now();
                     }
-                };
-                done(pending, outcome);
-                if let Some(progress) = progress {
-                    progress.advance();
+                    batch.push(next);
                 }
-                in_batch += 1;
-                if in_batch >= UPSERT_BATCH {
+                let due = batch.len() >= UPSERT_BATCH || batch_started.elapsed() >= BATCH_WAIT;
+                if !batch.is_empty() && (last || due) {
+                    db.begin_batch()?;
+                    for (i, result) in batch.drain(..) {
+                        let pending = &todo[i];
+                        let outcome = match result {
+                            Ok(track) => match db.upsert_scanned(&track, pending.stamp) {
+                                Ok(Upserted::Inserted(_)) => Outcome::Added,
+                                Ok(Upserted::Updated(_)) => Outcome::Updated,
+                                Ok(Upserted::Relocated(id)) => Outcome::Relocated(id),
+                                Err(e) => {
+                                    tracing::error!(
+                                        "Failed to insert track {}: {e}",
+                                        pending.path.display()
+                                    );
+                                    Outcome::Unreadable
+                                }
+                            },
+                            Err(e) => {
+                                tracing::warn!(
+                                    "Failed to read metadata for {}: {e}",
+                                    pending.path.display()
+                                );
+                                if let Err(e) = db.record_probe_failure(
+                                    &pending.path.to_string_lossy(),
+                                    pending.stamp.mtime,
+                                    pending.stamp.size,
+                                    &e,
+                                ) {
+                                    tracing::error!("Failed to remember an unreadable file: {e}");
+                                }
+                                Outcome::Unreadable
+                            }
+                        };
+                        done(pending, outcome);
+                        if let Some(progress) = progress {
+                            progress.advance();
+                        }
+                    }
                     db.commit_batch()?;
-                    in_batch = 0;
                 }
-            }
-            if in_batch > 0 {
-                db.commit_batch()?;
+                if last {
+                    break;
+                }
             }
             Ok(())
         })
@@ -1100,6 +1159,71 @@ mod tests {
         let second = scan(&db, std::slice::from_ref(&root), &progress);
         assert_eq!(second.missing(), 20);
         assert_eq!(db.track_count(Some("local")), 10);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_mostly_moved_folder_keeps_its_tracks_identity_after_the_confirming_scan() {
+        let db = LibraryDb::open_memory().unwrap();
+        let root = temp_root("mass-move");
+        for i in 0..30 {
+            write_track(
+                &root.join(format!("{i}.mp3")),
+                &format!("T{i}"),
+                "A",
+                "Alb",
+                100 + i,
+            );
+        }
+        let progress = ScanProgress::default();
+        let dirs = std::slice::from_ref(&root);
+        scan(&db, dirs, &progress);
+        let ids = |db: &LibraryDb| {
+            let mut ids: Vec<i64> = db.all_tracks(None).unwrap().iter().map(|t| t.id).collect();
+            ids.sort_unstable();
+            ids
+        };
+        let before = ids(&db);
+        fs::create_dir_all(root.join("moved")).unwrap();
+        for i in 0..20 {
+            let name = format!("{i}.mp3");
+            fs::rename(root.join(&name), root.join("moved").join(&name)).unwrap();
+        }
+
+        write_track(&root.join("new.mp3"), "Brand new song", "B", "Other", 300);
+
+        // Unrelated new music does not wait for the confirmation.
+        let first = scan(&db, dirs, &progress);
+        assert_eq!(first.added(), 1);
+        // The confirming scan may well be after a restart.
+        let second = scan(&db, dirs, &ScanProgress::default());
+        assert_eq!((second.relocated(), second.added()), (20, 0));
+        let after = ids(&db);
+        assert_eq!(after.len(), before.len() + 1);
+        assert!(before.iter().all(|id| after.contains(id)));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_entry_does_not_stop_retiring_files_elsewhere() {
+        let db = LibraryDb::open_memory().unwrap();
+        let root = temp_root("unreadable-entry");
+        write_track(&root.join("keep.mp3"), "Keep", "A", "Alb", 100);
+        write_track(&root.join("gone.mp3"), "Gone", "A", "Alb", 120);
+        // A dangling link fails to be read, whoever runs the test.
+        std::os::unix::fs::symlink(root.join("nowhere"), root.join("broken")).unwrap();
+        db.upsert_track(&local_track(root.join("broken/hidden.mp3")), 0)
+            .unwrap();
+        let progress = ScanProgress::default();
+        let dirs = std::slice::from_ref(&root);
+        scan(&db, dirs, &progress);
+        fs::remove_file(root.join("gone.mp3")).unwrap();
+
+        let report = scan(&db, dirs, &progress);
+        assert_eq!(report.roots[0].status, RootStatus::Incomplete);
+        assert_eq!(db.missing_count(), 1);
+        assert_eq!(db.track_count(Some("local")), 2);
         fs::remove_dir_all(root).unwrap();
     }
 
