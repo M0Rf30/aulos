@@ -116,7 +116,7 @@ mod backend {
         proxy
             .inhibit(
                 None,
-                InhibitFlags::Suspend | InhibitFlags::Idle,
+                InhibitFlags::SUSPEND | InhibitFlags::IDLE,
                 InhibitOptions::default().set_reason(reason),
             )
             .await
