@@ -2,15 +2,17 @@
 members = ["crates/aulos-core", "crates/aulos"]
 # Plain `cargo test`/`clippy`/`build` at the root cover both crates.
 default-members = ["crates/aulos-core", "crates/aulos"]
+# A copy of an unreleased crate, see its manifest.
+exclude = ["crates/ksni"]
 resolver = "3"
 
 [workspace.package]
 version = "0.29.3"
 edition = "2024"
 license = "GPL-3.0-only"
-# The newest of the dependencies' own `rust-version`s (parlance 1.96, gpui-ce 1.95, orf-api 1.95);
+# The newest of the dependencies' own `rust-version`s (parlance 1.96, gpui-ce 1.100, orf-api 1.95);
 # the code itself needs 1.91 (`str::floor_char_boundary`). Clippy checks the code against it.
-rust-version = "1.96"
+rust-version = "1.100"
 repository = "https://github.com/M0Rf30/aulos"
 
 # Dependencies used by both the backend (`aulos-core`) and the app (`aulos`),
@@ -51,25 +53,16 @@ tracing = "0.1"
 # desktop's palette, text scale and fonts (file dialogs go through `rfd`, which talks to the same portal). `async-io` rather than ashpd's default
 # `tokio`: ashpd refuses both at once, and gpui-ce's Linux platform needs `async-io`.
 # zbus's async-io backend works when called from a tokio runtime.
-ashpd = { version = "0.13", default-features = false, features = ["inhibit", "settings", "async-io"] }
+ashpd = { version = "0.14", default-features = false, features = ["inhibit", "settings", "async-io"] }
 
-# Linux only. zbus 5.x, the same major already resolved transitively (via
-# ashpd, mpris-server and the secret-service keyring store), with only the
+# Linux only. zbus 6, the one major in the tree (deny.toml bans older ones), with only the
 # `tokio` feature so it doesn't pull in a second (async-io) executor.
-zbus = { version = "5", default-features = false, features = ["tokio"] }
+zbus = { version = "6", default-features = false, features = ["proxy", "tokio"] }
 
 open = "5"
 dirs = "7"
 walkdir = "3"
 urlencoding = "2"
-
-# gpui-ce 0.3.0 renders with wgpu 29, lactea with wgpu 31. This branch of the M0Rf30/gpui-ce
-# fork is the published `gpui_ce_wgpu` 0.3.0 moved to wgpu 31, so both share one wgpu and the
-# visualizer draws into gpui's own device (`crates/aulos/src/viz/surface.rs`). Drop it once gpui-ce
-# releases on wgpu 31.
-[patch.crates-io]
-gpui_ce_wgpu = { git = "https://github.com/M0Rf30/gpui-ce", rev = "95c4afa554ed8f0d071a19b88fd3affc04af5a03" }
-gpui_ce_mobile = { git = "https://github.com/M0Rf30/gpui-ce", rev = "95c4afa554ed8f0d071a19b88fd3affc04af5a03" }
 
 [profile.release]
 lto = "fat"

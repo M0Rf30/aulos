@@ -20,8 +20,12 @@ crate-type = ["cdylib", "rlib"]
 aulos-core.workspace = true
 i18n-embed-fl.workspace = true
 tracing.workspace = true
-# The visualizer engine and its wgpu (31, the one gpui-ce's renderer is patched to, see the root
-# manifest); lactea-render selects the wgpu backends per target.
+# The visualizer engine and its wgpu (31, the one gpui-ce's renderer uses); lactea-render selects
+# the wgpu backends per target.
+#
+# gpui-ce comes from the M0Rf30/gpui-ce fork (branch `aulos-2026-12-zbus6`): upstream's
+# unreleased 0.4 plus wgpu 31, the Android `gpui_ce_mobile` crate, window insets and the window
+# visibility API of 0.3.0. Every gpui dependency must name the same rev.
 lactea = "0.3.7"
 wgpu = { version = "31", default-features = false }
 
@@ -31,14 +35,14 @@ wgpu = { version = "31", default-features = false }
 # lists. Always on in the app, so every Linux build links libpipewire.
 aulos-core = { workspace = true, features = ["visualizer"] }
 chrono = "0.4"
-gpui = { package = "gpui-ce", version = "0.3.0", features = ["custom-gpu"] }
+gpui = { package = "gpui-ce", git = "https://github.com/M0Rf30/gpui-ce", rev = "7315c0c01437d345f088cd4742d9fa16e0c2a667", features = ["custom-gpu"] }
 raw-window-handle = "0.6"
 log = "0.4"
 # The fade length limit the playback settings slider spans.
 playcore.workspace = true
 futures = "0.3"
 # Text input element (selection, clipboard, IME, caret) for the search box and forms.
-gpui_ce_elements = "0.3.0"
+gpui_ce_elements = { git = "https://github.com/M0Rf30/gpui-ce", rev = "7315c0c01437d345f088cd4742d9fa16e0c2a667" }
 # Decoded cover/backdrop pixels become gpui `RenderImage` frames.
 image.workspace = true
 web-time = "1"
@@ -47,7 +51,7 @@ web-time = "1"
 # the `macos-wgpu` renderer, the browser). Elsewhere lactea runs on its own device and the frames
 # are read back (`viz/readback.rs`).
 [target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos", target_arch = "wasm32"))'.dependencies]
-gpui_ce_wgpu = { version = "0.3.0", features = ["custom-gpu"] }
+gpui_ce_wgpu = { git = "https://github.com/M0Rf30/gpui-ce", rev = "7315c0c01437d345f088cd4742d9fa16e0c2a667", features = ["custom-gpu"] }
 
 # Desktop only: the tokio runtime behind the session's effects, the log, the native dialogs, and
 # lactea's own-device helpers (read-back). The browser has none of them.
@@ -55,14 +59,20 @@ gpui_ce_wgpu = { version = "0.3.0", features = ["custom-gpu"] }
 lactea-host = "0.3.6"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
-gpui_platform = { package = "gpui_ce_platform", version = "0.3.0" }
+gpui_platform = { package = "gpui_ce_platform", git = "https://github.com/M0Rf30/gpui-ce", rev = "7315c0c01437d345f088cd4742d9fa16e0c2a667", default-features = false, features = [
+    # Without `accessibility`: its AT-SPI crates are on zbus 5. No screen readers on Linux until
+    # they move to zbus 6.
+    # The Linux/FreeBSD window backends are opt-in: without them gpui starts headless.
+    "wayland",
+    "x11",
+] }
 # Native file and folder pickers (XDG desktop portal).
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 
 # macOS: gpui's wgpu renderer instead of its native Metal one exposes the window's device
 # (`WgpuContextHandle`), so the visualizer draws into a texture of gpui's own Metal device.
 [target.'cfg(target_os = "macos")'.dependencies]
-gpui_platform = { package = "gpui_ce_platform", version = "0.3.0", features = ["macos-wgpu"] }
+gpui_platform = { package = "gpui_ce_platform", git = "https://github.com/M0Rf30/gpui-ce", rev = "7315c0c01437d345f088cd4742d9fa16e0c2a667", default-features = false, features = ["macos-wgpu"] }
 # The mini player's always-on-top request sets the window level (`topmost.rs`).
 objc2 = "0.6"
 
@@ -74,7 +84,8 @@ version = "0.13"
 [target.'cfg(target_os = "linux")'.dependencies]
 # The Settings portal: the desktop's palette, accent, text scale and fonts (`system_look`).
 ashpd.workspace = true
-ksni = { version = "0.3.9", default-features = false, features = ["tokio"] }
+# A copy in the tree: no release is on zbus 6 yet.
+ksni = { path = "../ksni", default-features = false, features = ["tokio"] }
 
 # Windows: the media session (SMTC) binds to the native window handle.
 [target.'cfg(windows)'.dependencies]
@@ -90,10 +101,10 @@ android-activity = { version = "0.6", features = ["native-activity"] }
 tracing-android = "0.2"
 # The activity is reached over JNI: permissions, clipboard, media session.
 jni = "0.22"
-gpui = { package = "gpui-ce", version = "0.3.0", default-features = false, features = ["image-default-formats"] }
-gpui_mobile = { package = "gpui_ce_mobile", version = "0.3.0" }
+gpui = { package = "gpui-ce", git = "https://github.com/M0Rf30/gpui-ce", rev = "7315c0c01437d345f088cd4742d9fa16e0c2a667", default-features = false, features = ["image-default-formats"] }
+gpui_mobile = { package = "gpui_ce_mobile", git = "https://github.com/M0Rf30/gpui-ce", rev = "7315c0c01437d345f088cd4742d9fa16e0c2a667" }
 # Text input element (selection, clipboard, IME, caret) for the search box and forms.
-gpui_ce_elements = "0.3.0"
+gpui_ce_elements = { git = "https://github.com/M0Rf30/gpui-ce", rev = "7315c0c01437d345f088cd4742d9fa16e0c2a667" }
 lactea-host = "0.3.6"
 chrono = "0.4"
 log = "0.4"
@@ -111,7 +122,7 @@ urlencoding.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 # No `multithreaded` (Web Workers): it needs shared-memory wasm and the COOP/COEP headers
 # GitHub Pages cannot send, so the page runs everything on its one thread.
-gpui_platform = { package = "gpui_ce_platform", version = "0.3.0", default-features = false }
+gpui_platform = { package = "gpui_ce_platform", git = "https://github.com/M0Rf30/gpui-ce", rev = "7315c0c01437d345f088cd4742d9fa16e0c2a667", default-features = false }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"

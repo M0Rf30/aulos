@@ -13,13 +13,13 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
 
 use gpui::{
     AnyElement, App, Bounds, ColorExt as _, Corners, ElementId, HitboxBehavior, IntoElement,
     LongPressEvent, Modifiers, MouseMoveEvent, MouseUpEvent, PaintQuad, PlatformInput, Point,
     ScrollDelta, ScrollWheelEvent, Styled, TouchDragEvent, TouchPhase, Window, canvas, point, px,
 };
+use web_time::Instant;
 
 use crate::theme::{ThemeExt, dp};
 

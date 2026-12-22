@@ -8,8 +8,8 @@
     {
         "type": "git",
         "url": "https://github.com/m0rf30/gpui-ce",
-        "commit": "95c4afa554ed8f0d071a19b88fd3affc04af5a03",
-        "dest": "flatpak-cargo/git/gpui-ce-95c4afa"
+        "commit": "7315c0c01437d345f088cd4742d9fa16e0c2a667",
+        "dest": "flatpak-cargo/git/gpui-ce-7315c0c"
     },
     {
         "type": "git",
@@ -70,14 +70,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/accesskit_atspi_common/accesskit_atspi_common-0.19.1.crate",
-        "sha256": "023da0e5097f46df7092d5280b02efb9bbf8d93298daeced42652463e357d636",
-        "dest": "cargo/vendor/accesskit_atspi_common-0.19.1"
+        "url": "https://static.crates.io/crates/accesskit_consumer/accesskit_consumer-0.37.0.crate",
+        "sha256": "f950720ce064757a1b629caad3a408e8d2c63bb01f29b8a3ff8daa331053ffeb",
+        "dest": "cargo/vendor/accesskit_consumer-0.37.0"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"023da0e5097f46df7092d5280b02efb9bbf8d93298daeced42652463e357d636\", \"files\": {}}",
-        "dest": "cargo/vendor/accesskit_atspi_common-0.19.1",
+        "contents": "{\"package\": \"f950720ce064757a1b629caad3a408e8d2c63bb01f29b8a3ff8daa331053ffeb\", \"files\": {}}",
+        "dest": "cargo/vendor/accesskit_consumer-0.37.0",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -96,19 +96,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/accesskit_ios/accesskit_ios-0.1.2.crate",
-        "sha256": "750c4e9f6ce888dfe8a10c0f1b5ceb646a7854fd46579d74919219d1bb314083",
-        "dest": "cargo/vendor/accesskit_ios-0.1.2"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"750c4e9f6ce888dfe8a10c0f1b5ceb646a7854fd46579d74919219d1bb314083\", \"files\": {}}",
-        "dest": "cargo/vendor/accesskit_ios-0.1.2",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/accesskit_macos/accesskit_macos-0.26.3.crate",
         "sha256": "ce02dc63b43f0c9296af9ac946312a2dc8814427d7a64d2d600971dac55b6076",
         "dest": "cargo/vendor/accesskit_macos-0.26.3"
@@ -122,27 +109,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/accesskit_unix/accesskit_unix-0.22.1.crate",
-        "sha256": "03e156ed3802e35eefe894ef2671bc6c889303d8a7e110b5e1b48f504b91362f",
-        "dest": "cargo/vendor/accesskit_unix-0.22.1"
+        "url": "https://static.crates.io/crates/accesskit_windows/accesskit_windows-0.33.1.crate",
+        "sha256": "36e93ac7bf50b964f1cbb75f741629a4e950571baa1ef1274457ab5a80d9bcc2",
+        "dest": "cargo/vendor/accesskit_windows-0.33.1"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"03e156ed3802e35eefe894ef2671bc6c889303d8a7e110b5e1b48f504b91362f\", \"files\": {}}",
-        "dest": "cargo/vendor/accesskit_unix-0.22.1",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/accesskit_windows/accesskit_windows-0.34.0.crate",
-        "sha256": "106c2b961215864d1c2e703ee63269c25c4e80a577ffb2c1017b9c17dcdf83a1",
-        "dest": "cargo/vendor/accesskit_windows-0.34.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"106c2b961215864d1c2e703ee63269c25c4e80a577ffb2c1017b9c17dcdf83a1\", \"files\": {}}",
-        "dest": "cargo/vendor/accesskit_windows-0.34.0",
+        "contents": "{\"package\": \"36e93ac7bf50b964f1cbb75f741629a4e950571baa1ef1274457ab5a80d9bcc2\", \"files\": {}}",
+        "dest": "cargo/vendor/accesskit_windows-0.33.1",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -169,19 +143,6 @@
         "type": "inline",
         "contents": "{\"package\": \"320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa\", \"files\": {}}",
         "dest": "cargo/vendor/adler2-2.0.1",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/aes/aes-0.8.4.crate",
-        "sha256": "b169f7a6d4742236a0a00c541b845991d0ac43e546831af1249753ab4c3aa3a0",
-        "dest": "cargo/vendor/aes-0.8.4"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"b169f7a6d4742236a0a00c541b845991d0ac43e546831af1249753ab4c3aa3a0\", \"files\": {}}",
-        "dest": "cargo/vendor/aes-0.8.4",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -564,14 +525,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/ashpd/ashpd-0.13.13.crate",
-        "sha256": "fb8421aaa9644a5faf26735f258b669b15f063313ef8f8e2bdb28912a1a6f111",
-        "dest": "cargo/vendor/ashpd-0.13.13"
+        "url": "https://static.crates.io/crates/ashpd/ashpd-0.14.3.crate",
+        "sha256": "b60a01f4fbcba6a522ec4d285893bd0ce36f5987a8b3bf636e6aeb2d2acdf8ac",
+        "dest": "cargo/vendor/ashpd-0.14.3"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"fb8421aaa9644a5faf26735f258b669b15f063313ef8f8e2bdb28912a1a6f111\", \"files\": {}}",
-        "dest": "cargo/vendor/ashpd-0.13.13",
+        "contents": "{\"package\": \"b60a01f4fbcba6a522ec4d285893bd0ce36f5987a8b3bf636e6aeb2d2acdf8ac\", \"files\": {}}",
+        "dest": "cargo/vendor/ashpd-0.14.3",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -733,6 +694,19 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/atomic/atomic-0.5.3.crate",
+        "sha256": "c59bdb34bc650a32731b31bd8f0829cc15d24a708ee31559e0bb34f2bc320cba",
+        "dest": "cargo/vendor/atomic-0.5.3"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"c59bdb34bc650a32731b31bd8f0829cc15d24a708ee31559e0bb34f2bc320cba\", \"files\": {}}",
+        "dest": "cargo/vendor/atomic-0.5.3",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/atomic-waker/atomic-waker-1.1.2.crate",
         "sha256": "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0",
         "dest": "cargo/vendor/atomic-waker-1.1.2"
@@ -741,45 +715,6 @@
         "type": "inline",
         "contents": "{\"package\": \"1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0\", \"files\": {}}",
         "dest": "cargo/vendor/atomic-waker-1.1.2",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/atspi/atspi-0.29.0.crate",
-        "sha256": "c77886257be21c9cd89a4ae7e64860c6f0eefca799bb79127913052bd0eefb3d",
-        "dest": "cargo/vendor/atspi-0.29.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"c77886257be21c9cd89a4ae7e64860c6f0eefca799bb79127913052bd0eefb3d\", \"files\": {}}",
-        "dest": "cargo/vendor/atspi-0.29.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/atspi-common/atspi-common-0.13.0.crate",
-        "sha256": "20c5617155740c98003016429ad13fe43ce7a77b007479350a9f8bf95a29f63d",
-        "dest": "cargo/vendor/atspi-common-0.13.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"20c5617155740c98003016429ad13fe43ce7a77b007479350a9f8bf95a29f63d\", \"files\": {}}",
-        "dest": "cargo/vendor/atspi-common-0.13.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/atspi-proxies/atspi-proxies-0.13.0.crate",
-        "sha256": "2230e48787ed3eb4088996eab66a32ca20c0b67bbd4fd6cdfe79f04f1f04c9fc",
-        "dest": "cargo/vendor/atspi-proxies-0.13.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"2230e48787ed3eb4088996eab66a32ca20c0b67bbd4fd6cdfe79f04f1f04c9fc\", \"files\": {}}",
-        "dest": "cargo/vendor/atspi-proxies-0.13.0",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -1006,6 +941,19 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/bit-set/bit-set-0.10.0.crate",
+        "sha256": "09ec2f926cc3060f09db9ebc5b52823d85268d24bb917e472c0c4bea35780a7d",
+        "dest": "cargo/vendor/bit-set-0.10.0"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"09ec2f926cc3060f09db9ebc5b52823d85268d24bb917e472c0c4bea35780a7d\", \"files\": {}}",
+        "dest": "cargo/vendor/bit-set-0.10.0",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/bit-set/bit-set-0.11.1.crate",
         "sha256": "56d87354e4229f54a44f7bf2435906a4656dba36026ab6eaca629a2c436a691c",
         "dest": "cargo/vendor/bit-set-0.11.1"
@@ -1149,19 +1097,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/block-padding/block-padding-0.3.3.crate",
-        "sha256": "a8894febbff9f758034a5b8e12d87918f56dfc64a8e1fe757d65e29041538d93",
-        "dest": "cargo/vendor/block-padding-0.3.3"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"a8894febbff9f758034a5b8e12d87918f56dfc64a8e1fe757d65e29041538d93\", \"files\": {}}",
-        "dest": "cargo/vendor/block-padding-0.3.3",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/block-padding/block-padding-0.4.2.crate",
         "sha256": "710f1dd022ef4e93f8a438b4ba958de7f64308434fa6a87104481645cc30068b",
         "dest": "cargo/vendor/block-padding-0.4.2"
@@ -1209,6 +1144,19 @@
         "type": "inline",
         "contents": "{\"package\": \"a70e4329df6cb94385eed412ec92375c3cdd8a6e502493d1229b6414e4036dfa\", \"files\": {}}",
         "dest": "cargo/vendor/blocking-1.7.0",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/borsh/borsh-1.9.0.crate",
+        "sha256": "8a1f4a482976d8fcdf7c3077aace5d52caadd1a736cd79dbceeb339a934c6706",
+        "dest": "cargo/vendor/borsh-1.9.0"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"8a1f4a482976d8fcdf7c3077aace5d52caadd1a736cd79dbceeb339a934c6706\", \"files\": {}}",
+        "dest": "cargo/vendor/borsh-1.9.0",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -1370,19 +1318,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/cbc/cbc-0.1.2.crate",
-        "sha256": "26b52a9543ae338f279b96b0b9fed9c8093744685043739079ce85cd58f289a6",
-        "dest": "cargo/vendor/cbc-0.1.2"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"26b52a9543ae338f279b96b0b9fed9c8093744685043739079ce85cd58f289a6\", \"files\": {}}",
-        "dest": "cargo/vendor/cbc-0.1.2",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/cbc/cbc-0.2.1.crate",
         "sha256": "ce2dc9ee5f88d11e0beb842c88b33c8a5cf0d1329c4b19494af42b07dbfe8896",
         "dest": "cargo/vendor/cbc-0.2.1"
@@ -1474,6 +1409,19 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/cgl/cgl-0.3.2.crate",
+        "sha256": "0ced0551234e87afee12411d535648dd89d2e7f34c78b753395567aff3d447ff",
+        "dest": "cargo/vendor/cgl-0.3.2"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"0ced0551234e87afee12411d535648dd89d2e7f34c78b753395567aff3d447ff\", \"files\": {}}",
+        "dest": "cargo/vendor/cgl-0.3.2",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/chacha20/chacha20-0.10.2.crate",
         "sha256": "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06",
         "dest": "cargo/vendor/chacha20-0.10.2"
@@ -1552,19 +1500,6 @@
         "type": "inline",
         "contents": "{\"package\": \"57663b653d948a338bfb3eeba9bb2fd5fcfaecb9e199e87e1eda4d9e8b240fd9\", \"files\": {}}",
         "dest": "cargo/vendor/ciborium-ll-0.2.2",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/cipher/cipher-0.4.4.crate",
-        "sha256": "773f3b9af64447d2ce9850330c473515014aa235e6a783b02db81ff39e4a3dad",
-        "dest": "cargo/vendor/cipher-0.4.4"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"773f3b9af64447d2ce9850330c473515014aa235e6a783b02db81ff39e4a3dad\", \"files\": {}}",
-        "dest": "cargo/vendor/cipher-0.4.4",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -1656,58 +1591,6 @@
         "type": "inline",
         "contents": "{\"package\": \"0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a\", \"files\": {}}",
         "dest": "cargo/vendor/cmov-0.5.4",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/cocoa/cocoa-0.25.0.crate",
-        "sha256": "f6140449f97a6e97f9511815c5632d84c8aacf8ac271ad77c559218161a1373c",
-        "dest": "cargo/vendor/cocoa-0.25.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"f6140449f97a6e97f9511815c5632d84c8aacf8ac271ad77c559218161a1373c\", \"files\": {}}",
-        "dest": "cargo/vendor/cocoa-0.25.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/cocoa/cocoa-0.26.0.crate",
-        "sha256": "f79398230a6e2c08f5c9760610eb6924b52aa9e7950a619602baba59dcbbdbb2",
-        "dest": "cargo/vendor/cocoa-0.26.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"f79398230a6e2c08f5c9760610eb6924b52aa9e7950a619602baba59dcbbdbb2\", \"files\": {}}",
-        "dest": "cargo/vendor/cocoa-0.26.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/cocoa-foundation/cocoa-foundation-0.1.2.crate",
-        "sha256": "8c6234cbb2e4c785b456c0644748b1ac416dd045799740356f8363dfe00c93f7",
-        "dest": "cargo/vendor/cocoa-foundation-0.1.2"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"8c6234cbb2e4c785b456c0644748b1ac416dd045799740356f8363dfe00c93f7\", \"files\": {}}",
-        "dest": "cargo/vendor/cocoa-foundation-0.1.2",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/cocoa-foundation/cocoa-foundation-0.2.1.crate",
-        "sha256": "81411967c50ee9a1fc11365f8c585f863a22a9697c89239c452292c40ba79b0d",
-        "dest": "cargo/vendor/cocoa-foundation-0.2.1"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"81411967c50ee9a1fc11365f8c585f863a22a9697c89239c452292c40ba79b0d\", \"files\": {}}",
-        "dest": "cargo/vendor/cocoa-foundation-0.2.1",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -1856,19 +1739,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/core-foundation/core-foundation-0.9.4.crate",
-        "sha256": "91e195e091a93c46f7102ec7818a2aa394e1e1771c3ab4825963fa03e45afb8f",
-        "dest": "cargo/vendor/core-foundation-0.9.4"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"91e195e091a93c46f7102ec7818a2aa394e1e1771c3ab4825963fa03e45afb8f\", \"files\": {}}",
-        "dest": "cargo/vendor/core-foundation-0.9.4",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/core-foundation/core-foundation-0.10.0.crate",
         "sha256": "b55271e5c8c478ad3f38ad24ef34923091e0548492a266d19b3c0b4d82574c63",
         "dest": "cargo/vendor/core-foundation-0.10.0"
@@ -1890,19 +1760,6 @@
         "type": "inline",
         "contents": "{\"package\": \"773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b\", \"files\": {}}",
         "dest": "cargo/vendor/core-foundation-sys-0.8.7",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/core-graphics/core-graphics-0.23.2.crate",
-        "sha256": "c07782be35f9e1140080c6b96f0d44b739e2278479f64e02fdab4e32dfd8b081",
-        "dest": "cargo/vendor/core-graphics-0.23.2"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"c07782be35f9e1140080c6b96f0d44b739e2278479f64e02fdab4e32dfd8b081\", \"files\": {}}",
-        "dest": "cargo/vendor/core-graphics-0.23.2",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -1934,32 +1791,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/core-graphics-helmer-fork/core-graphics-helmer-fork-0.24.0.crate",
-        "sha256": "32eb7c354ae9f6d437a6039099ce7ecd049337a8109b23d73e48e8ffba8e9cd5",
-        "dest": "cargo/vendor/core-graphics-helmer-fork-0.24.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"32eb7c354ae9f6d437a6039099ce7ecd049337a8109b23d73e48e8ffba8e9cd5\", \"files\": {}}",
-        "dest": "cargo/vendor/core-graphics-helmer-fork-0.24.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/core-graphics-types/core-graphics-types-0.1.3.crate",
-        "sha256": "45390e6114f68f718cc7a830514a96f903cccd70d02a8f6d9f643ac4ba45afaf",
-        "dest": "cargo/vendor/core-graphics-types-0.1.3"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"45390e6114f68f718cc7a830514a96f903cccd70d02a8f6d9f643ac4ba45afaf\", \"files\": {}}",
-        "dest": "cargo/vendor/core-graphics-types-0.1.3",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/core-graphics-types/core-graphics-types-0.2.0.crate",
         "sha256": "3d44a101f213f6c4cdc1853d4b78aef6db6bdfa3468798cc1d9912f4735013eb",
         "dest": "cargo/vendor/core-graphics-types-0.2.0"
@@ -1973,6 +1804,19 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/core-graphics2/core-graphics2-0.5.2.crate",
+        "sha256": "4416167a69126e617f8d0a214af0e3c1dbdeffcb100ddf72dcd1a1ac9893c146",
+        "dest": "cargo/vendor/core-graphics2-0.5.2"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"4416167a69126e617f8d0a214af0e3c1dbdeffcb100ddf72dcd1a1ac9893c146\", \"files\": {}}",
+        "dest": "cargo/vendor/core-graphics2-0.5.2",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/core-text/core-text-21.0.0.crate",
         "sha256": "a593227b66cbd4007b2a050dfdd9e1d1318311409c8d600dc82ba1b15ca9c130",
         "dest": "cargo/vendor/core-text-21.0.0"
@@ -1981,6 +1825,19 @@
         "type": "inline",
         "contents": "{\"package\": \"a593227b66cbd4007b2a050dfdd9e1d1318311409c8d600dc82ba1b15ca9c130\", \"files\": {}}",
         "dest": "cargo/vendor/core-text-21.0.0",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/core-video/core-video-0.5.2.crate",
+        "sha256": "139679cc63eb9504bdbe37e37874b0247136177655f0008588781e90863afa62",
+        "dest": "cargo/vendor/core-video-0.5.2"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"139679cc63eb9504bdbe37e37874b0247136177655f0008588781e90863afa62\", \"files\": {}}",
+        "dest": "cargo/vendor/core-video-0.5.2",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -2033,19 +1890,6 @@
         "type": "inline",
         "contents": "{\"package\": \"15b85f9c39137c3a891689859392b1bd49812121d0d61c9caf00d46ed5ce06ae\", \"files\": {}}",
         "dest": "cargo/vendor/cpubits-0.1.1",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/cpufeatures/cpufeatures-0.2.17.crate",
-        "sha256": "59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280",
-        "dest": "cargo/vendor/cpufeatures-0.2.17"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280\", \"files\": {}}",
-        "dest": "cargo/vendor/cpufeatures-0.2.17",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -3065,6 +2909,19 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/fixedbitset/fixedbitset-0.5.9.crate",
+        "sha256": "5905ec755cc8386d7928353e4d356d2be3e89e81e5ca01fe630a1ca4d08dc175",
+        "dest": "cargo/vendor/fixedbitset-0.5.9"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"5905ec755cc8386d7928353e4d356d2be3e89e81e5ca01fe630a1ca4d08dc175\", \"files\": {}}",
+        "dest": "cargo/vendor/fixedbitset-0.5.9",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/flacenc/flacenc-0.5.1.crate",
         "sha256": "74c892c2b5fa08f967e8b5ad29121570b4762202f2402033ce08479ec65eccd0",
         "dest": "cargo/vendor/flacenc-0.5.1"
@@ -3182,14 +3039,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/flume/flume-0.12.0.crate",
-        "sha256": "5e139bc46ca777eb5efaf62df0ab8cc5fd400866427e56c68b22e414e53bd3be",
-        "dest": "cargo/vendor/flume-0.12.0"
+        "url": "https://static.crates.io/crates/flume/flume-0.11.1.crate",
+        "sha256": "da0e4dd2a88388a1f4ccc7c9ce104604dab68d9f408dc34cd45823d5a9069095",
+        "dest": "cargo/vendor/flume-0.11.1"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"5e139bc46ca777eb5efaf62df0ab8cc5fd400866427e56c68b22e414e53bd3be\", \"files\": {}}",
-        "dest": "cargo/vendor/flume-0.12.0",
+        "contents": "{\"package\": \"da0e4dd2a88388a1f4ccc7c9ce104604dab68d9f408dc34cd45823d5a9069095\", \"files\": {}}",
+        "dest": "cargo/vendor/flume-0.11.1",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -3260,14 +3117,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/fontique/fontique-0.11.1.crate",
-        "sha256": "6688bc1294fe7117d788937b6c53480169b29c566954af490830d4c09da9516a",
-        "dest": "cargo/vendor/fontique-0.11.1"
+        "url": "https://static.crates.io/crates/fontique/fontique-0.12.0.crate",
+        "sha256": "bbf1df16263783918b7da396077521f92b729ef7c429444dfcf03581f1448b77",
+        "dest": "cargo/vendor/fontique-0.12.0"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"6688bc1294fe7117d788937b6c53480169b29c566954af490830d4c09da9516a\", \"files\": {}}",
-        "dest": "cargo/vendor/fontique-0.11.1",
+        "contents": "{\"package\": \"bbf1df16263783918b7da396077521f92b729ef7c429444dfcf03581f1448b77\", \"files\": {}}",
+        "dest": "cargo/vendor/fontique-0.12.0",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -3372,6 +3229,19 @@
         "type": "inline",
         "contents": "{\"package\": \"b1f9e3d69d39e4862ffed03ed071a76f9a13ba1d9109d355b0f0aa6b15e393c4\", \"files\": {}}",
         "dest": "cargo/vendor/futures-channel-0.3.34",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/futures-concurrency/futures-concurrency-7.7.1.crate",
+        "sha256": "175cd8cca9e1d45b87f18ffa75088f2099e3c4fe5e2f83e42de112560bea8ea6",
+        "dest": "cargo/vendor/futures-concurrency-7.7.1"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"175cd8cca9e1d45b87f18ffa75088f2099e3c4fe5e2f83e42de112560bea8ea6\", \"files\": {}}",
+        "dest": "cargo/vendor/futures-concurrency-7.7.1",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -3687,131 +3557,176 @@
         "dest-filename": ".cargo-checksum.json"
     },
     {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/gpui-ce/gpui-ce-0.3.0.crate",
-        "sha256": "7691a905fc9b283228c14b9b5ca93d002be88e203aa5878746152210b33c8dbf",
-        "dest": "cargo/vendor/gpui-ce-0.3.0"
+        "type": "shell",
+        "commands": [
+            "cp -r --reflink=auto \"flatpak-cargo/git/gpui-ce-7315c0c/crates/gpui\" \"cargo/vendor/gpui-ce\""
+        ]
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"7691a905fc9b283228c14b9b5ca93d002be88e203aa5878746152210b33c8dbf\", \"files\": {}}",
-        "dest": "cargo/vendor/gpui-ce-0.3.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/gpui_ce_apple/gpui_ce_apple-0.3.0.crate",
-        "sha256": "fa083d7db19daf89b46955f73b86712790f5b29658e83636344f12ec218031e2",
-        "dest": "cargo/vendor/gpui_ce_apple-0.3.0"
+        "contents": "[package]\nname = \"gpui-ce\"\nversion = \"0.4.0\"\nedition = \"2024\"\nauthors = [\"Nathan Sobo <nathan@zed.dev>\"]\ndescription = \"A community fork of Zed's GPU-accelerated UI framework\"\nrepository = \"https://github.com/gpui-ce/gpui-ce\"\npublish = true\nlicense = \"Apache-2.0\"\nhomepage = \"https://gpui-ce.github.io/\"\nreadme = \"README.md\"\nkeywords = [\"desktop\", \"gui\", \"immediate\"]\ncategories = [\"gui\"]\nrust-version = \"1.95\"\n\n[package.metadata.cargo-shear]\nignored = [\"bindgen\", \"font-kit\", \"getrandom\", \"objc2\", \"objc2-metal\", \"tracing\"]\nignored-paths = [\"src/_ownership_and_data_flow.rs\"]\n\n[lints.rust.unexpected_cfgs]\nlevel = \"allow\"\n\n[lints.clippy]\ndbg_macro = \"deny\"\ntodo = \"deny\"\ndeclare_interior_mutable_const = \"deny\"\nredundant_clone = \"deny\"\ndisallowed_methods = \"deny\"\ntype_complexity = \"allow\"\nlet_underscore_future = \"allow\"\nsingle_range_in_vec_init = \"allow\"\ntoo_many_arguments = \"allow\"\nlarge_enum_variant = \"allow\"\nnonminimal_bool = \"allow\"\n\n[lints.clippy.style]\nlevel = \"allow\"\npriority = -1\n\n[features]\ndefault = [\"font-kit\", \"wayland\", \"x11\", \"windows-manifest\", \"image-default-formats\"]\ncustom-gpu = []\nwgpu-surfaces = []\ntest-support = [\"leak-detection\", \"collections/test-support\", \"scheduler/test-support\", \"wayland\", \"x11\", \"proptest\"]\nbench-support = [\"profiler\", \"dep:criterion\"]\nbench = [\"bench-support\"]\ninspector = [\"gpui_macros/inspector\"]\nleak-detection = [\"backtrace\"]\nwayland = [\"gpui_platform/wayland\"]\nx11 = [\"gpui_platform/x11\"]\nscreen-capture = [\"dep:windows-capture\"]\nwindows-manifest = [\"dep:embed-resource\"]\nprofiler = [\"dep:hdrhistogram\"]\nstacker = [\"dep:stacksafe\"]\nembedded-assets = [\"dep:rust-embed\"]\nhot-patching = [\"dep:dioxus-devtools\", \"dep:subsecond\"]\nimage-default-formats = [\"image/default-formats\"]\n\n[lib]\nname = \"gpui\"\npath = \"src/gpui.rs\"\ndoctest = false\n\n[dependencies]\nanyhow = \"1.0.86\"\nasync-task = \"4.7\"\nbitflags = \"2.6.0\"\nctor = \"1.0.6\"\nderive_setters = \"0.1.9\"\netagere = \"0.2\"\nfutures = \"0.3.32\"\nfutures-concurrency = \"7.7.1\"\nhttp = \"1.3\"\ninventory = \"0.3.19\"\nitertools = \"0.14.0\"\nnum_cpus = \"1.13\"\nparking = \"2.0.0\"\nparking_lot = \"0.12.1\"\nprofiling = \"1\"\nrand = \"0.9.4\"\nraw-window-handle = \"0.6\"\nregex = \"1.5\"\nskrifa = \"0.44.0\"\nlinebender_resource_handle = \"0.1.1\"\nseahash = \"4.1\"\nslotmap = \"1.0.6\"\nasync-channel = \"2.5.0\"\ntaffy = \"=0.13.0\"\nthiserror = \"2.0.12\"\nunicode-segmentation = \"1.10\"\nwaker-fn = \"1.2.0\"\nlyon = \"1.0\"\npin-project = \"1.1.10\"\nspin = \"0.10.0\"\npollster = \"0.4.0\"\nurl = \"2.2\"\nweb-time = \"1.1.0\"\nheapless = \"0.9.2\"\n\n[dependencies.accesskit]\nversion = \"0.24.0\"\nfeatures = [\"enumn\"]\n\n[dependencies.backtrace]\noptional = true\nversion = \"0.3\"\n\n[dependencies.collections]\npath = \"crates/gpui_collections\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_collections\"\n\n[dependencies.criterion]\noptional = true\nversion = \"0.5\"\nfeatures = [\"html_reports\"]\n\n[dependencies.derive_more]\nversion = \"2.1.1\"\nfeatures = [\"add\", \"add_assign\", \"deref\", \"deref_mut\", \"display\", \"from_str\", \"mul\", \"mul_assign\", \"not\", \"debug\"]\n\n[dependencies.gpui_macros]\npath = \"./crates/gpui_macros/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_macros\"\n\n[dependencies.gpui_shared_string]\npath = \"./crates/gpui_shared_string/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_shared_string\"\n\n[dependencies.image]\nversion = \"0.25\"\ndefault-features = false\nfeatures = [\"gif\", \"webp\"]\n\n[dependencies.log]\nversion = \"0.4.16\"\nfeatures = [\"kv_unstable_serde\", \"serde\"]\n\n[dependencies.palette]\nversion = \"0.7.6\"\nfeatures = [\"serializing\"]\n\n[dependencies.phf]\nversion = \"0.13.1\"\nfeatures = [\"macros\"]\n\n[dependencies.postage]\nversion = \"0.5\"\nfeatures = [\"futures-traits\"]\n\n[dependencies.proptest]\noptional = true\nversion = \"1.10\"\nfeatures = [\"attr-macro\"]\n\n[dependencies.jiff]\nversion = \"1.0\"\nfeatures = [\"serde\"]\n\n[dependencies.refineable]\npath = \"crates/gpui_refineable\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_refineable\"\n\n[dependencies.scheduler]\npath = \"crates/gpui_scheduler\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_scheduler\"\n\n[dependencies.resvg]\nversion = \"0.48.1\"\ndefault-features = false\nfeatures = [\"text\", \"system-fonts\", \"memmap-fonts\", \"raster-images\"]\n\n[dependencies.rust-embed]\nversion = \"8.12\"\noptional = true\n\n[dependencies.usvg]\nversion = \"0.48.1\"\ndefault-features = false\n\n[dependencies.schemars]\nversion = \"1.0\"\nfeatures = [\"indexmap2\"]\n\n[dependencies.serde]\nversion = \"1.0.221\"\nfeatures = [\"derive\", \"rc\"]\n\n[dependencies.serde_json]\nversion = \"1.0.144\"\nfeatures = [\"preserve_order\", \"raw_value\"]\n\n[dependencies.smallvec]\nversion = \"1.6\"\nfeatures = [\"union\", \"const_new\"]\n\n[dependencies.stacksafe]\noptional = true\nversion = \"1.0\"\n\n[dependencies.strum]\nversion = \"0.27.2\"\nfeatures = [\"derive\"]\n\n[dependencies.sum_tree]\npath = \"crates/gpui_sum_tree\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_sum_tree\"\n\n[dependencies.tracing]\nversion = \"0.1.44\"\nfeatures = [\"attributes\"]\n\n[dependencies.gpui_util]\npath = \"crates/gpui_ce_util\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_util\"\n\n[dependencies.unicode-bidi]\nversion = \"0.3.18\"\ndefault-features = false\nfeatures = [\"hardcoded-data\"]\n\n[dependencies.hdrhistogram]\noptional = true\nversion = \"7\"\n\n[dependencies.uuid]\nversion = \"1.1.2\"\nfeatures = [\"v4\", \"v5\", \"v7\", \"serde\"]\n\n[target.\"cfg(target_family = \\\"wasm\\\")\".dependencies.getrandom]\nversion = \"0.3.4\"\nfeatures = [\"wasm_js\"]\n\n[target.\"cfg(target_family = \\\"wasm\\\")\".dependencies.uuid]\nfeatures = [\"js\", \"v4\", \"v5\", \"v7\", \"serde\"]\nversion = \"1.1.2\"\n\n[target.\"cfg(target_family = \\\"wasm\\\")\".dev-dependencies]\nwasm-bindgen = \"0.2.120\"\n\n[target.\"cfg(target_family = \\\"wasm\\\")\".dev-dependencies.web-sys]\nversion = \"0.3\"\nfeatures = [\"console\"]\n\n[target.\"cfg(not(target_family = \\\"wasm\\\"))\".dependencies.dioxus-devtools]\nversion = \"=0.7.10\"\nfeatures = [\"serve\"]\noptional = true\n\n[target.\"cfg(not(target_family = \\\"wasm\\\"))\".dependencies.subsecond]\nversion = \"=0.7.10\"\noptional = true\n\n[target.\"cfg(not(target_family = \\\"wasm\\\"))\".dev-dependencies.proptest]\nversion = \"1.10\"\nfeatures = [\"attr-macro\"]\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies]\ncore-text = \"21\"\nforeign-types = \"0.5\"\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.core-video]\nversion = \"0.5.2\"\nfeatures = [\"metal\"]\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.font-kit]\nversion = \"0.14.1-zed\"\npackage = \"zed-font-kit\"\noptional = true\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.log]\nversion = \"0.4.16\"\nfeatures = [\"kv_unstable_serde\", \"serde\"]\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.objc2]\noptional = true\nversion = \"0.6\"\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.objc2-metal]\nversion = \"0.3\"\noptional = true\n\n[target.\"cfg(target_os = \\\"macos\\\")\".build-dependencies]\nbindgen = \"0.72\"\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies]\n\n[target.\"cfg(target_os = \\\"windows\\\")\".dependencies.windows]\nfeatures = [\"Win32_Foundation\", \"Win32_System_Power\", \"Foundation_Numerics\", \"Globalization_DateTimeFormatting\", \"Storage_Search\", \"Storage_Streams\", \"System_Threading\", \"UI_ViewManagement\", \"Wdk_System_SystemServices\", \"Win32_Foundation\", \"Win32_Globalization\", \"Win32_Graphics_Direct3D\", \"Win32_Graphics_Direct3D11\", \"Win32_Graphics_Direct3D_Fxc\", \"Win32_Graphics_Direct2D\", \"Win32_Graphics_Direct2D_Common\", \"Win32_Graphics_DirectComposition\", \"Win32_Graphics_DirectWrite\", \"Win32_Graphics_DirectManipulation\", \"Win32_Graphics_Dwm\", \"Win32_Graphics_Dxgi\", \"Win32_Graphics_Dxgi_Common\", \"Win32_Graphics_Gdi\", \"Win32_Graphics_Imaging\", \"Win32_Graphics_Hlsl\", \"Win32_Networking_WinSock\", \"Win32_Security\", \"Win32_Security_Credentials\", \"Win32_Security_Cryptography\", \"Win32_Storage_FileSystem\", \"Win32_System_Com\", \"Win32_System_Com_StructuredStorage\", \"Win32_System_Console\", \"Win32_System_Diagnostics_Debug\", \"Win32_System_DataExchange\", \"Win32_System_IO\", \"Win32_System_LibraryLoader\", \"Win32_System_Memory\", \"Win32_System_Ole\", \"Win32_System_Performance\", \"Win32_System_Pipes\", \"Win32_System_RestartManager\", \"Win32_System_SystemInformation\", \"Win32_System_SystemServices\", \"Win32_System_Threading\", \"Win32_System_Variant\", \"Win32_System_WinRT\", \"Win32_UI_Controls\", \"Win32_UI_HiDpi\", \"Win32_UI_Input_Ime\", \"Win32_UI_Input_KeyboardAndMouse\", \"Win32_UI_Input_Pointer\", \"Win32_UI_Shell\", \"Win32_UI_Shell_Common\", \"Win32_UI_Shell_PropertiesSystem\", \"Win32_UI_WindowsAndMessaging\", \"Win32_Media\", \"Data\", \"Data_Xml\", \"Data_Xml_Dom\", \"Win32_Storage_Packaging\", \"Win32_Storage_Packaging_Appx\", \"Win32_System_JobObjects\", \"UI_Notifications\"]\nversion = \"0.62.2\"\n\n[target.\"cfg(target_os = \\\"windows\\\")\".dependencies.windows-capture]\noptional = true\nversion = \"1.5.0\"\n\n[target.\"cfg(target_os = \\\"windows\\\")\".dependencies.windows-061]\nfeatures = [\"Win32_Graphics_Direct3D11\"]\npackage = \"windows\"\nversion = \"0.61.3\"\n\n[dev-dependencies]\naccesskit_consumer = \"0.38.0\"\nbacktrace = \"0.3\"\nsmol = \"2.0\"\nenv_logger = \"0.11\"\nrand = \"0.9.4\"\n\n[dev-dependencies.collections]\nfeatures = [\"test-support\"]\npath = \"crates/gpui_collections\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_collections\"\n\n[dev-dependencies.gpui_ce_elements]\npath = \"../gpui_elements\"\n\n[dev-dependencies.gpui_platform]\nfeatures = [\"font-kit\"]\npath = \"./crates/gpui_platform/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_platform\"\n\n[dev-dependencies.gpui_fonts]\npath = \"../gpui_ce_fonts\"\nversion = \"0.4.0\"\npackage = \"gpui-ce-fonts\"\n\n[dev-dependencies.gpui_util]\npath = \"crates/gpui_ce_util\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_util\"\n\n[dev-dependencies.lyon]\nversion = \"1.0\"\nfeatures = [\"extra\"]\n\n[dev-dependencies.scheduler]\nfeatures = [\"test-support\"]\npath = \"crates/gpui_scheduler\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_scheduler\"\n\n[dev-dependencies.image]\nfeatures = [\"png\", \"gif\", \"webp\"]\nversion = \"0.25\"\ndefault-features = false\n\n[build-dependencies.embed-resource]\nversion = \"3.0\"\noptional = true\n\n[[example]]\nname = \"interactive_elements\"\npath = \"examples/learn/interactive_elements.rs\"\n\n[[example]]\nname = \"actions_and_keybinds\"\npath = \"examples/learn/actions_and_keybinds.rs\"\n\n[[example]]\nname = \"uniform_list\"\npath = \"examples/learn/uniform_list.rs\"\n\n[[example]]\nname = \"creating_components\"\npath = \"examples/learn/creating_components.rs\"\n\n[[example]]\nname = \"layout\"\npath = \"examples/learn/layout.rs\"\n\n[[example]]\nname = \"styling\"\npath = \"examples/learn/styling.rs\"\n\n[[example]]\nname = \"async_tasks\"\npath = \"examples/learn/async_tasks.rs\"\n\n[[example]]\nname = \"custom_drawing\"\npath = \"examples/learn/custom_drawing.rs\"\n\n[[example]]\nname = \"animation\"\npath = \"examples/learn/animation.rs\"\n\n[[example]]\nname = \"text\"\npath = \"examples/learn/text.rs\"\n\n[[example]]\nname = \"transitions\"\npath = \"examples/learn/transitions.rs\"\n\n[[example]]\nname = \"style_transitions\"\npath = \"examples/learn/style_transitions.rs\"\n\n[[example]]\nname = \"motion_showcase\"\npath = \"examples/learn/motion_showcase.rs\"\n\n[[example]]\nname = \"haptic_feedback\"\npath = \"examples/learn/haptic_feedback.rs\"\n\n[[example]]\nname = \"blur\"\npath = \"examples/learn/blur.rs\"\n\n[[example]]\nname = \"corner_smoothing\"\npath = \"examples/learn/corner_smoothing.rs\"\n\n[[example]]\nname = \"keyring\"\npath = \"examples/learn/keyring.rs\"\n\n[[example]]\nname = \"data_table\"\npath = \"examples/bench/data_table.rs\"\n\n[[example]]\nname = \"paths_bench\"\npath = \"examples/bench/paths_bench.rs\"\n\n[[example]]\nname = \"pattern\"\npath = \"examples/bench/pattern.rs\"\n\n[[example]]\nname = \"shadow\"\npath = \"examples/bench/shadow.rs\"\n\n[[example]]\nname = \"focus_visible\"\npath = \"examples/legacy/focus_visible.rs\"\n\n[[example]]\nname = \"gif_viewer\"\npath = \"examples/legacy/gif_viewer.rs\"\n\n[[example]]\nname = \"gradient\"\npath = \"examples/legacy/gradient.rs\"\n\n[[example]]\nname = \"hello_world\"\npath = \"examples/legacy/hello_world.rs\"\n\n[[example]]\nname = \"image_loading\"\npath = \"examples/legacy/image_loading.rs\"\n\n[[example]]\nname = \"inline_layout\"\npath = \"examples/legacy/inline_layout.rs\"\n\n[[example]]\nname = \"layer_shell\"\npath = \"examples/legacy/layer_shell.rs\"\n\n[[example]]\nname = \"on_window_close_quit\"\npath = \"examples/legacy/on_window_close_quit.rs\"\n\n[[example]]\nname = \"opacity\"\npath = \"examples/legacy/opacity.rs\"\n\n[[example]]\nname = \"scrollable\"\npath = \"examples/legacy/scrollable.rs\"\n\n[[example]]\nname = \"svg\"\npath = \"examples/legacy/svg/svg.rs\"\n\n[[example]]\nname = \"tab_stop\"\npath = \"examples/legacy/tab_stop.rs\"\n\n[[example]]\nname = \"tree\"\npath = \"examples/legacy/tree.rs\"\n\n[[example]]\nname = \"window\"\npath = \"examples/legacy/window.rs\"\n\n[[example]]\nname = \"window_positioning\"\npath = \"examples/legacy/window_positioning.rs\"\n\n[[example]]\nname = \"window_shadow\"\npath = \"examples/legacy/window_shadow.rs\"\n",
+        "dest": "cargo/vendor/gpui-ce",
+        "dest-filename": "Cargo.toml"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"fa083d7db19daf89b46955f73b86712790f5b29658e83636344f12ec218031e2\", \"files\": {}}",
-        "dest": "cargo/vendor/gpui_ce_apple-0.3.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/gpui_ce_collections/gpui_ce_collections-0.3.0.crate",
-        "sha256": "9a50a4b92bb986496158b619d9b0bc730dc5dcdb27f6cbc84359227e0b70894b",
-        "dest": "cargo/vendor/gpui_ce_collections-0.3.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"9a50a4b92bb986496158b619d9b0bc730dc5dcdb27f6cbc84359227e0b70894b\", \"files\": {}}",
-        "dest": "cargo/vendor/gpui_ce_collections-0.3.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/gpui_ce_derive_refineable/gpui_ce_derive_refineable-0.3.0.crate",
-        "sha256": "f2093181860ea347ba22f9645aac164becd52ce5ac157a1f9ccce5a07b01cea9",
-        "dest": "cargo/vendor/gpui_ce_derive_refineable-0.3.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"f2093181860ea347ba22f9645aac164becd52ce5ac157a1f9ccce5a07b01cea9\", \"files\": {}}",
-        "dest": "cargo/vendor/gpui_ce_derive_refineable-0.3.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/gpui_ce_elements/gpui_ce_elements-0.3.0.crate",
-        "sha256": "c74a09e0d1e27d0d5d22be1c9764d4576b11c7a60fe1e13f2ca88873714423de",
-        "dest": "cargo/vendor/gpui_ce_elements-0.3.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"c74a09e0d1e27d0d5d22be1c9764d4576b11c7a60fe1e13f2ca88873714423de\", \"files\": {}}",
-        "dest": "cargo/vendor/gpui_ce_elements-0.3.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/gpui_ce_ios/gpui_ce_ios-0.3.0.crate",
-        "sha256": "380935ab92414a1c1c054e3a217b032a0012d1128c662e94005785cfd8cf7086",
-        "dest": "cargo/vendor/gpui_ce_ios-0.3.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"380935ab92414a1c1c054e3a217b032a0012d1128c662e94005785cfd8cf7086\", \"files\": {}}",
-        "dest": "cargo/vendor/gpui_ce_ios-0.3.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/gpui_ce_linux/gpui_ce_linux-0.3.0.crate",
-        "sha256": "e471c10455ec436ba6d9a41f2e08db60576283ccd1f51a844e4d72810a297e28",
-        "dest": "cargo/vendor/gpui_ce_linux-0.3.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"e471c10455ec436ba6d9a41f2e08db60576283ccd1f51a844e4d72810a297e28\", \"files\": {}}",
-        "dest": "cargo/vendor/gpui_ce_linux-0.3.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/gpui_ce_macos/gpui_ce_macos-0.3.0.crate",
-        "sha256": "3956b3383e204f0455aea6129da9676c4ffbf09351bf685df5ec8c2bb8572d36",
-        "dest": "cargo/vendor/gpui_ce_macos-0.3.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"3956b3383e204f0455aea6129da9676c4ffbf09351bf685df5ec8c2bb8572d36\", \"files\": {}}",
-        "dest": "cargo/vendor/gpui_ce_macos-0.3.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/gpui_ce_macros/gpui_ce_macros-0.3.0.crate",
-        "sha256": "3b28e8c6c9f75c3cc2c3d07918572ff9d8f78bd61a72b1a545bea88daefbb978",
-        "dest": "cargo/vendor/gpui_ce_macros-0.3.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"3b28e8c6c9f75c3cc2c3d07918572ff9d8f78bd61a72b1a545bea88daefbb978\", \"files\": {}}",
-        "dest": "cargo/vendor/gpui_ce_macros-0.3.0",
+        "contents": "{\"package\": null, \"files\": {}}",
+        "dest": "cargo/vendor/gpui-ce",
         "dest-filename": ".cargo-checksum.json"
     },
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/gpui-ce-95c4afa/crates/gpui_ce_mobile\" \"cargo/vendor/gpui_ce_mobile\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/gpui-ce-7315c0c/crates/gpui_apple\" \"cargo/vendor/gpui_ce_apple\""
         ]
     },
     {
         "type": "inline",
-        "contents": "[package]\nedition = \"2024\"\nname = \"gpui_ce_mobile\"\nversion = \"0.3.0\"\nbuild = false\npublish = true\nautolib = false\nautobins = false\nautoexamples = false\nautotests = false\nautobenches = false\ndescription = \"Android platform backend for GPUI CE\"\nreadme = false\nlicense = \"Apache-2.0\"\n\n[features]\ndefault = []\noffscreen = [\"gpui_wgpu/test-support\", \"dep:image\"]\n\n[lib]\nname = \"gpui_mobile\"\npath = \"src/lib.rs\"\n\n[dependencies.accesskit]\nversion = \"0.24.1\"\nfeatures = [\"enumn\"]\n\n[dependencies.anyhow]\nversion = \"1.0.86\"\n\n[dependencies.futures]\nversion = \"0.3.34\"\n\n[dependencies.gpui]\nversion = \"0.3.0\"\ndefault-features = false\npackage = \"gpui-ce\"\n\n[dependencies.gpui_wgpu]\nversion = \"0.3.0\"\npackage = \"gpui_ce_wgpu\"\n\n[dependencies.image]\nversion = \"0.25.1\"\nfeatures = [\"gif\", \"webp\"]\noptional = true\ndefault-features = false\n\n[dependencies.log]\nversion = \"0.4.16\"\nfeatures = [\"kv_unstable_serde\", \"serde\"]\n\n[dependencies.parking_lot]\nversion = \"0.12.1\"\n\n[dependencies.raw-window-handle]\nversion = \"0.6\"\n\n[dependencies.smallvec]\nversion = \"1.6\"\nfeatures = [\"union\", \"const_new\"]\n\n[dev-dependencies.gpui]\nversion = \"0.3.0\"\nfeatures = [\"test-support\"]\ndefault-features = false\npackage = \"gpui-ce\"\n\n[target.\"cfg(target_os = \\\"android\\\")\".dependencies.accesskit_android]\nversion = \"0.7.5\"\n\n[target.\"cfg(target_os = \\\"android\\\")\".dependencies.android-activity]\nversion = \"0.6\"\nfeatures = [\"native-activity\"]\n\n[target.\"cfg(target_os = \\\"android\\\")\".dependencies.android_logger]\nversion = \"0.15\"\n\n[target.\"cfg(target_os = \\\"android\\\")\".dependencies.gpui_parley]\nversion = \"0.3.0\"\nfeatures = [\"system-fonts\"]\ndefault-features = false\npackage = \"gpui_ce_parley\"\n\n[target.\"cfg(target_os = \\\"android\\\")\".dependencies.jni]\nversion = \"0.22\"\n\n[target.\"cfg(target_os = \\\"android\\\")\".dependencies.libc]\nversion = \"0.2\"\n\n[target.\"cfg(target_os = \\\"android\\\")\".dependencies.memmap2]\nversion = \"0.9\"\n\n[target.\"cfg(target_os = \\\"android\\\")\".dependencies.ndk]\nversion = \"0.9\"\nfeatures = [\"nativewindow\"]\n\n[target.\"cfg(target_os = \\\"android\\\")\".dependencies.ndk-context]\nversion = \"0.1\"\n\n[target.\"cfg(target_os = \\\"android\\\")\".dependencies.ndk-sys]\nversion = \"0.6\"\n\n[target.\"cfg(target_os = \\\"android\\\")\".dependencies.rustc-hash]\nversion = \"2\"\n\n[target.\"cfg(target_os = \\\"android\\\")\".dependencies.uuid]\nversion = \"1.1.2\"\nfeatures = [\"v4\", \"v5\", \"v7\", \"serde\", \"v5\"]\n\n[lints.clippy]\ndbg_macro = \"deny\"\ndeclare_interior_mutable_const = \"deny\"\ndisallowed_methods = \"deny\"\nlarge_enum_variant = \"allow\"\nlet_underscore_future = \"allow\"\nnonminimal_bool = \"allow\"\nredundant_clone = \"deny\"\nsingle_range_in_vec_init = \"allow\"\ntodo = \"deny\"\ntoo_many_arguments = \"allow\"\ntype_complexity = \"allow\"\n\n[lints.clippy.style]\nlevel = \"allow\"\npriority = -1\n\n[lints.rust.unexpected_cfgs]\nlevel = \"allow\"\npriority = 0\n",
+        "contents": "[package]\nname = \"gpui_ce_apple\"\nversion = \"0.4.0\"\ndescription = \"A community fork of Zed's GPU-accelerated UI framework\"\nedition = \"2024\"\npublish = true\nlicense = \"Apache-2.0\"\n\n[lints.rust.unexpected_cfgs]\nlevel = \"allow\"\n\n[lints.clippy]\ndbg_macro = \"deny\"\ntodo = \"deny\"\ndeclare_interior_mutable_const = \"deny\"\nredundant_clone = \"deny\"\ndisallowed_methods = \"deny\"\ntype_complexity = \"allow\"\nlet_underscore_future = \"allow\"\nsingle_range_in_vec_init = \"allow\"\ntoo_many_arguments = \"allow\"\nlarge_enum_variant = \"allow\"\nnonminimal_bool = \"allow\"\n\n[lints.clippy.style]\nlevel = \"allow\"\npriority = -1\n\n[lib]\nname = \"gpui_apple\"\npath = \"src/gpui_apple.rs\"\n\n[features]\ndefault = []\nbench-support = [\"gpui/bench-support\"]\ntest-support = [\"gpui/test-support\"]\n\n[dependencies.gpui]\npath = \"./crates/gpui/\"\nversion = \"0.4.0\"\npackage = \"gpui-ce\"\ndefault-features = false\n\n[dependencies.gpui_render]\npath = \"./crates/gpui_render/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_render\"\n\n[dependencies.wgsl-rs]\nversion = \"0.1.0-beta.6\"\ndefault-features = false\nfeatures = [\"validation\"]\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies]\nanyhow = \"1.0.86\"\nblock = \"0.1\"\ncore-foundation = \"=0.10.0\"\ncore-graphics = \"0.24\"\netagere = \"0.2\"\nforeign-types = \"0.5\"\nmetal = \"0.33\"\nobjc2 = \"0.6\"\nparking_lot = \"0.12.1\"\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.collections]\npath = \"crates/gpui_collections\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_collections\"\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.core-video]\nversion = \"0.5.2\"\nfeatures = [\"metal\"]\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.derive_more]\nversion = \"2.1.1\"\nfeatures = [\"add\", \"add_assign\", \"deref\", \"deref_mut\", \"display\", \"from_str\", \"mul\", \"mul_assign\", \"not\", \"debug\"]\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.image]\nversion = \"0.25\"\ndefault-features = false\nfeatures = [\"gif\", \"webp\"]\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.log]\nversion = \"0.4.16\"\nfeatures = [\"kv_unstable_serde\", \"serde\"]\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.objc2-quartz-core]\nversion = \"0.3\"\ndefault-features = false\nfeatures = [\"CALayer\", \"CAMetalLayer\"]\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.smallvec]\nversion = \"1.6\"\nfeatures = [\"union\", \"const_new\"]\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dev-dependencies.gpui]\nfeatures = [\"test-support\"]\npath = \"./crates/gpui/\"\nversion = \"0.4.0\"\npackage = \"gpui-ce\"\ndefault-features = false\n",
+        "dest": "cargo/vendor/gpui_ce_apple",
+        "dest-filename": "Cargo.toml"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": null, \"files\": {}}",
+        "dest": "cargo/vendor/gpui_ce_apple",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "shell",
+        "commands": [
+            "cp -r --reflink=auto \"flatpak-cargo/git/gpui-ce-7315c0c/crates/gpui_collections\" \"cargo/vendor/gpui_ce_collections\""
+        ]
+    },
+    {
+        "type": "inline",
+        "contents": "[package]\nname = \"gpui_ce_collections\"\nversion = \"0.4.0\"\nedition = \"2024\"\nlicense = \"Apache-2.0\"\npublish = true\ndescription = \"Blessed hash collections used by gpui-ce (vendored from Zed).\"\nrepository = \"https://github.com/gpui-ce/gpui-ce\"\nrust-version = \"1.100\"\n\n[lib]\nname = \"collections\"\npath = \"src/collections.rs\"\ndoctest = false\n\n[lints.rust.unexpected_cfgs]\nlevel = \"allow\"\n\n[lints.clippy]\ndbg_macro = \"deny\"\ntodo = \"deny\"\ndeclare_interior_mutable_const = \"deny\"\nredundant_clone = \"deny\"\ndisallowed_methods = \"deny\"\ntype_complexity = \"allow\"\nlet_underscore_future = \"allow\"\nsingle_range_in_vec_init = \"allow\"\ntoo_many_arguments = \"allow\"\nlarge_enum_variant = \"allow\"\nnonminimal_bool = \"allow\"\n\n[lints.clippy.style]\nlevel = \"allow\"\npriority = -1\n\n[features]\ntest-support = []\n\n[dependencies]\nrustc-hash = \"2\"\n\n[dependencies.indexmap]\nversion = \"2\"\nfeatures = [\"serde\"]\n\n[dependencies.gpui_util]\npackage = \"gpui_ce_util\"\nversion = \"0.4.0\"\npath = \"../gpui_ce_util\"\n",
+        "dest": "cargo/vendor/gpui_ce_collections",
+        "dest-filename": "Cargo.toml"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": null, \"files\": {}}",
+        "dest": "cargo/vendor/gpui_ce_collections",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "shell",
+        "commands": [
+            "cp -r --reflink=auto \"flatpak-cargo/git/gpui-ce-7315c0c/crates/gpui_derive_refineable\" \"cargo/vendor/gpui_ce_derive_refineable\""
+        ]
+    },
+    {
+        "type": "inline",
+        "contents": "[package]\nname = \"gpui_ce_derive_refineable\"\nversion = \"0.4.0\"\nedition = \"2024\"\nlicense = \"Apache-2.0\"\npublish = true\ndescription = \"Derive macro for gpui-ce's Refineable (vendored from Zed).\"\n\n[lib]\nname = \"derive_refineable\"\npath = \"src/derive_refineable.rs\"\nproc-macro = true\ndoctest = false\n\n[lints.rust.unexpected_cfgs]\nlevel = \"allow\"\n\n[lints.clippy]\ndbg_macro = \"deny\"\ntodo = \"deny\"\ndeclare_interior_mutable_const = \"deny\"\nredundant_clone = \"deny\"\ndisallowed_methods = \"deny\"\ntype_complexity = \"allow\"\nlet_underscore_future = \"allow\"\nsingle_range_in_vec_init = \"allow\"\ntoo_many_arguments = \"allow\"\nlarge_enum_variant = \"allow\"\nnonminimal_bool = \"allow\"\n\n[lints.clippy.style]\nlevel = \"allow\"\npriority = -1\n\n[dependencies]\nproc-macro2 = \"1.0.101\"\nquote = \"1.0.41\"\n\n[dependencies.syn]\nversion = \"2.0.117\"\nfeatures = [\"full\", \"extra-traits\", \"visit-mut\"]\n",
+        "dest": "cargo/vendor/gpui_ce_derive_refineable",
+        "dest-filename": "Cargo.toml"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": null, \"files\": {}}",
+        "dest": "cargo/vendor/gpui_ce_derive_refineable",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "shell",
+        "commands": [
+            "cp -r --reflink=auto \"flatpak-cargo/git/gpui-ce-7315c0c/crates/gpui_elements\" \"cargo/vendor/gpui_ce_elements\""
+        ]
+    },
+    {
+        "type": "inline",
+        "contents": "[package]\nname = \"gpui_ce_elements\"\nversion = \"0.4.0\"\ndescription = \"A community fork of Zed's GPU-accelerated UI framework\"\nedition = \"2024\"\npublish = true\nlicense = \"Apache-2.0\"\n\n[package.metadata.cargo-machete]\nignored = [\"gpui\"]\n\n[lints.rust.unexpected_cfgs]\nlevel = \"allow\"\n\n[lints.clippy]\ndbg_macro = \"deny\"\ntodo = \"deny\"\ndeclare_interior_mutable_const = \"deny\"\nredundant_clone = \"deny\"\ndisallowed_methods = \"deny\"\ntype_complexity = \"allow\"\nlet_underscore_future = \"allow\"\nsingle_range_in_vec_init = \"allow\"\ntoo_many_arguments = \"allow\"\nlarge_enum_variant = \"allow\"\nnonminimal_bool = \"allow\"\n\n[lints.clippy.style]\nlevel = \"allow\"\npriority = -1\n\n[dependencies]\nderive_setters = \"0.1.9\"\nunicode-segmentation = \"1.10\"\n\n[dependencies.gpui]\npath = \"./crates/gpui/\"\nversion = \"0.4.0\"\npackage = \"gpui-ce\"\ndefault-features = false\n\n[dependencies.palette]\nversion = \"0.7.6\"\nfeatures = [\"serializing\"]\n\n[dependencies.smallvec]\nversion = \"1.6\"\nfeatures = [\"union\", \"const_new\"]\n\n[dev-dependencies.gpui_render]\nfeatures = [\"swash\"]\npath = \"./crates/gpui_render/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_render\"\n\n[dev-dependencies.gpui_parley]\npath = \"./crates/gpui_ce_parley/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_parley\"\ndefault-features = false\n\n[dev-dependencies.gpui]\npath = \"../gpui\"\npackage = \"gpui-ce\"\nfeatures = [\"test-support\"]\n\n[dev-dependencies.gpui_platform]\nfeatures = [\"wayland\", \"x11\"]\npath = \"./crates/gpui_platform/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_platform\"\n\n[dev-dependencies.gpui_fonts]\npath = \"../gpui_ce_fonts\"\nversion = \"0.4.0\"\npackage = \"gpui-ce-fonts\"\n\n[[example]]\nname = \"editable_text\"\npath = \"examples/editable_text.rs\"\n\n[[example]]\nname = \"switch\"\npath = \"examples/switch.rs\"\n",
+        "dest": "cargo/vendor/gpui_ce_elements",
+        "dest-filename": "Cargo.toml"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": null, \"files\": {}}",
+        "dest": "cargo/vendor/gpui_ce_elements",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "shell",
+        "commands": [
+            "cp -r --reflink=auto \"flatpak-cargo/git/gpui-ce-7315c0c/crates/gpui_linux\" \"cargo/vendor/gpui_ce_linux\""
+        ]
+    },
+    {
+        "type": "inline",
+        "contents": "[package]\nname = \"gpui_ce_linux\"\nversion = \"0.4.0\"\ndescription = \"A community fork of Zed's GPU-accelerated UI framework\"\nedition = \"2024\"\npublish = true\nlicense = \"Apache-2.0\"\n\n[package.metadata.cargo-shear]\nignored = [\"bitflags\", \"scap\", \"x11-clipboard\"]\n\n[lints.rust.unexpected_cfgs]\nlevel = \"allow\"\n\n[lints.clippy]\ndbg_macro = \"deny\"\ntodo = \"deny\"\ndeclare_interior_mutable_const = \"deny\"\nredundant_clone = \"deny\"\ndisallowed_methods = \"deny\"\ntype_complexity = \"allow\"\nlet_underscore_future = \"allow\"\nsingle_range_in_vec_init = \"allow\"\ntoo_many_arguments = \"allow\"\nlarge_enum_variant = \"allow\"\nnonminimal_bool = \"allow\"\n\n[lints.clippy.style]\nlevel = \"allow\"\npriority = -1\n\n[lib]\npath = \"src/gpui_linux.rs\"\n\n[features]\ndefault = [\"wayland\", \"x11\", \"accessibility\"]\naccessibility = [\"dep:accesskit_unix\"]\ntest-support = [\"gpui/test-support\"]\nwayland = [\"bitflags\", \"gpui_wgpu\", \"ashpd/wayland\", \"calloop-wayland-source\", \"memfd\", \"wayland-backend\", \"wayland-client\", \"wayland-cursor\", \"wayland-protocols\", \"wayland-protocols-plasma\", \"wayland-protocols-wlr\", \"filedescriptor\", \"xkbcommon/wayland\", \"open\", \"gpui/wayland\"]\nx11 = [\"gpui_wgpu\", \"ashpd\", \"as-raw-xcb-connection\", \"x11rb\", \"xkbcommon/x11\", \"xim\", \"x11-clipboard\", \"filedescriptor\", \"open\"]\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies]\nanyhow = \"1.0.86\"\nbytemuck = \"1\"\nfutures = \"0.3.32\"\nitertools = \"0.14.0\"\nlibc = \"0.2\"\nparking_lot = \"0.12.1\"\nsmol = \"2.0\"\nurl = \"2.2\"\ncalloop = \"0.14.3\"\nnotify-rust = \"4\"\nraw-window-handle = \"0.6\"\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.accesskit]\nversion = \"0.24.0\"\nfeatures = [\"enumn\"]\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.accesskit_unix]\noptional = true\nversion = \"0.22.0\"\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.collections]\npath = \"crates/gpui_collections\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_collections\"\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.image]\nversion = \"0.25\"\ndefault-features = false\nfeatures = [\"gif\", \"webp\"]\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.gpui]\ndefault-features = false\npath = \"./crates/gpui/\"\nversion = \"0.4.0\"\npackage = \"gpui-ce\"\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.gpui_util]\npath = \"crates/gpui_ce_util\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_util\"\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.gpui_render]\nfeatures = [\"swash\"]\npath = \"./crates/gpui_render/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_render\"\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.gpui_parley]\nfeatures = [\"system-fonts\"]\npath = \"./crates/gpui_ce_parley/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_parley\"\ndefault-features = false\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.gpui_wgpu]\noptional = true\npath = \"./crates/gpui_wgpu/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_wgpu\"\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.log]\nversion = \"0.4.16\"\nfeatures = [\"kv_unstable_serde\", \"serde\"]\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.smallvec]\nversion = \"1.6\"\nfeatures = [\"union\", \"const_new\"]\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.strum]\nversion = \"0.27.2\"\nfeatures = [\"derive\"]\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.uuid]\nversion = \"1.1.2\"\nfeatures = [\"v4\", \"v5\", \"v7\", \"serde\"]\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.oo7]\nversion = \"0.7\"\ndefault-features = false\nfeatures = [\"async-std\", \"native_crypto\"]\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.ashpd]\noptional = true\nversion = \"0.14\"\ndefault-features = false\nfeatures = [\"async-io\", \"notification\", \"open_uri\", \"file_chooser\", \"settings\", \"trash\"]\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.bitflags]\noptional = true\nversion = \"2.6.0\"\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.filedescriptor]\nversion = \"0.8.2\"\noptional = true\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.open]\nversion = \"5.2.0\"\noptional = true\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.xkbcommon]\nversion = \"0.8.0\"\ndefault-features = false\noptional = true\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.calloop-wayland-source]\nversion = \"0.4.1\"\noptional = true\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.memfd]\nversion = \"0.6.5\"\noptional = true\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.wayland-backend]\nversion = \"0.3.15\"\nfeatures = [\"client_system\", \"dlopen\", \"log\"]\noptional = true\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.wayland-client]\nversion = \"0.31.11\"\noptional = true\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.wayland-cursor]\nversion = \"0.31.11\"\noptional = true\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.wayland-protocols]\nversion = \"0.32.9\"\nfeatures = [\"client\", \"staging\", \"unstable\"]\noptional = true\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.wayland-protocols-plasma]\nversion = \"0.3.9\"\nfeatures = [\"client\"]\noptional = true\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.wayland-protocols-wlr]\nversion = \"0.3.9\"\nfeatures = [\"client\"]\noptional = true\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.as-raw-xcb-connection]\nversion = \"1\"\noptional = true\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.x11rb]\nversion = \"0.13.1\"\nfeatures = [\"allow-unsafe-code\", \"xkb\", \"randr\", \"xinput\", \"cursor\", \"resource_manager\", \"sync\", \"dri3\"]\noptional = true\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.xim]\nversion = \"0.4.0-zed\"\npackage = \"zed-xim\"\nfeatures = [\"x11rb-xcb\", \"x11rb-client\"]\noptional = true\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.x11-clipboard]\nversion = \"0.9.3\"\noptional = true\n",
+        "dest": "cargo/vendor/gpui_ce_linux",
+        "dest-filename": "Cargo.toml"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": null, \"files\": {}}",
+        "dest": "cargo/vendor/gpui_ce_linux",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "shell",
+        "commands": [
+            "cp -r --reflink=auto \"flatpak-cargo/git/gpui-ce-7315c0c/crates/gpui_macos\" \"cargo/vendor/gpui_ce_macos\""
+        ]
+    },
+    {
+        "type": "inline",
+        "contents": "[package]\nname = \"gpui_ce_macos\"\nversion = \"0.4.0\"\ndescription = \"A community fork of Zed's GPU-accelerated UI framework\"\nedition = \"2024\"\npublish = true\nlicense = \"Apache-2.0\"\n\n[lints.rust.unexpected_cfgs]\nlevel = \"allow\"\n\n[lints.clippy]\ndbg_macro = \"deny\"\ntodo = \"deny\"\ndeclare_interior_mutable_const = \"deny\"\nredundant_clone = \"deny\"\ndisallowed_methods = \"deny\"\ntype_complexity = \"allow\"\nlet_underscore_future = \"allow\"\nsingle_range_in_vec_init = \"allow\"\ntoo_many_arguments = \"allow\"\nlarge_enum_variant = \"allow\"\nnonminimal_bool = \"allow\"\n\n[lints.clippy.style]\nlevel = \"allow\"\npriority = -1\n\n[lib]\npath = \"src/gpui_macos.rs\"\n\n[features]\nbench-support = [\"gpui/bench-support\", \"gpui_apple/bench-support\"]\ntest-support = [\"gpui/test-support\", \"gpui_apple/test-support\", \"gpui_wgpu?/test-support\"]\nfont-kit = []\nscreen-capture = [\"gpui/screen-capture\", \"dep:core-video\"]\nwgpu = [\"dep:gpui_wgpu\"]\n\n[dependencies.gpui]\npath = \"./crates/gpui/\"\nversion = \"0.4.0\"\npackage = \"gpui-ce\"\ndefault-features = false\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies]\naccesskit_macos = \"0.26.0\"\nanyhow = \"1.0.86\"\nasync-task = \"4.7\"\nblock = \"0.1\"\nblock2 = \"0.6\"\ncore-foundation = \"=0.10.0\"\ncore-foundation-sys = \"0.8.6\"\ncore-graphics = \"0.24\"\ncore-text = \"21\"\nctor = \"1.0.6\"\ndispatch2 = \"0.3.1\"\netagere = \"0.2\"\nforeign-types = \"0.5\"\nfutures = \"0.3.32\"\nitertools = \"0.14.0\"\nlibc = \"0.2\"\nmach2 = \"0.5\"\nmetal = \"0.33\"\nobjc2 = \"0.6\"\nobjc2-user-notifications = \"0.3\"\nparking_lot = \"0.12.1\"\npathfinder_geometry = \"0.5\"\nraw-window-handle = \"0.6\"\nskrifa = \"0.44.0\"\nurl = \"2.2\"\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.accesskit]\nversion = \"0.24.0\"\nfeatures = [\"enumn\"]\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.collections]\npath = \"crates/gpui_collections\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_collections\"\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.core-video]\noptional = true\nversion = \"0.5.2\"\nfeatures = [\"metal\"]\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.font-kit]\nversion = \"0.14.1-zed\"\npackage = \"zed-font-kit\"\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.gpui_apple]\npath = \"./crates/gpui_apple/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_apple\"\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.gpui_parley]\nfeatures = [\"system-fonts\"]\npath = \"./crates/gpui_ce_parley/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_parley\"\ndefault-features = false\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.gpui_render]\nfeatures = [\"swash\"]\npath = \"./crates/gpui_render/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_render\"\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.gpui_util]\npath = \"crates/gpui_ce_util\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_util\"\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.gpui_wgpu]\noptional = true\npath = \"./crates/gpui_wgpu/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_wgpu\"\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.image]\nversion = \"0.25\"\ndefault-features = false\nfeatures = [\"gif\", \"webp\"]\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.log]\nversion = \"0.4.16\"\nfeatures = [\"kv_unstable_serde\", \"serde\"]\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.media]\npath = \"crates/gpui_media\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_media\"\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.objc2-app-kit]\nversion = \"0.3\"\ndefault-features = false\nfeatures = [\"objc2-core-foundation\", \"objc2-core-graphics\", \"NSAlert\", \"NSApplication\", \"NSDocumentController\", \"NSAppearance\", \"NSButton\", \"NSCell\", \"NSControl\", \"NSEvent\", \"NSGraphics\", \"NSHapticFeedback\", \"NSCursor\", \"NSPanel\", \"NSMenu\", \"NSMenuItem\", \"NSOpenPanel\", \"NSSavePanel\", \"NSScroller\", \"NSWorkspace\", \"NSVisualEffectView\", \"NSPasteboard\", \"NSPasteboardItem\", \"NSResponder\", \"NSRunningApplication\", \"NSScreen\", \"NSTextInputClient\", \"NSView\", \"NSWindow\", \"block2\"]\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.objc2-foundation]\nversion = \"=0.3.2\"\ndefault-features = false\nfeatures = [\"NSArray\", \"NSAutoreleasePool\", \"NSAttributedString\", \"NSBundle\", \"NSCoder\", \"NSData\", \"NSDate\", \"NSDictionary\", \"NSEnumerator\", \"NSError\", \"NSGeometry\", \"NSNotification\", \"NSNull\", \"NSObjCRuntime\", \"NSObject\", \"NSProcessInfo\", \"NSRange\", \"NSRunLoop\", \"NSSet\", \"NSString\", \"NSThread\", \"NSURL\", \"NSUndoManager\", \"NSUserDefaults\", \"NSValue\", \"objc2-core-foundation\", \"std\"]\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.objc2-core-media]\nversion = \"0.3\"\ndefault-features = false\nfeatures = [\"CMSampleBuffer\", \"objc2\"]\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.objc2-screen-capture-kit]\nversion = \"0.3\"\ndefault-features = false\nfeatures = [\"std\", \"SCShareableContent\", \"SCStream\", \"block2\", \"dispatch2\", \"objc2-core-foundation\", \"objc2-core-graphics\", \"objc2-core-media\"]\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.palette]\nversion = \"0.7.6\"\nfeatures = [\"serializing\"]\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.semver]\nversion = \"1.0\"\nfeatures = [\"serde\"]\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.smallvec]\nversion = \"1.6\"\nfeatures = [\"union\", \"const_new\"]\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.strum]\nversion = \"0.27.2\"\nfeatures = [\"derive\"]\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.uuid]\nversion = \"1.1.2\"\nfeatures = [\"v4\", \"v5\", \"v7\", \"serde\"]\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dev-dependencies.gpui]\nfeatures = [\"test-support\"]\ndefault-features = false\npath = \"./crates/gpui/\"\nversion = \"0.4.0\"\npackage = \"gpui-ce\"\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dev-dependencies.gpui_apple]\nfeatures = [\"test-support\"]\npath = \"./crates/gpui_apple/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_apple\"\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dev-dependencies.gpui_fonts]\npath = \"../gpui_ce_fonts\"\nversion = \"0.4.0\"\npackage = \"gpui-ce-fonts\"\n",
+        "dest": "cargo/vendor/gpui_ce_macos",
+        "dest-filename": "Cargo.toml"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": null, \"files\": {}}",
+        "dest": "cargo/vendor/gpui_ce_macos",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "shell",
+        "commands": [
+            "cp -r --reflink=auto \"flatpak-cargo/git/gpui-ce-7315c0c/crates/gpui_macros\" \"cargo/vendor/gpui_ce_macros\""
+        ]
+    },
+    {
+        "type": "inline",
+        "contents": "[package]\nname = \"gpui_ce_macros\"\nversion = \"0.4.0\"\nedition = \"2024\"\npublish = true\nlicense = \"Apache-2.0\"\ndescription = \"Macros used by gpui\"\n\n[lints.rust.unexpected_cfgs]\nlevel = \"allow\"\n\n[lints.clippy]\ndbg_macro = \"deny\"\ntodo = \"deny\"\ndeclare_interior_mutable_const = \"deny\"\nredundant_clone = \"deny\"\ndisallowed_methods = \"deny\"\ntype_complexity = \"allow\"\nlet_underscore_future = \"allow\"\nsingle_range_in_vec_init = \"allow\"\ntoo_many_arguments = \"allow\"\nlarge_enum_variant = \"allow\"\nnonminimal_bool = \"allow\"\n\n[lints.clippy.style]\nlevel = \"allow\"\npriority = -1\n\n[features]\ninspector = []\n\n[lib]\nname = \"gpui_macros\"\npath = \"src/gpui_macros.rs\"\nproc-macro = true\ndoctest = true\n\n[dependencies]\nheck = \"0.5\"\nproc-macro2 = \"1.0.93\"\nquote = \"1.0.9\"\n\n[dependencies.syn]\nversion = \"2.0.101\"\nfeatures = [\"full\", \"extra-traits\", \"visit-mut\"]\n",
+        "dest": "cargo/vendor/gpui_ce_macros",
+        "dest-filename": "Cargo.toml"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": null, \"files\": {}}",
+        "dest": "cargo/vendor/gpui_ce_macros",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "shell",
+        "commands": [
+            "cp -r --reflink=auto \"flatpak-cargo/git/gpui-ce-7315c0c/crates/gpui_media\" \"cargo/vendor/gpui_ce_media\""
+        ]
+    },
+    {
+        "type": "inline",
+        "contents": "[package]\nname = \"gpui_ce_media\"\nversion = \"0.4.0\"\nedition = \"2024\"\nlicense = \"Apache-2.0\"\npublish = true\ndescription = \"macOS CoreMedia/CoreVideo bindings for gpui-ce (vendored from Zed).\"\n\n[lib]\nname = \"media\"\npath = \"src/media.rs\"\ndoctest = false\n\n[lints.rust.unexpected_cfgs]\nlevel = \"allow\"\n\n[lints.clippy]\ndbg_macro = \"deny\"\ntodo = \"deny\"\ndeclare_interior_mutable_const = \"deny\"\nredundant_clone = \"deny\"\ndisallowed_methods = \"deny\"\ntype_complexity = \"allow\"\nlet_underscore_future = \"allow\"\nsingle_range_in_vec_init = \"allow\"\ntoo_many_arguments = \"allow\"\nlarge_enum_variant = \"allow\"\nnonminimal_bool = \"allow\"\n\n[lints.clippy.style]\nlevel = \"allow\"\npriority = -1\n\n[dependencies]\nanyhow = \"1.0.86\"\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies]\ncore-foundation = \"=0.10.0\"\nforeign-types = \"0.5\"\nmetal = \"0.33\"\nobjc = \"0.2\"\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.core-video]\nversion = \"0.5.2\"\nfeatures = [\"metal\"]\n\n[build-dependencies]\nbindgen = \"0.72\"\n",
+        "dest": "cargo/vendor/gpui_ce_media",
+        "dest-filename": "Cargo.toml"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": null, \"files\": {}}",
+        "dest": "cargo/vendor/gpui_ce_media",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "shell",
+        "commands": [
+            "cp -r --reflink=auto \"flatpak-cargo/git/gpui-ce-7315c0c/crates/gpui_ce_mobile\" \"cargo/vendor/gpui_ce_mobile\""
+        ]
+    },
+    {
+        "type": "inline",
+        "contents": "[package]\nname = \"gpui_ce_mobile\"\nversion = \"0.4.0\"\ndescription = \"Android platform backend for GPUI CE\"\nedition = \"2024\"\npublish = true\nlicense = \"Apache-2.0\"\n\n[lints.rust.unexpected_cfgs]\nlevel = \"allow\"\n\n[lints.clippy]\ndbg_macro = \"deny\"\ntodo = \"deny\"\ndeclare_interior_mutable_const = \"deny\"\nredundant_clone = \"deny\"\ndisallowed_methods = \"deny\"\ntype_complexity = \"allow\"\nlet_underscore_future = \"allow\"\nsingle_range_in_vec_init = \"allow\"\ntoo_many_arguments = \"allow\"\nlarge_enum_variant = \"allow\"\nnonminimal_bool = \"allow\"\n\n[lints.clippy.style]\nlevel = \"allow\"\npriority = -1\n\n[lib]\nname = \"gpui_mobile\"\npath = \"src/lib.rs\"\n\n[features]\ndefault = []\noffscreen = [\"dep:gpui_wgpu\", \"gpui_wgpu/test-support\", \"dep:image\"]\n\n[dependencies]\nanyhow = \"1.0.86\"\nfutures = \"0.3.32\"\nparking_lot = \"0.12.1\"\nraw-window-handle = \"0.6\"\n\n[dependencies.accesskit]\nversion = \"0.24.0\"\nfeatures = [\"enumn\"]\n\n[dependencies.gpui]\ndefault-features = false\npath = \"./crates/gpui/\"\nversion = \"0.4.0\"\npackage = \"gpui-ce\"\n\n[dependencies.gpui_wgpu]\noptional = true\npath = \"./crates/gpui_wgpu/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_wgpu\"\n\n[dependencies.image]\noptional = true\nversion = \"0.25\"\ndefault-features = false\nfeatures = [\"gif\", \"webp\"]\n\n[dependencies.log]\nversion = \"0.4.16\"\nfeatures = [\"kv_unstable_serde\", \"serde\"]\n\n[dependencies.smallvec]\nversion = \"1.6\"\nfeatures = [\"union\", \"const_new\"]\n\n[dev-dependencies.gpui]\nfeatures = [\"test-support\"]\npath = \"./crates/gpui/\"\nversion = \"0.4.0\"\npackage = \"gpui-ce\"\ndefault-features = false\n\n[target.\"cfg(target_os = \\\"android\\\")\".dependencies]\naccesskit_android = \"0.7.5\"\nandroid_logger = \"0.15\"\njni = \"0.22\"\nlibc = \"0.2\"\nmemmap2 = \"0.9\"\nndk-context = \"0.1\"\nndk-sys = \"0.6\"\nrustc-hash = \"2\"\n\n[target.\"cfg(target_os = \\\"android\\\")\".dependencies.android-activity]\nversion = \"0.6\"\nfeatures = [\"native-activity\"]\n\n[target.\"cfg(target_os = \\\"android\\\")\".dependencies.gpui_wgpu]\npath = \"./crates/gpui_wgpu/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_wgpu\"\n\n[target.\"cfg(target_os = \\\"android\\\")\".dependencies.gpui_parley]\nfeatures = [\"system-fonts\"]\npath = \"./crates/gpui_ce_parley/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_parley\"\ndefault-features = false\n\n[target.\"cfg(target_os = \\\"android\\\")\".dependencies.gpui_render]\nfeatures = [\"swash\"]\npath = \"./crates/gpui_render/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_render\"\n\n[target.\"cfg(target_os = \\\"android\\\")\".dependencies.ndk]\nversion = \"0.9\"\nfeatures = [\"nativewindow\"]\n\n[target.\"cfg(target_os = \\\"android\\\")\".dependencies.uuid]\nversion = \"1.1.2\"\nfeatures = [\"v4\", \"v5\", \"v7\", \"serde\"]\n",
         "dest": "cargo/vendor/gpui_ce_mobile",
         "dest-filename": "Cargo.toml"
     },
@@ -3822,131 +3737,176 @@
         "dest-filename": ".cargo-checksum.json"
     },
     {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/gpui_ce_parley/gpui_ce_parley-0.3.0.crate",
-        "sha256": "2254b91da65d1e8823708275347e88a83141dbb9cb58d3ab0736168ea4d9673c",
-        "dest": "cargo/vendor/gpui_ce_parley-0.3.0"
+        "type": "shell",
+        "commands": [
+            "cp -r --reflink=auto \"flatpak-cargo/git/gpui-ce-7315c0c/crates/gpui_ce_parley\" \"cargo/vendor/gpui_ce_parley\""
+        ]
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"2254b91da65d1e8823708275347e88a83141dbb9cb58d3ab0736168ea4d9673c\", \"files\": {}}",
-        "dest": "cargo/vendor/gpui_ce_parley-0.3.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/gpui_ce_platform/gpui_ce_platform-0.3.0.crate",
-        "sha256": "9e195209c604737d67a1d9ae56345209cd1a6d74abe45f8f3f16c31e278440b3",
-        "dest": "cargo/vendor/gpui_ce_platform-0.3.0"
+        "contents": "[package]\nname = \"gpui_ce_parley\"\nversion = \"0.4.0\"\ndescription = \"A community fork of Zed's GPU-accelerated UI framework\"\nedition = \"2024\"\npublish = true\nlicense = \"Apache-2.0\"\n\n[lints.rust.unexpected_cfgs]\nlevel = \"allow\"\n\n[lints.clippy]\ndbg_macro = \"deny\"\ntodo = \"deny\"\ndeclare_interior_mutable_const = \"deny\"\nredundant_clone = \"deny\"\ndisallowed_methods = \"deny\"\ntype_complexity = \"allow\"\nlet_underscore_future = \"allow\"\nsingle_range_in_vec_init = \"allow\"\ntoo_many_arguments = \"allow\"\nlarge_enum_variant = \"allow\"\nnonminimal_bool = \"allow\"\n\n[lints.clippy.style]\nlevel = \"allow\"\npriority = -1\n\n[features]\ndefault = [\"system-fonts\"]\nsystem-fonts = [\"fontique/system\", \"parley/system\"]\nfontconfig-dlopen = [\"fontique/fontconfig-dlopen\"]\ntest-support = [\"gpui/test-support\", \"dep:gpui_fonts\"]\n\n[dependencies]\nanyhow = \"1.0.86\"\nparking_lot = \"0.12.1\"\nunicode-segmentation = \"1.10\"\n\n[dependencies.fontique]\nfeatures = [\"std\"]\nversion = \"0.12.0\"\ndefault-features = false\n\n[dependencies.gpui]\npath = \"../gpui\"\nversion = \"0.4.0\"\npackage = \"gpui-ce\"\ndefault-features = false\n\n[dependencies.gpui_fonts]\npath = \"../gpui_ce_fonts\"\nversion = \"0.4.0\"\npackage = \"gpui-ce-fonts\"\noptional = true\n\n[dependencies.parley]\nfeatures = [\"complex-scripts\", \"std\"]\nversion = \"0.12.0\"\ndefault-features = false\n\n[dependencies.skrifa]\nfeatures = [\"std\"]\nversion = \"0.44.0\"\n\n[dev-dependencies.collections]\npath = \"crates/gpui_collections\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_collections\"\n\n[dev-dependencies.criterion]\nversion = \"0.5\"\nfeatures = [\"html_reports\"]\n\n[dev-dependencies.gpui]\nfeatures = [\"test-support\"]\npath = \"./crates/gpui/\"\nversion = \"0.4.0\"\npackage = \"gpui-ce\"\ndefault-features = false\n\n[dev-dependencies.gpui_fonts]\npath = \"../gpui_ce_fonts\"\nversion = \"0.4.0\"\npackage = \"gpui-ce-fonts\"\n\n[[bench]]\nname = \"text_pipeline\"\nharness = false\n",
+        "dest": "cargo/vendor/gpui_ce_parley",
+        "dest-filename": "Cargo.toml"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"9e195209c604737d67a1d9ae56345209cd1a6d74abe45f8f3f16c31e278440b3\", \"files\": {}}",
-        "dest": "cargo/vendor/gpui_ce_platform-0.3.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/gpui_ce_refineable/gpui_ce_refineable-0.3.0.crate",
-        "sha256": "bc760d0665a16cd3058a4076a02ed7b7422102bac4c8551ec13943599f586a98",
-        "dest": "cargo/vendor/gpui_ce_refineable-0.3.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"bc760d0665a16cd3058a4076a02ed7b7422102bac4c8551ec13943599f586a98\", \"files\": {}}",
-        "dest": "cargo/vendor/gpui_ce_refineable-0.3.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/gpui_ce_render/gpui_ce_render-0.3.0.crate",
-        "sha256": "3b326f0a39d3ca9c3e40efa3156bf4d371158e1c2281258bb6dafd97a6f321ca",
-        "dest": "cargo/vendor/gpui_ce_render-0.3.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"3b326f0a39d3ca9c3e40efa3156bf4d371158e1c2281258bb6dafd97a6f321ca\", \"files\": {}}",
-        "dest": "cargo/vendor/gpui_ce_render-0.3.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/gpui_ce_scheduler/gpui_ce_scheduler-0.3.0.crate",
-        "sha256": "09be7fb293688e06a2ea871715fbb57fdb9e17f88d8629ed53c9ee1a60e69515",
-        "dest": "cargo/vendor/gpui_ce_scheduler-0.3.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"09be7fb293688e06a2ea871715fbb57fdb9e17f88d8629ed53c9ee1a60e69515\", \"files\": {}}",
-        "dest": "cargo/vendor/gpui_ce_scheduler-0.3.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/gpui_ce_shared_string/gpui_ce_shared_string-0.3.0.crate",
-        "sha256": "5310ad372bd963a7fb527fda31bfb75e6ed86b7f44e2e076ced47d0e28d655eb",
-        "dest": "cargo/vendor/gpui_ce_shared_string-0.3.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"5310ad372bd963a7fb527fda31bfb75e6ed86b7f44e2e076ced47d0e28d655eb\", \"files\": {}}",
-        "dest": "cargo/vendor/gpui_ce_shared_string-0.3.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/gpui_ce_sum_tree/gpui_ce_sum_tree-0.3.0.crate",
-        "sha256": "56017a4f9a24251a1ef38715b1e9a415be7066410a7e6002bb3267544740736f",
-        "dest": "cargo/vendor/gpui_ce_sum_tree-0.3.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"56017a4f9a24251a1ef38715b1e9a415be7066410a7e6002bb3267544740736f\", \"files\": {}}",
-        "dest": "cargo/vendor/gpui_ce_sum_tree-0.3.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/gpui_ce_util/gpui_ce_util-0.3.0.crate",
-        "sha256": "89433e8e93ee8684fc076dab4b8fc1085ca2fadbe4f42c28311940afae61ef1d",
-        "dest": "cargo/vendor/gpui_ce_util-0.3.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"89433e8e93ee8684fc076dab4b8fc1085ca2fadbe4f42c28311940afae61ef1d\", \"files\": {}}",
-        "dest": "cargo/vendor/gpui_ce_util-0.3.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/gpui_ce_web/gpui_ce_web-0.3.0.crate",
-        "sha256": "f887b0a426caf694fcc7ef204c5bf344236b8ff6bddf354e35426506073da29c",
-        "dest": "cargo/vendor/gpui_ce_web-0.3.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"f887b0a426caf694fcc7ef204c5bf344236b8ff6bddf354e35426506073da29c\", \"files\": {}}",
-        "dest": "cargo/vendor/gpui_ce_web-0.3.0",
+        "contents": "{\"package\": null, \"files\": {}}",
+        "dest": "cargo/vendor/gpui_ce_parley",
         "dest-filename": ".cargo-checksum.json"
     },
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/gpui-ce-95c4afa/crates/gpui_ce_wgpu\" \"cargo/vendor/gpui_ce_wgpu\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/gpui-ce-7315c0c/crates/gpui_platform\" \"cargo/vendor/gpui_ce_platform\""
         ]
     },
     {
         "type": "inline",
-        "contents": "[package]\nedition = \"2024\"\nname = \"gpui_ce_wgpu\"\nversion = \"0.3.0\"\ndescription = \"gpui-ce 0.3.0 wgpu renderer, backported to wgpu 31 (temporary, for aulos)\"\nlicense = \"Apache-2.0\"\n\n[features]\nbench-support = [\"gpui/bench-support\", \"dep:image\"]\ncustom-gpu = [\"gpui/custom-gpu\"]\ndefault = []\ntest-support = [\"gpui/test-support\", \"dep:image\"]\nwgpu-surfaces = [\"gpui/wgpu-surfaces\"]\n\n[lib]\nname = \"gpui_ce_wgpu\"\npath = \"src/gpui_wgpu.rs\"\n\n[dependencies.anyhow]\nversion = \"1.0.86\"\n\n[dependencies.collections]\nversion = \"0.3.0\"\npackage = \"gpui_ce_collections\"\n\n[dependencies.etagere]\nversion = \"0.2\"\n\n[dependencies.gpui]\nversion = \"0.3.0\"\ndefault-features = false\npackage = \"gpui-ce\"\n\n[dependencies.gpui_render]\nversion = \"0.3.0\"\npackage = \"gpui_ce_render\"\n\n[dependencies.gpui_util]\nversion = \"0.3.0\"\npackage = \"gpui_ce_util\"\n\n[dependencies.image]\nversion = \"0.25.1\"\nfeatures = [\"gif\", \"webp\"]\noptional = true\ndefault-features = false\n\n[dependencies.log]\nversion = \"0.4.16\"\nfeatures = [\"kv_unstable_serde\", \"serde\"]\n\n[dependencies.parking_lot]\nversion = \"0.12.1\"\n\n[dependencies.profiling]\nversion = \"1\"\n\n[dependencies.raw-window-handle]\nversion = \"0.6\"\n\n[dependencies.smallvec]\nversion = \"1.6\"\nfeatures = [\"union\", \"const_new\"]\n\n[dependencies.wgpu]\nversion = \"31.0.1\"\n\n[dependencies.wgsl-rs]\nversion = \"=0.1.0-beta.1\"\nfeatures = [\"validation\"]\ndefault-features = false\n\n[target.\"cfg(not(target_family = \\\"wasm\\\"))\".dependencies.pollster]\nversion = \"0.4.0\"\n\n[target.\"cfg(target_family = \\\"wasm\\\")\".dependencies.js-sys]\nversion = \"0.3\"\n\n[target.\"cfg(target_family = \\\"wasm\\\")\".dependencies.wasm-bindgen]\nversion = \"0.2.120\"\n\n[target.\"cfg(target_family = \\\"wasm\\\")\".dependencies.wasm-bindgen-futures]\nversion = \"0.4\"\n\n[target.\"cfg(target_family = \\\"wasm\\\")\".dependencies.web-sys]\nversion = \"0.3\"\nfeatures = [\"HtmlCanvasElement\"]\n\n[target.\"cfg(target_family = \\\"wasm\\\")\".dependencies.wgpu]\nversion = \"31.0.1\"\nfeatures = [\"webgl\"]\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.metal]\nversion = \"0.33\"\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.objc2]\nversion = \"0.6\"\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.objc2-core-foundation]\nversion = \"=0.3.2\"\ndefault-features = false\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.objc2-core-video]\nversion = \"=0.3.2\"\nfeatures = [\"CVBuffer\", \"CVImageBuffer\", \"objc2\", \"CVPixelBuffer\", \"CVPixelBufferIOSurface\", \"CVMetalTexture\", \"CVMetalTextureCache\", \"CVReturn\", \"objc2-io-surface\", \"objc2-metal\"]\ndefault-features = false\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.objc2-io-surface]\nversion = \"0.3\"\nfeatures = [\"std\", \"objc2-core-foundation\", \"IOSurfaceRef\"]\ndefault-features = false\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.objc2-metal]\nversion = \"0.3\"\n\n[target.\"cfg(target_os = \\\"windows\\\")\".dependencies.windows]\nversion = \"0.62.2\"\nfeatures = [\"Foundation_Numerics\", \"Globalization_DateTimeFormatting\", \"Storage_Search\", \"Storage_Streams\", \"System_Threading\", \"UI_ViewManagement\", \"Wdk_System_SystemServices\", \"Win32_Foundation\", \"Win32_Globalization\", \"Win32_Graphics_Direct3D\", \"Win32_Graphics_Direct3D11\", \"Win32_Graphics_Direct3D_Fxc\", \"Win32_Graphics_Direct2D\", \"Win32_Graphics_Direct2D_Common\", \"Win32_Graphics_DirectComposition\", \"Win32_Graphics_DirectWrite\", \"Win32_Graphics_DirectManipulation\", \"Win32_Graphics_Dwm\", \"Win32_Graphics_Dxgi\", \"Win32_Graphics_Dxgi_Common\", \"Win32_Graphics_Gdi\", \"Win32_Graphics_Imaging\", \"Win32_Graphics_Hlsl\", \"Win32_Networking_WinSock\", \"Win32_Security\", \"Win32_Security_Credentials\", \"Win32_Security_Cryptography\", \"Win32_Storage_FileSystem\", \"Win32_System_Com\", \"Win32_System_Com_StructuredStorage\", \"Win32_System_Console\", \"Win32_System_Diagnostics_Debug\", \"Win32_System_DataExchange\", \"Win32_System_IO\", \"Win32_System_LibraryLoader\", \"Win32_System_Memory\", \"Win32_System_Ole\", \"Win32_System_Performance\", \"Win32_System_Pipes\", \"Win32_System_RestartManager\", \"Win32_System_SystemInformation\", \"Win32_System_SystemServices\", \"Win32_System_Threading\", \"Win32_System_Variant\", \"Win32_System_WinRT\", \"Win32_UI_Controls\", \"Win32_UI_HiDpi\", \"Win32_UI_Input_Ime\", \"Win32_UI_Input_KeyboardAndMouse\", \"Win32_UI_Input_Pointer\", \"Win32_UI_Shell\", \"Win32_UI_Shell_Common\", \"Win32_UI_Shell_PropertiesSystem\", \"Win32_UI_WindowsAndMessaging\", \"Win32_Media\", \"Data\", \"Data_Xml\", \"Data_Xml_Dom\", \"Win32_Storage_Packaging\", \"Win32_Storage_Packaging_Appx\", \"Win32_System_JobObjects\", \"UI_Notifications\", \"Win32_Foundation\", \"Win32_Graphics_Direct3D12\"]\n\n[target.\"cfg(target_os = \\\"windows\\\")\".dependencies.windows-061]\nversion = \"0.61.3\"\nfeatures = [\"Win32_Foundation\", \"Win32_Graphics_Direct3D\", \"Win32_Graphics_Direct3D11\", \"Win32_Graphics_Dxgi\", \"Win32_Graphics_Dxgi_Common\", \"Win32_Security\"]\npackage = \"windows\"\n\n[lints.clippy]\ndbg_macro = \"deny\"\ndeclare_interior_mutable_const = \"deny\"\ndisallowed_methods = \"deny\"\nlarge_enum_variant = \"allow\"\nlet_underscore_future = \"allow\"\nnonminimal_bool = \"allow\"\nredundant_clone = \"deny\"\nsingle_range_in_vec_init = \"allow\"\ntodo = \"deny\"\ntoo_many_arguments = \"allow\"\ntype_complexity = \"allow\"\n\n[lints.clippy.style]\nlevel = \"allow\"\npriority = -1\n\n[lints.rust.unexpected_cfgs]\nlevel = \"allow\"\npriority = 0\n",
+        "contents": "[package]\nname = \"gpui_ce_platform\"\nversion = \"0.4.0\"\ndescription = \"A community fork of Zed's GPU-accelerated UI framework\"\nedition = \"2024\"\npublish = true\nlicense = \"Apache-2.0\"\n\n[lints.rust.unexpected_cfgs]\nlevel = \"allow\"\n\n[lints.clippy]\ndbg_macro = \"deny\"\ntodo = \"deny\"\ndeclare_interior_mutable_const = \"deny\"\nredundant_clone = \"deny\"\ndisallowed_methods = \"deny\"\ntype_complexity = \"allow\"\nlet_underscore_future = \"allow\"\nsingle_range_in_vec_init = \"allow\"\ntoo_many_arguments = \"allow\"\nlarge_enum_variant = \"allow\"\nnonminimal_bool = \"allow\"\n\n[lints.clippy.style]\nlevel = \"allow\"\npriority = -1\n\n[lib]\npath = \"src/gpui_platform.rs\"\n\n[features]\ndefault = [\"accessibility\"]\naccessibility = [\"gpui_linux/accessibility\"]\nbench-support = [\"gpui/bench-support\", \"gpui_apple/bench-support\", \"gpui_macos/bench-support\"]\nfont-kit = [\"gpui_macos/font-kit\"]\ntest-support = [\"gpui/test-support\", \"gpui_apple/test-support\", \"gpui_macos/test-support\", \"gpui_windows/test-support\"]\nscreen-capture = [\"gpui/screen-capture\", \"gpui_macos/screen-capture\", \"gpui_windows/screen-capture\"]\nmacos-wgpu = [\"gpui_macos/wgpu\"]\nwayland = [\"gpui_linux/wayland\"]\nx11 = [\"gpui_linux/x11\"]\n\n[dependencies.gpui]\ndefault-features = false\npath = \"./crates/gpui/\"\nversion = \"0.4.0\"\npackage = \"gpui-ce\"\n\n[dev-dependencies.gpui_fonts]\npath = \"../gpui_ce_fonts\"\nversion = \"0.4.0\"\npackage = \"gpui-ce-fonts\"\n\n[dev-dependencies.image]\nfeatures = [\"png\", \"gif\", \"webp\"]\nversion = \"0.25\"\ndefault-features = false\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.gpui_apple]\npath = \"./crates/gpui_apple/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_apple\"\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.gpui_macos]\npath = \"./crates/gpui_macos/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_macos\"\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dev-dependencies.gpui]\nfeatures = [\"test-support\"]\npath = \"./crates/gpui/\"\nversion = \"0.4.0\"\npackage = \"gpui-ce\"\ndefault-features = false\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dev-dependencies.gpui_apple]\nfeatures = [\"test-support\"]\npath = \"./crates/gpui_apple/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_apple\"\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dev-dependencies.gpui_macos]\nfeatures = [\"test-support\"]\npath = \"./crates/gpui_macos/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_macos\"\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\", target_os = \\\"windows\\\"))\".dev-dependencies.gpui]\nfeatures = [\"test-support\"]\npath = \"./crates/gpui/\"\nversion = \"0.4.0\"\npackage = \"gpui-ce\"\ndefault-features = false\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\", target_os = \\\"windows\\\"))\".dev-dependencies.gpui_wgpu]\nfeatures = [\"test-support\"]\npath = \"./crates/gpui_wgpu/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_wgpu\"\n\n[target.\"cfg(target_os = \\\"windows\\\")\".dependencies.gpui_windows]\npath = \"./crates/gpui_windows/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_windows\"\n\n[target.\"cfg(target_os = \\\"windows\\\")\".dependencies.gpui]\nfeatures = [\"windows-manifest\"]\npath = \"./crates/gpui/\"\nversion = \"0.4.0\"\npackage = \"gpui-ce\"\ndefault-features = false\n\n[target.\"cfg(any(target_os = \\\"linux\\\", target_os = \\\"freebsd\\\"))\".dependencies.gpui_linux]\npath = \"./crates/gpui_linux/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_linux\"\ndefault-features = false\n\n[target.\"cfg(target_os = \\\"android\\\")\".dependencies.gpui_mobile]\npath = \"./crates/gpui_ce_mobile/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_mobile\"\n\n[target.\"cfg(target_family = \\\"wasm\\\")\".dependencies]\nconsole_error_panic_hook = \"0.1.7\"\n\n[target.\"cfg(target_family = \\\"wasm\\\")\".dependencies.gpui_web]\npath = \"../gpui_web\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_web\"\ndefault-features = false\n\n[[test]]\nname = \"parley_render\"\npath = \"tests/parley_render.rs\"\nharness = false\n",
+        "dest": "cargo/vendor/gpui_ce_platform",
+        "dest-filename": "Cargo.toml"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": null, \"files\": {}}",
+        "dest": "cargo/vendor/gpui_ce_platform",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "shell",
+        "commands": [
+            "cp -r --reflink=auto \"flatpak-cargo/git/gpui-ce-7315c0c/crates/gpui_refineable\" \"cargo/vendor/gpui_ce_refineable\""
+        ]
+    },
+    {
+        "type": "inline",
+        "contents": "[package]\nname = \"gpui_ce_refineable\"\nversion = \"0.4.0\"\nedition = \"2024\"\nlicense = \"Apache-2.0\"\npublish = true\ndescription = \"Refineable trait + cascade for gpui-ce (vendored from Zed).\"\n\n[lib]\nname = \"refineable\"\npath = \"src/refineable.rs\"\ndoctest = false\n\n[lints.rust.unexpected_cfgs]\nlevel = \"allow\"\n\n[lints.clippy]\ndbg_macro = \"deny\"\ntodo = \"deny\"\ndeclare_interior_mutable_const = \"deny\"\nredundant_clone = \"deny\"\ndisallowed_methods = \"deny\"\ntype_complexity = \"allow\"\nlet_underscore_future = \"allow\"\nsingle_range_in_vec_init = \"allow\"\ntoo_many_arguments = \"allow\"\nlarge_enum_variant = \"allow\"\nnonminimal_bool = \"allow\"\n\n[lints.clippy.style]\nlevel = \"allow\"\npriority = -1\n\n[dependencies.derive_refineable]\npackage = \"gpui_ce_derive_refineable\"\nversion = \"0.4.0\"\npath = \"../gpui_derive_refineable\"\n",
+        "dest": "cargo/vendor/gpui_ce_refineable",
+        "dest-filename": "Cargo.toml"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": null, \"files\": {}}",
+        "dest": "cargo/vendor/gpui_ce_refineable",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "shell",
+        "commands": [
+            "cp -r --reflink=auto \"flatpak-cargo/git/gpui-ce-7315c0c/crates/gpui_render\" \"cargo/vendor/gpui_ce_render\""
+        ]
+    },
+    {
+        "type": "inline",
+        "contents": "[package]\nname = \"gpui_ce_render\"\nversion = \"0.4.0\"\ndescription = \"A community fork of Zed's GPU-accelerated UI framework\"\nedition = \"2024\"\npublish = true\nlicense = \"Apache-2.0\"\n\n[lints.rust.unexpected_cfgs]\nlevel = \"allow\"\n\n[lints.clippy]\ndbg_macro = \"deny\"\ntodo = \"deny\"\ndeclare_interior_mutable_const = \"deny\"\nredundant_clone = \"deny\"\ndisallowed_methods = \"deny\"\ntype_complexity = \"allow\"\nlet_underscore_future = \"allow\"\nsingle_range_in_vec_init = \"allow\"\ntoo_many_arguments = \"allow\"\nlarge_enum_variant = \"allow\"\nnonminimal_bool = \"allow\"\n\n[lints.clippy.style]\nlevel = \"allow\"\npriority = -1\n\n[lib]\npath = \"src/gpui_render.rs\"\n\n[features]\ndefault = []\nswash = [\"dep:anyhow\", \"dep:skrifa\", \"dep:swash\", \"dep:thiserror\"]\n\n[dependencies.anyhow]\noptional = true\nversion = \"1.0.86\"\n\n[dependencies.skrifa]\noptional = true\nfeatures = [\"std\"]\nversion = \"0.44.0\"\n\n[dependencies.swash]\noptional = true\nversion = \"0.2.6\"\n\n[dependencies.thiserror]\noptional = true\nversion = \"2.0.12\"\n\n[dependencies.gpui]\npath = \"../gpui\"\nversion = \"0.4.0\"\npackage = \"gpui-ce\"\ndefault-features = false\n\n[dependencies.smallvec]\nversion = \"1.6\"\nfeatures = [\"union\", \"const_new\"]\n\n[dependencies.wgsl-rs]\nversion = \"0.1.0-beta.6\"\ndefault-features = false\nfeatures = [\"validation\"]\n\n[target.\"cfg(windows)\".build-dependencies.windows]\nversion = \"0.62.2\"\nfeatures = [\"Foundation_Numerics\", \"Globalization_DateTimeFormatting\", \"Storage_Search\", \"Storage_Streams\", \"System_Threading\", \"UI_ViewManagement\", \"Wdk_System_SystemServices\", \"Win32_Foundation\", \"Win32_Globalization\", \"Win32_Graphics_Direct3D\", \"Win32_Graphics_Direct3D11\", \"Win32_Graphics_Direct3D_Fxc\", \"Win32_Graphics_Direct2D\", \"Win32_Graphics_Direct2D_Common\", \"Win32_Graphics_DirectComposition\", \"Win32_Graphics_DirectWrite\", \"Win32_Graphics_DirectManipulation\", \"Win32_Graphics_Dwm\", \"Win32_Graphics_Dxgi\", \"Win32_Graphics_Dxgi_Common\", \"Win32_Graphics_Gdi\", \"Win32_Graphics_Imaging\", \"Win32_Graphics_Hlsl\", \"Win32_Networking_WinSock\", \"Win32_Security\", \"Win32_Security_Credentials\", \"Win32_Security_Cryptography\", \"Win32_Storage_FileSystem\", \"Win32_System_Com\", \"Win32_System_Com_StructuredStorage\", \"Win32_System_Console\", \"Win32_System_Diagnostics_Debug\", \"Win32_System_DataExchange\", \"Win32_System_IO\", \"Win32_System_LibraryLoader\", \"Win32_System_Memory\", \"Win32_System_Ole\", \"Win32_System_Performance\", \"Win32_System_Pipes\", \"Win32_System_RestartManager\", \"Win32_System_SystemInformation\", \"Win32_System_SystemServices\", \"Win32_System_Threading\", \"Win32_System_Variant\", \"Win32_System_WinRT\", \"Win32_UI_Controls\", \"Win32_UI_HiDpi\", \"Win32_UI_Input_Ime\", \"Win32_UI_Input_KeyboardAndMouse\", \"Win32_UI_Input_Pointer\", \"Win32_UI_Shell\", \"Win32_UI_Shell_Common\", \"Win32_UI_Shell_PropertiesSystem\", \"Win32_UI_WindowsAndMessaging\", \"Win32_Media\", \"Data\", \"Data_Xml\", \"Data_Xml_Dom\", \"Win32_Storage_Packaging\", \"Win32_Storage_Packaging_Appx\", \"Win32_System_JobObjects\", \"UI_Notifications\"]\n\n[build-dependencies.naga]\nversion = \"29.0.4\"\nfeatures = [\"glsl-out\", \"hlsl-out\", \"msl-out\", \"wgsl-in\"]\n\n[build-dependencies.naga-old]\npackage = \"naga\"\nversion = \"24.0.0\"\nfeatures = [\"hlsl-out\", \"wgsl-in\"]\n\n[build-dependencies.gpui]\npath = \"../gpui\"\nversion = \"0.4.0\"\npackage = \"gpui-ce\"\ndefault-features = false\n\n[build-dependencies.wgsl-rs]\nversion = \"0.1.0-beta.6\"\ndefault-features = false\nfeatures = [\"validation\"]\n\n[dev-dependencies]\nunicode-segmentation = \"1.10\"\n\n[dev-dependencies.criterion]\nversion = \"0.5\"\nfeatures = [\"html_reports\"]\n\n[dev-dependencies.gpui]\nfeatures = [\"test-support\"]\npath = \"./crates/gpui/\"\nversion = \"0.4.0\"\npackage = \"gpui-ce\"\ndefault-features = false\n\n[dev-dependencies.gpui_parley]\nfeatures = [\"test-support\"]\npath = \"./crates/gpui_ce_parley/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_parley\"\ndefault-features = false\n\n[dev-dependencies.gpui_fonts]\npath = \"../gpui_ce_fonts\"\nversion = \"0.4.0\"\npackage = \"gpui-ce-fonts\"\n\n[dev-dependencies.naga]\nversion = \"29.0.4\"\nfeatures = [\"wgsl-in\"]\n\n[[bench]]\nname = \"glyph_rasterization\"\nharness = false\nrequired-features = [\"swash\"]\n",
+        "dest": "cargo/vendor/gpui_ce_render",
+        "dest-filename": "Cargo.toml"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": null, \"files\": {}}",
+        "dest": "cargo/vendor/gpui_ce_render",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "shell",
+        "commands": [
+            "cp -r --reflink=auto \"flatpak-cargo/git/gpui-ce-7315c0c/crates/gpui_scheduler\" \"cargo/vendor/gpui_ce_scheduler\""
+        ]
+    },
+    {
+        "type": "inline",
+        "contents": "[package]\nname = \"gpui_ce_scheduler\"\nversion = \"0.4.0\"\nedition = \"2024\"\nlicense = \"Apache-2.0\"\npublish = true\ndescription = \"Async task scheduler/executor for gpui-ce (vendored from Zed).\"\n\n[lib]\nname = \"scheduler\"\npath = \"src/scheduler.rs\"\ndoctest = false\n\n[lints.rust.unexpected_cfgs]\nlevel = \"allow\"\n\n[lints.clippy]\ndbg_macro = \"deny\"\ntodo = \"deny\"\ndeclare_interior_mutable_const = \"deny\"\nredundant_clone = \"deny\"\ndisallowed_methods = \"deny\"\ntype_complexity = \"allow\"\nlet_underscore_future = \"allow\"\nsingle_range_in_vec_init = \"allow\"\ntoo_many_arguments = \"allow\"\nlarge_enum_variant = \"allow\"\nnonminimal_bool = \"allow\"\n\n[lints.clippy.style]\nlevel = \"allow\"\npriority = -1\n\n[features]\ntest-support = []\nwasm-threads = [\"dep:wasm_thread\", \"flume/spin\"]\n\n[dependencies]\nasync-task = \"4.7\"\nbacktrace = \"0.3\"\nflume = \"0.11\"\nfutures = \"0.3.32\"\nparking_lot = \"0.12.1\"\nrand = \"0.9.4\"\nweb-time = \"1.1.0\"\n\n[dependencies.jiff]\nversion = \"1.0\"\nfeatures = [\"serde\"]\n\n[target.\"cfg(target_family = \\\"wasm\\\")\".dependencies.wasm_thread]\ngit = \"https://github.com/zed-industries/wasm_thread\"\nrev = \"0cf96c7708dfb97ccf3da50347e25edcf75d6937\"\nversion = \"0.3\"\nfeatures = [\"es_modules\"]\noptional = true\n",
+        "dest": "cargo/vendor/gpui_ce_scheduler",
+        "dest-filename": "Cargo.toml"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": null, \"files\": {}}",
+        "dest": "cargo/vendor/gpui_ce_scheduler",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "shell",
+        "commands": [
+            "cp -r --reflink=auto \"flatpak-cargo/git/gpui-ce-7315c0c/crates/gpui_shared_string\" \"cargo/vendor/gpui_ce_shared_string\""
+        ]
+    },
+    {
+        "type": "inline",
+        "contents": "[package]\nname = \"gpui_ce_shared_string\"\nversion = \"0.4.0\"\ndescription = \"Shared immutable string types for GPUI CE\"\npublish = true\nedition = \"2024\"\nlicense = \"Apache-2.0\"\n\n[lib]\npath = \"gpui_shared_string.rs\"\n\n[dependencies]\nsmol_str = \"0.3.6\"\n\n[dependencies.schemars]\nversion = \"1.0\"\nfeatures = [\"indexmap2\"]\n\n[dependencies.serde]\nversion = \"1.0.221\"\nfeatures = [\"derive\", \"rc\"]\n\n[lints.rust.unexpected_cfgs]\nlevel = \"allow\"\n\n[lints.clippy]\ndbg_macro = \"deny\"\ntodo = \"deny\"\ndeclare_interior_mutable_const = \"deny\"\nredundant_clone = \"deny\"\ndisallowed_methods = \"deny\"\ntype_complexity = \"allow\"\nlet_underscore_future = \"allow\"\nsingle_range_in_vec_init = \"allow\"\ntoo_many_arguments = \"allow\"\nlarge_enum_variant = \"allow\"\nnonminimal_bool = \"allow\"\n\n[lints.clippy.style]\nlevel = \"allow\"\npriority = -1\n",
+        "dest": "cargo/vendor/gpui_ce_shared_string",
+        "dest-filename": "Cargo.toml"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": null, \"files\": {}}",
+        "dest": "cargo/vendor/gpui_ce_shared_string",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "shell",
+        "commands": [
+            "cp -r --reflink=auto \"flatpak-cargo/git/gpui-ce-7315c0c/crates/gpui_sum_tree\" \"cargo/vendor/gpui_ce_sum_tree\""
+        ]
+    },
+    {
+        "type": "inline",
+        "contents": "[package]\nname = \"gpui_ce_sum_tree\"\nversion = \"0.4.0\"\nedition = \"2024\"\nlicense = \"Apache-2.0\"\ndescription = \"Copy-on-write B+ tree with monoidal summaries for gpui-ce (vendored from Zed).\"\npublish = true\n\n[package.metadata.cargo-shear]\nignored = [\"tracing\"]\n\n[lib]\nname = \"sum_tree\"\npath = \"src/sum_tree.rs\"\ndoctest = false\n\n[lints.rust.unexpected_cfgs]\nlevel = \"allow\"\n\n[lints.clippy]\ndbg_macro = \"deny\"\ntodo = \"deny\"\ndeclare_interior_mutable_const = \"deny\"\nredundant_clone = \"deny\"\ndisallowed_methods = \"deny\"\ntype_complexity = \"allow\"\nlet_underscore_future = \"allow\"\nsingle_range_in_vec_init = \"allow\"\ntoo_many_arguments = \"allow\"\nlarge_enum_variant = \"allow\"\nnonminimal_bool = \"allow\"\n\n[lints.clippy.style]\nlevel = \"allow\"\npriority = -1\n\n[dependencies]\nheapless = \"0.9.2\"\nrayon = \"1.11.0\"\nlog = \"0.4.29\"\n\n[dependencies.tracing]\nversion = \"0.1.43\"\nfeatures = [\"attributes\"]\n\n[dependencies.proptest]\nversion = \"1.0\"\nfeatures = [\"attr-macro\"]\noptional = true\n\n[dev-dependencies]\nrand = \"0.9\"\n\n[dev-dependencies.proptest]\nversion = \"1.0\"\nfeatures = [\"attr-macro\"]\n\n[features]\ntest-support = [\"proptest\"]\n",
+        "dest": "cargo/vendor/gpui_ce_sum_tree",
+        "dest-filename": "Cargo.toml"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": null, \"files\": {}}",
+        "dest": "cargo/vendor/gpui_ce_sum_tree",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "shell",
+        "commands": [
+            "cp -r --reflink=auto \"flatpak-cargo/git/gpui-ce-7315c0c/crates/gpui_ce_util\" \"cargo/vendor/gpui_ce_util\""
+        ]
+    },
+    {
+        "type": "inline",
+        "contents": "[package]\nname = \"gpui_ce_util\"\nversion = \"0.4.0\"\nedition = \"2024\"\nlicense = \"Apache-2.0\"\npublish = true\ndescription = \"Utility structs and functions used by gpui-ce (vendored from Zed's gpui_util).\"\nrepository = \"https://github.com/gpui-ce/gpui-ce\"\n\n[lib]\nname = \"gpui_util\"\npath = \"src/lib.rs\"\n\n[lints.rust.unexpected_cfgs]\nlevel = \"allow\"\n\n[lints.clippy]\ndbg_macro = \"deny\"\ntodo = \"deny\"\ndeclare_interior_mutable_const = \"deny\"\nredundant_clone = \"deny\"\ndisallowed_methods = \"deny\"\ntype_complexity = \"allow\"\nlet_underscore_future = \"allow\"\nsingle_range_in_vec_init = \"allow\"\ntoo_many_arguments = \"allow\"\nlarge_enum_variant = \"allow\"\nnonminimal_bool = \"allow\"\n\n[lints.clippy.style]\nlevel = \"allow\"\npriority = -1\n\n[dependencies]\nanyhow = \"1.0.86\"\n\n[dependencies.log]\nversion = \"0.4.16\"\nfeatures = [\"kv_unstable_serde\", \"serde\"]\n\n[target.\"cfg(target_os = \\\"windows\\\")\".dependencies]\nwhich = \"6.0.0\"\n",
+        "dest": "cargo/vendor/gpui_ce_util",
+        "dest-filename": "Cargo.toml"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": null, \"files\": {}}",
+        "dest": "cargo/vendor/gpui_ce_util",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "shell",
+        "commands": [
+            "cp -r --reflink=auto \"flatpak-cargo/git/gpui-ce-7315c0c/crates/gpui_web\" \"cargo/vendor/gpui_ce_web\""
+        ]
+    },
+    {
+        "type": "inline",
+        "contents": "[package]\nname = \"gpui_ce_web\"\nversion = \"0.4.0\"\ndescription = \"A community fork of Zed's GPU-accelerated UI framework\"\npublish = true\nedition = \"2024\"\nlicense = \"Apache-2.0\"\nautoexamples = false\n\n[package.metadata.cargo-shear]\nignored = [\"scheduler\"]\n\n[lints.rust.unexpected_cfgs]\nlevel = \"allow\"\n\n[lints.clippy]\ndbg_macro = \"deny\"\ntodo = \"deny\"\ndeclare_interior_mutable_const = \"deny\"\nredundant_clone = \"deny\"\ndisallowed_methods = \"deny\"\ntype_complexity = \"allow\"\nlet_underscore_future = \"allow\"\nsingle_range_in_vec_init = \"allow\"\ntoo_many_arguments = \"allow\"\nlarge_enum_variant = \"allow\"\nnonminimal_bool = \"allow\"\n\n[lints.clippy.style]\nlevel = \"allow\"\npriority = -1\n\n[features]\ndefault = [\"multithreaded\"]\nmultithreaded = [\"dep:wasm_thread\", \"scheduler/wasm-threads\"]\n\n[lib]\npath = \"src/gpui_web.rs\"\n\n[target.\"cfg(target_family = \\\"wasm\\\")\".dependencies]\nhttp = \"1.3\"\nanyhow = \"1.0.86\"\nfutures = \"0.3.32\"\nwasm-bindgen = \"0.2.120\"\nwasm-bindgen-futures = \"0.4\"\nweb-time = \"1.1.0\"\nconsole_error_panic_hook = \"0.1.7\"\njs-sys = \"0.3\"\nraw-window-handle = \"0.6\"\n\n[target.\"cfg(target_family = \\\"wasm\\\")\".dependencies.gpui]\npath = \"./crates/gpui/\"\nversion = \"0.4.0\"\npackage = \"gpui-ce\"\ndefault-features = false\n\n[target.\"cfg(target_family = \\\"wasm\\\")\".dependencies.gpui_render]\nfeatures = [\"swash\"]\npath = \"./crates/gpui_render/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_render\"\n\n[target.\"cfg(target_family = \\\"wasm\\\")\".dependencies.gpui_parley]\npath = \"./crates/gpui_ce_parley/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_parley\"\ndefault-features = false\n\n[target.\"cfg(target_family = \\\"wasm\\\")\".dependencies.scheduler]\npath = \"crates/gpui_scheduler\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_scheduler\"\n\n[target.\"cfg(target_family = \\\"wasm\\\")\".dependencies.parking_lot]\nfeatures = [\"nightly\"]\nversion = \"0.12.1\"\n\n[target.\"cfg(target_family = \\\"wasm\\\")\".dependencies.gpui_wgpu]\npath = \"./crates/gpui_wgpu/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_wgpu\"\n\n[target.\"cfg(target_family = \\\"wasm\\\")\".dependencies.log]\nversion = \"0.4.16\"\nfeatures = [\"kv_unstable_serde\", \"serde\"]\n\n[target.\"cfg(target_family = \\\"wasm\\\")\".dependencies.uuid]\nversion = \"1.1.2\"\nfeatures = [\"v4\", \"v5\", \"v7\", \"serde\"]\n\n[target.\"cfg(target_family = \\\"wasm\\\")\".dependencies.wasm_thread]\nversion = \"0.3.3\"\nfeatures = [\"es_modules\"]\noptional = true\n\n[target.\"cfg(target_family = \\\"wasm\\\")\".dependencies.web-sys]\nversion = \"0.3\"\nfeatures = [\"console\", \"Blob\", \"Clipboard\", \"ClipboardEvent\", \"ClipboardItem\", \"CompositionEvent\", \"CssStyleDeclaration\", \"DataTransfer\", \"DataTransferItem\", \"DataTransferItemList\", \"Document\", \"DomRect\", \"DragEvent\", \"Element\", \"EventTarget\", \"File\", \"HtmlCanvasElement\", \"HtmlElement\", \"HtmlTextAreaElement\", \"IdleDeadline\", \"IdleRequestOptions\", \"InputEvent\", \"KeyboardEvent\", \"Location\", \"MediaQueryList\", \"MediaQueryListEvent\", \"MouseEvent\", \"Navigator\", \"PointerEvent\", \"ReadableStream\", \"ReadableStreamDefaultReader\", \"ReadableStreamReadResult\", \"ResizeObserver\", \"ResizeObserverBoxOptions\", \"ResizeObserverEntry\", \"ResizeObserverSize\", \"ResizeObserverOptions\", \"Screen\", \"Storage\", \"VisualViewport\", \"Headers\", \"Request\", \"RequestCredentials\", \"RequestInit\", \"RequestRedirect\", \"Response\", \"WheelEvent\", \"Window\"]\n",
+        "dest": "cargo/vendor/gpui_ce_web",
+        "dest-filename": "Cargo.toml"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": null, \"files\": {}}",
+        "dest": "cargo/vendor/gpui_ce_web",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "shell",
+        "commands": [
+            "cp -r --reflink=auto \"flatpak-cargo/git/gpui-ce-7315c0c/crates/gpui_wgpu\" \"cargo/vendor/gpui_ce_wgpu\""
+        ]
+    },
+    {
+        "type": "inline",
+        "contents": "[package]\nname = \"gpui_ce_wgpu\"\nversion = \"0.4.0\"\ndescription = \"A community fork of Zed's GPU-accelerated UI framework\"\nedition = \"2024\"\npublish = true\nlicense = \"Apache-2.0\"\n\n[lints.rust.unexpected_cfgs]\nlevel = \"allow\"\n\n[lints.clippy]\ndbg_macro = \"deny\"\ntodo = \"deny\"\ndeclare_interior_mutable_const = \"deny\"\nredundant_clone = \"deny\"\ndisallowed_methods = \"deny\"\ntype_complexity = \"allow\"\nlet_underscore_future = \"allow\"\nsingle_range_in_vec_init = \"allow\"\ntoo_many_arguments = \"allow\"\nlarge_enum_variant = \"allow\"\nnonminimal_bool = \"allow\"\n\n[lints.clippy.style]\nlevel = \"allow\"\npriority = -1\n\n[lib]\npath = \"src/gpui_wgpu.rs\"\n\n[features]\ndefault = []\ntest-support = [\"gpui/test-support\", \"dep:image\"]\ncustom-gpu = [\"gpui/custom-gpu\"]\nwgpu-surfaces = [\"gpui/wgpu-surfaces\"]\n\n[dependencies]\nanyhow = \"1.0.86\"\netagere = \"0.2\"\nparking_lot = \"0.12.1\"\nprofiling = \"1\"\nraw-window-handle = \"0.6\"\nwgpu = \"31.0.1\"\n\n[dependencies.gpui]\npath = \"../gpui\"\nversion = \"0.4.0\"\npackage = \"gpui-ce\"\ndefault-features = false\n\n[dependencies.gpui_render]\npath = \"./crates/gpui_render/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_render\"\n\n[dependencies.collections]\npath = \"crates/gpui_collections\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_collections\"\n\n[dependencies.image]\noptional = true\nversion = \"0.25\"\ndefault-features = false\nfeatures = [\"gif\", \"webp\"]\n\n[dependencies.log]\nversion = \"0.4.16\"\nfeatures = [\"kv_unstable_serde\", \"serde\"]\n\n[dependencies.smallvec]\nversion = \"1.6\"\nfeatures = [\"union\", \"const_new\"]\n\n[dependencies.gpui_util]\npath = \"crates/gpui_ce_util\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_util\"\n\n[dependencies.wgsl-rs]\nversion = \"0.1.0-beta.6\"\ndefault-features = false\nfeatures = [\"validation\"]\n\n[target.\"cfg(not(target_family = \\\"wasm\\\"))\".dependencies]\npollster = \"0.4.0\"\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies]\ncore-foundation = \"=0.10.0\"\nmetal = \"0.33\"\nobjc2 = \"0.6\"\nobjc2-metal = \"0.3\"\n\n[target.\"cfg(target_os = \\\"macos\\\")\".dependencies.core-video]\nversion = \"0.5.2\"\nfeatures = [\"metal\"]\n\n[target.\"cfg(target_os = \\\"windows\\\")\".dependencies.windows]\nfeatures = [\"Win32_Foundation\", \"Win32_Graphics_Direct3D12\", \"Foundation_Numerics\", \"Globalization_DateTimeFormatting\", \"Storage_Search\", \"Storage_Streams\", \"System_Threading\", \"UI_ViewManagement\", \"Wdk_System_SystemServices\", \"Win32_Foundation\", \"Win32_Globalization\", \"Win32_Graphics_Direct3D\", \"Win32_Graphics_Direct3D11\", \"Win32_Graphics_Direct3D_Fxc\", \"Win32_Graphics_Direct2D\", \"Win32_Graphics_Direct2D_Common\", \"Win32_Graphics_DirectComposition\", \"Win32_Graphics_DirectWrite\", \"Win32_Graphics_DirectManipulation\", \"Win32_Graphics_Dwm\", \"Win32_Graphics_Dxgi\", \"Win32_Graphics_Dxgi_Common\", \"Win32_Graphics_Gdi\", \"Win32_Graphics_Imaging\", \"Win32_Graphics_Hlsl\", \"Win32_Networking_WinSock\", \"Win32_Security\", \"Win32_Security_Credentials\", \"Win32_Security_Cryptography\", \"Win32_Storage_FileSystem\", \"Win32_System_Com\", \"Win32_System_Com_StructuredStorage\", \"Win32_System_Console\", \"Win32_System_Diagnostics_Debug\", \"Win32_System_DataExchange\", \"Win32_System_IO\", \"Win32_System_LibraryLoader\", \"Win32_System_Memory\", \"Win32_System_Ole\", \"Win32_System_Performance\", \"Win32_System_Pipes\", \"Win32_System_RestartManager\", \"Win32_System_SystemInformation\", \"Win32_System_SystemServices\", \"Win32_System_Threading\", \"Win32_System_Variant\", \"Win32_System_WinRT\", \"Win32_UI_Controls\", \"Win32_UI_HiDpi\", \"Win32_UI_Input_Ime\", \"Win32_UI_Input_KeyboardAndMouse\", \"Win32_UI_Input_Pointer\", \"Win32_UI_Shell\", \"Win32_UI_Shell_Common\", \"Win32_UI_Shell_PropertiesSystem\", \"Win32_UI_WindowsAndMessaging\", \"Win32_Media\", \"Data\", \"Data_Xml\", \"Data_Xml_Dom\", \"Win32_Storage_Packaging\", \"Win32_Storage_Packaging_Appx\", \"Win32_System_JobObjects\", \"UI_Notifications\"]\nversion = \"0.62.2\"\n\n[target.\"cfg(target_os = \\\"windows\\\")\".dependencies.windows-061]\nfeatures = [\"Win32_Foundation\", \"Win32_Graphics_Direct3D\", \"Win32_Graphics_Direct3D11\", \"Win32_Graphics_Dxgi\", \"Win32_Graphics_Dxgi_Common\", \"Win32_Security\"]\npackage = \"windows\"\nversion = \"0.61.3\"\n\n[target.\"cfg(target_family = \\\"wasm\\\")\".dependencies]\nwasm-bindgen = \"0.2.120\"\nwasm-bindgen-futures = \"0.4\"\njs-sys = \"0.3\"\n\n[target.\"cfg(target_family = \\\"wasm\\\")\".dependencies.wgpu]\nfeatures = [\"webgl\"]\nversion = \"31.0.1\"\n\n[target.\"cfg(target_family = \\\"wasm\\\")\".dependencies.web-sys]\nversion = \"0.3\"\nfeatures = [\"HtmlCanvasElement\"]\n\n[target.\"cfg(target_os = \\\"linux\\\")\".dev-dependencies]\nwayland-client = \"0.31.11\"\n\n[target.\"cfg(target_os = \\\"linux\\\")\".dev-dependencies.wayland-backend]\nversion = \"0.3.15\"\nfeatures = [\"client_system\", \"dlopen\", \"rwh_06\"]\n\n[target.\"cfg(target_os = \\\"linux\\\")\".dev-dependencies.wayland-protocols]\nversion = \"0.32.9\"\nfeatures = [\"client\"]\n\n[dev-dependencies]\nenv_logger = \"0.11\"\n\n[dev-dependencies.bytemuck]\nversion = \"1\"\nfeatures = [\"derive\"]\n\n[dev-dependencies.criterion]\nversion = \"0.5\"\nfeatures = [\"html_reports\"]\n\n[dev-dependencies.gpui_platform]\nfeatures = [\"wayland\", \"x11\", \"test-support\"]\npath = \"./crates/gpui_platform/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_platform\"\n\n[dev-dependencies.naga]\nversion = \"29.0.4\"\nfeatures = [\"wgsl-in\"]\n\n[[example]]\nname = \"custom_gpu\"\nrequired-features = [\"custom-gpu\"]\n\n[[bench]]\nname = \"renderer\"\nharness = false\nrequired-features = [\"test-support\"]\n",
         "dest": "cargo/vendor/gpui_ce_wgpu",
         "dest-filename": "Cargo.toml"
     },
@@ -3957,16 +3917,21 @@
         "dest-filename": ".cargo-checksum.json"
     },
     {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/gpui_ce_windows/gpui_ce_windows-0.3.0.crate",
-        "sha256": "2bd1d66220d98bb604541c74c4922ca27576008d03e6266b241d91bc0e17e6f0",
-        "dest": "cargo/vendor/gpui_ce_windows-0.3.0"
+        "type": "shell",
+        "commands": [
+            "cp -r --reflink=auto \"flatpak-cargo/git/gpui-ce-7315c0c/crates/gpui_windows\" \"cargo/vendor/gpui_ce_windows\""
+        ]
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"2bd1d66220d98bb604541c74c4922ca27576008d03e6266b241d91bc0e17e6f0\", \"files\": {}}",
-        "dest": "cargo/vendor/gpui_ce_windows-0.3.0",
+        "contents": "[package]\nname = \"gpui_ce_windows\"\nversion = \"0.4.0\"\ndescription = \"A community fork of Zed's GPU-accelerated UI framework\"\nedition = \"2024\"\npublish = true\nlicense = \"Apache-2.0\"\n\n[lints.rust.unexpected_cfgs]\nlevel = \"allow\"\n\n[lints.clippy]\ndbg_macro = \"deny\"\ntodo = \"deny\"\ndeclare_interior_mutable_const = \"deny\"\nredundant_clone = \"deny\"\ndisallowed_methods = \"deny\"\ntype_complexity = \"allow\"\nlet_underscore_future = \"allow\"\nsingle_range_in_vec_init = \"allow\"\ntoo_many_arguments = \"allow\"\nlarge_enum_variant = \"allow\"\nnonminimal_bool = \"allow\"\n\n[lints.clippy.style]\nlevel = \"allow\"\npriority = -1\n\n[lib]\npath = \"src/gpui_windows.rs\"\n\n[features]\ndefault = [\"gpui/default\"]\ntest-support = [\"gpui/test-support\", \"dep:gpui_fonts\"]\nscreen-capture = [\"gpui/screen-capture\"]\n\n[dependencies.gpui]\npath = \"../gpui\"\nversion = \"0.4.0\"\npackage = \"gpui-ce\"\ndefault-features = false\n\n[dependencies.gpui_render]\npath = \"./crates/gpui_render/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_render\"\n\n[dependencies.wgsl-rs]\nversion = \"0.1.0-beta.6\"\ndefault-features = false\nfeatures = [\"validation\"]\n\n[target.\"cfg(target_os = \\\"windows\\\")\".dependencies]\naccesskit_windows = \"0.33.1\"\nanyhow = \"1.0.86\"\ndunce = \"1.0\"\netagere = \"0.2\"\nfutures = \"0.3.32\"\nitertools = \"0.14.0\"\nparking_lot = \"0.12.1\"\nrand = \"0.9.4\"\nraw-window-handle = \"0.6\"\nthiserror = \"2.0.12\"\nwindows-core = \"0.62.2\"\nwindows-numerics = \"0.3\"\nwindows-registry = \"0.6.1\"\n\n[target.\"cfg(target_os = \\\"windows\\\")\".dependencies.accesskit]\nversion = \"0.24.0\"\nfeatures = [\"enumn\"]\n\n[target.\"cfg(target_os = \\\"windows\\\")\".dependencies.collections]\npath = \"crates/gpui_collections\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_collections\"\n\n[target.\"cfg(target_os = \\\"windows\\\")\".dependencies.gpui_fonts]\npath = \"../gpui_ce_fonts\"\nversion = \"0.4.0\"\npackage = \"gpui-ce-fonts\"\noptional = true\n\n[target.\"cfg(target_os = \\\"windows\\\")\".dependencies.gpui_util]\npath = \"crates/gpui_ce_util\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_util\"\n\n[target.\"cfg(target_os = \\\"windows\\\")\".dependencies.gpui_parley]\nfeatures = [\"system-fonts\"]\npath = \"./crates/gpui_ce_parley/\"\nversion = \"0.4.0\"\npackage = \"gpui_ce_parley\"\ndefault-features = false\n\n[target.\"cfg(target_os = \\\"windows\\\")\".dependencies.image]\nversion = \"0.25\"\ndefault-features = false\nfeatures = [\"gif\", \"webp\"]\n\n[target.\"cfg(target_os = \\\"windows\\\")\".dependencies.log]\nversion = \"0.4.16\"\nfeatures = [\"kv_unstable_serde\", \"serde\"]\n\n[target.\"cfg(target_os = \\\"windows\\\")\".dependencies.smallvec]\nversion = \"1.6\"\nfeatures = [\"union\", \"const_new\"]\n\n[target.\"cfg(target_os = \\\"windows\\\")\".dependencies.uuid]\nversion = \"1.1.2\"\nfeatures = [\"v4\", \"v5\", \"v7\", \"serde\"]\n\n[target.\"cfg(target_os = \\\"windows\\\")\".dependencies.windows]\nversion = \"0.62.2\"\nfeatures = [\"Foundation_Numerics\", \"Globalization_DateTimeFormatting\", \"Storage_Search\", \"Storage_Streams\", \"System_Threading\", \"UI_ViewManagement\", \"Wdk_System_SystemServices\", \"Win32_Foundation\", \"Win32_Globalization\", \"Win32_Graphics_Direct3D\", \"Win32_Graphics_Direct3D11\", \"Win32_Graphics_Direct3D_Fxc\", \"Win32_Graphics_Direct2D\", \"Win32_Graphics_Direct2D_Common\", \"Win32_Graphics_DirectComposition\", \"Win32_Graphics_DirectWrite\", \"Win32_Graphics_DirectManipulation\", \"Win32_Graphics_Dwm\", \"Win32_Graphics_Dxgi\", \"Win32_Graphics_Dxgi_Common\", \"Win32_Graphics_Gdi\", \"Win32_Graphics_Imaging\", \"Win32_Graphics_Hlsl\", \"Win32_Networking_WinSock\", \"Win32_Security\", \"Win32_Security_Credentials\", \"Win32_Security_Cryptography\", \"Win32_Storage_FileSystem\", \"Win32_System_Com\", \"Win32_System_Com_StructuredStorage\", \"Win32_System_Console\", \"Win32_System_Diagnostics_Debug\", \"Win32_System_DataExchange\", \"Win32_System_IO\", \"Win32_System_LibraryLoader\", \"Win32_System_Memory\", \"Win32_System_Ole\", \"Win32_System_Performance\", \"Win32_System_Pipes\", \"Win32_System_RestartManager\", \"Win32_System_SystemInformation\", \"Win32_System_SystemServices\", \"Win32_System_Threading\", \"Win32_System_Variant\", \"Win32_System_WinRT\", \"Win32_UI_Controls\", \"Win32_UI_HiDpi\", \"Win32_UI_Input_Ime\", \"Win32_UI_Input_KeyboardAndMouse\", \"Win32_UI_Input_Pointer\", \"Win32_UI_Shell\", \"Win32_UI_Shell_Common\", \"Win32_UI_Shell_PropertiesSystem\", \"Win32_UI_WindowsAndMessaging\", \"Win32_Media\", \"Data\", \"Data_Xml\", \"Data_Xml_Dom\", \"Win32_Storage_Packaging\", \"Win32_Storage_Packaging_Appx\", \"Win32_System_JobObjects\", \"UI_Notifications\"]\n\n[target.\"cfg(target_os = \\\"windows\\\")\".dependencies.windows-061]\nfeatures = [\"Win32_Graphics_Direct3D11\"]\npackage = \"windows\"\nversion = \"0.61.3\"\n\n[target.\"cfg(target_os = \\\"windows\\\")\".dev-dependencies.gpui]\nfeatures = [\"test-support\"]\npath = \"./crates/gpui/\"\nversion = \"0.4.0\"\npackage = \"gpui-ce\"\ndefault-features = false\n\n[target.\"cfg(target_os = \\\"windows\\\")\".dev-dependencies.gpui_fonts]\npath = \"../gpui_ce_fonts\"\nversion = \"0.4.0\"\npackage = \"gpui-ce-fonts\"\n",
+        "dest": "cargo/vendor/gpui_ce_windows",
+        "dest-filename": "Cargo.toml"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": null, \"files\": {}}",
+        "dest": "cargo/vendor/gpui_ce_windows",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -4141,19 +4106,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/hkdf/hkdf-0.12.4.crate",
-        "sha256": "7b5f8eb2ad728638ea2c7d47a21db23b7b58a72ed6a38256b8a1849f15fbbdf7",
-        "dest": "cargo/vendor/hkdf-0.12.4"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"7b5f8eb2ad728638ea2c7d47a21db23b7b58a72ed6a38256b8a1849f15fbbdf7\", \"files\": {}}",
-        "dest": "cargo/vendor/hkdf-0.12.4",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/hkdf/hkdf-0.13.0.crate",
         "sha256": "4aaa26c720c68b866f2c96ef5c1264b3e6f473fe5d4ce61cd44bbe913e553018",
         "dest": "cargo/vendor/hkdf-0.13.0"
@@ -4162,19 +4114,6 @@
         "type": "inline",
         "contents": "{\"package\": \"4aaa26c720c68b866f2c96ef5c1264b3e6f473fe5d4ce61cd44bbe913e553018\", \"files\": {}}",
         "dest": "cargo/vendor/hkdf-0.13.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/hmac/hmac-0.12.1.crate",
-        "sha256": "6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e",
-        "dest": "cargo/vendor/hmac-0.12.1"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e\", \"files\": {}}",
-        "dest": "cargo/vendor/hmac-0.12.1",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -4687,19 +4626,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/inout/inout-0.1.4.crate",
-        "sha256": "879f10e63c20629ecabbb64a8010319738c66a5cd0c29b02d63d272b03751d01",
-        "dest": "cargo/vendor/inout-0.1.4"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"879f10e63c20629ecabbb64a8010319738c66a5cd0c29b02d63d272b03751d01\", \"files\": {}}",
-        "dest": "cargo/vendor/inout-0.1.4",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/inout/inout-0.2.6.crate",
         "sha256": "3a580c13f0ffc335ef42dd3f6b1a41b726051c5e1656d9a3aa6fddb3c5dfbbf9",
         "dest": "cargo/vendor/inout-0.2.6"
@@ -4760,6 +4686,19 @@
         "type": "inline",
         "contents": "{\"package\": \"6928282826c822ad91bf1c9a1cb90a30ba1c26770749929b4656cd6be829cd7c\", \"files\": {}}",
         "dest": "cargo/vendor/inventory-0.3.25",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/io-surface/io-surface-0.16.1.crate",
+        "sha256": "554b8c5d64ec09a3a520fe58e4d48a73e00ff32899cdcbe32a4877afd4968b8e",
+        "dest": "cargo/vendor/io-surface-0.16.1"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"554b8c5d64ec09a3a520fe58e4d48a73e00ff32899cdcbe32a4877afd4968b8e\", \"files\": {}}",
+        "dest": "cargo/vendor/io-surface-0.16.1",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -4838,6 +4777,71 @@
         "type": "inline",
         "contents": "{\"package\": \"3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4\", \"files\": {}}",
         "dest": "cargo/vendor/itoa-1.0.19",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/jiff/jiff-1.1.1.crate",
+        "sha256": "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec",
+        "dest": "cargo/vendor/jiff-1.1.1"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec\", \"files\": {}}",
+        "dest": "cargo/vendor/jiff-1.1.1",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/jiff-core/jiff-core-1.1.1.crate",
+        "sha256": "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c",
+        "dest": "cargo/vendor/jiff-core-1.1.1"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c\", \"files\": {}}",
+        "dest": "cargo/vendor/jiff-core-1.1.1",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/jiff-static/jiff-static-1.1.1.crate",
+        "sha256": "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b",
+        "dest": "cargo/vendor/jiff-static-1.1.1"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b\", \"files\": {}}",
+        "dest": "cargo/vendor/jiff-static-1.1.1",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/jiff-tzdb/jiff-tzdb-1.0.0.crate",
+        "sha256": "12e71a1b68a875a44a33bb7a1dd84392cb77145a3367a552a3cfe6a4f5cf3afc",
+        "dest": "cargo/vendor/jiff-tzdb-1.0.0"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"12e71a1b68a875a44a33bb7a1dd84392cb77145a3367a552a3cfe6a4f5cf3afc\", \"files\": {}}",
+        "dest": "cargo/vendor/jiff-tzdb-1.0.0",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/jiff-tzdb-platform/jiff-tzdb-platform-1.0.0.crate",
+        "sha256": "dc65b284afcfa8f6cf189c7274c805505314a7ab975c60e1f548bff56525420e",
+        "dest": "cargo/vendor/jiff-tzdb-platform-1.0.0"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"dc65b284afcfa8f6cf189c7274c805505314a7ab975c60e1f548bff56525420e\", \"files\": {}}",
+        "dest": "cargo/vendor/jiff-tzdb-platform-1.0.0",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -5025,19 +5029,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/ksni/ksni-0.3.9.crate",
-        "sha256": "5a8d7f1e0780c380123b30566c46f273a42612eb54b607724ed99a6f7dedb332",
-        "dest": "cargo/vendor/ksni-0.3.9"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"5a8d7f1e0780c380123b30566c46f273a42612eb54b607724ed99a6f7dedb332\", \"files\": {}}",
-        "dest": "cargo/vendor/ksni-0.3.9",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/kurbo/kurbo-0.13.1.crate",
         "sha256": "4b60dfc32f652b926df6192e55525b16d186c69d47876c3ead4da5cc9f8450e2",
         "dest": "cargo/vendor/kurbo-0.13.1"
@@ -5176,6 +5167,32 @@
         "type": "inline",
         "contents": "{\"package\": \"20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb\", \"files\": {}}",
         "dest": "cargo/vendor/lazy_static-1.5.1",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/leak/leak-0.1.2.crate",
+        "sha256": "bd100e01f1154f2908dfa7d02219aeab25d0b9c7fa955164192e3245255a0c73",
+        "dest": "cargo/vendor/leak-0.1.2"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"bd100e01f1154f2908dfa7d02219aeab25d0b9c7fa955164192e3245255a0c73\", \"files\": {}}",
+        "dest": "cargo/vendor/leak-0.1.2",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/leaky-cow/leaky-cow-0.1.1.crate",
+        "sha256": "40a8225d44241fd324a8af2806ba635fc7c8a7e9a7de4d5cf3ef54e71f5926fc",
+        "dest": "cargo/vendor/leaky-cow-0.1.1"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"40a8225d44241fd324a8af2806ba635fc7c8a7e9a7de4d5cf3ef54e71f5926fc\", \"files\": {}}",
+        "dest": "cargo/vendor/leaky-cow-0.1.1",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -5558,6 +5575,19 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/mach2/mach2-0.5.0.crate",
+        "sha256": "6a1b95cd5421ec55b445b5ae102f5ea0e768de1f82bd3001e11f426c269c3aea",
+        "dest": "cargo/vendor/mach2-0.5.0"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"6a1b95cd5421ec55b445b5ae102f5ea0e768de1f82bd3001e11f426c269c3aea\", \"files\": {}}",
+        "dest": "cargo/vendor/mach2-0.5.0",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/mach2/mach2-0.6.0.crate",
         "sha256": "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b",
         "dest": "cargo/vendor/mach2-0.6.0"
@@ -5893,14 +5923,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/mpris-server/mpris-server-0.10.0.crate",
-        "sha256": "70cf358e9a9516cc35ed40eebd56cbe80f5190a7a2b3cd0c2d358c86b879132b",
-        "dest": "cargo/vendor/mpris-server-0.10.0"
+        "url": "https://static.crates.io/crates/mpris-server/mpris-server-0.11.0.crate",
+        "sha256": "0b8bd72df87f89d5c791fa8a8155fce408596ae20c34fefce84c17168c5d304a",
+        "dest": "cargo/vendor/mpris-server-0.11.0"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"70cf358e9a9516cc35ed40eebd56cbe80f5190a7a2b3cd0c2d358c86b879132b\", \"files\": {}}",
-        "dest": "cargo/vendor/mpris-server-0.10.0",
+        "contents": "{\"package\": \"0b8bd72df87f89d5c791fa8a8155fce408596ae20c34fefce84c17168c5d304a\", \"files\": {}}",
+        "dest": "cargo/vendor/mpris-server-0.11.0",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -5971,6 +6001,19 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/naga/naga-30.0.2.crate",
+        "sha256": "fd0dd362bf26c0ffdd143df6da66a25d287e196eff482f117771010b207ad163",
+        "dest": "cargo/vendor/naga-30.0.2"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"fd0dd362bf26c0ffdd143df6da66a25d287e196eff482f117771010b207ad163\", \"files\": {}}",
+        "dest": "cargo/vendor/naga-30.0.2",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/naga/naga-31.0.1.crate",
         "sha256": "17ba9a16a6cd50901d4f029de1ad351bd014bcc23d883c66f1911b0f27b7f508",
         "dest": "cargo/vendor/naga-31.0.1"
@@ -5984,6 +6027,19 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/naga-types/naga-types-30.0.2.crate",
+        "sha256": "14474170feb673cfb18b3565111a9869797cc1d290fb9ec969c53f5e1e231c6d",
+        "dest": "cargo/vendor/naga-types-30.0.2"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"14474170feb673cfb18b3565111a9869797cc1d290fb9ec969c53f5e1e231c6d\", \"files\": {}}",
+        "dest": "cargo/vendor/naga-types-30.0.2",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/naga-types/naga-types-31.0.1.crate",
         "sha256": "2428c828d90a9e4a88a0ad1a1e963136a5ae7e852c3bd9c120d6e0cdafa80cc3",
         "dest": "cargo/vendor/naga-types-31.0.1"
@@ -5992,6 +6048,19 @@
         "type": "inline",
         "contents": "{\"package\": \"2428c828d90a9e4a88a0ad1a1e963136a5ae7e852c3bd9c120d6e0cdafa80cc3\", \"files\": {}}",
         "dest": "cargo/vendor/naga-types-31.0.1",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/nanorand/nanorand-0.7.0.crate",
+        "sha256": "6a51313c5820b0b02bd422f4b44776fbf47961755c74ce64afc73bfad10226c3",
+        "dest": "cargo/vendor/nanorand-0.7.0"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"6a51313c5820b0b02bd422f4b44776fbf47961755c74ce64afc73bfad10226c3\", \"files\": {}}",
+        "dest": "cargo/vendor/nanorand-0.7.0",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -6114,14 +6183,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/notify-rust/notify-rust-4.18.2.crate",
-        "sha256": "4587364a9a0074333429b3df75a30a205340c56a536ca3eb6ca0e59b87bbf8af",
-        "dest": "cargo/vendor/notify-rust-4.18.2"
+        "url": "https://static.crates.io/crates/notify-rust/notify-rust-4.19.1.crate",
+        "sha256": "218ebf2ec539038fbd9ffbc292e78a186586efcf1e39e51a2df102d0b9b4ef46",
+        "dest": "cargo/vendor/notify-rust-4.19.1"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"4587364a9a0074333429b3df75a30a205340c56a536ca3eb6ca0e59b87bbf8af\", \"files\": {}}",
-        "dest": "cargo/vendor/notify-rust-4.18.2",
+        "contents": "{\"package\": \"218ebf2ec539038fbd9ffbc292e78a186586efcf1e39e51a2df102d0b9b4ef46\", \"files\": {}}",
+        "dest": "cargo/vendor/notify-rust-4.19.1",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -6135,19 +6204,6 @@
         "type": "inline",
         "contents": "{\"package\": \"cbd044e85df3d939d8e32a1c35a3b737c7d0a4eeb7acd737bd207644e00f4e5f\", \"files\": {}}",
         "dest": "cargo/vendor/notify-types-2.3.1",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/ntapi/ntapi-0.4.3.crate",
-        "sha256": "c3b335231dfd352ffb0f8017f3b6027a4917f7df785ea2143d8af2adc66980ae",
-        "dest": "cargo/vendor/ntapi-0.4.3"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"c3b335231dfd352ffb0f8017f3b6027a4917f7df785ea2143d8af2adc66980ae\", \"files\": {}}",
-        "dest": "cargo/vendor/ntapi-0.4.3",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -6348,19 +6404,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/objc-foundation/objc-foundation-0.1.1.crate",
-        "sha256": "1add1b659e36c9607c7aab864a76c7a4c2760cd0cd2e120f3fb8b952c7e22bf9",
-        "dest": "cargo/vendor/objc-foundation-0.1.1"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"1add1b659e36c9607c7aab864a76c7a4c2760cd0cd2e120f3fb8b952c7e22bf9\", \"files\": {}}",
-        "dest": "cargo/vendor/objc-foundation-0.1.1",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/objc-sys/objc-sys-0.3.5.crate",
         "sha256": "cdb91bdd390c7ce1a8607f35f3ca7151b65afc0ff5ff3b34fa350f7d7c7e4310",
         "dest": "cargo/vendor/objc-sys-0.3.5"
@@ -6452,32 +6495,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/objc2-cloud-kit/objc2-cloud-kit-0.2.2.crate",
-        "sha256": "74dd3b56391c7a0596a295029734d3c1c5e7e510a4cb30245f8221ccea96b009",
-        "dest": "cargo/vendor/objc2-cloud-kit-0.2.2"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"74dd3b56391c7a0596a295029734d3c1c5e7e510a4cb30245f8221ccea96b009\", \"files\": {}}",
-        "dest": "cargo/vendor/objc2-cloud-kit-0.2.2",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/objc2-contacts/objc2-contacts-0.2.2.crate",
-        "sha256": "a5ff520e9c33812fd374d8deecef01d4a840e7b41862d849513de77e44aa4889",
-        "dest": "cargo/vendor/objc2-contacts-0.2.2"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"a5ff520e9c33812fd374d8deecef01d4a840e7b41862d849513de77e44aa4889\", \"files\": {}}",
-        "dest": "cargo/vendor/objc2-contacts-0.2.2",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/objc2-core-audio/objc2-core-audio-0.3.2.crate",
         "sha256": "e1eebcea8b0dbff5f7c8504f3107c68fc061a3eb44932051c8cf8a68d969c3b2",
         "dest": "cargo/vendor/objc2-core-audio-0.3.2"
@@ -6556,19 +6573,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/objc2-core-location/objc2-core-location-0.2.2.crate",
-        "sha256": "000cfee34e683244f284252ee206a27953279d370e309649dc3ee317b37e5781",
-        "dest": "cargo/vendor/objc2-core-location-0.2.2"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"000cfee34e683244f284252ee206a27953279d370e309649dc3ee317b37e5781\", \"files\": {}}",
-        "dest": "cargo/vendor/objc2-core-location-0.2.2",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/objc2-core-location/objc2-core-location-0.3.2.crate",
         "sha256": "ca347214e24bc973fc025fd0d36ebb179ff30536ed1f80252706db19ee452009",
         "dest": "cargo/vendor/objc2-core-location-0.3.2"
@@ -6577,6 +6581,19 @@
         "type": "inline",
         "contents": "{\"package\": \"ca347214e24bc973fc025fd0d36ebb179ff30536ed1f80252706db19ee452009\", \"files\": {}}",
         "dest": "cargo/vendor/objc2-core-location-0.3.2",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/objc2-core-media/objc2-core-media-0.3.2.crate",
+        "sha256": "05ec576860167a15dd9fce7fbee7512beb4e31f532159d3482d1f9c6caedf31d",
+        "dest": "cargo/vendor/objc2-core-media-0.3.2"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"05ec576860167a15dd9fce7fbee7512beb4e31f532159d3482d1f9c6caedf31d\", \"files\": {}}",
+        "dest": "cargo/vendor/objc2-core-media-0.3.2",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -6686,19 +6703,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/objc2-link-presentation/objc2-link-presentation-0.2.2.crate",
-        "sha256": "a1a1ae721c5e35be65f01a03b6d2ac13a54cb4fa70d8a5da293d7b0020261398",
-        "dest": "cargo/vendor/objc2-link-presentation-0.2.2"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"a1a1ae721c5e35be65f01a03b6d2ac13a54cb4fa70d8a5da293d7b0020261398\", \"files\": {}}",
-        "dest": "cargo/vendor/objc2-link-presentation-0.2.2",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/objc2-metal/objc2-metal-0.2.2.crate",
         "sha256": "dd0cba1276f6023976a406a14ffa85e1fdd19df6b0f737b063b95f6c8c7aadd6",
         "dest": "cargo/vendor/objc2-metal-0.2.2"
@@ -6751,66 +6755,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/objc2-security/objc2-security-0.3.2.crate",
-        "sha256": "709fe137109bd1e8b5a99390f77a7d8b2961dafc1a1c5db8f2e60329ad6d895a",
-        "dest": "cargo/vendor/objc2-security-0.3.2"
+        "url": "https://static.crates.io/crates/objc2-screen-capture-kit/objc2-screen-capture-kit-0.3.2.crate",
+        "sha256": "74b7c5390f477482f001bc354d6571a70db7e4f8d5288e860c45521fbce11394",
+        "dest": "cargo/vendor/objc2-screen-capture-kit-0.3.2"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"709fe137109bd1e8b5a99390f77a7d8b2961dafc1a1c5db8f2e60329ad6d895a\", \"files\": {}}",
-        "dest": "cargo/vendor/objc2-security-0.3.2",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/objc2-symbols/objc2-symbols-0.2.2.crate",
-        "sha256": "0a684efe3dec1b305badae1a28f6555f6ddd3bb2c2267896782858d5a78404dc",
-        "dest": "cargo/vendor/objc2-symbols-0.2.2"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"0a684efe3dec1b305badae1a28f6555f6ddd3bb2c2267896782858d5a78404dc\", \"files\": {}}",
-        "dest": "cargo/vendor/objc2-symbols-0.2.2",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/objc2-ui-kit/objc2-ui-kit-0.2.2.crate",
-        "sha256": "b8bb46798b20cd6b91cbd113524c490f1686f4c4e8f49502431415f3512e2b6f",
-        "dest": "cargo/vendor/objc2-ui-kit-0.2.2"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"b8bb46798b20cd6b91cbd113524c490f1686f4c4e8f49502431415f3512e2b6f\", \"files\": {}}",
-        "dest": "cargo/vendor/objc2-ui-kit-0.2.2",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/objc2-ui-kit/objc2-ui-kit-0.3.2.crate",
-        "sha256": "d87d638e33c06f577498cbcc50491496a3ed4246998a7fbba7ccb98b1e7eab22",
-        "dest": "cargo/vendor/objc2-ui-kit-0.3.2"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"d87d638e33c06f577498cbcc50491496a3ed4246998a7fbba7ccb98b1e7eab22\", \"files\": {}}",
-        "dest": "cargo/vendor/objc2-ui-kit-0.3.2",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/objc2-uniform-type-identifiers/objc2-uniform-type-identifiers-0.2.2.crate",
-        "sha256": "44fa5f9748dbfe1ca6c0b79ad20725a11eca7c2218bceb4b005cb1be26273bfe",
-        "dest": "cargo/vendor/objc2-uniform-type-identifiers-0.2.2"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"44fa5f9748dbfe1ca6c0b79ad20725a11eca7c2218bceb4b005cb1be26273bfe\", \"files\": {}}",
-        "dest": "cargo/vendor/objc2-uniform-type-identifiers-0.2.2",
+        "contents": "{\"package\": \"74b7c5390f477482f001bc354d6571a70db7e4f8d5288e860c45521fbce11394\", \"files\": {}}",
+        "dest": "cargo/vendor/objc2-screen-capture-kit-0.3.2",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -6829,19 +6781,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/objc2-user-notifications/objc2-user-notifications-0.2.2.crate",
-        "sha256": "76cfcbf642358e8689af64cee815d139339f3ed8ad05103ed5eaf73db8d84cb3",
-        "dest": "cargo/vendor/objc2-user-notifications-0.2.2"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"76cfcbf642358e8689af64cee815d139339f3ed8ad05103ed5eaf73db8d84cb3\", \"files\": {}}",
-        "dest": "cargo/vendor/objc2-user-notifications-0.2.2",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/objc2-user-notifications/objc2-user-notifications-0.3.2.crate",
         "sha256": "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e",
         "dest": "cargo/vendor/objc2-user-notifications-0.3.2"
@@ -6850,32 +6789,6 @@
         "type": "inline",
         "contents": "{\"package\": \"9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e\", \"files\": {}}",
         "dest": "cargo/vendor/objc2-user-notifications-0.3.2",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/objc_exception/objc_exception-0.1.2.crate",
-        "sha256": "ad970fb455818ad6cba4c122ad012fae53ae8b4795f86378bce65e4f6bab2ca4",
-        "dest": "cargo/vendor/objc_exception-0.1.2"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"ad970fb455818ad6cba4c122ad012fae53ae8b4795f86378bce65e4f6bab2ca4\", \"files\": {}}",
-        "dest": "cargo/vendor/objc_exception-0.1.2",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/objc_id/objc_id-0.1.1.crate",
-        "sha256": "c92d4ddb4bd7b50d730c215ff871754d0da6b2178849f8a2a2ab69712d0c073b",
-        "dest": "cargo/vendor/objc_id-0.1.1"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"c92d4ddb4bd7b50d730c215ff871754d0da6b2178849f8a2a2ab69712d0c073b\", \"files\": {}}",
-        "dest": "cargo/vendor/objc_id-0.1.1",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -6907,14 +6820,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/oo7/oo7-0.6.0.crate",
-        "sha256": "78f2bfed90f1618b4b48dcad9307f25e14ae894e2949642c87c351601d62cebd",
-        "dest": "cargo/vendor/oo7-0.6.0"
+        "url": "https://static.crates.io/crates/oo7/oo7-0.7.3.crate",
+        "sha256": "3ec8290d90d67eebc9b4cbd26536f222c52a4ef99c449ee4d462057e70af2fc8",
+        "dest": "cargo/vendor/oo7-0.7.3"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"78f2bfed90f1618b4b48dcad9307f25e14ae894e2949642c87c351601d62cebd\", \"files\": {}}",
-        "dest": "cargo/vendor/oo7-0.6.0",
+        "contents": "{\"package\": \"3ec8290d90d67eebc9b4cbd26536f222c52a4ef99c449ee4d462057e70af2fc8\", \"files\": {}}",
+        "dest": "cargo/vendor/oo7-0.7.3",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -7159,27 +7072,53 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/parley/parley-0.11.1.crate",
-        "sha256": "22d2ff88bd3f7d68d1d9b09c7e6209f9a8e8c05088295140a2bcf2e9b17038c5",
-        "dest": "cargo/vendor/parley-0.11.1"
+        "url": "https://static.crates.io/crates/parley/parley-0.12.0.crate",
+        "sha256": "61bd0c0c1737f0b3d3726dc06b225083af213b61913e4fbae1670613a106c6ce",
+        "dest": "cargo/vendor/parley-0.12.0"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"22d2ff88bd3f7d68d1d9b09c7e6209f9a8e8c05088295140a2bcf2e9b17038c5\", \"files\": {}}",
-        "dest": "cargo/vendor/parley-0.11.1",
+        "contents": "{\"package\": \"61bd0c0c1737f0b3d3726dc06b225083af213b61913e4fbae1670613a106c6ce\", \"files\": {}}",
+        "dest": "cargo/vendor/parley-0.12.0",
         "dest-filename": ".cargo-checksum.json"
     },
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/parley_data/parley_data-0.11.1.crate",
-        "sha256": "1567535334d6ba2d3cde19221ba9a7bd0fabb3cbd99046ddfb10ae061cfcc889",
-        "dest": "cargo/vendor/parley_data-0.11.1"
+        "url": "https://static.crates.io/crates/parley_data/parley_data-0.12.0.crate",
+        "sha256": "c43b63f808f6cc8f4a3b07de0d62a977bddd2e0bb5c232bd9e93ba8ef92e5e4b",
+        "dest": "cargo/vendor/parley_data-0.12.0"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"1567535334d6ba2d3cde19221ba9a7bd0fabb3cbd99046ddfb10ae061cfcc889\", \"files\": {}}",
-        "dest": "cargo/vendor/parley_data-0.11.1",
+        "contents": "{\"package\": \"c43b63f808f6cc8f4a3b07de0d62a977bddd2e0bb5c232bd9e93ba8ef92e5e4b\", \"files\": {}}",
+        "dest": "cargo/vendor/parley_data-0.12.0",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/parley_emoji/parley_emoji-0.12.0.crate",
+        "sha256": "9c4482d912d7671a7cd2089794f90ef3bb5f5f8c738230fb0fcd50fa020f0ed3",
+        "dest": "cargo/vendor/parley_emoji-0.12.0"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"9c4482d912d7671a7cd2089794f90ef3bb5f5f8c738230fb0fcd50fa020f0ed3\", \"files\": {}}",
+        "dest": "cargo/vendor/parley_emoji-0.12.0",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/parley_engine/parley_engine-0.12.0.crate",
+        "sha256": "b74c0d373e462e504ad4436710a39f099e18e848e1ee711f70cd2dcd5a69b290",
+        "dest": "cargo/vendor/parley_engine-0.12.0"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"b74c0d373e462e504ad4436710a39f099e18e848e1ee711f70cd2dcd5a69b290\", \"files\": {}}",
+        "dest": "cargo/vendor/parley_engine-0.12.0",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -7250,14 +7189,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/pbkdf2/pbkdf2-0.12.2.crate",
-        "sha256": "f8ed6a7761f76e3b9f92dfb0a60a6a6477c61024b775147ff0973a02653abaf2",
-        "dest": "cargo/vendor/pbkdf2-0.12.2"
+        "url": "https://static.crates.io/crates/pbkdf2/pbkdf2-0.13.0.crate",
+        "sha256": "112d82ceb8c5bf524d9af484d4e4970c9fd5a0cc15ba14ad93dccd28873b0629",
+        "dest": "cargo/vendor/pbkdf2-0.13.0"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"f8ed6a7761f76e3b9f92dfb0a60a6a6477c61024b775147ff0973a02653abaf2\", \"files\": {}}",
-        "dest": "cargo/vendor/pbkdf2-0.12.2",
+        "contents": "{\"package\": \"112d82ceb8c5bf524d9af484d4e4970c9fd5a0cc15ba14ad93dccd28873b0629\", \"files\": {}}",
+        "dest": "cargo/vendor/pbkdf2-0.13.0",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -7515,6 +7454,19 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/pollster/pollster-0.2.5.crate",
+        "sha256": "5da3b0203fd7ee5720aa0b5e790b591aa5d3f41c3ed2c34a3a393382198af2f7",
+        "dest": "cargo/vendor/pollster-0.2.5"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"5da3b0203fd7ee5720aa0b5e790b591aa5d3f41c3ed2c34a3a393382198af2f7\", \"files\": {}}",
+        "dest": "cargo/vendor/pollster-0.2.5",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/pollster/pollster-0.4.0.crate",
         "sha256": "2f3a9f18d041e6d0e102a0a46750538147e5e8992d3b4873aaafee2520b00ce3",
         "dest": "cargo/vendor/pollster-0.4.0"
@@ -7580,6 +7532,19 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/postage/postage-0.5.0.crate",
+        "sha256": "af3fb618632874fb76937c2361a7f22afd393c982a2165595407edc75b06d3c1",
+        "dest": "cargo/vendor/postage-0.5.0"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"af3fb618632874fb76937c2361a7f22afd393c982a2165595407edc75b06d3c1\", \"files\": {}}",
+        "dest": "cargo/vendor/postage-0.5.0",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/potential_utf/potential_utf-0.1.6.crate",
         "sha256": "d83eb9bc6d8e5cf568e7a1101d60ee05e81ed50ea106026f3d18deeb046d7661",
         "dest": "cargo/vendor/potential_utf-0.1.6"
@@ -7627,6 +7592,19 @@
         "type": "inline",
         "contents": "{\"package\": \"e8cf8e6a8aa66ce33f63993ffc4ea4271eb5b0530a9002db8455ea6050c77bfa\", \"files\": {}}",
         "dest": "cargo/vendor/presser-0.3.1",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/prettyplease/prettyplease-0.2.37.crate",
+        "sha256": "479ca8adacdd7ce8f1fb39ce9ecccbfe93a3f1344b3d0d97f20bc0196208f62b",
+        "dest": "cargo/vendor/prettyplease-0.2.37"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"479ca8adacdd7ce8f1fb39ce9ecccbfe93a3f1344b3d0d97f20bc0196208f62b\", \"files\": {}}",
+        "dest": "cargo/vendor/prettyplease-0.2.37",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -7853,19 +7831,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/rand/rand-0.8.8.crate",
-        "sha256": "e058c7de0b26af77780c769414d6257830bb240f3c38477dbc2c16e5f54d6d4c",
-        "dest": "cargo/vendor/rand-0.8.8"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"e058c7de0b26af77780c769414d6257830bb240f3c38477dbc2c16e5f54d6d4c\", \"files\": {}}",
-        "dest": "cargo/vendor/rand-0.8.8",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/rand/rand-0.9.5.crate",
         "sha256": "b9ef1d0d795eb7d84685bca4f72f3649f064e6641543d3a8c415898726a57b41",
         "dest": "cargo/vendor/rand-0.9.5"
@@ -7892,19 +7857,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/rand_chacha/rand_chacha-0.3.1.crate",
-        "sha256": "e6c10a63a0fa32252be49d21e7709d4d4baf8d231c2dbce1eaa8141b9b127d88",
-        "dest": "cargo/vendor/rand_chacha-0.3.1"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"e6c10a63a0fa32252be49d21e7709d4d4baf8d231c2dbce1eaa8141b9b127d88\", \"files\": {}}",
-        "dest": "cargo/vendor/rand_chacha-0.3.1",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/rand_chacha/rand_chacha-0.9.0.crate",
         "sha256": "d3022b5f1df60f26e1ffddd6c66e8aa15de382ae63b3a0c1bfc0e4d3e3f325cb",
         "dest": "cargo/vendor/rand_chacha-0.9.0"
@@ -7913,19 +7865,6 @@
         "type": "inline",
         "contents": "{\"package\": \"d3022b5f1df60f26e1ffddd6c66e8aa15de382ae63b3a0c1bfc0e4d3e3f325cb\", \"files\": {}}",
         "dest": "cargo/vendor/rand_chacha-0.9.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/rand_core/rand_core-0.6.4.crate",
-        "sha256": "ec0be4795e2f6a28069bec0b5ff3e2ac9bafc99e6a9a7dc3547996c5c816922c",
-        "dest": "cargo/vendor/rand_core-0.6.4"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"ec0be4795e2f6a28069bec0b5ff3e2ac9bafc99e6a9a7dc3547996c5c816922c\", \"files\": {}}",
-        "dest": "cargo/vendor/rand_core-0.6.4",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -8672,32 +8611,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/screencapturekit/screencapturekit-0.2.8.crate",
-        "sha256": "1a5eeeb57ac94960cfe5ff4c402be6585ae4c8d29a2cf41b276048c2e849d64e",
-        "dest": "cargo/vendor/screencapturekit-0.2.8"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"1a5eeeb57ac94960cfe5ff4c402be6585ae4c8d29a2cf41b276048c2e849d64e\", \"files\": {}}",
-        "dest": "cargo/vendor/screencapturekit-0.2.8",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/screencapturekit-sys/screencapturekit-sys-0.2.8.crate",
-        "sha256": "22411b57f7d49e7fe08025198813ee6fd65e1ee5eff4ebc7880c12c82bde4c60",
-        "dest": "cargo/vendor/screencapturekit-sys-0.2.8"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"22411b57f7d49e7fe08025198813ee6fd65e1ee5eff4ebc7880c12c82bde4c60\", \"files\": {}}",
-        "dest": "cargo/vendor/screencapturekit-sys-0.2.8",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/seahash/seahash-4.1.0.crate",
         "sha256": "1c107b6f4780854c8b126e228ea8869f4d7b71260f962fefb57b996b8959ba6b",
         "dest": "cargo/vendor/seahash-4.1.0"
@@ -8706,19 +8619,6 @@
         "type": "inline",
         "contents": "{\"package\": \"1c107b6f4780854c8b126e228ea8869f4d7b71260f962fefb57b996b8959ba6b\", \"files\": {}}",
         "dest": "cargo/vendor/seahash-4.1.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/secret-service/secret-service-5.2.0.crate",
-        "sha256": "5107b24b91445dd2aa449a258a1807b63240942157292354dc5bfdbeb8bc6db8",
-        "dest": "cargo/vendor/secret-service-5.2.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"5107b24b91445dd2aa449a258a1807b63240942157292354dc5bfdbeb8bc6db8\", \"files\": {}}",
-        "dest": "cargo/vendor/secret-service-5.2.0",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -8953,19 +8853,6 @@
         "type": "inline",
         "contents": "{\"package\": \"bbfa15b3dddfee50a0fff136974b3e1bde555604ba463834a7eb7deb6417705d\", \"files\": {}}",
         "dest": "cargo/vendor/sha1_smol-1.0.1",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/sha2/sha2-0.10.9.crate",
-        "sha256": "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283",
-        "dest": "cargo/vendor/sha2-0.10.9"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283\", \"files\": {}}",
-        "dest": "cargo/vendor/sha2-0.10.9",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -9374,14 +9261,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/strum/strum-0.28.0.crate",
-        "sha256": "9628de9b8791db39ceda2b119bbe13134770b56c138ec1d3af810d045c04f9bd",
-        "dest": "cargo/vendor/strum-0.28.0"
+        "url": "https://static.crates.io/crates/strum/strum-0.27.2.crate",
+        "sha256": "af23d6f6c1a224baef9d3f61e287d2761385a5b88fdab4eb4c6f11aeb54c4bcf",
+        "dest": "cargo/vendor/strum-0.27.2"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"9628de9b8791db39ceda2b119bbe13134770b56c138ec1d3af810d045c04f9bd\", \"files\": {}}",
-        "dest": "cargo/vendor/strum-0.28.0",
+        "contents": "{\"package\": \"af23d6f6c1a224baef9d3f61e287d2761385a5b88fdab4eb4c6f11aeb54c4bcf\", \"files\": {}}",
+        "dest": "cargo/vendor/strum-0.27.2",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -9400,14 +9287,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/strum_macros/strum_macros-0.28.0.crate",
-        "sha256": "ab85eea0270ee17587ed4156089e10b9e6880ee688791d45a905f5b1ca36f664",
-        "dest": "cargo/vendor/strum_macros-0.28.0"
+        "url": "https://static.crates.io/crates/strum_macros/strum_macros-0.27.2.crate",
+        "sha256": "7695ce3845ea4b33927c055a39dc438a45b059f7c1b3d91d38d10355fb8cbca7",
+        "dest": "cargo/vendor/strum_macros-0.27.2"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"ab85eea0270ee17587ed4156089e10b9e6880ee688791d45a905f5b1ca36f664\", \"files\": {}}",
-        "dest": "cargo/vendor/strum_macros-0.28.0",
+        "contents": "{\"package\": \"7695ce3845ea4b33927c055a39dc438a45b059f7c1b3d91d38d10355fb8cbca7\", \"files\": {}}",
+        "dest": "cargo/vendor/strum_macros-0.27.2",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -10984,19 +10871,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/sysinfo/sysinfo-0.31.4.crate",
-        "sha256": "355dbe4f8799b304b05e1b0f05fc59b2a18d36645cf169607da45bde2f69a1be",
-        "dest": "cargo/vendor/sysinfo-0.31.4"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"355dbe4f8799b304b05e1b0f05fc59b2a18d36645cf169607da45bde2f69a1be\", \"files\": {}}",
-        "dest": "cargo/vendor/sysinfo-0.31.4",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/system-deps/system-deps-7.0.8.crate",
         "sha256": "396a35feb67335377e0251fcbc1092fc85c484bd4e3a7a54319399da127796e7",
         "dest": "cargo/vendor/system-deps-7.0.8"
@@ -11010,14 +10884,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/taffy/taffy-0.14.0.crate",
-        "sha256": "639627c87f43b9181c811f40a6296409e093a17bc761214cba3c15df74f86b99",
-        "dest": "cargo/vendor/taffy-0.14.0"
+        "url": "https://static.crates.io/crates/taffy/taffy-0.13.0.crate",
+        "sha256": "c034e05f6ee85a12daa63863c2245797715075c70649947aa0da54f3f2ab1d0f",
+        "dest": "cargo/vendor/taffy-0.13.0"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"639627c87f43b9181c811f40a6296409e093a17bc761214cba3c15df74f86b99\", \"files\": {}}",
-        "dest": "cargo/vendor/taffy-0.14.0",
+        "contents": "{\"package\": \"c034e05f6ee85a12daa63863c2245797715075c70649947aa0da54f3f2ab1d0f\", \"files\": {}}",
+        "dest": "cargo/vendor/taffy-0.13.0",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -11036,19 +10910,6 @@
         "type": "inline",
         "contents": "{\"package\": null, \"files\": {}}",
         "dest": "cargo/vendor/tagcore",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/tao-core-video-sys/tao-core-video-sys-0.2.0.crate",
-        "sha256": "271450eb289cb4d8d0720c6ce70c72c8c858c93dd61fc625881616752e6b98f6",
-        "dest": "cargo/vendor/tao-core-video-sys-0.2.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"271450eb289cb4d8d0720c6ce70c72c8c858c93dd61fc625881616752e6b98f6\", \"files\": {}}",
-        "dest": "cargo/vendor/tao-core-video-sys-0.2.0",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -11634,19 +11495,6 @@
         "type": "inline",
         "contents": "{\"package\": \"e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b\", \"files\": {}}",
         "dest": "cargo/vendor/try-lock-0.2.5",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/ttf-parser/ttf-parser-0.25.1.crate",
-        "sha256": "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31",
-        "dest": "cargo/vendor/ttf-parser-0.25.1"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31\", \"files\": {}}",
-        "dest": "cargo/vendor/ttf-parser-0.25.1",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -12315,19 +12163,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/wasm_thread/wasm_thread-0.3.3.crate",
-        "sha256": "b7516db7f32decdadb1c3b8deb1b7d78b9df7606c5cc2f6241737c2ab3a0258e",
-        "dest": "cargo/vendor/wasm_thread-0.3.3"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"b7516db7f32decdadb1c3b8deb1b7d78b9df7606c5cc2f6241737c2ab3a0258e\", \"files\": {}}",
-        "dest": "cargo/vendor/wasm_thread-0.3.3",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/wayland-backend/wayland-backend-0.3.17.crate",
         "sha256": "38a91b4eaddff87b1cd1074985e3713da4af2c49742d1b356b2c01670a67a078",
         "dest": "cargo/vendor/wayland-backend-0.3.17"
@@ -12627,14 +12462,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/wgsl-rs/wgsl-rs-0.1.0-beta.1.crate",
-        "sha256": "20205e0ed5ccc5543652a6e5699455da154d9dc722c74e9e33f8514260d710e1",
-        "dest": "cargo/vendor/wgsl-rs-0.1.0-beta.1"
+        "url": "https://static.crates.io/crates/wgsl-rs/wgsl-rs-0.1.0-beta.6.crate",
+        "sha256": "30425b560a37871d44ddeaaa053a86eee8d257bc5648fffb8db2073db8d5fd19",
+        "dest": "cargo/vendor/wgsl-rs-0.1.0-beta.6"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"20205e0ed5ccc5543652a6e5699455da154d9dc722c74e9e33f8514260d710e1\", \"files\": {}}",
-        "dest": "cargo/vendor/wgsl-rs-0.1.0-beta.1",
+        "contents": "{\"package\": \"30425b560a37871d44ddeaaa053a86eee8d257bc5648fffb8db2073db8d5fd19\", \"files\": {}}",
+        "dest": "cargo/vendor/wgsl-rs-0.1.0-beta.6",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -12744,19 +12579,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/windows/windows-0.57.0.crate",
-        "sha256": "12342cb4d8e3b046f3d80effd474a7a02447231330ef77d71daa6fbc40681143",
-        "dest": "cargo/vendor/windows-0.57.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"12342cb4d8e3b046f3d80effd474a7a02447231330ef77d71daa6fbc40681143\", \"files\": {}}",
-        "dest": "cargo/vendor/windows-0.57.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/windows/windows-0.61.3.crate",
         "sha256": "9babd3a767a4c1aef6900409f85f5d53ce2544ccdfaa86dad48c91782c6d6893",
         "dest": "cargo/vendor/windows-0.61.3"
@@ -12783,19 +12605,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/windows-capture/windows-capture-1.5.0.crate",
-        "sha256": "3a4df73e95feddb9ec1a7e9c2ca6323b8c97d5eeeff78d28f1eccdf19c882b24",
-        "dest": "cargo/vendor/windows-capture-1.5.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"3a4df73e95feddb9ec1a7e9c2ca6323b8c97d5eeeff78d28f1eccdf19c882b24\", \"files\": {}}",
-        "dest": "cargo/vendor/windows-capture-1.5.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/windows-collections/windows-collections-0.2.0.crate",
         "sha256": "3beeceb5e5cfd9eb1d76b381630e82c4241ccd0d27f1a39ed41b2760b255c5e8",
         "dest": "cargo/vendor/windows-collections-0.2.0"
@@ -12817,19 +12626,6 @@
         "type": "inline",
         "contents": "{\"package\": \"23b2d95af1a8a14a3c7367e1ed4fc9c20e0a26e79551b1454d72583c97cc6610\", \"files\": {}}",
         "dest": "cargo/vendor/windows-collections-0.3.2",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/windows-core/windows-core-0.57.0.crate",
-        "sha256": "d2ed2439a290666cd67ecce2b0ffaad89c2a56b976b736e6ece670297897832d",
-        "dest": "cargo/vendor/windows-core-0.57.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"d2ed2439a290666cd67ecce2b0ffaad89c2a56b976b736e6ece670297897832d\", \"files\": {}}",
-        "dest": "cargo/vendor/windows-core-0.57.0",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -12887,19 +12683,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/windows-implement/windows-implement-0.57.0.crate",
-        "sha256": "9107ddc059d5b6fbfbffdfa7a7fe3e22a226def0b2608f72e9d552763d3e1ad7",
-        "dest": "cargo/vendor/windows-implement-0.57.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"9107ddc059d5b6fbfbffdfa7a7fe3e22a226def0b2608f72e9d552763d3e1ad7\", \"files\": {}}",
-        "dest": "cargo/vendor/windows-implement-0.57.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/windows-implement/windows-implement-0.60.2.crate",
         "sha256": "053e2e040ab57b9dc951b72c264860db7eb3b0200ba345b4e4c3b14f67855ddf",
         "dest": "cargo/vendor/windows-implement-0.60.2"
@@ -12908,19 +12691,6 @@
         "type": "inline",
         "contents": "{\"package\": \"053e2e040ab57b9dc951b72c264860db7eb3b0200ba345b4e4c3b14f67855ddf\", \"files\": {}}",
         "dest": "cargo/vendor/windows-implement-0.60.2",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/windows-interface/windows-interface-0.57.0.crate",
-        "sha256": "29bee4b38ea3cde66011baa44dba677c432a78593e202392d1e9070cf2a7fca7",
-        "dest": "cargo/vendor/windows-interface-0.57.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"29bee4b38ea3cde66011baa44dba677c432a78593e202392d1e9070cf2a7fca7\", \"files\": {}}",
-        "dest": "cargo/vendor/windows-interface-0.57.0",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -13030,19 +12800,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/windows-result/windows-result-0.1.2.crate",
-        "sha256": "5e383302e8ec8515204254685643de10811af0ed97ea37210dc26fb0032647f8",
-        "dest": "cargo/vendor/windows-result-0.1.2"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"5e383302e8ec8515204254685643de10811af0ed97ea37210dc26fb0032647f8\", \"files\": {}}",
-        "dest": "cargo/vendor/windows-result-0.1.2",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/windows-result/windows-result-0.3.4.crate",
         "sha256": "56f42bd332cc6c8eac5af113fc0c1fd6a8fd2aa08a0119358686e5160d0586c6",
         "dest": "cargo/vendor/windows-result-0.3.4"
@@ -13129,19 +12886,6 @@
         "type": "inline",
         "contents": "{\"package\": \"282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d\", \"files\": {}}",
         "dest": "cargo/vendor/windows-sys-0.52.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/windows-sys/windows-sys-0.59.0.crate",
-        "sha256": "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b",
-        "dest": "cargo/vendor/windows-sys-0.59.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b\", \"files\": {}}",
-        "dest": "cargo/vendor/windows-sys-0.59.0",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -13628,19 +13372,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/x11/x11-2.21.0.crate",
-        "sha256": "502da5464ccd04011667b11c435cb992822c2c0dbde1770c988480d312a0db2e",
-        "dest": "cargo/vendor/x11-2.21.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"502da5464ccd04011667b11c435cb992822c2c0dbde1770c988480d312a0db2e\", \"files\": {}}",
-        "dest": "cargo/vendor/x11-2.21.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/x11-clipboard/x11-clipboard-0.9.3.crate",
         "sha256": "662d74b3d77e396b8e5beb00b9cad6a9eccf40b2ef68cc858784b14c41d535a3",
         "dest": "cargo/vendor/x11-clipboard-0.9.3"
@@ -13675,19 +13406,6 @@
         "type": "inline",
         "contents": "{\"package\": \"ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd\", \"files\": {}}",
         "dest": "cargo/vendor/x11rb-protocol-0.13.2",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/xcb/xcb-1.7.1.crate",
-        "sha256": "a6c2ad15e0e922856ee89afe862b8992334bbe7953adad56cd1199358cb30566",
-        "dest": "cargo/vendor/xcb-1.7.1"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"a6c2ad15e0e922856ee89afe862b8992334bbe7953adad56cd1199358cb30566\", \"files\": {}}",
-        "dest": "cargo/vendor/xcb-1.7.1",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -13875,40 +13593,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/zbus-lockstep/zbus-lockstep-0.5.2.crate",
-        "sha256": "6998de05217a084b7578728a9443d04ea4cd80f2a0839b8d78770b76ccd45863",
-        "dest": "cargo/vendor/zbus-lockstep-0.5.2"
+        "url": "https://static.crates.io/crates/zbus/zbus-6.7.0.crate",
+        "sha256": "2a8c461d636f331358562cc0c05910b6d63ab7303b60924a0700519c8897b12e",
+        "dest": "cargo/vendor/zbus-6.7.0"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"6998de05217a084b7578728a9443d04ea4cd80f2a0839b8d78770b76ccd45863\", \"files\": {}}",
-        "dest": "cargo/vendor/zbus-lockstep-0.5.2",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/zbus-lockstep-macros/zbus-lockstep-macros-0.5.2.crate",
-        "sha256": "10da05367f3a7b7553c8cdf8fa91aee6b64afebe32b51c95177957efc47ca3a0",
-        "dest": "cargo/vendor/zbus-lockstep-macros-0.5.2"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"10da05367f3a7b7553c8cdf8fa91aee6b64afebe32b51c95177957efc47ca3a0\", \"files\": {}}",
-        "dest": "cargo/vendor/zbus-lockstep-macros-0.5.2",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/zbus-secret-service-keyring-store/zbus-secret-service-keyring-store-1.0.1.crate",
-        "sha256": "74801d001b9e7729adb4f1825b67b398185fed424749aa3d8bacf70417137d9a",
-        "dest": "cargo/vendor/zbus-secret-service-keyring-store-1.0.1"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"74801d001b9e7729adb4f1825b67b398185fed424749aa3d8bacf70417137d9a\", \"files\": {}}",
-        "dest": "cargo/vendor/zbus-secret-service-keyring-store-1.0.1",
+        "contents": "{\"package\": \"2a8c461d636f331358562cc0c05910b6d63ab7303b60924a0700519c8897b12e\", \"files\": {}}",
+        "dest": "cargo/vendor/zbus-6.7.0",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -13927,6 +13619,19 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/zbus_macros/zbus_macros-6.7.0.crate",
+        "sha256": "f6bc57be3bd8340a795ebb65f39c3ba2af7d154fdebb1956b3f45df9343f1810",
+        "dest": "cargo/vendor/zbus_macros-6.7.0"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"f6bc57be3bd8340a795ebb65f39c3ba2af7d154fdebb1956b3f45df9343f1810\", \"files\": {}}",
+        "dest": "cargo/vendor/zbus_macros-6.7.0",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/zbus_names/zbus_names-4.3.5.crate",
         "sha256": "812a12be4ead7a59e18ea8f047d08add0066b73bc62fc1467066a2472ae088dd",
         "dest": "cargo/vendor/zbus_names-4.3.5"
@@ -13940,14 +13645,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/zbus_xml/zbus_xml-5.2.1.crate",
-        "sha256": "d1586c021a01ca0a9216dcd874e546382e156a5cbab5fab6cb5f10087e22682a",
-        "dest": "cargo/vendor/zbus_xml-5.2.1"
+        "url": "https://static.crates.io/crates/zbus_utils/zbus_utils-6.2.0.crate",
+        "sha256": "7b180774785a9d3ae6695dbf0d0baac91eb4facef62f7be0007d3e3965d86fc6",
+        "dest": "cargo/vendor/zbus_utils-6.2.0"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"d1586c021a01ca0a9216dcd874e546382e156a5cbab5fab6cb5f10087e22682a\", \"files\": {}}",
-        "dest": "cargo/vendor/zbus_xml-5.2.1",
+        "contents": "{\"package\": \"7b180774785a9d3ae6695dbf0d0baac91eb4facef62f7be0007d3e3965d86fc6\", \"files\": {}}",
+        "dest": "cargo/vendor/zbus_utils-6.2.0",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -13974,19 +13679,6 @@
         "type": "inline",
         "contents": "{\"package\": \"a3898e450f36f852edda72e3f985c34426042c4951790b23b107f93394f9bff5\", \"files\": {}}",
         "dest": "cargo/vendor/zed-font-kit-0.14.1-zed",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/zed-scap/zed-scap-0.0.8-zed.crate",
-        "sha256": "b6b338d705ae33a43ca00287c11129303a7a0aa57b101b72a1c08c863f698ac8",
-        "dest": "cargo/vendor/zed-scap-0.0.8-zed"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"b6b338d705ae33a43ca00287c11129303a7a0aa57b101b72a1c08c863f698ac8\", \"files\": {}}",
-        "dest": "cargo/vendor/zed-scap-0.0.8-zed",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -14135,6 +13827,32 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/zgvariant/zgvariant-2.0.0.crate",
+        "sha256": "5576e785f58266b3c26ef3b35d5914991981226733376d8ce34d185c0fccb240",
+        "dest": "cargo/vendor/zgvariant-2.0.0"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"5576e785f58266b3c26ef3b35d5914991981226733376d8ce34d185c0fccb240\", \"files\": {}}",
+        "dest": "cargo/vendor/zgvariant-2.0.0",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/zgvariant_derive/zgvariant_derive-2.0.0.crate",
+        "sha256": "bd6ca94bb7097734710aa30f08cc9979045b220e743ca3a5d6cda1bed58396e9",
+        "dest": "cargo/vendor/zgvariant_derive-2.0.0"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"bd6ca94bb7097734710aa30f08cc9979045b220e743ca3a5d6cda1bed58396e9\", \"files\": {}}",
+        "dest": "cargo/vendor/zgvariant_derive-2.0.0",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/zlib-rs/zlib-rs-0.6.9.crate",
         "sha256": "aa76918995d776d9dd34d371030be228d021137449771493d56e29f77e4148ac",
         "dest": "cargo/vendor/zlib-rs-0.6.9"
@@ -14156,6 +13874,32 @@
         "type": "inline",
         "contents": "{\"package\": \"29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b\", \"files\": {}}",
         "dest": "cargo/vendor/zmij-1.0.23",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/zocket/zocket-0.2.1.crate",
+        "sha256": "5c1011bb7a399425406a26c6f596feccb54832e0aa26faec7281561a5c514cc1",
+        "dest": "cargo/vendor/zocket-0.2.1"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"5c1011bb7a399425406a26c6f596feccb54832e0aa26faec7281561a5c514cc1\", \"files\": {}}",
+        "dest": "cargo/vendor/zocket-0.2.1",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/zruntime/zruntime-0.2.5.crate",
+        "sha256": "48c0667dd8e1db295f4b839a567215743351653ab1668026f47bf8ebc848eb23",
+        "dest": "cargo/vendor/zruntime-0.2.5"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"48c0667dd8e1db295f4b839a567215743351653ab1668026f47bf8ebc848eb23\", \"files\": {}}",
+        "dest": "cargo/vendor/zruntime-0.2.5",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -14238,7 +13982,7 @@
     },
     {
         "type": "inline",
-        "contents": "[source.vendored-sources]\ndirectory = \"cargo/vendor\"\n\n[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n[source.\"https://github.com/attilagyorffy/chromaprint-next\"]\ngit = \"https://github.com/attilagyorffy/chromaprint-next\"\nreplace-with = \"vendored-sources\"\nrev = \"6eb8d2aba5ff171a2d54bd613e9342c26654d25c\"\n\n[source.\"https://github.com/m0rf30/gpui-ce\"]\ngit = \"https://github.com/m0rf30/gpui-ce\"\nreplace-with = \"vendored-sources\"\nrev = \"95c4afa554ed8f0d071a19b88fd3affc04af5a03\"\n\n[source.\"https://github.com/m0rf30/mpd_client\"]\ngit = \"https://github.com/m0rf30/mpd_client\"\nreplace-with = \"vendored-sources\"\nrev = \"49b12544278f6f149bbde8d74bf8d7d907653803\"\n\n[source.\"https://github.com/m0rf30/opensubsonic-rs\"]\ngit = \"https://github.com/m0rf30/opensubsonic-rs\"\nreplace-with = \"vendored-sources\"\ntag = \"v0.7.1\"\n\n[source.\"https://github.com/m0rf30/playcore\"]\ngit = \"https://github.com/m0rf30/playcore\"\nreplace-with = \"vendored-sources\"\ntag = \"v0.3.2\"\n\n[source.\"https://github.com/m0rf30/symphonia\"]\ngit = \"https://github.com/m0rf30/symphonia\"\nreplace-with = \"vendored-sources\"\nbranch = \"rmpd-next\"\n\n[source.\"https://github.com/m0rf30/tagcore\"]\ngit = \"https://github.com/m0rf30/tagcore\"\nreplace-with = \"vendored-sources\"\ntag = \"v0.2.2\"\n",
+        "contents": "[source.vendored-sources]\ndirectory = \"cargo/vendor\"\n\n[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n[source.\"https://github.com/attilagyorffy/chromaprint-next\"]\ngit = \"https://github.com/attilagyorffy/chromaprint-next\"\nreplace-with = \"vendored-sources\"\nrev = \"6eb8d2aba5ff171a2d54bd613e9342c26654d25c\"\n\n[source.\"https://github.com/m0rf30/gpui-ce\"]\ngit = \"https://github.com/m0rf30/gpui-ce\"\nreplace-with = \"vendored-sources\"\nrev = \"7315c0c01437d345f088cd4742d9fa16e0c2a667\"\n\n[source.\"https://github.com/m0rf30/mpd_client\"]\ngit = \"https://github.com/m0rf30/mpd_client\"\nreplace-with = \"vendored-sources\"\nrev = \"49b12544278f6f149bbde8d74bf8d7d907653803\"\n\n[source.\"https://github.com/m0rf30/opensubsonic-rs\"]\ngit = \"https://github.com/m0rf30/opensubsonic-rs\"\nreplace-with = \"vendored-sources\"\ntag = \"v0.7.1\"\n\n[source.\"https://github.com/m0rf30/playcore\"]\ngit = \"https://github.com/m0rf30/playcore\"\nreplace-with = \"vendored-sources\"\ntag = \"v0.3.2\"\n\n[source.\"https://github.com/m0rf30/symphonia\"]\ngit = \"https://github.com/m0rf30/symphonia\"\nreplace-with = \"vendored-sources\"\nbranch = \"rmpd-next\"\n\n[source.\"https://github.com/m0rf30/tagcore\"]\ngit = \"https://github.com/m0rf30/tagcore\"\nreplace-with = \"vendored-sources\"\ntag = \"v0.2.2\"\n",
         "dest": "cargo",
         "dest-filename": "config"
     }

@@ -161,7 +161,7 @@ fn wide_row(
     row = if selected {
         row.bg(pal.surface_sel)
     } else {
-        row.hover(move |s| s.bg(pal.hover).text_color(pal.text_1))
+        row.hover_style(move |s| s.bg(pal.hover).text_color(pal.text_1))
     };
     row.when_some(key, |row, key| {
         row.child(
@@ -201,7 +201,7 @@ fn rail_row(app: &AulosApp, route: Route, cx: &mut Context<AulosApp>) -> gpui::S
     if selected {
         row.bg(pal.surface_sel)
     } else {
-        row.hover(move |s| s.bg(pal.hover))
+        row.hover_style(move |s| s.bg(pal.hover))
     }
 }
 
@@ -287,13 +287,15 @@ fn wide_body(app: &AulosApp, pal: &Palette, cx: &mut Context<AulosApp>) -> AnyEl
         .child(
             div()
                 .id("sidebar-collapse")
+                .control(&pal, gpui::Role::Button)
+                .aria_label(aulos_core::fl!("sidebar-collapse"))
                 .flex()
                 .items_center()
                 .justify_center()
                 .size(dp(28.0))
                 .rounded(dp(radius::SM))
                 .cursor_pointer()
-                .hover(move |s| s.bg(pal.hover))
+                .hover_style(move |s| s.bg(pal.hover))
                 .tooltip(tip(aulos_core::fl!("sidebar-collapse")))
                 .on_click(cx.listener(|app, _, _, cx| app.toggle_sidebar(cx)))
                 .child(icon(Icon::SidebarSimple, 16.0, false, pal.text_3)),
@@ -329,6 +331,8 @@ fn wide_body(app: &AulosApp, pal: &Palette, cx: &mut Context<AulosApp>) -> AnyEl
         section_label(aulos_core::fl!("sidebar-section-playlists"), &pal, 16.0).child(
             div()
                 .id("sidebar-new-playlist")
+                .control(&pal, gpui::Role::Button)
+                .aria_label(aulos_core::fl!("sidebar-new-playlist"))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -371,7 +375,9 @@ fn wide_body(app: &AulosApp, pal: &Palette, cx: &mut Context<AulosApp>) -> AnyEl
         .flex_col()
         .flex_none()
         .gap(dp(1.0))
-        .child(tool(Route::Tagger, false, cx))
+        .when(crate::host::TAG_EDITOR, |d| {
+            d.child(tool(Route::Tagger, false, cx))
+        })
         .when(converter, |d| d.child(tool(Route::Converter, true, cx)))
         .child(div().h(dp(8.0)))
         .child(rule(&pal).mx(dp(4.0)))
@@ -443,7 +449,7 @@ fn playlist_rows(app: &AulosApp, pal: &Palette, cx: &mut Context<AulosApp>) -> V
             let row = if is_smart {
                 row
             } else {
-                row.drag_over::<TrackDrag>(move |s, _, _, _| s.bg(pal.surface_sel))
+                row.on_drag_over::<TrackDrag>(move |s, _, _, _| s.bg(pal.surface_sel))
                     .on_drop(cx.listener(move |app, drag: &TrackDrag, _, cx| {
                         super::menus::drop_on_playlist(app, &playlist, drag, cx);
                     }))
@@ -451,7 +457,7 @@ fn playlist_rows(app: &AulosApp, pal: &Palette, cx: &mut Context<AulosApp>) -> V
             if selected {
                 row.bg(pal.surface_sel)
             } else {
-                row.hover(move |s| s.bg(pal.hover).text_color(pal.text))
+                row.hover_style(move |s| s.bg(pal.hover).text_color(pal.text))
             }
             .into_any_element()
         })
@@ -491,6 +497,17 @@ fn rail_body(app: &AulosApp, pal: &Palette, cx: &mut Context<AulosApp>) -> AnyEl
     nav = nav.child(rule(&pal).w(dp(24.0)).my(dp(8.0)));
     for route in LISTEN {
         nav = nav.child(rail_row(app, route, cx));
+    }
+
+    let converter = app.session.config.config.experimental_converter;
+    if crate::host::TAG_EDITOR || converter {
+        nav = nav.child(rule(&pal).w(dp(24.0)).my(dp(8.0)));
+    }
+    if crate::host::TAG_EDITOR {
+        nav = nav.child(rail_row(app, Route::Tagger, cx));
+    }
+    if converter {
+        nav = nav.child(rail_row(app, Route::Converter, cx));
     }
 
     let ok = app.session.providers.active_index.is_some();

@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 
-use super::overlays::{body_text, footer, mark, title};
+use super::overlays::{body_text, button_height, footer, mark, title};
 use crate::app::AulosApp;
 use crate::overlay::{CustomDialog, Dialog, DialogBody};
 use crate::theme::dp;
@@ -213,7 +213,7 @@ fn connect_body(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
         PillKind::Primary,
     )
     .icon(Icon::ArrowClockwise)
-    .height(30.0)
+    .height(button_height())
     .on_click(cx.listener(|app, _, _, cx| {
         let Some(failure) = app.views.overlays.sources.connect.take() else {
             return;
@@ -232,7 +232,7 @@ fn connect_body(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
         aulos_core::fl!("overlays-edit-server"),
         PillKind::Ghost,
     )
-    .height(30.0)
+    .height(button_height())
     .on_click(cx.listener(|app, _, _, cx| {
         let failure = app.views.overlays.sources.connect.take();
         close(app, cx);
@@ -249,7 +249,7 @@ fn connect_body(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
                 aulos_core::fl!("overlays-local-only"),
                 PillKind::Ghost,
             )
-            .height(30.0)
+            .height(button_height())
             .on_click(cx.listener(|app, _, window, cx| {
                 close(app, cx);
                 let local = app
@@ -334,7 +334,7 @@ fn auth_body(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
         aulos_core::fl!("overlays-sign-in"),
         PillKind::Primary,
     )
-    .height(30.0)
+    .height(button_height())
     .enabled(ready)
     .on_click(cx.listener(|app, _, window, cx| sign_in(app, window, cx)));
     let cancel = Pill::new(
@@ -342,7 +342,7 @@ fn auth_body(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
         aulos_core::fl!("overlays-cancel"),
         PillKind::Secondary,
     )
-    .height(30.0)
+    .height(button_height())
     .on_click(cx.listener(|app, _, _, cx| close(app, cx)));
     div()
         .flex()

@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement,
     ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div,
@@ -92,9 +93,12 @@ pub fn heading(env: &Env, title: impl Into<String>, note: impl Into<String>) -> 
     line
 }
 
+/// The width a row's text keeps before a wide control moves under it, in dp.
+const TEXT_MIN_W: f32 = 260.0;
+
 /// A setting row: title and wrapped description left, `control` right, a hairline under it.
 /// `reserve` is the width the control may take; a wide control (over 100 dp) drops under the
-/// text on a phone.
+/// text on a phone, and elsewhere when it would leave the text less than [`TEXT_MIN_W`].
 pub fn row(
     env: &Env,
     title: impl Into<String>,
@@ -110,7 +114,6 @@ pub fn row(
     let mut head = div().flex().flex_row().items_center().gap(dp(8.0)).child(
         div()
             .min_w_0()
-            .truncate()
             .text_size(dp(if env.compact { 15.0 } else { 13.0 }))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(pal.text)
@@ -153,6 +156,7 @@ pub fn row(
         .flex()
         .flex_row()
         .flex_none()
+        .max_w_full()
         .items_center()
         .gap(dp(10.0))
         .child(control);
@@ -169,9 +173,16 @@ pub fn row(
             .child(text)
             .child(control.w_full())
     } else {
+        let text = if reserve > 100.0 {
+            text.flex_basis(dp(TEXT_MIN_W))
+        } else {
+            text
+        };
         base.flex_row()
+            .when(reserve > 100.0, |d| d.flex_wrap())
             .items_center()
-            .gap(dp(16.0))
+            .gap_x(dp(16.0))
+            .gap_y(dp(8.0))
             .min_h(dp(if env.compact { 56.0 } else { 30.0 + pad * 2.0 }))
             .child(text)
             .child(control)
@@ -348,7 +359,7 @@ impl RenderOnce for SelectBox {
             .text_color(p.text)
             .whitespace_nowrap()
             .cursor_pointer()
-            .hover(move |s| s.border_color(p.stroke_strong))
+            .hover_style(move |s| s.border_color(p.stroke_strong))
             .child(probe.element())
             .child(div().flex_1().child(shown))
             .child(icon(Icon::CaretDown, 11.0, false, p.text_3))

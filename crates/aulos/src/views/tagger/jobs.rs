@@ -436,7 +436,7 @@ fn apply_event(app: &mut AulosApp, event: TaggerEvent, cx: &mut Context<AulosApp
                 // The library follows the files to their new paths.
                 let effect = app
                     .session
-                    .rescan_local(work::relocate_library(summary.relocated));
+                    .follow_renames(work::relocate_library(summary.relocated));
                 app.run(effect, cx);
             }
         }

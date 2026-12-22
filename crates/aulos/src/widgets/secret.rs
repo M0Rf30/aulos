@@ -17,7 +17,7 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui::{App, AppContext as _};
+use gpui::{App, Entity, context::AppContextEntity as _};
 use gpui_ce_elements::editable_text::{EditableTextState, UnicodeTextStorage};
 
 use super::input::{InputField, TextField};
@@ -134,6 +134,11 @@ impl SecretField {
     /// The real, unmasked text.
     pub fn text(&self) -> String {
         self.secret.borrow().text.clone()
+    }
+
+    /// The editing state, to redraw as the user types.
+    pub fn state(&self) -> Entity<EditableTextState> {
+        self.input.state()
     }
 
     pub fn is_empty(&self) -> bool {

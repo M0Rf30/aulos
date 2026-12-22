@@ -9,8 +9,8 @@ use web_time::{Duration, Instant};
 use aulos_core::config::ViewMode;
 use aulos_core::format::format_duration_coarse;
 use aulos_core::library::{Track, genre};
-use gpui::AppContext as _;
 use gpui::ColorExt as _;
+use gpui::context::AppContextTask as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ListAlignment, ListState,
     ObjectFit, ParentElement, RenderImage, StatefulInteractiveElement, Styled, StyledImage,
@@ -460,7 +460,7 @@ fn genre_card(
                 .absolute()
                 .size_full()
                 .invisible()
-                .group_hover("gcard", |s| s.visible())
+                .group_hover_style("gcard", |s| s.visible())
                 .bg(white.opacity(0.08)),
         )
         .child(more_trigger("more", "gcard", 22.0, cx, move |_| {
@@ -539,7 +539,7 @@ fn genre_row(app: &AulosApp, cx: &mut Context<AulosApp>, i: usize, name: &str) -
         .gap(dp(14.0))
         .rounded(dp(radius::SM))
         .cursor_pointer()
-        .hover(move |s| s.bg(pal.hover))
+        .hover_style(move |s| s.bg(pal.hover))
         .on_context_menu(cx.entity(), move |_, _| menus::genre_menu(&menu_name))
         .on_click(cx.listener(move |app, _, _, cx| {
             app.navigate(Route::Genre(open.clone()), cx);
@@ -736,6 +736,7 @@ fn detail(app: &mut AulosApp, name: &str, cx: &mut Context<AulosApp>) -> AnyElem
                     Columns::media(true, false),
                     current.as_deref().is_some_and(|k| track.has_key(k)),
                     picked(app, &track),
+                    Some(i),
                     row_click(i, track.clone(), at.clone(), move |app, cx| {
                         let update = app.session.play_genre_track(i);
                         app.run(update, cx);
@@ -926,7 +927,7 @@ fn top_artists(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
                 .pr(dp(12.0))
                 .rounded(dp(15.0))
                 .bg(pal.surface_2)
-                .hover(move |s| s.bg(pal.surface_hi))
+                .hover_style(move |s| s.bg(pal.surface_hi))
                 .cursor_pointer()
                 .text_size(dp(13.0))
                 .text_color(pal.text)

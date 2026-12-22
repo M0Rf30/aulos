@@ -4,6 +4,8 @@
 use std::collections::HashSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
 
 use aulos_core::library::Track;
 use aulos_core::library::folder_tree::{FolderState, FolderTree};
@@ -19,8 +21,8 @@ use super::PageKey;
 use crate::app::AulosApp;
 use crate::theme::{FiguresExt, dp, font_mono, radius};
 use crate::widgets::{
-    Columns, EmptyState, HEADER_HEIGHT, Icon, Phone, Pill, PillKind, TrackHeader, current_key,
-    icon, row_height, skeleton, track_row,
+    Columns, EmptyState, HEADER_HEIGHT, Icon, Phone, Pill, PillKind, TrackAt, TrackHeader,
+    current_key, icon, picked, row_click, row_height, selection_bar, skeleton, track_row,
 };
 
 const TREE_ROW_H: f32 = 28.0;
@@ -36,8 +38,6 @@ pub struct State {
     expand_version: u64,
     rows: Vec<TreeRow>,
     rows_key: Option<(u64, PathBuf, u64)>,
-    /// `Track::key` of the selected (single-clicked) track.
-    selected: Option<String>,
     tree_scroll: UniformListScrollHandle,
     list_scroll: UniformListScrollHandle,
 }
@@ -91,8 +91,18 @@ pub fn render(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosAp
     if app.session.library.folder_tree_gen != Some(generation) {
         let tree = FolderTree::build(&app.session.library.tracks);
         let state = &mut app.views.folders;
+        // Stay in the open folder, or its nearest ancestor that survived.
+        let previous = state.folder.current().to_path_buf();
         state.folder.set_tree(tree);
-        state.expanded.clear();
+        if let Some(dir) = previous
+            .ancestors()
+            .find(|dir| state.folder.tree().contains(dir))
+        {
+            state.folder.open(dir.to_path_buf());
+        }
+        state
+            .expanded
+            .retain(|dir| state.folder.tree().contains(dir));
         state.expand_version += 1;
         app.session.library.folder_tree_gen = Some(generation);
     }
@@ -282,7 +292,7 @@ fn crumb(
             if active {
                 d.bg(pal.surface_sel)
             } else {
-                d.cursor_pointer().hover(move |s| s.bg(pal.hover))
+                d.cursor_pointer().hover_style(move |s| s.bg(pal.hover))
             }
         })
         .children(glyph.map(|g| icon(g, 14.0, false, color)))
@@ -449,7 +459,7 @@ fn tree_row(
             if selected {
                 d.bg(pal.surface_sel)
             } else {
-                d.hover(move |s| s.bg(pal.hover))
+                d.hover_style(move |s| s.bg(pal.hover))
             }
         })
         .on_click(cx.listener(move |app, _, _, cx| {
@@ -502,12 +512,19 @@ fn listing(app: &mut AulosApp, current: &Path, cx: &mut Context<AulosApp>) -> An
     let height = row_height(app.compact());
     let total = dirs.len() + direct.len();
     let header = TrackHeader::new(cols, aulos_core::fl!("songs-column-number"), pal);
+    let direct: Rc<[usize]> = direct.into();
+    let at: TrackAt = {
+        let direct = direct.clone();
+        Rc::new(move |app, n| {
+            let real = *direct.get(n)?;
+            app.session.library.tracks.get(real).cloned()
+        })
+    };
     let list = uniform_list(
         "folders-list",
         total,
         cx.processor(move |app, range: Range<usize>, _window, cx| {
             let current = current_key(app);
-            let selected = app.views.folders.selected.clone();
             range
                 .filter_map(|i| {
                     if i < dirs.len() {
@@ -517,8 +534,7 @@ fn listing(app: &mut AulosApp, current: &Path, cx: &mut Context<AulosApp>) -> An
                     let real = direct[n];
                     let track = app.session.library.tracks.get(real)?.clone();
                     let is_current = current.as_deref().is_some_and(|k| track.has_key(k));
-                    let is_selected = selected.as_deref().is_some_and(|k| track.has_key(k));
-                    let key = track.key();
+                    let is_selected = picked(app, &track);
                     Some(
                         track_row(
                             app,
@@ -530,10 +546,10 @@ fn listing(app: &mut AulosApp, current: &Path, cx: &mut Context<AulosApp>) -> An
                             height,
                             is_current,
                             is_selected,
-                            move |app, _, _, cx| {
-                                app.views.folders.selected = Some(key.clone());
+                            Some(n),
+                            row_click(n, track.clone(), at.clone(), move |app, cx| {
                                 play_direct(app, real, cx);
-                            },
+                            }),
                         )
                         .into_any_element(),
                     )
@@ -547,6 +563,7 @@ fn listing(app: &mut AulosApp, current: &Path, cx: &mut Context<AulosApp>) -> An
         .size_full()
         .flex()
         .flex_col()
+        .children(selection_bar(app, cx))
         .children((!app.compact()).then_some(header))
         .child(list)
         .into_any_element()
@@ -576,7 +593,7 @@ fn dir_row(
         .gap(dp(14.0))
         .rounded(dp(radius::SM))
         .cursor_pointer()
-        .hover(move |s| s.bg(pal.hover))
+        .hover_style(move |s| s.bg(pal.hover))
         .on_click(cx.listener(move |app, _, _, cx| {
             open_dir(app, open.clone());
             cx.notify();
@@ -672,6 +689,7 @@ fn loading(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
 
 /// Navigates to `dir` and reveals it (and its ancestors) in the tree.
 fn open_dir(app: &mut AulosApp, dir: PathBuf) {
+    app.views.selection.clear();
     let s = &mut app.views.folders;
     let base = s.folder.base();
     let mut cursor = Some(dir.as_path());
@@ -684,6 +702,33 @@ fn open_dir(app: &mut AulosApp, dir: PathBuf) {
     }
     s.expand_version += 1;
     s.folder.open(dir);
+}
+
+/// Whether a folder below the one browsing starts in is open.
+pub(super) fn can_step_back(app: &AulosApp) -> bool {
+    let folder = &app.views.folders.folder;
+    folder.effective_current() != folder.base()
+}
+
+/// Goes up one folder; false at the top.
+pub(super) fn step_back(app: &mut AulosApp) -> bool {
+    let crumbs = app.views.folders.folder.visible_breadcrumbs();
+    let Some((parent, _)) = crumbs.iter().rev().nth(1) else {
+        return false;
+    };
+    open_dir(app, parent.clone());
+    true
+}
+
+/// The open folder's own tracks, in list order (`Ctrl+A`).
+pub(super) fn shown_rows(app: &AulosApp) -> Vec<Arc<Track>> {
+    let folder = &app.views.folders.folder;
+    folder
+        .tree()
+        .direct_tracks(&folder.effective_current())
+        .iter()
+        .filter_map(|&i| app.session.library.tracks.get(i).cloned())
+        .collect()
 }
 
 /// Plays library track `index` from the open folder's own tracks.
@@ -721,10 +766,8 @@ pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {
     }
     let dirs = app.views.folders.folder.tree().child_dirs(&dir).len();
     let lib = &app.session.library;
-    let at = app.views.folders.selected.as_deref().and_then(|k| {
-        direct
-            .iter()
-            .position(|&i| lib.tracks.get(i).is_some_and(|t| t.has_key(k)))
+    let at = app.views.selection.cursor_in(&direct, |&i, k| {
+        lib.tracks.get(i).is_some_and(|t| t.has_key(k))
     });
     let target = match key {
         PageKey::Down => at.map_or(0, |i| (i + 1).min(direct.len() - 1)),
@@ -737,7 +780,7 @@ pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {
         }
     };
     if let Some(track) = app.session.library.tracks.get(direct[target]) {
-        app.views.folders.selected = Some(track.key());
+        app.views.selection.move_to(target, track.clone());
     }
     app.views
         .folders

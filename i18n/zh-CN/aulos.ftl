@@ -52,6 +52,7 @@ track-rate = 评 { $stars } 星（满分 5 星）
 track-more = 更多操作
 selection-count = 已选择：{ $count }
 selection-clear = 清除选择
+menu-select = 选择
 rating-current = 评分：{ $stars } 星（满分 5 星）
 rate-track = 评分
 
@@ -178,6 +179,8 @@ queue-now-playing-label = 正在播放
 queue-up-next-one = 接下来 · { $count } 首曲目 · { $duration }
 queue-up-next-other = 接下来 · { $count } 首曲目 · { $duration }
 queue-clear = 清空
+queue-cleared-toast = 队列已清空
+queue-removed-toast = 已从队列中移除
 queue-play-next = 下一首播放
 queue-add = 添加到队列
 
@@ -954,8 +957,6 @@ expanded-search-online = 在线搜索
 
 # --- library.ftl ---
 # albums (views/albums.rs)
-albums-toast-playing-next = 将作为下一首播放
-albums-toast-added-to-queue = 已添加到队列
 albums-no-match-search-title = 没有匹配的专辑
 albums-no-match-search-body = 音乐库中没有与此搜索匹配的内容。
 albums-no-match-search-clear = 清除搜索
@@ -981,6 +982,7 @@ albums-search-song-count =
        *[other] { $count } 首歌曲
     }
 albums-search-clears = 清除
+search-showing = 显示 { $shown } / { $total }
 albums-scanning = 正在扫描你的音乐库…
 albums-empty-title = 架上还空空如也
 albums-empty-body = 添加音乐文件夹，或连接 MPD 或 Subsonic 服务器。扫描在后台进行——第一张专辑一出现就可以播放。
@@ -1131,7 +1133,9 @@ radio-unreachable-body = { $count ->
    *[other] “发现”需要在线电台目录。你已保存的 { $count } 个电台仍可播放。
 }
 radio-go-to-saved = 转到“已保存”
-radio-votes = { $votes } 票
+radio-votes = { $count ->
+   *[other] { $votes } 票
+}
 radio-on-air = 直播中
 radio-now = ♪ 正在播放：{ $title }
 radio-remove-from-saved = 从已保存中移除
@@ -1214,6 +1218,7 @@ converter-title = 转换器
 converter-lab-badge = 实验
 converter-experimental-note = 实验性功能。不会修改原始文件；输出位置：
 converter-dir-error = 无法使用输出文件夹：{ $error }
+converter-error-replaces-source = 覆盖将替换源文件。请选择其他输出文件夹，或更改现有文件的处理方式。
 converter-change-folder = 更改文件夹
 converter-ffmpeg-missing = { $format } 需要 ffmpeg，但在此系统上未找到。请安装后再转换为此格式。
 converter-checking-ffmpeg = 正在检查 ffmpeg…
@@ -1410,7 +1415,7 @@ settings-folder-unavailable = 不可用 · 离线时已跳过，未被移除
 settings-folder-result-nested = 已作为 { $parent } 的一部分扫描
 settings-folder-result-empty = 未找到音乐文件，因此没有移除任何内容
 settings-folder-result-mostly-gone = { $known } 首曲目中有 { $gone } 首未找到。尚未移除任何内容：请再扫描一次以确认
-settings-folder-result-incomplete = 此文件夹的一部分无法读取，因此没有移除任何内容
+settings-folder-result-incomplete = 无法读取此文件夹的一部分，其中的曲目已保留
 settings-folder-result-unreadable = 有 { $count } 个文件无法读取
 settings-folder-result-changes = 上次扫描：新增 { $added }，更改 { $updated }，移动 { $moved }，缺失 { $missing }
 settings-folder-add = 添加文件夹
@@ -1423,6 +1428,10 @@ settings-missing-none = 没有缺失的曲目
 settings-missing-more = …还有 { $count } 首
 settings-missing-purge = 移除所有缺失项
 settings-missing-purged = 已移除缺失的曲目：{ $count }
+settings-missing-purge-confirm =
+    { $count ->
+        *[other] 将永久移除 { $count } 首缺失的曲目，连同其收藏、评分、播放记录和播放列表条目。此操作无法撤销。
+    }
 settings-data-title = 你的数据
 settings-data-note = 收藏、评分、播放记录和播放列表保存在曲库数据库中。
 settings-data-backup = 备份曲库…
@@ -1496,6 +1505,8 @@ settings-err-name-url = 请为服务器填写名称和 URL。
 settings-err-url-scheme = URL 必须以 http:// 或 https:// 开头。
 settings-err-username = 请输入用户名。
 settings-server-saved = 服务器已保存
+settings-server-remove-confirm = 将移除“{ $name }”及其已保存的密码。
+settings-server-remove-cached-confirm = 将移除“{ $name }”、其已保存的密码和缓存数据。
 
 # Settings page: playback
 settings-off = 关闭
@@ -1524,6 +1535,8 @@ settings-eq-enabled-desc = 可随时绕过，不会丢失你的设置。
 settings-eq-preset-desc = 内置曲线和你保存的预设。
 settings-eq-modified = { $name }（已修改）
 settings-eq-custom = 自定义
+settings-eq-overwrite-confirm = 用当前设置替换预设“{ $name }”？
+settings-eq-delete-confirm = 将删除预设“{ $name }”。
 settings-eq-preamp-desc = 提升的频段开始削波时请调低它。
 settings-eq-reset-flat = 重置为平直
 settings-eq-save-preset = 保存预设
@@ -1531,7 +1544,11 @@ settings-eq-delete-preset = 删除预设
 settings-eq-name-hint = 将当前设置另存为…
 settings-eq-save-as = 另存为
 settings-headphones-title = 耳机校正
-settings-headphones-desc = 在十段均衡之前应用。可搜索 OPRA 数据库，或导入来自 AutoEq 或 squig.link 的 ParametricEQ.txt 文件。
+settings-headphones-desc = 可搜索 OPRA 数据库，或导入来自 AutoEq 或 squig.link 的 ParametricEQ.txt 文件。
+settings-headphones-uses = “校正”在十段均衡之前应用精确曲线，十段仍可自由调整。“均衡器预设”用十段近似该曲线，方便你编辑。
+settings-headphones-use-correction = 校正
+settings-headphones-use-preset = 均衡器预设
+settings-headphones-preset-loaded = 已作为预设“{ $name }”载入十段均衡
 settings-headphones-opra = 配置文件来自 OPRA by Roon，一个由社区维护的开放耳机 EQ 曲线目录。
 settings-headphones-loading-list = 正在加载列表…
 settings-headphones-load-list = 加载配置文件列表
@@ -1539,6 +1556,7 @@ settings-headphones-search-hint = 搜索耳机（至少 2 个字符）
 settings-headphones-no-match = 没有匹配的配置文件
 settings-headphones-keep-typing = 继续输入以缩小列表范围。
 settings-headphones-import-failed = 无法导入配置文件：{ $reason }
+settings-headphones-load-failed = 无法加载列表：{ $reason }
 
 # Settings page: scrobbling
 settings-scrobbling-note = 播放超过 50% 或 4 分钟后计为一次播放
@@ -1592,14 +1610,15 @@ settings-acoustid-app-title = AcoustID 应用密钥
 settings-acoustid-app-desc = 指纹查询必需。并非机密。
 settings-acoustid-app-hint = 应用密钥
 settings-acoustid-user-title = AcoustID 用户密钥
-settings-acoustid-user-desc-stored = 你自己的密钥存储在系统密钥环中。输入新密钥可替换它，或保存空字段将其删除。
+settings-acoustid-user-desc-stored = 你自己的密钥存储在系统密钥环中。输入新密钥可替换它。
 settings-acoustid-user-desc-optional = 可选。用于提交指纹。存储在系统密钥环中，绝不会写入设置文件。
 settings-acoustid-user-desc-checking = 正在检查系统密钥环…
 settings-acoustid-user-hint = 用户密钥
 settings-discogs-title = Discogs 令牌
-settings-discogs-desc-stored = 你的个人令牌已保存在系统钥匙串中。输入新令牌可替换它，保存空白则删除。
+settings-discogs-desc-stored = 你的个人令牌已保存在系统钥匙串中。输入新令牌可替换它。
 settings-discogs-desc-missing = 搜索 Discogs 时需要；可在 Discogs 的开发者设置中创建。保存在系统钥匙串中，不会写入设置文件。
 settings-discogs-hint = 个人令牌
+settings-secret-remove-confirm = 将从系统密钥环中移除“{ $name }”。
 settings-caa-title = 优先使用 Cover Art Archive 封面
 settings-caa-desc = 在标签编辑器中应用 MusicBrainz 发行版时。
 
@@ -1685,6 +1704,10 @@ app-toast-queued =
     { $count ->
        *[other] 已将 { $count } 首曲目添加到队列
     }
+app-toast-added-to-playlist =
+    { $count ->
+        *[other] 已将 { $count } 首曲目添加到 { $playlist }
+    }
 app-toast-open-files-failed = 无法打开这些文件
 app-toast-playback-failed = 播放失败：{ $reason }
 app-toast-action-failed = 操作失败：{ $reason }
@@ -1729,6 +1752,8 @@ nowbar-play = 播放
 nowbar-stop = 停止
 nowbar-next = 下一首
 nowbar-repeat = 循环播放
+nowbar-repeat-all = 列表循环
+nowbar-repeat-one = 单曲循环
 nowbar-live = 直播
 nowbar-volume = 音量
 nowbar-mute = 静音

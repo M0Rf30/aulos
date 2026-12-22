@@ -56,7 +56,7 @@ impl RenderOnce for EmptyState {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = cx.pal();
         let (bg, fg) = if self.error {
-            (p.danger.opacity(0.14), gpui::rgb(0xEE8A7E))
+            (p.danger.opacity(0.14), p.danger)
         } else {
             (p.surface_1, p.reed)
         };
@@ -120,6 +120,8 @@ impl ActionsRow for gpui::Div {
             div()
                 .flex()
                 .flex_row()
+                .flex_wrap()
+                .justify_center()
                 .gap(dp(8.0))
                 .mt(dp(10.0))
                 .children(actions),

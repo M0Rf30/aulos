@@ -52,6 +52,7 @@ track-rate = Beoordeel met { $stars } van 5
 track-more = Meer acties
 selection-count = Geselecteerd: { $count }
 selection-clear = Selectie wissen
+menu-select = Selecteren
 rating-current = Beoordeling: { $stars } van 5
 rate-track = Beoordelen
 
@@ -178,6 +179,8 @@ queue-now-playing-label = Nu aan het afspelen
 queue-up-next-one = Hierna · { $count } nummer · { $duration }
 queue-up-next-other = Hierna · { $count } nummers · { $duration }
 queue-clear = Wissen
+queue-cleared-toast = Wachtrij gewist
+queue-removed-toast = Uit de wachtrij verwijderd
 queue-play-next = Hierna afspelen
 queue-add = Toevoegen aan wachtrij
 
@@ -976,8 +979,6 @@ expanded-search-online = Online zoeken
 
 # --- library.ftl ---
 # albums (views/albums.rs)
-albums-toast-playing-next = Wordt hierna afgespeeld
-albums-toast-added-to-queue = Toegevoegd aan wachtrij
 albums-no-match-search-title = Geen overeenkomende albums
 albums-no-match-search-body = Niets in je bibliotheek komt overeen met deze zoekopdracht.
 albums-no-match-search-clear = Zoekopdracht wissen
@@ -1005,6 +1006,7 @@ albums-search-song-count =
        *[other] { $count } nummers
     }
 albums-search-clears = wist
+search-showing = { $shown } van { $total } weergegeven
 albums-scanning = Je bibliotheek scannen…
 albums-empty-title = Nog niets in de schappen
 albums-empty-body = Voeg een muziekmap toe of verbind met een MPD- of Subsonic-server. Het scannen gebeurt op de achtergrond — speel het eerste album af zodra het verschijnt.
@@ -1160,7 +1162,10 @@ radio-unreachable-body = { $count ->
    *[other] Ontdekken heeft de online zenderlijst nodig. Je { $count } opgeslagen zenders spelen nog steeds.
 }
 radio-go-to-saved = Ga naar Opgeslagen
-radio-votes = { $votes } stemmen
+radio-votes = { $count ->
+    [one] { $votes } stem
+   *[other] { $votes } stemmen
+}
 radio-on-air = ON AIR
 radio-now = ♪ Nu: { $title }
 radio-remove-from-saved = Verwijderen uit opgeslagen
@@ -1247,6 +1252,7 @@ converter-title = Converter
 converter-lab-badge = LAB
 converter-experimental-note = Experimenteel. Originelen worden nooit gewijzigd; de uitvoer gaat naar
 converter-dir-error = De uitvoermap kon niet worden gebruikt: { $error }
+converter-error-replaces-source = Overschrijven zou het bronbestand vervangen. Kies een andere uitvoermap of een andere optie voor bestaande bestanden.
 converter-change-folder = Map wijzigen
 converter-ffmpeg-missing = { $format } vereist ffmpeg, dat op dit systeem niet is gevonden. Installeer het om naar deze indeling te converteren.
 converter-checking-ffmpeg = Controleren op ffmpeg…
@@ -1452,7 +1458,7 @@ settings-folder-unavailable = Niet beschikbaar · overgeslagen terwijl offline, 
 settings-folder-result-nested = Gescand als onderdeel van { $parent }
 settings-folder-result-empty = Geen muziekbestanden gevonden, dus er is niets verwijderd
 settings-folder-result-mostly-gone = { $gone } van { $known } nummers zijn niet gevonden. Er is nog niets verwijderd: scan opnieuw om te bevestigen
-settings-folder-result-incomplete = Een deel van deze map kon niet worden gelezen, dus er is niets verwijderd
+settings-folder-result-incomplete = Een deel van deze map kon niet worden gelezen; de nummers daarin zijn behouden
 settings-folder-result-unreadable = { $count } bestanden konden niet worden gelezen
 settings-folder-result-changes = Laatste scan: { $added } nieuw, { $updated } gewijzigd, { $moved } verplaatst, { $missing } ontbrekend
 settings-folder-add = Map toevoegen
@@ -1465,6 +1471,11 @@ settings-missing-none = Er ontbreken geen nummers
 settings-missing-more = …en { $count } meer
 settings-missing-purge = Alle ontbrekende verwijderen
 settings-missing-purged = Ontbrekende nummers verwijderd: { $count }
+settings-missing-purge-confirm =
+    { $count ->
+         [one] 1 ontbrekend nummer wordt definitief verwijderd, met favoriet, beoordeling, afspeelgeschiedenis en vermeldingen in afspeellijsten. Dit kan niet ongedaan worden gemaakt.
+        *[other] { $count } ontbrekende nummers worden definitief verwijderd, met favorieten, beoordelingen, afspeelgeschiedenis en vermeldingen in afspeellijsten. Dit kan niet ongedaan worden gemaakt.
+    }
 settings-data-title = Jouw gegevens
 settings-data-note = Favorieten, waarderingen, afspeelacties en afspeellijsten staan in de bibliotheekdatabase.
 settings-data-backup = Back-up van bibliotheek maken…
@@ -1538,6 +1549,8 @@ settings-err-name-url = Geef de server een naam en een URL.
 settings-err-url-scheme = De URL moet beginnen met http:// of https://.
 settings-err-username = Voer de gebruikersnaam in.
 settings-server-saved = Server opgeslagen
+settings-server-remove-confirm = ‘{ $name }’ en het opgeslagen wachtwoord worden verwijderd.
+settings-server-remove-cached-confirm = ‘{ $name }’, het opgeslagen wachtwoord en de gegevens in de cache worden verwijderd.
 
 # Settings page: playback
 settings-off = Uit
@@ -1566,6 +1579,8 @@ settings-eq-enabled-desc = Omzeil hem zonder je instellingen kwijt te raken.
 settings-eq-preset-desc = Ingebouwde profielen en je opgeslagen profielen.
 settings-eq-modified = { $name } (gewijzigd)
 settings-eq-custom = Aangepast
+settings-eq-overwrite-confirm = Voorinstelling ‘{ $name }’ vervangen door de huidige instellingen?
+settings-eq-delete-confirm = De voorinstelling ‘{ $name }’ wordt verwijderd.
 settings-eq-preamp-desc = Verlaag dit wanneer versterkte banden gaan clippen.
 settings-eq-reset-flat = Terugzetten naar vlak
 settings-eq-save-preset = Voorinstelling opslaan
@@ -1573,7 +1588,11 @@ settings-eq-delete-preset = Voorinstelling verwijderen
 settings-eq-name-hint = Huidige instellingen opslaan als…
 settings-eq-save-as = Opslaan als
 settings-headphones-title = Koptelefooncorrectie
-settings-headphones-desc = Toegepast vóór de tien banden. Zoek in de OPRA-database of importeer een ParametricEQ.txt-bestand van AutoEq of squig.link.
+settings-headphones-desc = Zoek in de OPRA-database of importeer een ParametricEQ.txt-bestand van AutoEq of squig.link.
+settings-headphones-uses = ‘Correctie’ past de exacte curve toe vóór de tien banden, die je vrij kunt blijven instellen. ‘EQ-preset’ benadert de curve met de tien banden, zodat je hem kunt bewerken.
+settings-headphones-use-correction = Correctie
+settings-headphones-use-preset = EQ-preset
+settings-headphones-preset-loaded = In de tien banden geladen als preset ‘{ $name }’
 settings-headphones-opra = Profielen van OPRA by Roon, een open, door de community onderhouden verzameling EQ-curves voor koptelefoons.
 settings-headphones-loading-list = Lijst laden…
 settings-headphones-load-list = Profielenlijst laden
@@ -1581,6 +1600,7 @@ settings-headphones-search-hint = Koptelefoons zoeken (2+ letters)
 settings-headphones-no-match = Geen overeenkomend profiel
 settings-headphones-keep-typing = Blijf typen om de lijst te verfijnen.
 settings-headphones-import-failed = Kan het profiel niet importeren: { $reason }
+settings-headphones-load-failed = Kan de lijst niet laden: { $reason }
 
 # Settings page: scrobbling
 settings-scrobbling-note = Een afspeelbeurt telt na 50% of 4 minuten
@@ -1635,14 +1655,15 @@ settings-acoustid-app-title = AcoustID-applicatiesleutel
 settings-acoustid-app-desc = Vereist voor het opzoeken van vingerafdrukken. Geen geheim.
 settings-acoustid-app-hint = Applicatiesleutel
 settings-acoustid-user-title = AcoustID-gebruikerssleutel
-settings-acoustid-user-desc-stored = Je eigen sleutel is opgeslagen in de systeemsleutelhanger. Voer een nieuwe in om deze te vervangen, of sla een leeg veld op om hem te verwijderen.
+settings-acoustid-user-desc-stored = Je eigen sleutel is opgeslagen in de systeemsleutelhanger. Voer een nieuwe in om deze te vervangen.
 settings-acoustid-user-desc-optional = Optioneel. Hiermee kun je vingerafdrukken indienen. Opgeslagen in de systeemsleutelhanger, nooit in het instellingenbestand.
 settings-acoustid-user-desc-checking = De systeemsleutelhanger controleren…
 settings-acoustid-user-hint = Gebruikerssleutel
 settings-discogs-title = Discogs-token
-settings-discogs-desc-stored = Je persoonlijke token staat in de sleutelhanger van het systeem. Voer een nieuwe in om hem te vervangen, of sla een leeg veld op om hem te verwijderen.
+settings-discogs-desc-stored = Je persoonlijke token staat in de sleutelhanger van het systeem. Voer een nieuwe in om hem te vervangen.
 settings-discogs-desc-missing = Nodig om op Discogs te zoeken; maak er een in de ontwikkelaarsinstellingen van Discogs. Opgeslagen in de sleutelhanger van het systeem, nooit in het instellingenbestand.
 settings-discogs-hint = Persoonlijke token
+settings-secret-remove-confirm = ‘{ $name }’ wordt uit de systeemsleutelhanger verwijderd.
 settings-caa-title = Covers van Cover Art Archive voorrang geven
 settings-caa-desc = Bij het toepassen van een MusicBrainz-release in de tag-editor.
 
@@ -1729,6 +1750,11 @@ app-toast-queued =
         [one] 1 nummer toegevoegd aan de wachtrij
        *[other] { $count } nummers toegevoegd aan de wachtrij
     }
+app-toast-added-to-playlist =
+    { $count ->
+        [one] 1 nummer toegevoegd aan { $playlist }
+        *[other] { $count } nummers toegevoegd aan { $playlist }
+    }
 app-toast-open-files-failed = Die bestanden konden niet worden geopend
 app-toast-playback-failed = Afspelen mislukt: { $reason }
 app-toast-action-failed = Actie mislukt: { $reason }
@@ -1776,6 +1802,8 @@ nowbar-play = Afspelen
 nowbar-stop = Stoppen
 nowbar-next = Volgende
 nowbar-repeat = Herhalen
+nowbar-repeat-all = Alles herhalen
+nowbar-repeat-one = Eén nummer herhalen
 nowbar-live = LIVE
 nowbar-volume = Volume
 nowbar-mute = Dempen

@@ -33,6 +33,7 @@ pub struct IconButton {
     disabled: bool,
     dot: Option<Rgba>,
     round: bool,
+    toggled: Option<bool>,
     tip: Option<SharedString>,
     on_click: Option<ClickHandler>,
 }
@@ -51,6 +52,7 @@ impl IconButton {
             disabled: false,
             dot: None,
             round: false,
+            toggled: None,
             tip: None,
             on_click: None,
         }
@@ -113,6 +115,12 @@ impl IconButton {
         self
     }
 
+    /// An on/off button: screen readers hear its state.
+    pub fn toggled(mut self, on: bool) -> Self {
+        self.toggled = Some(on);
+        self
+    }
+
     pub fn tip(mut self, text: impl Into<SharedString>) -> Self {
         self.tip = Some(text.into());
         self
@@ -168,6 +176,11 @@ impl RenderOnce for IconButton {
             Some(name) => base.aria_label(name),
             None => base,
         };
+        let base = match self.toggled {
+            Some(true) => base.aria_toggled(Toggled::True),
+            Some(false) => base.aria_toggled(Toggled::False),
+            None => base,
+        };
         if self.disabled {
             return base.aria_disabled(true).opacity(0.4).into_any_element();
         }
@@ -175,7 +188,7 @@ impl RenderOnce for IconButton {
             .control(&pal, Role::Button)
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .hover(move |s| {
+            .hover_style(move |s| {
                 if self.fill.is_some() {
                     s.opacity(0.88)
                 } else {
@@ -335,7 +348,7 @@ impl RenderOnce for Pill {
         let base = base
             .control(&p, Role::Button)
             .cursor_pointer()
-            .hover(move |s| s.bg(hover_bg));
+            .hover_style(move |s| s.bg(hover_bg));
         match self.on_click {
             Some(handler) => base.on_click(handler).into_any_element(),
             None => base.into_any_element(),
@@ -437,7 +450,7 @@ impl RenderOnce for Chip {
             .aria_label(name)
             .aria_toggled(toggled)
             .cursor_pointer()
-            .hover(move |s| {
+            .hover_style(move |s| {
                 if selected {
                     s
                 } else {
@@ -496,7 +509,7 @@ impl RenderOnce for BackRow {
             .font_weight(FontWeight::SEMIBOLD)
             .text_size(dp(16.0))
             .cursor_pointer()
-            .hover(move |s| s.bg(p.text.opacity(0.05)))
+            .hover_style(move |s| s.bg(p.text.opacity(0.05)))
             .child(icon(Icon::CaretLeft, 18.0, false, p.text))
             .child(self.label);
         match self.on_click {

@@ -2,14 +2,14 @@
 //! Every other page lives in the toolbar's overflow menu.
 
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Role,
     StatefulInteractiveElement, Styled, div,
 };
 
 use crate::app::AulosApp;
 use crate::route::Tab;
 use crate::theme::{dp, size};
-use crate::widgets::{Icon, icon};
+use crate::widgets::{ControlExt as _, Icon, icon};
 
 /// The bar's destinations, in order.
 const TABS: [Tab; 4] = [Tab::Home, Tab::Library, Tab::Search, Tab::Playlists];
@@ -61,6 +61,9 @@ pub fn render(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
         bar = bar.child(
             div()
                 .id(("tab", i))
+                .control(&pal, Role::Tab)
+                .aria_label(label(tab))
+                .aria_selected(selected)
                 .flex_1()
                 .h_full()
                 .flex()

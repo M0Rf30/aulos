@@ -154,6 +154,11 @@ pub enum SessionNotice {
     /// A provider action (favourite, rating, playlist mutation) failed; the
     /// session already rolled back what it had applied optimistically.
     ProviderActionFailed(String),
+    /// `count` tracks were added to the playlist named `playlist`.
+    PlaylistTracksAdded {
+        playlist: String,
+        count: usize,
+    },
     /// A library load failed and the library on screen was kept. The source
     /// also records the error as its health, so a UI that shows that may
     /// skip announcing it.
@@ -328,6 +333,9 @@ impl From<PlaylistUpdate> for SessionUpdate {
             PlaylistOutcome::None => {}
             PlaylistOutcome::Created => update.changes.playlist_created = true,
             PlaylistOutcome::Deleted => update.changes.playlist_deleted = true,
+            PlaylistOutcome::TracksAdded { playlist, count } => update
+                .notices
+                .push(SessionNotice::PlaylistTracksAdded { playlist, count }),
             PlaylistOutcome::Failed(reason) => update
                 .notices
                 .push(SessionNotice::ProviderActionFailed(reason)),
@@ -771,8 +779,11 @@ impl Session {
     fn apply_library_dispatch(&mut self, event: LibraryEvent) -> SessionUpdate {
         match self.apply_library_event(event) {
             LibraryApplied::Stale | LibraryApplied::Done => SessionUpdate::none(),
-            LibraryApplied::ScanComplete { reload } => {
-                let update = SessionUpdate::from(reload);
+            LibraryApplied::ScanComplete { reload, error } => {
+                let mut update = SessionUpdate::from(reload);
+                update
+                    .notices
+                    .extend(error.map(SessionNotice::LibraryLoadFailed));
                 // The settings page lists the missing files once opened; a scan changes them.
                 if self.maintenance.missing.is_some() {
                     update.also(self.refresh_missing_files())

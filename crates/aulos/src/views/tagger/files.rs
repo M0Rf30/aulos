@@ -15,9 +15,10 @@ use super::ui::{TagInput, link, mono_text};
 use super::{Item, act, files_text, send};
 use crate::app::AulosApp;
 use crate::overlay::{Menu, MenuItem};
-use crate::theme::{dp, font_mono, radius};
+use crate::theme::{Palette, dp, font_mono, radius};
 use crate::widgets::{
-    ContextMenuExt, EmptyState, Icon, IconButton, Pill, PillKind, cover, icon, skeleton, tip,
+    ContextMenuExt, EmptyState, Icon, IconButton, Pill, PillKind, cover, gesture, icon, skeleton,
+    tip,
 };
 
 const HEAD_H: f32 = 36.0;
@@ -73,6 +74,40 @@ const HEADER_H: f32 = 24.0;
 /// Room left of the first column for the cluster checkboxes' indent.
 const LEAD_CLUSTERED: f32 = 28.0;
 const LEAD_SORTED: f32 = 8.0;
+
+/// Without Shift or Ctrl (phones, touch screens) each file row has a checkbox to pick several.
+fn pickable(app: &AulosApp) -> bool {
+    app.compact() || gesture::touch_ui()
+}
+
+/// The room left of a file row's first column.
+fn row_lead(app: &AulosApp) -> f32 {
+    if app.views.tagger.sort.is_none() || pickable(app) {
+        LEAD_CLUSTERED
+    } else {
+        LEAD_SORTED
+    }
+}
+
+/// The box of a selection checkbox: ticked, partly ticked or empty.
+fn check_box(pal: &Palette, all: bool, some: bool) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(dp(14.0))
+        .rounded(dp(radius::XS))
+        .when(all || some, |d| {
+            d.bg(pal.text).child(icon(
+                if all { Icon::Check } else { Icon::Minus },
+                10.0,
+                false,
+                pal.bg,
+            ))
+        })
+        .when(!(all || some), |d| d.border_1().border_color(pal.text_4))
+}
 
 /// The columns a panel `width` dp wide shows, with their widths.
 fn layout(width: f32, lead: f32) -> Vec<(Col, f32)> {
@@ -338,11 +373,7 @@ pub(super) fn panel(
         return column.child(empty_body(app, cx));
     }
     sync_rows(app, cx);
-    let lead = if app.views.tagger.sort.is_some() {
-        LEAD_SORTED
-    } else {
-        LEAD_CLUSTERED
-    };
+    let lead = row_lead(app);
     app.views.tagger.cols = layout(width, lead);
     column = column.child(table_header(app, lead, cx));
     let body = if app.views.tagger.items.is_empty() {
@@ -402,7 +433,7 @@ fn table_header(app: &AulosApp, lead: f32, cx: &mut Context<AulosApp>) -> Div {
                 .h_full()
                 .cursor_pointer()
                 .when(right, |d| d.justify_end())
-                .hover(move |s| s.text_color(pal.text))
+                .hover_style(move |s| s.text_color(pal.text))
                 .on_click(cx.listener(move |app, _, _, cx| {
                     toggle_sort(app, col);
                     cx.notify();
@@ -584,26 +615,9 @@ fn head(app: &mut AulosApp, ci: usize, ix: usize, cx: &mut Context<AulosApp>) ->
     let meta = labels::dotted([artist, files_text(cluster.files.len())]);
     let thumb = album_key.and_then(|k| app.covers.thumb(&k, &app.session.library.covers, cx));
 
-    let checkbox = div()
+    let checkbox = check_box(&pal, selected, some_selected)
         .id(("tagger-cluster-check", ix))
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(dp(14.0))
-        .rounded(dp(radius::XS))
         .cursor_pointer()
-        .when(selected || some_selected, |d| {
-            d.bg(pal.text).child(icon(
-                if selected { Icon::Check } else { Icon::Minus },
-                10.0,
-                false,
-                pal.bg,
-            ))
-        })
-        .when(!(selected || some_selected), |d| {
-            d.border_1().border_color(pal.text_4)
-        })
         .on_click({
             let key = key.clone();
             cx.listener(move |app, _, _, cx| {
@@ -738,13 +752,29 @@ fn file_row(app: &mut AulosApp, id: FileId, cx: &mut Context<AulosApp>) -> AnyEl
     let editable = file.is_editable();
     let tooltip = tooltip_text(file, unmatched);
     let ink = if selected { pal.text } else { pal.text_2 };
-    let lead = if app.views.tagger.sort.is_some() {
-        LEAD_SORTED
-    } else {
-        LEAD_CLUSTERED
-    };
+    let lead = row_lead(app);
+    let pick = pickable(app).then(|| {
+        div()
+            .id(("tagger-file-check", id as usize))
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left_0()
+            .w(dp(lead))
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_click(cx.listener(move |app, _, window, cx| {
+                cx.stop_propagation();
+                send(app, TaggerMessage::ToggleFile(id), cx);
+                app.views.tagger.anchor = Some(id);
+                super::focus_page(app, window, cx);
+            }))
+            .child(check_box(&pal, selected, false))
+    });
     let mut row = div()
         .id(("tagger-file", id as usize))
+        .relative()
         .flex()
         .flex_row()
         .items_center()
@@ -755,7 +785,7 @@ fn file_row(app: &mut AulosApp, id: FileId, cx: &mut Context<AulosApp>) -> AnyEl
         .rounded(dp(5.0))
         .cursor_pointer()
         .when(selected, |d| d.bg(pal.row_sel))
-        .when(!selected, |d| d.hover(move |s| s.bg(pal.hover)))
+        .when(!selected, |d| d.hover_style(move |s| s.bg(pal.hover)))
         .on_click(cx.listener(move |app, ev: &ClickEvent, window, cx| {
             let m = ev.modifiers();
             let anchor = app.views.tagger.anchor;
@@ -772,7 +802,8 @@ fn file_row(app: &mut AulosApp, id: FileId, cx: &mut Context<AulosApp>) -> AnyEl
             }
             super::focus_page(app, window, cx);
         }))
-        .tooltip(tip(tooltip));
+        .tooltip(tip(tooltip))
+        .children(pick);
     for (col, w) in cols {
         let cell = || {
             div()

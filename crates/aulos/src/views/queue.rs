@@ -10,14 +10,16 @@ use aulos_core::player::queue::{QueueGroup, QueueOrigin};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, ColorExt, Context, FontWeight, InteractiveElement, IntoElement, ListAlignment,
-    ListState, MouseButton, ParentElement, Role, StatefulInteractiveElement, Styled, Window, div,
-    list, px,
+    ListState, MouseButton, ParentElement, Pixels, Point, Role, StatefulInteractiveElement, Styled,
+    Window, div, list, px,
 };
 
 use super::chrome::Tween;
 use super::menus;
 use crate::app::AulosApp;
+use crate::overlay::MenuAnchor;
 use crate::theme::{dp, radius};
+use crate::toast::ToastAction;
 use crate::widgets::gesture::{self, Axis, PanPhase, Swipe};
 use crate::widgets::{
     Columns, EmptyState, Icon, Pill, PillKind, TouchReorder, TrackRow, auto_scroll, cover,
@@ -60,6 +62,26 @@ impl Default for State {
 }
 
 impl AulosApp {
+    /// Takes the upcoming row `index` (or, without one, every upcoming row) out of the queue,
+    /// with a toast that puts it back.
+    fn drop_from_queue(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
+        let (update, message) = match index {
+            Some(index) => (
+                self.session.queue_remove(index),
+                aulos_core::fl!("queue-removed-toast"),
+            ),
+            None => (
+                self.session.queue_clear(),
+                aulos_core::fl!("queue-cleared-toast"),
+            ),
+        };
+        self.run(update, cx);
+        if self.session.can_undo_queue() {
+            let undo = Some(ToastAction::UndoQueue);
+            self.toast_rich(Icon::Trash, message, "", "", undo, cx);
+        }
+    }
+
     /// A sideways drag on an upcoming row: it follows the finger, and past [`REMOVE_DIST`] (or a
     /// quick flick) letting go removes it; otherwise it slides back.
     fn swipe_queue_row(&mut self, abs: usize, update: &gesture::PanUpdate, cx: &mut Context<Self>) {
@@ -76,8 +98,7 @@ impl AulosApp {
                 if release.total.x.abs() >= REMOVE_DIST || flick {
                     state.swipe = None;
                     state.swipe_x.set(0.0, 0.0);
-                    let update = self.session.queue_remove(abs);
-                    self.run(update, cx);
+                    self.drop_from_queue(Some(abs), cx);
                 } else {
                     state.swipe_x.set(0.0, settle);
                 }
@@ -203,10 +224,7 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
     )
     .height(28.0)
     .enabled(!plan.groups.is_empty())
-    .on_click(cx.listener(|app, _, _, cx| {
-        let update = app.session.queue_clear();
-        app.run(update, cx);
-    }))
+    .on_click(cx.listener(|app, _, _, cx| app.drop_from_queue(None, cx)))
     .into_any_element();
     let header = super::chrome::sheet_header(
         aulos_core::fl!("queue-title"),
@@ -222,7 +240,7 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
         .flex()
         .flex_col()
         .size_full()
-        .drag_over::<crate::widgets::TrackDrag>(move |s, _, _, _| s.bg(pal.surface_sel))
+        .on_drag_over::<crate::widgets::TrackDrag>(move |s, _, _, _| s.bg(pal.surface_sel))
         .on_drop(cx.listener(|app, drag: &crate::widgets::TrackDrag, _, cx| {
             menus::drop_on_queue(app, drag, cx);
         }))
@@ -473,14 +491,11 @@ fn up_row(app: &mut AulosApp, abs: usize, cx: &mut Context<AulosApp>) -> AnyElem
         .role(Role::Button)
         .aria_label(remove_name)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(move |app, _, _, cx| {
-            let update = app.session.queue_remove(abs);
-            app.run(update, cx);
-        }))
+        .on_click(cx.listener(move |app, _, _, cx| app.drop_from_queue(Some(abs), cx)))
         .child(
             div()
                 .when(!touch, |d| {
-                    d.invisible().group_hover("trk", |s| s.visible())
+                    d.invisible().group_hover_style("trk", |s| s.visible())
                 })
                 .child(icon(Icon::X, 13.0, false, pal.text_3)),
         );
@@ -495,7 +510,7 @@ fn up_row(app: &mut AulosApp, abs: usize, cx: &mut Context<AulosApp>) -> AnyElem
         .child(
             div()
                 .when(!touch, |d| {
-                    d.invisible().group_hover("trk", |s| s.visible())
+                    d.invisible().group_hover_style("trk", |s| s.visible())
                 })
                 .child(icon(Icon::DotsSixVertical, 14.0, false, pal.text_3)),
         )
@@ -523,7 +538,18 @@ fn up_row(app: &mut AulosApp, abs: usize, cx: &mut Context<AulosApp>) -> AnyElem
         )
     });
     let label = track.title.clone().into();
+    let context = {
+        let (this, track) = (this.clone(), track.clone());
+        move |at: Point<Pixels>, window: &mut Window, cx: &mut gpui::App| {
+            this.update(cx, |app, cx| {
+                let menu = menus::track_menu(app, &track, None);
+                app.open_menu(menu, MenuAnchor::At(at), window, cx);
+            });
+            cx.stop_propagation();
+        }
+    };
     let row = TrackRow::new(("queue-row", abs), &track, String::new(), cols, pal, accent)
+        .on_context_menu(context)
         .media(
             cover(image, 36.0, radius::XS, &key, pal).into_any_element(),
             track.grouping_artist().to_owned(),

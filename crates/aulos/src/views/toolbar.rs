@@ -178,7 +178,10 @@ fn view_controls(app: &AulosApp, root: &Route, cx: &mut Context<AulosApp>) -> An
 
 /// Pages behind the overflow menu, in order.
 fn overflow_routes(converter: bool) -> Vec<Route> {
-    let mut routes = vec![Route::Radio, Route::Podcasts, Route::Tagger];
+    let mut routes = vec![Route::Radio, Route::Podcasts];
+    if crate::host::TAG_EDITOR {
+        routes.push(Route::Tagger);
+    }
     if converter {
         routes.push(Route::Converter);
     }

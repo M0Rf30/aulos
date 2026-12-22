@@ -22,7 +22,8 @@ use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 pub use stream::stream_source;
 pub use sync::{AlbumPage, KnownAlbums};

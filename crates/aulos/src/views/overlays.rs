@@ -9,8 +9,8 @@ use gpui::{
 
 use crate::app::AulosApp;
 use crate::overlay::{CustomDialog, Dialog};
-use crate::theme::{Palette, dp, radius};
-use crate::widgets::{Icon, InputField, Pill, PillKind, TextField, icon};
+use crate::theme::{Palette, dp, radius, size};
+use crate::widgets::{Icon, InputCancel, InputField, Pill, PillKind, TextField, icon};
 
 /// UI-only state of the overlays (the open dialog lives in `AulosApp::overlays`): the source
 /// connect and sign-in dialogs' contents.
@@ -25,13 +25,18 @@ fn modal(
     label: String,
     focus: &FocusHandle,
     pal: &Palette,
+    window: &Window,
     cx: &mut Context<AulosApp>,
 ) -> AnyElement {
+    // The card stays above the soft keyboard and out from under the system bars.
+    let insets = window.insets().effective();
     div()
         .id("dialog-scrim")
         .absolute()
         .inset_0()
         .occlude()
+        .pt(insets.top.max(gpui::px(0.0)))
+        .pb(insets.bottom.max(gpui::px(0.0)))
         .flex()
         .items_center()
         .justify_center()
@@ -50,6 +55,9 @@ fn modal(
                 .aria_modal(true)
                 .aria_label(label)
                 .occlude()
+                .max_h_full()
+                .overflow_y_scroll()
+                .on_action(cx.listener(|app, _: &InputCancel, _, cx| app.close_dialog(cx)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
         )
         .into_any_element()
@@ -104,13 +112,22 @@ pub(super) fn footer() -> gpui::Div {
         .pt(dp(4.0))
 }
 
+/// The height of a dialog's buttons: finger-sized on touch screens.
+pub(super) fn button_height() -> f32 {
+    if cfg!(target_os = "android") || crate::widgets::gesture::touch_ui() {
+        size::TOUCH
+    } else {
+        30.0
+    }
+}
+
 pub(super) fn cancel_button(cx: &mut Context<AulosApp>) -> Pill {
     Pill::new(
         "dialog-cancel",
         aulos_core::fl!("overlays-cancel"),
         PillKind::Secondary,
     )
-    .height(30.0)
+    .height(button_height())
     .on_click(cx.listener(|app, _, _, cx| app.close_dialog(cx)))
 }
 
@@ -178,7 +195,7 @@ pub fn render(
                     PillKind::Primary
                 },
             )
-            .height(30.0)
+            .height(button_height())
             .on_click(cx.listener(|app, _, window, cx| app.accept_dialog(window, cx)));
             card(420.0, &pal)
                 .child(
@@ -211,7 +228,7 @@ pub fn render(
                     app_entity.update(cx, |app, cx| app.accept_dialog(window, cx));
                 });
             let accept = Pill::new("dialog-accept", submit, PillKind::Primary)
-                .height(30.0)
+                .height(button_height())
                 .enabled(ready)
                 .on_click(cx.listener(|app, _, window, cx| app.accept_dialog(window, cx)));
             card(420.0, &pal)
@@ -225,7 +242,7 @@ pub fn render(
             card(custom.width, &pal).child(content)
         }
     };
-    Some(modal(body, name, &focus, &pal, cx))
+    Some(modal(body, name, &focus, &pal, window, cx))
 }
 
 /// A provider connection failed (`ProviderConnectFailed`): the retry / "edit server" dialog, or

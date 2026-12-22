@@ -20,9 +20,9 @@ use aulos_core::task::{Effect, Spawner, TaskHandle};
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{
-    App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    MouseButton, NavigationDirection, ParentElement, RenderImage, Styled, Subscription, Task,
-    Window,
+    App, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton,
+    NavigationDirection, ParentElement, RenderImage, Styled, Subscription, Task, Window,
+    context::AppContextEntity as _,
 };
 
 use crate::art::is_dark;
@@ -150,7 +150,7 @@ impl AulosApp {
         let config = &session.config.config;
         let pal = Palette::new(is_dark(config.theme_mode, window));
         let accent = Accent::from_cover(None, &pal);
-        cx.set_global(Theme { pal, accent });
+        crate::globals::set_global(cx, Theme { pal, accent });
         crate::theme::set_reduce_motion(cx, config.reduce_motion);
         let start_route = Route::startup(
             &config.startup_page,
@@ -177,8 +177,21 @@ impl AulosApp {
                 this.update(cx, |app, cx| app.sync_theme(window, cx));
             })
         };
+        // The focused element went away (a closed view, a field, a row): without a focus no
+        // key reaches the app's context, so hand it back.
+        let focus_lost = cx.on_focus_lost(window, |app, window, cx| {
+            let target = app
+                .overlays
+                .dialog_focus
+                .as_ref()
+                .filter(|_| app.dialog_open())
+                .unwrap_or(&app.focus)
+                .clone();
+            window.focus(&target, cx);
+        });
         let subscriptions = vec![
             appearance,
+            focus_lost,
             cx.subscribe(&seek, |app, _, event: &SliderEvent, cx| match *event {
                 SliderEvent::Change(_) => app.session.set_seeking(true),
                 SliderEvent::Commit(fraction) => {
@@ -630,7 +643,8 @@ impl AulosApp {
             crate::framestats::begin_render();
         }
         self.note_viewport(window);
-        self.release_dialog_focus(window, cx);
+        #[cfg(target_arch = "wasm32")]
+        crate::viz::probe(window);
         for old in self
             .covers
             .take_stale()
@@ -656,7 +670,6 @@ impl AulosApp {
             views::visualizer::sync(self, cx);
             self.visualizer.clone().into_any_element()
         } else {
-            views::visualizer::release_focus(self, window, cx);
             views::chrome::render(self, window, cx)
         };
         let context = if self.visualizer_open {
@@ -737,7 +750,7 @@ fn is_quiet(update: &SessionUpdate) -> bool {
 /// Registers the fonts and key bindings the window needs.
 pub fn setup(cx: &mut App) {
     fonts::install(cx);
-    cx.set_global(crate::system_look::SystemLook::default());
+    crate::globals::set_global(cx, crate::system_look::SystemLook::default());
     bind_input_keys(cx);
     bind_slider_keys(cx);
     shortcuts::bind(cx);

@@ -192,7 +192,7 @@ impl RenderOnce for TrackHeader {
                 .children((sortable && active).then(|| icon(Icon::CaretUp, 10.0, false, pal.text)));
             if sortable {
                 el.cursor_pointer()
-                    .hover(move |s| s.text_color(pal.text))
+                    .hover_style(move |s| s.text_color(pal.text))
                     .on_click(move |_, window, cx| {
                         if let Some(h) = handler.as_ref() {
                             h(field, window, cx);
@@ -509,7 +509,7 @@ fn number_cell(number: SharedString, current: bool, (pal, accent): (Palette, Acc
                 .font_family(font_mono())
                 .text_size(dp(12.0))
                 .text_color(pal.text_3)
-                .group_hover("trk", |s| s.invisible())
+                .group_hover_style("trk", |s| s.invisible())
                 .child(number)
                 .into_any_element()
         })
@@ -518,7 +518,7 @@ fn number_cell(number: SharedString, current: bool, (pal, accent): (Palette, Acc
                 .absolute()
                 .right(dp(0.0))
                 .invisible()
-                .group_hover("trk", |s| s.visible())
+                .group_hover_style("trk", |s| s.visible())
                 .child(icon(Icon::Play, 12.0, true, pal.text))
         }))
 }
@@ -573,7 +573,7 @@ fn stars(
                     aulos_core::fl!("track-rate", stars = stars)
                 })
                 .text_color(if on { pal.text } else { pal.text_5 })
-                .hover(move |s| if on { s } else { s.text_color(pal.text_2) })
+                .hover_style(move |s| if on { s } else { s.text_color(pal.text_2) })
                 .on_click(move |_, window, cx| {
                     if let Some(h) = on_rate.as_ref() {
                         h(if rating == i + 1 { 0 } else { i + 1 }, window, cx);
@@ -603,10 +603,10 @@ fn more_button(
         .rounded(dp(12.0))
         .describe(window, Role::Button, || aulos_core::fl!("track-more"))
         .text_color(pal.text_3)
-        .hover(move |s| s.bg(pal.text.opacity(0.1)))
+        .hover_style(move |s| s.bg(pal.text.opacity(0.1)))
         .child(icon(Icon::DotsThree, 16.0, false, pal.text_3));
     if !touch {
-        el = el.invisible().group_hover("trk", |s| s.visible());
+        el = el.invisible().group_hover_style("trk", |s| s.visible());
     }
     match on_click {
         Some(h) => el.on_click(h),
@@ -800,7 +800,7 @@ impl TrackRow {
         } else if selected {
             row.bg(pal.row_sel)
         } else {
-            row.hover(move |s| s.bg(hover))
+            row.hover_style(move |s| s.bg(hover))
         };
         if let Some(name) = name {
             row = row

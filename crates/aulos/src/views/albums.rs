@@ -46,6 +46,8 @@ pub struct State {
     list_scroll: UniformListScrollHandle,
     /// The album detail's rows, virtualised (the hero is the first item).
     detail_list: ListState,
+    /// The album `detail_list` is scrolled for.
+    scrolled: String,
 }
 
 impl Default for State {
@@ -57,13 +59,19 @@ impl Default for State {
             grid_scroll: UniformListScrollHandle::default(),
             list_scroll: UniformListScrollHandle::default(),
             detail_list: ListState::new(0, ListAlignment::Top, px(600.0)),
+            scrolled: String::new(),
         }
     }
 }
 
 pub fn enter(app: &mut AulosApp, _cx: &mut Context<AulosApp>) {
-    // A fresh list: a newly opened album starts at its top.
-    app.views.albums.detail_list = ListState::new(0, ListAlignment::Top, px(600.0));
+    // Another album starts at its top; going back to the last one keeps its place.
+    if let Route::Album(key) = &app.route
+        && app.views.albums.scrolled != *key
+    {
+        app.views.albums.scrolled.clone_from(key);
+        app.views.albums.detail_list = ListState::new(0, ListAlignment::Top, px(600.0));
+    }
 }
 
 /// The name shown for an album; untagged files have none.
@@ -578,7 +586,7 @@ impl SelectedBg for Stateful<gpui::Div> {
         if on {
             self.bg(pal.row_sel)
         } else {
-            self.hover(move |s| s.bg(pal.hover))
+            self.hover_style(move |s| s.bg(pal.hover))
         }
     }
 }
@@ -926,7 +934,7 @@ fn album_row(
                 .absolute()
                 .size_full()
                 .invisible()
-                .group_hover("arow", |s| s.visible())
+                .group_hover_style("arow", |s| s.visible())
                 .bg(gpui::rgba(0x00000073)),
         )
         .child(
@@ -938,7 +946,7 @@ fn album_row(
                 .items_center()
                 .justify_center()
                 .invisible()
-                .group_hover("arow", |s| s.visible())
+                .group_hover_style("arow", |s| s.visible())
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |app, _, _, cx| app.play_album(&play_key, 0, cx)))
                 .child(icon(Icon::Play, 16.0, true, gpui::rgb(0xFFFFFF))),
@@ -1037,7 +1045,7 @@ fn album_row(
     row = if playing {
         row.bg(accent.row_tint)
     } else {
-        row.hover(move |s| s.bg(pal.hover))
+        row.hover_style(move |s| s.bg(pal.hover))
     };
     row.into_any_element()
 }
@@ -1180,6 +1188,7 @@ fn detail(app: &mut AulosApp, key: &str, cx: &mut Context<AulosApp>) -> AnyEleme
                         height,
                         current.as_deref().is_some_and(|k| track.has_key(k)),
                         picked(app, &track),
+                        Some(i),
                         row_click(i, track.clone(), at, move |app, cx| {
                             app.play_album(&play_key, i, cx);
                         }),
@@ -1266,7 +1275,7 @@ fn hero(
         .text_size(dp(if compact { 14.0 } else { 15.0 }))
         .font_weight(FontWeight::MEDIUM)
         .text_color(pal.text_15)
-        .hover(move |s| s.text_color(accent.text))
+        .hover_style(move |s| s.text_color(accent.text))
         .cursor_pointer()
         .child(artist_text)
         .on_click(cx.listener(move |app, _, _, cx| {
@@ -1304,7 +1313,7 @@ fn hero(
     let block = div()
         .flex_1()
         .min_w_0()
-        .h(dp(size))
+        .min_h(dp(size))
         .flex()
         .flex_col()
         .justify_end()
@@ -1331,6 +1340,7 @@ fn hero(
     let top = div()
         .flex()
         .flex_row()
+        .items_start()
         .gap(dp(if compact { 14.0 } else { 24.0 }))
         .child(art)
         .child(block);
@@ -1414,14 +1424,6 @@ fn queue_album(app: &mut AulosApp, album: usize, next: bool, cx: &mut Context<Au
         .session
         .queue_from(QueueSource::Album { album, track: None }, next);
     app.run(update, cx);
-    app.toast(
-        if next {
-            aulos_core::fl!("albums-toast-playing-next")
-        } else {
-            aulos_core::fl!("albums-toast-added-to-queue")
-        },
-        cx,
-    );
 }
 
 pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {

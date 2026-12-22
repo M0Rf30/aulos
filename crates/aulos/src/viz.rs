@@ -37,8 +37,26 @@ use aulos_core::visualizer::presets::PresetEntry;
 use aulos_core::visualizer::source::{self, Textures};
 use gpui::{AnyElement, RenderImage, Window};
 
-/// Whether this build has a visualizer.
-pub const SUPPORTED: bool = true;
+/// The browser's renderer cannot run the visualizer (WebGL2 fallback); see [`probe`].
+#[cfg(target_arch = "wasm32")]
+static UNSUPPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the visualizer can run here, and so is offered.
+pub fn supported() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    return !UNSUPPORTED.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(target_arch = "wasm32"))]
+    true
+}
+
+/// Finds out what `window` renders with. Only the browser has no fallback renderer.
+#[cfg(target_arch = "wasm32")]
+pub fn probe(window: &Window) {
+    UNSUPPORTED.store(
+        surface::unusable(window),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
 
 const SAMPLE_RATE: u32 = 44_100;
 const FPS: u32 = 60;

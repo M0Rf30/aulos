@@ -418,7 +418,8 @@ impl AulosApp {
     pub fn open_edit_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use gpui_ce_elements::editable_text::actions::{Copy, Cut, Paste, SelectAll};
 
-        let Some(EditMenuRequest { field, bounds }) = cx.try_global::<EditMenuRequest>().cloned()
+        let Some(EditMenuRequest { field, bounds }) =
+            cx.try_read_global::<EditMenuRequest>().cloned()
         else {
             return;
         };
@@ -573,20 +574,6 @@ impl AulosApp {
             .dialog_focus
             .get_or_insert_with(|| cx.focus_handle())
             .clone()
-    }
-
-    /// Called every frame: a dialog that closed leaves focus where the dialog was, a place that
-    /// no longer exists, and every shortcut with it; hand it back to the app.
-    pub(crate) fn release_dialog_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.overlays.dialog.is_none()
-            && self
-                .overlays
-                .dialog_focus
-                .as_ref()
-                .is_some_and(|dialog| dialog.contains_focused(window, cx))
-        {
-            window.focus(&self.focus, cx);
-        }
     }
 
     /// Puts focus into the dialog that just opened, so Tab cycles inside it and Esc / Enter

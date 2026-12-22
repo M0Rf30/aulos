@@ -519,7 +519,7 @@ fn banner(
                 .text_color(pal.text_1)
                 .underline()
                 .cursor_pointer()
-                .hover(move |s| s.text_color(pal.text))
+                .hover_style(move |s| s.text_color(pal.text))
                 .child(label)
                 .on_click(env.click(intent)),
         );
@@ -558,6 +558,25 @@ fn pause_pill(env: &Env, paused: bool) -> impl IntoElement {
         .height(28.0)
         .tip(tip)
         .on_click(env.click(intent))
+}
+
+/// Whether the chosen format needs an ffmpeg that is missing (or not checked yet).
+fn ffmpeg_blocked(config: &Config) -> bool {
+    config.convert_format.requires_ffmpeg()
+        && convert::ffmpeg::cached(config.convert_options.ffmpeg_path.as_deref())
+            .is_none_or(|caps| !caps.is_some_and(|c| c.supports(config.convert_format)))
+}
+
+/// The button that starts the queued jobs.
+fn start_pill(env: &Env, ready: bool) -> Pill {
+    Pill::new(
+        "converter-start",
+        aulos_core::fl!("convert"),
+        PillKind::Primary,
+    )
+    .icon(Icon::ArrowsLeftRight)
+    .enabled(ready)
+    .on_click(env.click(Intent::Start))
 }
 
 /// Everything a job row draws, copied out of the job so the list closure can own it.
@@ -1013,10 +1032,10 @@ fn queue(app: &AulosApp, env: &Env) -> Div {
                 .child(aulos_core::fl!("converter-queue-title")),
         )
         .child(
+            // The buttons go on another line rather than cut it.
             div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
+                .flex_none()
+                .mr_auto()
                 .text_size(dp(13.0))
                 .text_color(pal.text_2)
                 .child(summary),
@@ -1065,31 +1084,44 @@ fn queue(app: &AulosApp, env: &Env) -> Div {
                     .tip(aulos_core::fl!("convert-add-folder"))
                     .on_click(env.click(Intent::AddFolder)),
                 )
-            })
-            .child(pause_pill(env, app.session.convert.is_paused()));
-    } else {
-        head = head.child(
-            Pill::new(
-                "converter-add",
-                aulos_core::fl!("convert-add-files"),
-                PillKind::Secondary,
-            )
-            .icon(Icon::Plus)
-            .height(28.0)
-            .on_click(env.click(Intent::AddFiles)),
-        );
-        if !IN_BROWSER {
-            head = head.child(
-                Pill::new(
-                    "converter-add-folder",
-                    aulos_core::fl!("convert-add-folder"),
-                    PillKind::Secondary,
-                )
-                .icon(Icon::FolderOpen)
-                .height(28.0)
-                .on_click(env.click(Intent::AddFolder)),
-            );
+            });
+        // Nothing to pause until the queue was started.
+        let paused = app.session.convert.is_paused();
+        if counts.running > 0 || paused {
+            head = head.child(pause_pill(env, paused));
         }
+    } else {
+        // The pair moves to another line together.
+        head = head.child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .max_w_full()
+                .gap(dp(8.0))
+                .child(
+                    Pill::new(
+                        "converter-add",
+                        aulos_core::fl!("convert-add-files"),
+                        PillKind::Secondary,
+                    )
+                    .icon(Icon::Plus)
+                    .height(28.0)
+                    .on_click(env.click(Intent::AddFiles)),
+                )
+                .when(!IN_BROWSER, |d| {
+                    d.child(
+                        Pill::new(
+                            "converter-add-folder",
+                            aulos_core::fl!("convert-add-folder"),
+                            PillKind::Secondary,
+                        )
+                        .icon(Icon::FolderOpen)
+                        .height(28.0)
+                        .on_click(env.click(Intent::AddFolder)),
+                    )
+                }),
+        );
     }
 
     let mut col = div()
@@ -1103,7 +1135,7 @@ fn queue(app: &AulosApp, env: &Env) -> Div {
         .rounded(dp(radius::LG))
         .border_1()
         .border_color(gpui::rgba(0))
-        .drag_over::<ExternalPaths>(move |s, _, _, _| {
+        .on_drag_over::<ExternalPaths>(move |s, _, _, _| {
             s.border_color(accent.fill.opacity(0.7))
                 .bg(accent.fill.opacity(0.05))
         })
@@ -1148,6 +1180,7 @@ fn queue(app: &AulosApp, env: &Env) -> Div {
     let panel = detail
         .and_then(|id| jobs.iter().find(|j| j.id == id))
         .map(|job| detail_panel(env, job));
+    let env_start = env;
     let env = env.clone();
     let list = crate::widgets::uniform_rows(
         "converter-queue",
@@ -1155,8 +1188,16 @@ fn queue(app: &AulosApp, env: &Env) -> Div {
         &app.views.converter.scroll,
         move |range, _, _| range.map(|i| job_row(&env, &rows[i])).collect::<Vec<_>>(),
     );
+    // A phone shows the Output pane, and its Convert button, apart from the queue.
+    let start = (app.compact() && counts.queued > 0).then(|| {
+        div().flex().flex_none().justify_end().child(start_pill(
+            env_start,
+            !ffmpeg_blocked(&app.session.config.config),
+        ))
+    });
     col.child(div().flex_1().min_h_0().child(list))
         .children(panel)
+        .children(start)
 }
 
 // ---------------------------------------------------------------- presets
@@ -1727,7 +1768,7 @@ fn dropdown(
     }
     field
         .cursor_pointer()
-        .hover(move |s| s.border_color(pal.stroke_strong))
+        .hover_style(move |s| s.border_color(pal.stroke_strong))
         .on_click(move |_, window, cx| {
             let bounds = probe.bounds();
             let width = (bounds.size.width / window.rem_size()) * 16.0;
@@ -1855,7 +1896,7 @@ fn format_section(env: &Env, current: OutputFormat) -> Div {
         } else {
             cell.text_color(pal.text_1)
                 .font_weight(FontWeight::MEDIUM)
-                .hover(move |s| s.bg(pal.hover))
+                .hover_style(move |s| s.bg(pal.hover))
         });
     }
 
@@ -2398,10 +2439,7 @@ fn output_card(app: &AulosApp, env: &Env, fields: &Fields, full: bool) -> Div {
         .child(folder_section(env, config));
 
     let counts = JobCounts::compute(jobs);
-    let ffmpeg_blocked = config.convert_format.requires_ffmpeg()
-        && convert::ffmpeg::cached(config.convert_options.ffmpeg_path.as_deref())
-            .is_none_or(|caps| !caps.is_some_and(|c| c.supports(config.convert_format)));
-    let ready = counts.queued > 0 && !ffmpeg_blocked;
+    let ready = counts.queued > 0 && !ffmpeg_blocked(config);
     let summary = if counts.queued == 0 {
         aulos_core::fl!("converter-nothing-queued")
     } else {
@@ -2440,27 +2478,17 @@ fn output_card(app: &AulosApp, env: &Env, fields: &Fields, full: bool) -> Div {
         .flex_row()
         .items_center()
         .gap(dp(10.0))
-        .h(dp(34.0))
+        .min_h(dp(34.0))
         .flex_none()
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .truncate()
                 .text_size(dp(12.0))
                 .text_color(pal.text_2)
                 .child(summary),
         )
-        .child(
-            Pill::new(
-                "converter-start",
-                aulos_core::fl!("convert"),
-                PillKind::Primary,
-            )
-            .icon(Icon::ArrowsLeftRight)
-            .enabled(ready)
-            .on_click(env.click(Intent::Start)),
-        );
+        .child(start_pill(env, ready));
 
     let card = div()
         .flex_none()

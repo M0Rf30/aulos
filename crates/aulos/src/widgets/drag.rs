@@ -10,9 +10,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, DragMoveEvent, ElementId,
-    InteractiveElement, IntoElement, ListState, ParentElement, Pixels, Render, SharedString,
-    StatefulInteractiveElement, Styled, TouchPhase, Window, canvas, div, px,
+    AnyElement, App, Bounds, Context, DragMoveEvent, ElementId, InteractiveElement, IntoElement,
+    ListState, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled,
+    TouchPhase, Window, canvas, context::AppContextEntity as _, div, px,
 };
 
 use super::gesture;
@@ -144,7 +144,7 @@ where
         _ => row,
     };
     let row = row
-        .drag_over::<RowDrag>(move |style, drag, _, _| {
+        .on_drag_over::<RowDrag>(move |style, drag, _, _| {
             if drag.list != list || drag.from == index {
                 return style;
             }

@@ -10,7 +10,7 @@ use gpui::{
 use crate::app::AulosApp;
 use crate::overlay::Sheet;
 use crate::shell::{Bars, Body};
-use crate::theme::{Palette, dp, motion, radius};
+use crate::theme::{Palette, dp, motion, radius, size};
 use crate::widgets::sheet::{BottomSheet, SheetHeight};
 use crate::widgets::{Icon, IconButton};
 
@@ -278,7 +278,15 @@ pub fn sheet_header(
         .children(actions)
         .child(
             IconButton::new("sheet-close", Icon::X, pal.text_2, pal.hover)
-                .size(28.0, 14.0)
+                .size(
+                    if cfg!(target_os = "android") || crate::widgets::gesture::touch_ui() {
+                        size::TOUCH
+                    } else {
+                        28.0
+                    },
+                    14.0,
+                )
+                .tip(aulos_core::fl!("tagger-lookup-close"))
                 .on_click(cx.listener(|app, _, _, cx| app.close_sheet(cx))),
         )
         .into_any_element()

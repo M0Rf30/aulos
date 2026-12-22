@@ -117,7 +117,7 @@ fn versions(app: &AulosApp, applied: bool, cx: &mut Context<AulosApp>) -> Option
                     })
                     .when(!current && applied, |d| {
                         d.cursor_pointer()
-                            .hover(move |s| s.bg(pal.hover))
+                            .hover_style(move |s| s.bg(pal.hover))
                             .on_click(act(cx, TaggerMessage::ChooseRelease(id)))
                     });
                 body = body.child(row);

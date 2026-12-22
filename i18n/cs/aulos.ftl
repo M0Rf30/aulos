@@ -52,6 +52,7 @@ track-rate = Hodnocení { $stars } z 5
 track-more = Další akce
 selection-count = Vybráno: { $count }
 selection-clear = Zrušit výběr
+menu-select = Vybrat
 rating-current = Hodnocení: { $stars } z 5
 rate-track = Ohodnotit
 
@@ -226,6 +227,8 @@ queue-up-next-other =
        *[other] Následuje · { $count } skladeb · { $duration }
     }
 queue-clear = Vymazat
+queue-cleared-toast = Fronta vymazána
+queue-removed-toast = Odebráno z fronty
 queue-play-next = Přehrát jako další
 queue-add = Přidat do fronty
 
@@ -1068,8 +1071,6 @@ expanded-search-online = Hledat online
 
 # --- library.ftl ---
 # albums (views/albums.rs)
-albums-toast-playing-next = Přehraje se jako další
-albums-toast-added-to-queue = Přidáno do fronty
 albums-no-match-search-title = Žádná odpovídající alba
 albums-no-match-search-body = V knihovně nic neodpovídá tomuto hledání.
 albums-no-match-search-clear = Zrušit hledání
@@ -1101,6 +1102,7 @@ albums-search-song-count =
        *[other] { $count } skladeb
     }
 albums-search-clears = zruší
+search-showing = Zobrazeno { $shown } z { $total }
 albums-scanning = Prohledává se vaše knihovna…
 albums-empty-title = Zatím nic v policích
 albums-empty-body = Přidejte složku s hudbou nebo se připojte k serveru MPD či Subsonic. Prohledávání běží na pozadí – první album můžete přehrát, jakmile se objeví.
@@ -1266,7 +1268,12 @@ radio-unreachable-body = { $count ->
    *[other] Objevování vyžaduje online adresář stanic. Vašich { $count } uložených stanic stále hraje.
 }
 radio-go-to-saved = Přejít na Uložené
-radio-votes = { $votes } hlasů
+radio-votes = { $count ->
+    [one] { $votes } hlas
+    [few] { $votes } hlasy
+    [many] { $votes } hlasu
+   *[other] { $votes } hlasů
+}
 radio-on-air = VYSÍLÁ SE
 radio-now = ♪ Nyní: { $title }
 radio-remove-from-saved = Odebrat z uložených
@@ -1361,6 +1368,7 @@ converter-title = Převodník
 converter-lab-badge = LAB
 converter-experimental-note = Experimentální. Originály se nikdy neupravují; výstup se ukládá do
 converter-dir-error = Výstupní složku se nepodařilo použít: { $error }
+converter-error-replaces-source = Přepsáním by se nahradil zdrojový soubor. Vyberte jinou výstupní složku nebo jinou volbu pro existující soubory.
 converter-change-folder = Změnit složku
 converter-ffmpeg-missing = { $format } vyžaduje ffmpeg, který v tomto systému nebyl nalezen. Pro převod do tohoto formátu jej nainstalujte.
 converter-checking-ffmpeg = Kontroluje se ffmpeg…
@@ -1584,7 +1592,7 @@ settings-folder-unavailable = Není k dispozici · při offline se přeskakuje, 
 settings-folder-result-nested = Prohledáno jako součást { $parent }
 settings-folder-result-empty = Nenalezeny žádné hudební soubory, proto nebylo nic odstraněno
 settings-folder-result-mostly-gone = { $gone } z { $known } skladeb nebylo nalezeno. Zatím nebylo nic odstraněno: pro potvrzení prohledejte znovu
-settings-folder-result-incomplete = Část této složky se nepodařilo přečíst, proto nebylo nic odstraněno
+settings-folder-result-incomplete = Část této složky se nepodařilo přečíst; skladby v ní byly ponechány
 settings-folder-result-unreadable = Nepodařilo se přečíst soubory: { $count }
 settings-folder-result-changes = Poslední prohledání: nových { $added }, změněných { $updated }, přesunutých { $moved }, chybějících { $missing }
 settings-folder-add = Přidat složku
@@ -1597,6 +1605,12 @@ settings-missing-none = Žádné skladby nechybí
 settings-missing-more = …a dalších { $count }
 settings-missing-purge = Odstranit všechny chybějící
 settings-missing-purged = Odstraněno chybějících skladeb: { $count }
+settings-missing-purge-confirm =
+    { $count ->
+         [one] 1 chybějící skladba bude trvale odstraněna i s oblíbením, hodnocením, přehráními a položkami v seznamech skladeb. Tuto akci nelze vrátit.
+         [few] { $count } chybějící skladby budou trvale odstraněny i s oblíbením, hodnocením, přehráními a položkami v seznamech skladeb. Tuto akci nelze vrátit.
+        *[other] { $count } chybějících skladeb bude trvale odstraněno i s oblíbením, hodnocením, přehráními a položkami v seznamech skladeb. Tuto akci nelze vrátit.
+    }
 settings-data-title = Vaše data
 settings-data-note = Oblíbené, hodnocení, přehrání a playlisty jsou uloženy v databázi knihovny.
 settings-data-backup = Zálohovat knihovnu…
@@ -1670,6 +1684,8 @@ settings-err-name-url = Zadejte serveru název a URL.
 settings-err-url-scheme = URL musí začínat http:// nebo https://.
 settings-err-username = Zadejte uživatelské jméno.
 settings-server-saved = Server uložen
+settings-server-remove-confirm = „{ $name }“ a uložené heslo budou odstraněny.
+settings-server-remove-cached-confirm = „{ $name }“, uložené heslo a data v mezipaměti budou odstraněny.
 
 # Settings page: playback
 settings-off = Vypnuto
@@ -1698,6 +1714,8 @@ settings-eq-enabled-desc = Obejděte jej, aniž byste přišli o nastavení.
 settings-eq-preset-desc = Vestavěné tvary a vaše uložené.
 settings-eq-modified = { $name } (upraveno)
 settings-eq-custom = Vlastní
+settings-eq-overwrite-confirm = Nahradit předvolbu „{ $name }“ aktuálním nastavením?
+settings-eq-delete-confirm = Předvolba „{ $name }“ bude smazána.
 settings-eq-preamp-desc = Snižte jej, když zesílená pásma začnou klipovat.
 settings-eq-reset-flat = Obnovit na plochou křivku
 settings-eq-save-preset = Uložit předvolbu
@@ -1705,7 +1723,11 @@ settings-eq-delete-preset = Smazat předvolbu
 settings-eq-name-hint = Uložit aktuální nastavení jako…
 settings-eq-save-as = Uložit jako
 settings-headphones-title = Korekce sluchátek
-settings-headphones-desc = Použije se před deseti pásmy. Hledejte v databázi OPRA nebo importujte soubor ParametricEQ.txt z AutoEq či squig.link.
+settings-headphones-desc = Hledejte v databázi OPRA nebo importujte soubor ParametricEQ.txt z AutoEq či squig.link.
+settings-headphones-uses = „Korekce“ použije přesnou křivku před deseti pásmy, která si dál můžete nastavit podle sebe. „Předvolba EQ“ ji přibližně napodobí deseti pásmy, takže ji můžete upravit.
+settings-headphones-use-correction = Korekce
+settings-headphones-use-preset = Předvolba EQ
+settings-headphones-preset-loaded = Načteno do deseti pásem jako předvolba „{ $name }“
 settings-headphones-opra = Profily z OPRA by Roon, otevřeného katalogu EQ křivek pro sluchátka spravovaného komunitou.
 settings-headphones-loading-list = Načítá se seznam…
 settings-headphones-load-list = Načíst seznam profilů
@@ -1713,6 +1735,7 @@ settings-headphones-search-hint = Hledat sluchátka (alespoň 2 písmena)
 settings-headphones-no-match = Žádný profil neodpovídá
 settings-headphones-keep-typing = Pište dál, seznam se zúží.
 settings-headphones-import-failed = Profil se nepodařilo importovat: { $reason }
+settings-headphones-load-failed = Seznam se nepodařilo načíst: { $reason }
 
 # Settings page: scrobbling
 settings-scrobbling-note = Přehrání se počítá po 50 % nebo 4 minutách
@@ -1769,14 +1792,15 @@ settings-acoustid-app-title = Klíč aplikace AcoustID
 settings-acoustid-app-desc = Vyžadován pro vyhledávání podle otisků. Není tajný.
 settings-acoustid-app-hint = Klíč aplikace
 settings-acoustid-user-title = Uživatelský klíč AcoustID
-settings-acoustid-user-desc-stored = Váš vlastní klíč je uložen ve správci klíčů systému. Zadáním nového jej nahradíte, uložením prázdného pole jej smažete.
+settings-acoustid-user-desc-stored = Váš vlastní klíč je uložen ve správci klíčů systému. Zadáním nového jej nahradíte.
 settings-acoustid-user-desc-optional = Volitelné. Umožňuje odesílat otisky. Uloženo ve správci klíčů systému, nikdy v souboru nastavení.
 settings-acoustid-user-desc-checking = Kontroluje se správce klíčů systému…
 settings-acoustid-user-hint = Uživatelský klíč
 settings-discogs-title = Token Discogs
-settings-discogs-desc-stored = Váš osobní token je uložen v systémové klíčence. Zadáním nového ho nahradíte, uložením prázdného pole ho smažete.
+settings-discogs-desc-stored = Váš osobní token je uložen v systémové klíčence. Zadáním nového ho nahradíte.
 settings-discogs-desc-missing = Potřebný pro hledání na Discogs; vytvoříte ho ve vývojářském nastavení Discogs. Ukládá se do systémové klíčenky, nikdy do souboru s nastavením.
 settings-discogs-hint = Osobní token
+settings-secret-remove-confirm = „{ $name }“ bude odstraněn ze správce klíčů systému.
 settings-caa-title = Preferovat obaly z Cover Art Archive
 settings-caa-desc = Při použití vydání z MusicBrainz v editoru značek.
 
@@ -1865,6 +1889,13 @@ app-toast-queued =
         [many] Do fronty přidáno { $count } skladby
        *[other] Do fronty přidáno { $count } skladeb
     }
+app-toast-added-to-playlist =
+    { $count ->
+        [one] { $count } skladba přidána do playlistu { $playlist }
+        [few] { $count } skladby přidány do playlistu { $playlist }
+        [many] { $count } skladby přidáno do playlistu { $playlist }
+        *[other] { $count } skladeb přidáno do playlistu { $playlist }
+    }
 app-toast-open-files-failed = Tyto soubory se nepodařilo otevřít
 app-toast-playback-failed = Přehrávání se nezdařilo: { $reason }
 app-toast-action-failed = Akce se nezdařila: { $reason }
@@ -1918,6 +1949,8 @@ nowbar-play = Přehrát
 nowbar-stop = Zastavit
 nowbar-next = Další
 nowbar-repeat = Opakovat
+nowbar-repeat-all = Opakovat vše
+nowbar-repeat-one = Opakovat jednu
 nowbar-live = ŽIVĚ
 nowbar-volume = Hlasitost
 nowbar-mute = Ztlumit

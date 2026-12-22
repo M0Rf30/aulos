@@ -409,18 +409,8 @@ pub(super) fn episode_row(
         }
         meta.push_str(&fmt_dur(e.duration_secs));
     }
-    let text = div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(dp(3.0))
-        .child(title)
-        .child(ellipsis(meta, 12.0, pal.text_2));
-
-    // The status column with its progress rail.
-    let status = wide.then(|| {
-        let (label, color) = if let Some(dl) = download {
+    let state_label = || {
+        if let Some(dl) = download {
             let text = match dl.fraction() {
                 _ if dl.is_cancelling() => aulos_core::fl!("podcasts-ep-cancelling"),
                 Some(f) => aulos_core::fl!(
@@ -449,7 +439,27 @@ pub(super) fn episode_row(
             )
         } else {
             (aulos_core::fl!("podcasts-ep-unplayed"), pal.text_2)
-        };
+        }
+    };
+    // Without room for the status column, a download or a half-heard episode says so here.
+    if !wide && (downloading || started) {
+        if !meta.is_empty() {
+            meta.push_str(" \u{b7} ");
+        }
+        meta.push_str(&state_label().0);
+    }
+    let text = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(dp(3.0))
+        .child(title)
+        .child(ellipsis(meta, 12.0, pal.text_2));
+
+    // The status column with its progress rail.
+    let status = wide.then(|| {
+        let (label, color) = state_label();
         let mut col = div()
             .flex_none()
             .w(dp(160.0))
@@ -506,12 +516,18 @@ pub(super) fn episode_row(
         .size(36.0, 17.0)
         .round()
         .tip(dl_tip)
-        .on_click(cx.listener(move |app, _, _, cx| {
+        .on_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
             if downloading {
                 app.session.podcasts.cancel_download(id);
                 cx.notify();
             } else if downloaded {
-                delete_download(app, id, cx);
+                // Looks like a badge: ask before deleting the file.
+                let menu = Menu::new().action(
+                    Icon::Trash,
+                    aulos_core::fl!("podcasts-remove-download"),
+                    move |app, _, cx| delete_download(app, id, cx),
+                );
+                app.open_menu(menu, MenuAnchor::At(event.position()), window, cx);
             } else {
                 start_download(app, id, cx);
             }
@@ -529,7 +545,7 @@ pub(super) fn episode_row(
         .px(dp(8.0))
         .rounded(dp(8.0))
         .cursor_pointer()
-        .hover(move |s| s.bg(pal.hover))
+        .hover_style(move |s| s.bg(pal.hover))
         .child(play_btn)
         .child(text)
         .children(status)

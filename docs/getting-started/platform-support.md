@@ -9,6 +9,7 @@ Aulos runs on Linux, Windows 10+ and macOS 11+ and needs a GPU with Vulkan, Dire
 | Notifications | D-Bus | Native | Native |
 | Sleep inhibit | Portal / systemd-logind | Native | Native |
 | Password storage | Secret Service / keyutils | Credential Manager | Keychain |
+| Screen readers | Not available for now (the libraries for it are still on an old D-Bus stack) | ✓ | ✓ |
 | System tray | ✓ (StatusNotifierItem) | n/a | n/a |
 | Visualizer for MPD audio | ✓ (PipeWire) | Not available | Not available |
 | Visualizer for local playback | ✓ | ✓ | ✓ |

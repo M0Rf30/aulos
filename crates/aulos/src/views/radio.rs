@@ -443,7 +443,7 @@ impl SegCell for gpui::Stateful<gpui::Div> {
         if selected {
             self.bg(bg)
         } else {
-            self.hover(move |s| s.text_color(hover_text))
+            self.hover_style(move |s| s.text_color(hover_text))
         }
     }
 }
@@ -715,7 +715,12 @@ fn result_row(app: &AulosApp, n: usize, playing_key: Option<&str>) -> Option<Row
         parts.push(r.countrycode.clone());
     }
     if r.votes > 0 {
-        parts.push(aulos_core::fl!("radio-votes", votes = compact(r.votes)));
+        // Past a thousand the figure reads "1.2k": keep the plural of a round number.
+        parts.push(aulos_core::fl!(
+            "radio-votes",
+            count = r.votes.min(1000),
+            votes = compact(r.votes)
+        ));
     }
     Some(RowData {
         name: r.name.clone(),
@@ -858,7 +863,7 @@ fn station_row(
     row = if d.current {
         row.bg(accent.row_tint)
     } else {
-        row.hover(move |s| s.bg(pal.hover))
+        row.hover_style(move |s| s.bg(pal.hover))
     };
     row = row
         .child(art)

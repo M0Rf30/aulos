@@ -20,9 +20,10 @@ use gpui::ColorExt as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ElementId, Entity, FocusHandle, Focusable, Global,
-    InteractiveElement, IntoElement, LongPressEvent, ParentElement, Pixels, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, TouchPhase, Window, actions, canvas, div,
+    AnyElement, App, Bounds, ElementId, Entity, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, LongPressEvent, ParentElement, Pixels, RenderOnce, SharedString,
+    StatefulInteractiveElement, Styled, TouchPhase, Window, actions, canvas,
+    context::AppContextEntity as _, div,
 };
 use gpui_ce_elements::editable_text::{
     EditableTextState, StringStorage,
@@ -50,8 +51,6 @@ pub struct EditMenuRequest {
     pub field: InputField,
     pub bounds: Bounds<Pixels>,
 }
-
-impl Global for EditMenuRequest {}
 
 type Callback = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 
@@ -272,7 +271,8 @@ impl RenderOnce for TextField {
             .relative()
             .on_action(move |_: &InputCancel, window, cx| match &on_cancel {
                 Some(handler) => handler(window, cx),
-                None => window.blur(cx),
+                // The open dialog closes, else the app blurs the field.
+                None => cx.propagate(),
             })
             .on_action(move |_: &Enter, window, cx| {
                 if let Some(handler) = &on_submit {
@@ -301,10 +301,13 @@ impl RenderOnce for TextField {
                             window.prevent_default();
                             cx.stop_propagation();
                             field.focus(window, cx);
-                            cx.set_global(EditMenuRequest {
-                                field: field.clone(),
-                                bounds,
-                            });
+                            crate::globals::set_global(
+                                cx,
+                                EditMenuRequest {
+                                    field: field.clone(),
+                                    bounds,
+                                },
+                            );
                             window.dispatch_action(Box::new(OpenEditMenu), cx);
                         });
                     },

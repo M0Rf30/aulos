@@ -48,7 +48,7 @@ mod imp {
     use super::{Spawner, TrayCommand, TrayEvent};
     use aulos_core::fl;
     use ksni::menu::{CheckmarkItem, StandardItem};
-    use ksni::{Icon, MenuItem, OfflineReason, Tray, TrayMethods};
+    use ksni::{Icon, MenuItem, Tray, TrayMethods};
     use std::sync::Arc;
 
     type Notify = Arc<dyn Fn(TrayEvent) + Send + Sync>;
@@ -82,7 +82,7 @@ mod imp {
             self.icon.clone()
         }
 
-        fn activate(&mut self, _x: i32, _y: i32) {
+        fn activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {
             self.send(TrayCommand::Toggle);
         }
 
@@ -91,7 +91,7 @@ mod imp {
                 StandardItem {
                     label,
                     icon_name: icon.into(),
-                    activate: Box::new(move |tray: &mut Self| tray.send(command)),
+                    activate: Box::new(move |tray: &mut Self, _| tray.send(command)),
                     ..Default::default()
                 }
                 .into()
@@ -119,7 +119,7 @@ mod imp {
                     label: fl!("tray-stop-after"),
                     checked: self.stop_after,
                     icon_name: "media-playback-stop".into(),
-                    activate: Box::new(|tray: &mut Self| tray.send(TrayCommand::StopAfter)),
+                    activate: Box::new(|tray: &mut Self, _| tray.send(TrayCommand::StopAfter)),
                     ..Default::default()
                 }
                 .into(),
@@ -128,13 +128,13 @@ mod imp {
             ]
         }
 
-        fn watcher_offline(&self, _reason: OfflineReason) -> bool {
+        fn tray_unavailable(&self, _reason: ksni::Error) -> bool {
             (self.notify)(TrayEvent::Offline);
             // Keep the service: shells restart, and the watcher comes back.
             true
         }
 
-        fn watcher_online(&self) {
+        fn tray_available(&self) {
             (self.notify)(TrayEvent::Online);
         }
     }
@@ -195,7 +195,7 @@ mod imp {
         }
 
         pub fn is_closed(&self) -> bool {
-            self.0.is_closed()
+            self.0.is_stopped()
         }
 
         pub fn shutdown(self, spawner: &Spawner) {
