@@ -87,6 +87,7 @@ pub enum MenuAction {
         name: String,
         action: TagAction,
     },
+    Stop,
     ToggleStopAfter,
     /// Sends the local files of `tracks` to the converter's input list.
     Convert(Vec<Track>),
@@ -251,6 +252,30 @@ pub fn album_menu(app: &AulosApp, album: &Album) -> Menu {
     track_tag_rows(app, menu, &tracks)
 }
 
+/// The stop-after row shared by the track menu and the stop button's menu.
+fn stop_after_row(armed: bool) -> MenuItem {
+    row(
+        if armed {
+            Icon::CheckCircle
+        } else {
+            Icon::StopCircle
+        },
+        aulos_core::fl!("menu-stop-after"),
+        MenuAction::ToggleStopAfter,
+    )
+}
+
+/// The menu of the now bar's stop button: stop now, or stop after the current song.
+pub fn stop_menu(armed: bool) -> Menu {
+    Menu::new()
+        .item(row(
+            Icon::Stop,
+            aulos_core::fl!("nowbar-stop"),
+            MenuAction::Stop,
+        ))
+        .item(stop_after_row(armed))
+}
+
 /// The menu of a track. `stop_after` is `Some(armed)` for the playing track's menu.
 pub fn track_menu(app: &AulosApp, track: &Track, stop_after: Option<bool>) -> Menu {
     let one = || vec![track.clone()];
@@ -264,15 +289,7 @@ pub fn track_menu(app: &AulosApp, track: &Track, stop_after: Option<bool>) -> Me
     .item(playlist_item(app, vec![playlist_track_id(track)]))
     .separator();
     let menu = match stop_after {
-        Some(armed) => menu.item(row(
-            if armed {
-                Icon::CheckCircle
-            } else {
-                Icon::StopCircle
-            },
-            aulos_core::fl!("menu-stop-after"),
-            MenuAction::ToggleStopAfter,
-        )),
+        Some(armed) => menu.item(stop_after_row(armed)),
         None => menu,
     };
     let menu = menu
@@ -474,6 +491,7 @@ pub fn apply(
     cx: &mut Context<AulosApp>,
 ) {
     match action {
+        MenuAction::Stop => app.stop(cx),
         MenuAction::ToggleStopAfter => {
             let effect = app.session.toggle_stop_after();
             app.run(effect, cx);
