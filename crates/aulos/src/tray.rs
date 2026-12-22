@@ -118,6 +118,7 @@ mod imp {
                 CheckmarkItem {
                     label: fl!("tray-stop-after"),
                     checked: self.stop_after,
+                    icon_name: "media-playback-stop".into(),
                     activate: Box::new(|tray: &mut Self| tray.send(TrayCommand::StopAfter)),
                     ..Default::default()
                 }
