@@ -8,9 +8,9 @@ use aulos_core::player::parametric::HeadphoneProfile;
 use aulos_core::player::response::Response;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Bounds, Context, Div, FontWeight, Image, ImageFormat, InteractiveElement, IntoElement,
-    ParentElement, PathBuilder, Rgba, StatefulInteractiveElement, Styled, canvas, div, fill, img,
-    point, px, size,
+    Bounds, ColorExt as _, Context, Div, FontWeight, Image, ImageFormat, InteractiveElement,
+    IntoElement, PaintQuad, ParentElement, PathBuilder, Rgba, StatefulInteractiveElement, Styled,
+    canvas, div, img, point, px, size,
 };
 
 use super::controls::{Env, heading, note, section, seg_row, select_row, slider_row, toggle_row};
@@ -369,7 +369,7 @@ fn eq_graph(
                 |x: f32, y: f32| bounds.origin + point(bounds.size.width * x, inset + height * y);
             for y in [0.0, 0.25, 0.5, 0.75, 1.0] {
                 let line = size(bounds.size.width, px(1.0));
-                window.paint_quad(fill(Bounds::new(at(0.0, y), line), grid));
+                window.paint_quad(PaintQuad::new(Bounds::new(at(0.0, y), line)).background(grid));
             }
             let trace = |path: &mut PathBuilder, values: &[f32]| {
                 let last = (values.len() - 1) as f32;
