@@ -610,7 +610,7 @@ fn link(
         .cursor_pointer()
         .text_size(dp(13.0))
         .text_color(pal.text_2)
-        .hover(move |s| s.text_color(pal.text))
+        .hover_style(move |s| s.text_color(pal.text))
         .on_click(on_click)
         .child(text)
 }
@@ -1074,7 +1074,7 @@ fn favourites_list(
                 .gap(dp(10.0))
                 .rounded(dp(radius::SM))
                 .cursor_pointer()
-                .hover(move |s| s.bg(pal.text.opacity(0.06)))
+                .hover_style(move |s| s.bg(pal.text.opacity(0.06)))
                 .on_context_menu(cx.entity(), move |app, _| {
                     menus::track_menu(app, &menu_track, None)
                 })
@@ -1157,7 +1157,7 @@ fn decade_tiles(
                     .overflow_hidden()
                     .cursor_pointer()
                     .bg(diagonal(from, to))
-                    .hover(|s| s.opacity(0.92))
+                    .hover_style(|s| s.opacity(0.92))
                     .on_click(cx.listener(move |app, _, _, cx| {
                         let effect = app.session.open_decade(decade);
                         app.run(effect, cx);

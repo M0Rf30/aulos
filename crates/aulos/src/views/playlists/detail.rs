@@ -466,7 +466,7 @@ pub(super) fn track_row(app: &mut AulosApp, i: usize, cx: &mut Context<AulosApp>
             .child(
                 div()
                     .when(!touch, |d| {
-                        d.invisible().group_hover("trk", |s| s.visible())
+                        d.invisible().group_hover_style("trk", |s| s.visible())
                     })
                     .child(icon(Icon::X, 13.0, false, pal.text_3)),
             )
@@ -485,7 +485,7 @@ pub(super) fn track_row(app: &mut AulosApp, i: usize, cx: &mut Context<AulosApp>
             .child(
                 div()
                     .when(!touch, |d| {
-                        d.invisible().group_hover("trk", |s| s.visible())
+                        d.invisible().group_hover_style("trk", |s| s.visible())
                     })
                     .child(icon(Icon::DotsSixVertical, 14.0, false, pal.text_3)),
             )

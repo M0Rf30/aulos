@@ -282,7 +282,7 @@ fn crumb(
             if active {
                 d.bg(pal.surface_sel)
             } else {
-                d.cursor_pointer().hover(move |s| s.bg(pal.hover))
+                d.cursor_pointer().hover_style(move |s| s.bg(pal.hover))
             }
         })
         .children(glyph.map(|g| icon(g, 14.0, false, color)))
@@ -449,7 +449,7 @@ fn tree_row(
             if selected {
                 d.bg(pal.surface_sel)
             } else {
-                d.hover(move |s| s.bg(pal.hover))
+                d.hover_style(move |s| s.bg(pal.hover))
             }
         })
         .on_click(cx.listener(move |app, _, _, cx| {
@@ -576,7 +576,7 @@ fn dir_row(
         .gap(dp(14.0))
         .rounded(dp(radius::SM))
         .cursor_pointer()
-        .hover(move |s| s.bg(pal.hover))
+        .hover_style(move |s| s.bg(pal.hover))
         .on_click(cx.listener(move |app, _, _, cx| {
             open_dir(app, open.clone());
             cx.notify();

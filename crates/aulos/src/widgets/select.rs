@@ -138,7 +138,7 @@ impl RenderOnce for Segmented {
             let cell = if selected {
                 cell.bg(p.seg_sel)
             } else {
-                cell.hover(move |s| s.bg(p.text.opacity(0.05)))
+                cell.hover_style(move |s| s.bg(p.text.opacity(0.05)))
             };
             track = track.child(cell.on_click(move |_, window, cx| {
                 if !selected && let Some(h) = handler.as_ref() {
@@ -222,7 +222,7 @@ impl RenderOnce for Dropdown {
             .text_color(p.text_1)
             .whitespace_nowrap()
             .cursor_pointer()
-            .hover(move |s| {
+            .hover_style(move |s| {
                 s.bg(p.hover)
                     .border_color(p.stroke_strong)
                     .text_color(p.text)

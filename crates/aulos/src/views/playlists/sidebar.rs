@@ -24,7 +24,7 @@ pub(super) fn square_button(
         .rounded(dp(8.0))
         .bg(pal.surface_hi)
         .cursor_pointer()
-        .hover(move |s| s.bg(pal.stroke_strong))
+        .hover_style(move |s| s.bg(pal.stroke_strong))
         .tooltip(tip(text))
         .on_click(on_click)
         .child(icon(glyph, 15.0, false, pal.text))
@@ -271,7 +271,7 @@ pub(super) fn list_item(
     row = if selected {
         row.bg(pal.surface_sel)
     } else {
-        row.hover(move |s| s.bg(pal.hover))
+        row.hover_style(move |s| s.bg(pal.hover))
     };
     row.child(
         div()

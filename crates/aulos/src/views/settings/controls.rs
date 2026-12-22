@@ -348,7 +348,7 @@ impl RenderOnce for SelectBox {
             .text_color(p.text)
             .whitespace_nowrap()
             .cursor_pointer()
-            .hover(move |s| s.border_color(p.stroke_strong))
+            .hover_style(move |s| s.border_color(p.stroke_strong))
             .child(probe.element())
             .child(div().flex_1().child(shown))
             .child(icon(Icon::CaretDown, 11.0, false, p.text_3))

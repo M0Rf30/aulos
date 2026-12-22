@@ -161,7 +161,7 @@ fn wide_row(
     row = if selected {
         row.bg(pal.surface_sel)
     } else {
-        row.hover(move |s| s.bg(pal.hover).text_color(pal.text_1))
+        row.hover_style(move |s| s.bg(pal.hover).text_color(pal.text_1))
     };
     row.when_some(key, |row, key| {
         row.child(
@@ -201,7 +201,7 @@ fn rail_row(app: &AulosApp, route: Route, cx: &mut Context<AulosApp>) -> gpui::S
     if selected {
         row.bg(pal.surface_sel)
     } else {
-        row.hover(move |s| s.bg(pal.hover))
+        row.hover_style(move |s| s.bg(pal.hover))
     }
 }
 
@@ -293,7 +293,7 @@ fn wide_body(app: &AulosApp, pal: &Palette, cx: &mut Context<AulosApp>) -> AnyEl
                 .size(dp(28.0))
                 .rounded(dp(radius::SM))
                 .cursor_pointer()
-                .hover(move |s| s.bg(pal.hover))
+                .hover_style(move |s| s.bg(pal.hover))
                 .tooltip(tip(aulos_core::fl!("sidebar-collapse")))
                 .on_click(cx.listener(|app, _, _, cx| app.toggle_sidebar(cx)))
                 .child(icon(Icon::SidebarSimple, 16.0, false, pal.text_3)),
@@ -443,7 +443,7 @@ fn playlist_rows(app: &AulosApp, pal: &Palette, cx: &mut Context<AulosApp>) -> V
             let row = if is_smart {
                 row
             } else {
-                row.drag_over::<TrackDrag>(move |s, _, _, _| s.bg(pal.surface_sel))
+                row.on_drag_over::<TrackDrag>(move |s, _, _, _| s.bg(pal.surface_sel))
                     .on_drop(cx.listener(move |app, drag: &TrackDrag, _, cx| {
                         super::menus::drop_on_playlist(app, &playlist, drag, cx);
                     }))
@@ -451,7 +451,7 @@ fn playlist_rows(app: &AulosApp, pal: &Palette, cx: &mut Context<AulosApp>) -> V
             if selected {
                 row.bg(pal.surface_sel)
             } else {
-                row.hover(move |s| s.bg(pal.hover).text_color(pal.text))
+                row.hover_style(move |s| s.bg(pal.hover).text_color(pal.text))
             }
             .into_any_element()
         })

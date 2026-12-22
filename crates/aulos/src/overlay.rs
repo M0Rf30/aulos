@@ -418,7 +418,8 @@ impl AulosApp {
     pub fn open_edit_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use gpui_ce_elements::editable_text::actions::{Copy, Cut, Paste, SelectAll};
 
-        let Some(EditMenuRequest { field, bounds }) = cx.try_global::<EditMenuRequest>().cloned()
+        let Some(EditMenuRequest { field, bounds }) =
+            cx.try_read_global::<EditMenuRequest>().cloned()
         else {
             return;
         };

@@ -17,7 +17,7 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui::{App, AppContext as _};
+use gpui::{App, context::AppContextEntity as _};
 use gpui_ce_elements::editable_text::{EditableTextState, UnicodeTextStorage};
 
 use super::input::{InputField, TextField};

@@ -19,6 +19,8 @@ mod dialogs;
 mod fonts;
 #[cfg(ui)]
 mod framestats;
+#[cfg(ui)]
+mod globals;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod heap;
 #[cfg(ui)]

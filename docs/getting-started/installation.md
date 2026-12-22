@@ -52,7 +52,7 @@ Each file has a `.sha256` file next to it.
 
 ## From source
 
-You need a Rust toolchain of version 1.96 or newer (edition 2024); the repository's `rust-toolchain.toml` selects the current stable one with rustfmt and clippy.
+You need a Rust toolchain of version 1.100 or newer (edition 2024); the repository's `rust-toolchain.toml` selects the current stable one with rustfmt and clippy.
 
 ### Linux
 

@@ -115,7 +115,7 @@ pub(super) fn result_row(
         .gap(dp(14.0))
         .px(dp(8.0))
         .rounded(dp(10.0))
-        .hover(move |s| s.bg(pal.hover))
+        .hover_style(move |s| s.bg(pal.hover))
         .child(art)
         .child(
             div()
