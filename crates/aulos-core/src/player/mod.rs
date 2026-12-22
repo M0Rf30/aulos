@@ -28,6 +28,7 @@ pub mod pcm;
 #[cfg(all(feature = "visualizer", target_os = "linux"))]
 pub mod pw_capture;
 pub mod queue;
+pub mod response;
 pub mod saved_queue;
 // The browser output's clock arithmetic; plain code, so it is tested natively.
 #[cfg(any(target_arch = "wasm32", test))]

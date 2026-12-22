@@ -8,6 +8,7 @@ use crate::player::eq_presets::EqPresetManager;
 use crate::player::eq_source::{clamp_band_db, clamp_preamp_db};
 use crate::player::equalizer::{EqPreset, EqPresetData, PresetSource};
 use crate::player::parametric::HeadphoneProfile;
+use crate::player::response;
 use crate::task::Effect;
 use std::sync::Arc;
 
@@ -228,9 +229,10 @@ impl Session {
 
     /// Applies a headphone correction profile, or removes the current one.
     ///
-    /// Up to 0.29 a correction was written into the ten bands, so the first
-    /// profile resets them: it must not be corrected twice. Later ones keep
-    /// what the user has set on top.
+    /// The ten bands may hold a correction themselves, from
+    /// [`Self::eq_use_profile_as_preset`] or a version up to 0.29, so the
+    /// first profile resets them: the headphones must not be corrected twice.
+    /// Later ones keep what the user has set on top.
     pub fn eq_set_headphone_profile(&mut self, profile: Option<HeadphoneProfile>) {
         if profile.is_some() && self.config.config.headphone_profile.is_none() {
             self.eq_reset();
@@ -239,6 +241,52 @@ impl Session {
             player.eq_controller().set_profile(profile.as_ref());
         }
         self.config.config.headphone_profile = profile;
+    }
+
+    /// Turns a headphone profile into a custom preset of the ten bands and
+    /// selects it; returns the preset's name. A headphone correction in use
+    /// is removed: the headphones must not be corrected twice.
+    ///
+    /// An earlier preset of the same name that was changed since is kept, and
+    /// the new one gets a number.
+    ///
+    /// # Errors
+    /// The preset could not be written.
+    pub fn eq_use_profile_as_preset(
+        &mut self,
+        profile: &HeadphoneProfile,
+    ) -> Result<String, String> {
+        let (bands, preamp) = response::fit_bands(profile);
+        let base = if profile.author.is_empty() {
+            profile.name.clone()
+        } else {
+            format!("{} ({})", profile.name, profile.author)
+        };
+        let mut name = base.clone();
+        let mut number = 1;
+        while self.equalizer.preset_manager.is_builtin_name(&name)
+            || self
+                .equalizer
+                .all_presets
+                .iter()
+                .any(|p| p.name == name && (p.bands != bands || p.preamp != preamp))
+        {
+            number += 1;
+            name = format!("{base} {number}");
+        }
+        self.equalizer
+            .preset_manager
+            .save_preset(&EqPresetData {
+                name: name.clone(),
+                bands,
+                preamp,
+                source: PresetSource::Custom,
+            })
+            .inspect_err(|e| tracing::error!("Failed to save preset: {e}"))?;
+        self.equalizer.all_presets = self.equalizer.preset_manager.load_all();
+        self.eq_set_headphone_profile(None);
+        self.eq_select_preset(name.clone());
+        Ok(name)
     }
 
     /// Loads the headphone profile database; a no-op while that is already
@@ -301,5 +349,36 @@ mod tests {
         session.eq_set_headphone_profile(None);
         assert_eq!(session.config.config.equalizer_bands[0], 2.0);
         assert_eq!(session.config.config.headphone_profile, None);
+    }
+
+    // In the browser the presets are shared between tests.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_profile_used_as_a_preset_replaces_the_correction_and_keeps_edited_presets() {
+        use crate::player::parametric::{FilterKind, ParametricFilter};
+        let mut session = test_session();
+        let mut hd = profile("HD 650");
+        hd.author = "oratory1990".into();
+        hd.filters.push(ParametricFilter {
+            kind: FilterKind::Peaking,
+            freq: 1000.0,
+            gain_db: 5.0,
+            q: 1.4,
+        });
+        session.eq_set_headphone_profile(Some(hd.clone()));
+
+        let first = session.eq_use_profile_as_preset(&hd).unwrap();
+        assert_eq!(first, "HD 650 (oratory1990)");
+        assert_eq!(session.config.config.headphone_profile, None);
+        assert!(session.config.config.equalizer_bands[5] > 3.0);
+        assert!(session.config.config.equalizer_preamp < 0.0);
+        assert_eq!(session.eq_use_profile_as_preset(&hd).unwrap(), first);
+
+        session.eq_set_band(0, -4.0);
+        session.eq_save_preset().unwrap();
+        let second = session.eq_use_profile_as_preset(&hd).unwrap();
+        assert_eq!(second, "HD 650 (oratory1990) 2");
+        session.eq_select_preset(first);
+        assert_eq!(session.config.config.equalizer_bands[0], -4.0);
     }
 }
