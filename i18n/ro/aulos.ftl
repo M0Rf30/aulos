@@ -52,6 +52,7 @@ track-rate = Notează cu { $stars } din 5
 track-more = Mai multe acțiuni
 selection-count = Selectate: { $count }
 selection-clear = Anulează selecția
+menu-select = Selectează
 rating-current = Notă: { $stars } din 5
 rate-track = Evaluează
 
@@ -210,6 +211,8 @@ queue-up-next-other =
        *[other] Urmează · { $count } de piese · { $duration }
     }
 queue-clear = Golește
+queue-cleared-toast = Coada a fost golită
+queue-removed-toast = Eliminat din coadă
 queue-play-next = Redă următoarea
 queue-add = Adaugă în coadă
 
@@ -1030,8 +1033,6 @@ expanded-search-online = Caută online
 
 # --- library.ftl ---
 # albums (views/albums.rs)
-albums-toast-playing-next = Se redă următoarea
-albums-toast-added-to-queue = Adăugat în coadă
 albums-no-match-search-title = Niciun album potrivit
 albums-no-match-search-body = Nimic din biblioteca ta nu se potrivește cu această căutare.
 albums-no-match-search-clear = Șterge căutarea
@@ -1061,6 +1062,7 @@ albums-search-song-count =
        *[other] { $count } de melodii
     }
 albums-search-clears = șterge
+search-showing = Se afișează { $shown } din { $total }
 albums-scanning = Se scanează biblioteca…
 albums-empty-title = Încă nimic pe rafturi
 albums-empty-body = Adaugă un dosar de muzică sau conectează un server MPD sau Subsonic. Scanarea rulează în fundal — redă primul album imediat ce apare.
@@ -1221,7 +1223,11 @@ radio-unreachable-body = { $count ->
    *[other] Descoperă are nevoie de directorul online de stații. Cele { $count } de stații salvate se redau în continuare.
 }
 radio-go-to-saved = Mergi la Salvate
-radio-votes = { $votes } voturi
+radio-votes = { $count ->
+    [one] { $votes } vot
+    [few] { $votes } voturi
+   *[other] { $votes } de voturi
+}
 radio-on-air = ÎN EMISIE
 radio-now = ♪ Acum: { $title }
 radio-remove-from-saved = Elimină din salvate
@@ -1312,6 +1318,7 @@ converter-title = Convertor
 converter-lab-badge = LAB
 converter-experimental-note = Experimental. Originalele nu sunt niciodată modificate; ieșirea merge în
 converter-dir-error = Dosarul de ieșire nu a putut fi folosit: { $error }
+converter-error-replaces-source = Suprascrierea ar înlocui fișierul sursă. Alegeți alt dosar de ieșire sau altă opțiune pentru fișierele existente.
 converter-change-folder = Schimbă dosarul
 converter-ffmpeg-missing = { $format } necesită ffmpeg, care nu a fost găsit în acest sistem. Instalează-l pentru a converti în acest format.
 converter-checking-ffmpeg = Se verifică prezența ffmpeg…
@@ -1526,7 +1533,7 @@ settings-folder-unavailable = Indisponibil · omis cât timp ești offline, nu e
 settings-folder-result-nested = Scanat ca parte din { $parent }
 settings-folder-result-empty = Nu s-au găsit fișiere muzicale, deci nu s-a șters nimic
 settings-folder-result-mostly-gone = { $gone } din { $known } piese nu au fost găsite. Încă nu s-a șters nimic: scanează din nou pentru confirmare
-settings-folder-result-incomplete = O parte din acest dosar nu a putut fi citită, deci nu s-a șters nimic
+settings-folder-result-incomplete = O parte din acest dosar nu a putut fi citită; piesele din ea au fost păstrate
 settings-folder-result-unreadable = { $count } fișiere nu au putut fi citite
 settings-folder-result-changes = Ultima scanare: { $added } noi, { $updated } modificate, { $moved } mutate, { $missing } lipsă
 settings-folder-add = Adaugă dosar
@@ -1539,6 +1546,12 @@ settings-missing-none = Nu lipsește nicio piesă
 settings-missing-more = …și încă { $count }
 settings-missing-purge = Elimină toate piesele lipsă
 settings-missing-purged = Piese lipsă eliminate: { $count }
+settings-missing-purge-confirm =
+    { $count ->
+         [one] 1 piesă lipsă va fi eliminată definitiv, împreună cu favoritul, evaluarea, redările și apariția în liste de redare. Acțiunea nu poate fi anulată.
+         [few] { $count } piese lipsă vor fi eliminate definitiv, împreună cu favoritele, evaluările, redările și aparițiile în liste de redare. Acțiunea nu poate fi anulată.
+        *[other] { $count } de piese lipsă vor fi eliminate definitiv, împreună cu favoritele, evaluările, redările și aparițiile în liste de redare. Acțiunea nu poate fi anulată.
+    }
 settings-data-title = Datele tale
 settings-data-note = Favoritele, evaluările, redările și listele de redare sunt păstrate în baza de date a bibliotecii.
 settings-data-backup = Fă o copie de siguranță a bibliotecii…
@@ -1612,6 +1625,8 @@ settings-err-name-url = Dă serverului un nume și un URL.
 settings-err-url-scheme = URL-ul trebuie să înceapă cu http:// sau https://.
 settings-err-username = Introdu numele de utilizator.
 settings-server-saved = Server salvat
+settings-server-remove-confirm = „{ $name }” și parola salvată vor fi eliminate.
+settings-server-remove-cached-confirm = „{ $name }”, parola salvată și datele din cache vor fi eliminate.
 
 # Settings page: playback
 settings-off = Oprit
@@ -1640,6 +1655,8 @@ settings-eq-enabled-desc = Ocolește-l fără a-ți pierde setările.
 settings-eq-preset-desc = Forme integrate și cele salvate de tine.
 settings-eq-modified = { $name } (modificat)
 settings-eq-custom = Personalizat
+settings-eq-overwrite-confirm = Înlocuiești presetarea „{ $name }” cu setările actuale?
+settings-eq-delete-confirm = Presetarea „{ $name }” va fi ștearsă.
 settings-eq-preamp-desc = Redu-l când benzile amplificate încep să distorsioneze.
 settings-eq-reset-flat = Resetează la plat
 settings-eq-save-preset = Salvează presetarea
@@ -1647,7 +1664,11 @@ settings-eq-delete-preset = Șterge presetarea
 settings-eq-name-hint = Salvează setările curente ca…
 settings-eq-save-as = Salvează ca
 settings-headphones-title = Corecție pentru căști
-settings-headphones-desc = Aplicată înaintea celor zece benzi. Caută în baza de date OPRA sau importă un fișier ParametricEQ.txt de la AutoEq sau squig.link.
+settings-headphones-desc = Caută în baza de date OPRA sau importă un fișier ParametricEQ.txt de la AutoEq sau squig.link.
+settings-headphones-uses = „Corecție” aplică curba exactă înaintea celor zece benzi, pe care le poți regla în continuare. „Presetare EQ” o aproximează cu cele zece benzi, ca să o poți edita.
+settings-headphones-use-correction = Corecție
+settings-headphones-use-preset = Presetare EQ
+settings-headphones-preset-loaded = Încărcat în cele zece benzi ca presetarea „{ $name }”
 settings-headphones-opra = Profiluri din OPRA by Roon, un catalog deschis de curbe EQ pentru căști, întreținut de comunitate.
 settings-headphones-loading-list = Se încarcă lista…
 settings-headphones-load-list = Încarcă lista de profiluri
@@ -1655,6 +1676,7 @@ settings-headphones-search-hint = Caută căști (2+ litere)
 settings-headphones-no-match = Niciun profil potrivit
 settings-headphones-keep-typing = Continuă să scrii pentru a restrânge lista.
 settings-headphones-import-failed = Profilul nu a putut fi importat: { $reason }
+settings-headphones-load-failed = Lista nu a putut fi încărcată: { $reason }
 
 # Settings page: scrobbling
 settings-scrobbling-note = O redare contează după 50% sau 4 minute
@@ -1710,14 +1732,15 @@ settings-acoustid-app-title = Cheia aplicației AcoustID
 settings-acoustid-app-desc = Necesară pentru căutările după amprentă. Nu este secretă.
 settings-acoustid-app-hint = Cheia aplicației
 settings-acoustid-user-title = Cheia de utilizator AcoustID
-settings-acoustid-user-desc-stored = Cheia ta este stocată în keyring-ul sistemului. Introdu una nouă pentru a o înlocui sau salvează un câmp gol pentru a o șterge.
+settings-acoustid-user-desc-stored = Cheia ta este stocată în keyring-ul sistemului. Introdu una nouă pentru a o înlocui.
 settings-acoustid-user-desc-optional = Opțională. Îți permite să trimiți amprente. Stocată în keyring-ul sistemului, niciodată în fișierul de setări.
 settings-acoustid-user-desc-checking = Se verifică keyring-ul sistemului…
 settings-acoustid-user-hint = Cheia de utilizator
 settings-discogs-title = Token Discogs
-settings-discogs-desc-stored = Tokenul tău personal este salvat în breloul de chei al sistemului. Introdu unul nou ca să-l înlocuiești sau salvează câmpul gol ca să-l ștergi.
+settings-discogs-desc-stored = Tokenul tău personal este salvat în breloul de chei al sistemului. Introdu unul nou ca să-l înlocuiești.
 settings-discogs-desc-missing = Necesar pentru căutarea pe Discogs; creează-l în setările de dezvoltator Discogs. Se păstrează în breloul de chei al sistemului, niciodată în fișierul de setări.
 settings-discogs-hint = Token personal
+settings-secret-remove-confirm = „{ $name }” va fi eliminat din keyring-ul sistemului.
 settings-caa-title = Preferă coperțile din Cover Art Archive
 settings-caa-desc = La aplicarea unei ediții MusicBrainz în editorul de etichete.
 
@@ -1805,6 +1828,12 @@ app-toast-queued =
         [few] { $count } piese adăugate în coadă
        *[other] { $count } de piese adăugate în coadă
     }
+app-toast-added-to-playlist =
+    { $count ->
+        [one] O piesă adăugată în { $playlist }
+        [few] { $count } piese adăugate în { $playlist }
+        *[other] { $count } de piese adăugate în { $playlist }
+    }
 app-toast-open-files-failed = Fișierele nu au putut fi deschise
 app-toast-playback-failed = Redare eșuată: { $reason }
 app-toast-action-failed = Acțiune eșuată: { $reason }
@@ -1855,6 +1884,8 @@ nowbar-play = Redă
 nowbar-stop = Oprește
 nowbar-next = Următoarea
 nowbar-repeat = Repetare
+nowbar-repeat-all = Repetă tot
+nowbar-repeat-one = Repetă una
 nowbar-live = ÎN DIRECT
 nowbar-volume = Volum
 nowbar-mute = Dezactivează sunetul

@@ -1,7 +1,7 @@
 //! The toast model: transient messages stacked above the now bar.
 //!
 //! The model is plain data (see `AulosApp::toast*` for raising one and `views::toasts` for how
-//! they draw). Time is `std::time::Instant`; a toast raised through the app also schedules a
+//! they draw). Time is `web_time::Instant`; a toast raised through the app also schedules a
 //! timer that expires it, so no frame loop is needed to retire toasts.
 
 use web_time::{Duration, Instant};
@@ -23,12 +23,14 @@ pub enum ToastAction {
     RestoreStation(RadioStation),
     /// Ask for access to the music folders waiting for it.
     AllowMusicFolders,
+    /// Put back what was just taken out of the queue.
+    UndoQueue,
 }
 
 impl ToastAction {
     pub fn label(&self) -> String {
         match self {
-            Self::RestoreStation(_) => aulos_core::fl!("app-toast-undo"),
+            Self::RestoreStation(_) | Self::UndoQueue => aulos_core::fl!("app-toast-undo"),
             Self::AllowMusicFolders => aulos_core::fl!("app-toast-allow"),
         }
     }
@@ -67,7 +69,10 @@ impl Toast {
             action: None,
             kind,
             born: now,
-            life: Duration::from_secs_f32(motion::TOAST_LIFE),
+            life: Duration::from_secs_f32(match kind {
+                ToastKind::Info => motion::TOAST_LIFE,
+                ToastKind::Error => motion::TOAST_ERROR_LIFE,
+            }),
         }
     }
 

@@ -73,6 +73,24 @@ pub enum PreviousAction {
     Track(Track),
 }
 
+/// An entry taken out of the queue, and where it was.
+#[derive(Debug, Clone)]
+struct Removed {
+    play: usize,
+    canonical: usize,
+    track: Arc<Track>,
+    kind: QueueOrigin,
+}
+
+/// What the last removal took out; good while the queue is at `revision`.
+#[derive(Debug, Clone)]
+struct Undo {
+    entries: Vec<Removed>,
+    /// Play-order index of the entry that was current, if it was removed.
+    current: Option<usize>,
+    revision: u64,
+}
+
 /// Why a track is in the queue: what the queue sheet groups by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum QueueOrigin {
@@ -143,6 +161,7 @@ pub struct PlayQueue {
     /// (not by moving along the queue), so a caller can tell cheaply whether
     /// the queue changed since it last looked (see [`Self::revision`]).
     revision: u64,
+    undo: Option<Undo>,
 }
 
 impl Default for PlayQueue {
@@ -165,6 +184,7 @@ impl PlayQueue {
             repeat: RepeatMode::None,
             rng: Rng::seeded(),
             revision: 0,
+            undo: None,
         }
     }
 
@@ -474,10 +494,21 @@ impl PlayQueue {
             return None;
         }
         let was_current = play_idx == self.index;
-        let removed = Arc::unwrap_or_clone(self.order.remove(play_idx));
+        let track = self.order.remove(play_idx);
         let canonical_idx = self.origin.remove(play_idx);
         self.unshuffled.remove(canonical_idx);
-        self.kinds.remove(canonical_idx);
+        let kind = self.kinds.remove(canonical_idx);
+        self.undo = Some(Undo {
+            entries: vec![Removed {
+                play: play_idx,
+                canonical: canonical_idx,
+                track: Arc::clone(&track),
+                kind,
+            }],
+            current: was_current.then_some(play_idx),
+            revision: self.revision,
+        });
+        let removed = Arc::unwrap_or_clone(track);
         for o in &mut self.origin {
             if *o > canonical_idx {
                 *o -= 1;
@@ -546,8 +577,25 @@ impl PlayQueue {
     /// the sole, canonical entry at index 0).
     pub fn clear_upcoming(&mut self) {
         self.revision += 1;
+        self.undo = None;
         if self.order.is_empty() {
             return;
+        }
+        if self.order.len() > 1 {
+            let entries = (0..self.order.len())
+                .filter(|&play| play != self.index)
+                .map(|play| Removed {
+                    play,
+                    canonical: self.origin[play],
+                    track: Arc::clone(&self.order[play]),
+                    kind: self.kinds[self.origin[play]],
+                })
+                .collect();
+            self.undo = Some(Undo {
+                entries,
+                current: None,
+                revision: self.revision,
+            });
         }
         let current = self.order[self.index].clone();
         self.unshuffled = vec![current.clone()];
@@ -555,6 +603,56 @@ impl PlayQueue {
         self.origin = vec![0];
         self.kinds = vec![QueueOrigin::Context];
         self.index = 0;
+    }
+
+    /// Whether [`Self::undo_removal`] has something to put back: the queue
+    /// was not edited since the last removal.
+    pub fn can_undo_removal(&self) -> bool {
+        self.undo
+            .as_ref()
+            .is_some_and(|u| u.revision == self.revision)
+    }
+
+    /// Puts what the last [`Self::remove`] or [`Self::clear_upcoming`] took
+    /// out back where it was; the current entry stays current. `None` when
+    /// there is nothing to put back, else the play-order index of the
+    /// restored entry that was current when it was removed, if any.
+    pub fn undo_removal(&mut self) -> Option<Option<usize>> {
+        if !self.can_undo_removal() {
+            return None;
+        }
+        let Undo {
+            mut entries,
+            current,
+            ..
+        } = self.undo.take()?;
+        let was_empty = self.order.is_empty();
+        // Ascending, so each insertion index is already the final one.
+        entries.sort_unstable_by_key(|e| e.canonical);
+        for e in &entries {
+            for o in &mut self.origin {
+                if *o >= e.canonical {
+                    *o += 1;
+                }
+            }
+            self.unshuffled.insert(e.canonical, Arc::clone(&e.track));
+            self.kinds.insert(e.canonical, e.kind);
+        }
+        entries.sort_unstable_by_key(|e| e.play);
+        for e in entries {
+            self.order.insert(e.play, e.track);
+            self.origin.insert(e.play, e.canonical);
+            if !was_empty && e.play <= self.index {
+                self.index += 1;
+            }
+        }
+        self.revision += 1;
+        Some(current)
+    }
+
+    /// Gives up the pending [`Self::undo_removal`].
+    pub fn forget_removal(&mut self) {
+        self.undo = None;
     }
 
     /// Jump to a PLAY-order position directly (no reordering). Returns

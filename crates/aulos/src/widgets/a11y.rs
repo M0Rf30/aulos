@@ -10,23 +10,26 @@
 //! button gets them as its own.
 
 use gpui::{
-    BoxShadow, MouseButton, Role, StatefulInteractiveElement, StyleRefinement, Styled, Window,
-    point, px,
+    BoxShadow, MouseButton, Rgba, Role, StatefulInteractiveElement, StyleRefinement, Styled,
+    Window, point, px,
 };
 
 use crate::theme::Palette;
 
-/// The focus ring: a 2 px band outside the control (a shadow, so it takes no layout room).
+/// The focus ring: a 2 px band outside the control (shadows, so it takes no layout room), with
+/// a halo in the background colour: one of the two stands out on any surface, the always-dark
+/// player views of a light theme included.
 pub fn focus_ring(pal: &Palette) -> impl FnOnce(StyleRefinement) -> StyleRefinement + use<> {
-    let color = pal.text;
+    let (ring, halo) = (pal.text, pal.bg);
     move |style| {
-        style.shadow(vec![BoxShadow {
+        let band = |color: Rgba, spread: f32| BoxShadow {
             color: color.into(),
             offset: point(px(0.0), px(0.0)),
             blur_radius: px(0.0),
-            spread_radius: px(2.0),
+            spread_radius: px(spread),
             inset: false,
-        }])
+        };
+        style.shadow(vec![band(halo, 4.0), band(ring, 2.0)])
     }
 }
 

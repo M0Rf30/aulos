@@ -28,6 +28,18 @@ fn episode_progress(position: Duration, duration: Duration, ended: bool) -> (i64
     }
 }
 
+/// The stored episode whose audio is at `enclosure_url`, looked for in the
+/// show titled `show_title` first (blocking: reads the online store).
+pub(super) fn find_episode(show_title: &str, enclosure_url: &str) -> Option<Episode> {
+    let mut shows = podcast::load_subscriptions();
+    shows.sort_by_key(|show| show.title != show_title);
+    shows.iter().find_map(|show| {
+        podcast::load_episodes(show.id)
+            .into_iter()
+            .find(|episode| episode.enclosure_url == enclosure_url)
+    })
+}
+
 /// Async results of the podcast workflows; feed them to
 /// [`PodcastsState::apply_event`].
 #[derive(Debug, Clone)]

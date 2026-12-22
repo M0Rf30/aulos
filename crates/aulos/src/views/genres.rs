@@ -736,6 +736,7 @@ fn detail(app: &mut AulosApp, name: &str, cx: &mut Context<AulosApp>) -> AnyElem
                     Columns::media(true, false),
                     current.as_deref().is_some_and(|k| track.has_key(k)),
                     picked(app, &track),
+                    Some(i),
                     row_click(i, track.clone(), at.clone(), move |app, cx| {
                         let update = app.session.play_genre_track(i);
                         app.run(update, cx);

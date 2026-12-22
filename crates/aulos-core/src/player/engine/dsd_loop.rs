@@ -79,7 +79,7 @@ pub(super) fn run_dsd(
     let channels = decoder.channels();
     let bytes_per_second = (dsd_sample_rate / 8) as u64 * channels.max(1) as u64;
 
-    ctx.status.probing.store(false, Ordering::Release);
+    ctx.status.finish_probing();
     ctx.status
         .duration_nanos
         .store(secs_to_nanos(decoder.duration()), Ordering::Release);

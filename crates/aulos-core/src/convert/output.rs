@@ -82,13 +82,16 @@ pub enum Committed {
 
 /// Plans the output for a file with `fields`: the job's pattern expanded
 /// under the output folder (its folders created), with the format's
-/// extension. `seq` tells the job's outputs apart.
+/// extension. `seq` tells the job's outputs apart; `sources` are the files
+/// the job reads, which it must never replace.
 ///
 /// # Errors
-/// The output folder cannot be created.
+/// The output folder cannot be created, or overwriting would replace one of
+/// `sources`.
 pub fn plan(
     settings: &JobSettings,
     fields: &NameFields,
+    sources: &[PathBuf],
     job: JobId,
     seq: u32,
     dirs: &CreatedDirs,
@@ -106,6 +109,9 @@ pub fn plan(
     let wanted = dir.join(format!("{stem}.{ext}"));
     if policy == ExistingPolicy::Skip && fs::exists(&wanted) {
         return Ok(Planned::Skip(wanted));
+    }
+    if policy == ExistingPolicy::Overwrite && sources.iter().any(|s| fs::same_file(s, &wanted)) {
+        return Err(ConvertError::ReplacesSource);
     }
     dirs.ensure(&dir)?;
     Ok(Planned::Write(Pending {
@@ -228,7 +234,7 @@ mod tests {
     }
 
     fn plan_write(settings: &JobSettings, job: JobId, dirs: &CreatedDirs) -> Pending {
-        match plan(settings, &fields(), job, 0, dirs).unwrap() {
+        match plan(settings, &fields(), &[], job, 0, dirs).unwrap() {
             Planned::Write(p) => p,
             Planned::Skip(_) => panic!("unexpected skip"),
         }
@@ -286,7 +292,7 @@ mod tests {
         let dir = scratch("skip");
         std::fs::write(dir.join("song.flac"), b"mine").unwrap();
         let s = settings(&dir, ExistingPolicy::Skip);
-        let planned = plan(&s, &fields(), 1, 0, &CreatedDirs::default()).unwrap();
+        let planned = plan(&s, &fields(), &[], 1, 0, &CreatedDirs::default()).unwrap();
         assert!(matches!(planned, Planned::Skip(p) if p == dir.join("song.flac")));
         assert_eq!(std::fs::read(dir.join("song.flac")).unwrap(), b"mine");
         std::fs::remove_dir_all(&dir).unwrap();
@@ -325,6 +331,25 @@ mod tests {
     }
 
     #[test]
+    fn overwrite_onto_the_source_is_refused() {
+        let dir = scratch("overwrite-source");
+        let source = dir.join("song.flac");
+        std::fs::write(&source, b"original").unwrap();
+        let s = settings(&dir, ExistingPolicy::Overwrite);
+        let planned = plan(
+            &s,
+            &fields(),
+            std::slice::from_ref(&source),
+            1,
+            0,
+            &CreatedDirs::default(),
+        );
+        assert!(matches!(planned, Err(ConvertError::ReplacesSource)));
+        assert_eq!(std::fs::read(&source).unwrap(), b"original");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn folders_made_for_an_abandoned_output_are_removed_again() {
         let dir = scratch("dirs");
         let mut s = settings(&dir, ExistingPolicy::Rename);
@@ -334,7 +359,7 @@ mod tests {
         f.album = "Album".into();
         f.title = "Song".into();
         let dirs = CreatedDirs::default();
-        let Planned::Write(pending) = plan(&s, &f, 1, 0, &dirs).unwrap() else {
+        let Planned::Write(pending) = plan(&s, &f, &[], 1, 0, &dirs).unwrap() else {
             panic!()
         };
         assert!(dir.join("Artist/Album").is_dir());
@@ -354,7 +379,7 @@ mod tests {
         f.album = "Album".into();
         f.title = "Song".into();
         let dirs = CreatedDirs::default();
-        let Planned::Write(pending) = plan(&s, &f, 1, 0, &dirs).unwrap() else {
+        let Planned::Write(pending) = plan(&s, &f, &[], 1, 0, &dirs).unwrap() else {
             panic!()
         };
         write_part(&pending, b"x");

@@ -291,12 +291,16 @@ impl PlaybackEngine {
     /// playback thread applies it within one decode chunk, mirroring rmpd's
     /// non-blocking `PlaybackCommand::Seek`.
     pub fn seek(&self, position: Duration) -> Result<()> {
-        match &self.command_tx {
-            Some(tx) => tx
-                .send(EngineCommand::Seek(position))
-                .map_err(|_| PlayerError("playback thread is not running".to_owned())),
-            None => Err(PlayerError("no active playback".to_owned())),
+        let Some(tx) = &self.command_tx else {
+            return Err(PlayerError("no active playback".to_owned()));
+        };
+        tx.send(EngineCommand::Seek(position))
+            .map_err(|_| PlayerError("playback thread is not running".to_owned()))?;
+        if self.status.probing.load(Ordering::Acquire) {
+            let nanos = u64::try_from(position.as_nanos()).unwrap_or(u64::MAX);
+            self.status.resume_nanos.store(nanos, Ordering::Release);
         }
+        Ok(())
     }
 
     /// Set the software volume, `0.0..=1.0`, converted to the live
@@ -362,13 +366,16 @@ impl PlaybackEngine {
         *slot = None;
     }
 
-    /// Current playback position within the current track. Zero while the
-    /// playback thread is still opening/probing the source.
+    /// Current playback position within the current track. While the
+    /// playback thread is still opening/probing the source, where it will
+    /// start: the target of a [`Self::seek`] made meanwhile, else zero.
     pub fn position(&self) -> Duration {
-        if self.status.probing.load(Ordering::Acquire) {
-            return Duration::ZERO;
-        }
-        Duration::from_nanos(self.status.position_nanos.load(Ordering::Acquire))
+        let nanos = if self.status.probing.load(Ordering::Acquire) {
+            &self.status.resume_nanos
+        } else {
+            &self.status.position_nanos
+        };
+        Duration::from_nanos(nanos.load(Ordering::Acquire))
     }
 
     /// Duration of the current track. Zero while unknown (still probing, or

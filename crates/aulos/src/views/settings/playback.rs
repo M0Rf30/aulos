@@ -5,16 +5,19 @@ use std::sync::{Arc, LazyLock};
 use aulos_core::config::{AutoPlayMode, ReplayGainMode};
 use aulos_core::headphones;
 use aulos_core::player::parametric::HeadphoneProfile;
+use aulos_core::player::response::Response;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Context, Div, ElementId, FontWeight, Image, ImageFormat, InteractiveElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, img,
+    Bounds, ColorExt as _, Context, Div, FontWeight, Image, ImageFormat, InteractiveElement,
+    IntoElement, PaintQuad, ParentElement, PathBuilder, Rgba, StatefulInteractiveElement, Styled,
+    canvas, div, img, point, px, size,
 };
 
 use super::controls::{Env, heading, note, section, seg_row, select_row, slider_row, toggle_row};
 use crate::app::AulosApp;
 use crate::overlay::{Menu, MenuAnchor, MenuItem};
-use crate::theme::{dp, font_mono};
-use crate::widgets::{AnchorProbe, Icon, Pill, PillKind, TextField, icon};
+use crate::theme::{dp, font_mono, radius};
+use crate::widgets::{AnchorProbe, Icon, InputField, Pill, PillKind, TextField, icon};
 
 /// Most genre suggestions listed by the party-mode "+ Genre" menu.
 const MAX_GENRE_SUGGESTIONS: usize = 60;
@@ -119,20 +122,23 @@ pub fn view(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
             stop_after,
             |app, on, _, _| app.session.set_stop_after_each_track(on),
         ))
-        .child(slider_row(
-            env,
-            aulos_core::fl!("settings-crossfade-title"),
-            aulos_core::fl!("settings-crossfade-desc"),
-            &env.f.crossfade,
-            secs_label(crossfade),
-        ))
-        .child(slider_row(
-            env,
-            aulos_core::fl!("settings-fade-title"),
-            aulos_core::fl!("settings-fade-desc"),
-            &env.f.fade,
-            secs_label(fade),
-        ))
+        // The browser's audio output has neither.
+        .when(cfg!(not(target_arch = "wasm32")), |d| {
+            d.child(slider_row(
+                env,
+                aulos_core::fl!("settings-crossfade-title"),
+                aulos_core::fl!("settings-crossfade-desc"),
+                &env.f.crossfade,
+                secs_label(crossfade),
+            ))
+            .child(slider_row(
+                env,
+                aulos_core::fl!("settings-fade-title"),
+                aulos_core::fl!("settings-fade-desc"),
+                &env.f.fade,
+                secs_label(fade),
+            ))
+        })
         .child(seg_row(
             env,
             "replaygain",
@@ -325,11 +331,87 @@ pub const EQ_FREQS: [&str; 10] = [
     "31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k",
 ];
 
+/// The range of the bands and of their graph, in dB either way.
+const EQ_RANGE_DB: f32 = 12.0;
+/// Height of the graph the band sliders sit on, and the space above and below their travel.
+const EQ_GRAPH_H: f32 = 200.0;
+const EQ_GRAPH_INSET: f32 = 6.0;
+const EQ_GRAPH_POINTS: usize = 121;
+
+/// A response as fractions from the top of the graph, evenly spaced along it. The ten columns
+/// are an octave wide each, so every band's centre falls on its slider.
+fn curve(response: &Response) -> Vec<f32> {
+    (0..EQ_GRAPH_POINTS)
+        .map(|i| {
+            let column = i as f64 / (EQ_GRAPH_POINTS - 1) as f64 * 10.0 - 0.5;
+            let db = response.db_at(31.25 * column.exp2()) as f32;
+            ((EQ_RANGE_DB - db) / (2.0 * EQ_RANGE_DB)).clamp(0.0, 1.0)
+        })
+        .collect()
+}
+
+/// The graph behind the band sliders: the grid, the equalizer's curve filled from the zero line
+/// and the headphone correction's as a line.
+fn eq_graph(
+    bands: Vec<f32>,
+    correction: Option<Vec<f32>>,
+    color: Rgba,
+    correction_color: Rgba,
+    grid: Rgba,
+) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let unit = f32::from(window.rem_size()) / 16.0;
+            let inset = px(EQ_GRAPH_INSET * unit);
+            let height = bounds.size.height - inset * 2.0;
+            let at =
+                |x: f32, y: f32| bounds.origin + point(bounds.size.width * x, inset + height * y);
+            for y in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let line = size(bounds.size.width, px(1.0));
+                window.paint_quad(PaintQuad::new(Bounds::new(at(0.0, y), line)).background(grid));
+            }
+            let trace = |path: &mut PathBuilder, values: &[f32]| {
+                let last = (values.len() - 1) as f32;
+                for (i, &y) in values.iter().enumerate() {
+                    let to = at(i as f32 / last, y);
+                    if i == 0 {
+                        path.move_to(to);
+                    } else {
+                        path.line_to(to);
+                    }
+                }
+            };
+            let mut area = PathBuilder::fill();
+            trace(&mut area, &bands);
+            area.line_to(at(1.0, 0.5));
+            area.line_to(at(0.0, 0.5));
+            area.close();
+            if let Ok(area) = area.build() {
+                window.paint_path(area, color.opacity(0.14));
+            }
+            let lines = correction
+                .iter()
+                .map(|values| (values, 1.5, correction_color));
+            for (values, width, color) in lines.chain([(&bands, 2.0, color)]) {
+                let mut line = PathBuilder::stroke(px(width * unit));
+                trace(&mut line, values);
+                if let Ok(line) = line.build() {
+                    window.paint_path(line, color);
+                }
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
 pub fn equalizer(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
     let pal = env.pal;
     let cfg = &app.session.config.config;
     let (enabled, preamp) = (cfg.equalizer_enabled, cfg.equalizer_preamp);
     let bands: Vec<f32> = cfg.equalizer_bands.clone();
+    let correction = cfg.headphone_profile.as_ref().map(Response::of_profile);
 
     let names: Vec<String> = app
         .session
@@ -350,40 +432,116 @@ pub fn equalizer(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> D
         .preamp
         .update(cx, |s, cx| s.set_value((preamp + 20.0) / 30.0, cx));
     let band_fill = if enabled { env.accent.fill } else { pal.text_3 };
-    let mut band_row = div().w_full().h(dp(150.0)).mt(dp(14.0)).flex().flex_row();
+    let mut sliders = div().relative().size_full().flex().flex_row();
+    let mut gains = div().w_full().flex().flex_row();
+    let mut freqs = div().w_full().flex().flex_row();
+    let cell = |text: String, color: Rgba| {
+        div()
+            .flex_1()
+            .min_w_0()
+            .h(dp(16.0))
+            .text_center()
+            .whitespace_nowrap()
+            .font_family(font_mono())
+            .text_size(dp(10.5))
+            .text_color(color)
+            .child(text)
+    };
     for (i, label) in EQ_FREQS.iter().enumerate() {
         let gain = bands.get(i).copied().unwrap_or(0.0);
         let slider = env.f.bands[i].clone();
         slider.update(cx, |s, cx| {
-            s.set_value((12.0 - gain) / 24.0, cx);
+            s.set_value((EQ_RANGE_DB - gain) / (2.0 * EQ_RANGE_DB), cx);
             s.set_colors(band_fill, pal.text, pal.track, pal.stroke_strong, cx);
         });
-        band_row = band_row.child(
+        sliders = sliders.child(div().flex_1().min_w_0().h_full().child(slider));
+        let reading = if gain == 0.0 {
+            "0".to_owned()
+        } else if env.compact {
+            format!("{gain:+.0}")
+        } else {
+            format!("{gain:+.1}")
+        };
+        gains = gains.child(cell(
+            reading,
+            if gain == 0.0 { pal.text_3 } else { pal.text_1 },
+        ));
+        freqs = freqs.child(cell((*label).to_owned(), pal.text_3));
+    }
+    let graph = eq_graph(
+        curve(&Response::of_bands(&bands)),
+        correction.as_ref().map(curve),
+        band_fill,
+        pal.text_2,
+        pal.line,
+    );
+    let mut scale = div()
+        .flex_none()
+        .w(dp(26.0))
+        .h(dp(EQ_GRAPH_H))
+        .mt(dp(16.0))
+        .flex()
+        .flex_col()
+        .justify_between();
+    for db in ["+12", "+6", "0", "-6", "-12"] {
+        scale = scale.child(
+            div()
+                .h(dp(2.0 * EQ_GRAPH_INSET))
+                .line_height(dp(2.0 * EQ_GRAPH_INSET))
+                .font_family(font_mono())
+                .text_size(dp(9.5))
+                .text_color(pal.text_3)
+                .child(db),
+        );
+    }
+    let plot = div()
+        .w_full()
+        .flex()
+        .flex_row()
+        .mt(dp(12.0))
+        .child(scale)
+        .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .items_center()
+                .child(gains)
                 .child(
                     div()
-                        .h(dp(16.0))
-                        .font_family(font_mono())
-                        .text_size(dp(10.5))
-                        .text_color(pal.text_2)
-                        .child(format!("{gain:+.0}")),
+                        .relative()
+                        .w_full()
+                        .h(dp(EQ_GRAPH_H))
+                        .child(graph)
+                        .child(sliders),
                 )
-                .child(div().flex_1().w_full().child(slider))
-                .child(
-                    div()
-                        .h(dp(16.0))
-                        .font_family(font_mono())
-                        .text_size(dp(10.5))
-                        .text_color(pal.text_3)
-                        .child(*label),
-                ),
+                .child(freqs),
         );
-    }
+    // Which line is which, once there are two.
+    let legend = correction.as_ref().map(|_| {
+        let key = |color: Rgba, text: String| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(dp(6.0))
+                .child(div().w(dp(14.0)).h(dp(2.0)).bg(color))
+                .child(note(env, text))
+        };
+        div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap_x(dp(16.0))
+            .gap_y(dp(2.0))
+            .mt(dp(6.0))
+            .pl(dp(26.0))
+            .child(key(band_fill, aulos_core::fl!("equalizer")))
+            .child(key(
+                pal.text_2,
+                aulos_core::fl!("settings-headphones-title"),
+            ))
+    });
 
     let custom_active = active
         .as_deref()
@@ -420,7 +578,9 @@ pub fn equalizer(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> D
                 .height(28.0)
                 .enabled(dirty)
                 .on_click(cx.listener(|app, _, _, cx| {
-                    app.session.eq_save_preset();
+                    if let Err(error) = app.session.eq_save_preset() {
+                        app.toast_error(error, cx);
+                    }
                     cx.notify();
                 })),
             )
@@ -432,10 +592,25 @@ pub fn equalizer(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> D
                 )
                 .icon(Icon::Trash)
                 .height(28.0)
-                .on_click(cx.listener(|app, _, _, cx| {
-                    app.session.eq_delete_preset();
-                    app.session.config.save();
-                    cx.notify();
+                .on_click(cx.listener(|app, _, window, cx| {
+                    let Some(name) = app.session.equalizer.active_preset_name.clone() else {
+                        return;
+                    };
+                    app.confirm(
+                        aulos_core::fl!("settings-eq-delete-preset"),
+                        aulos_core::fl!("settings-eq-delete-confirm", name = name.as_str()),
+                        aulos_core::fl!("settings-eq-delete-preset"),
+                        true,
+                        |app, _, cx| {
+                            match app.session.eq_delete_preset() {
+                                Ok(()) => app.session.config.save(),
+                                Err(error) => app.toast_error(error, cx),
+                            }
+                            cx.notify();
+                        },
+                        window,
+                        cx,
+                    );
                 })),
             );
     }
@@ -450,11 +625,29 @@ pub fn equalizer(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> D
     )
     .height(28.0)
     .enabled(!name.is_empty())
-    .on_click(cx.listener(move |app, _, _, cx| {
-        eq_name.clear(cx);
-        app.session.eq_save_preset_as(name.clone());
-        app.session.config.save();
-        cx.notify();
+    .on_click(cx.listener(move |app, _, window, cx| {
+        let manager = &app.session.equalizer.preset_manager;
+        let exists = !manager.is_builtin_name(&name)
+            && app
+                .session
+                .equalizer
+                .all_presets
+                .iter()
+                .any(|p| p.name == name);
+        if !exists {
+            save_preset_as(app, &eq_name, name.clone(), cx);
+            return;
+        }
+        let (eq_name, name) = (eq_name.clone(), name.clone());
+        app.confirm(
+            aulos_core::fl!("settings-eq-save-as"),
+            aulos_core::fl!("settings-eq-overwrite-confirm", name = name.as_str()),
+            aulos_core::fl!("save"),
+            true,
+            move |app, _, cx| save_preset_as(app, &eq_name, name, cx),
+            window,
+            cx,
+        );
     }));
     let names_for_pick = names.clone();
 
@@ -478,43 +671,75 @@ pub fn equalizer(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> D
             app.session.config.save();
         },
     ))
-    .child(select_row(
-        env,
-        "eq-preset",
-        aulos_core::fl!("equalizer-section-preset"),
-        aulos_core::fl!("settings-eq-preset-desc"),
-        current,
-        names,
-        move |app, i, _, _| {
-            app.session.eq_select_preset(names_for_pick[i].clone());
-            app.session.config.save();
-        },
-    ))
-    .child(slider_row(
-        env,
-        aulos_core::fl!("equalizer-section-preamp"),
-        aulos_core::fl!("settings-eq-preamp-desc"),
-        &env.f.preamp,
-        aulos_core::fl!("equalizer-preamp-value", db = format!("{preamp:+.1}")),
-    ))
-    .child(band_row)
-    .child(actions)
     .child(
         div()
             .flex()
-            .flex_row()
-            .items_center()
-            .gap(dp(8.0))
-            .mt(dp(8.0))
+            .flex_col()
+            .mt(dp(14.0))
+            .px(dp(if env.compact { 12.0 } else { 16.0 }))
+            .pt(dp(4.0))
+            .pb(dp(14.0))
+            .rounded(dp(radius::LG))
+            .bg(pal.surface_1)
+            .border_1()
+            .border_color(pal.stroke)
+            .child(select_row(
+                env,
+                "eq-preset",
+                aulos_core::fl!("equalizer-section-preset"),
+                aulos_core::fl!("settings-eq-preset-desc"),
+                current,
+                names,
+                move |app, i, _, _| {
+                    app.session.eq_select_preset(names_for_pick[i].clone());
+                    app.session.config.save();
+                },
+            ))
+            .child(plot)
+            .children(legend)
+            .child(slider_row(
+                env,
+                aulos_core::fl!("equalizer-section-preamp"),
+                aulos_core::fl!("settings-eq-preamp-desc"),
+                &env.f.preamp,
+                aulos_core::fl!("equalizer-preamp-value", db = format!("{preamp:+.1}")),
+            ))
+            .child(actions)
             .child(
-                div().w(dp(220.0)).child(
-                    TextField::new(&env.f.eq_name)
-                        .placeholder(aulos_core::fl!("settings-eq-name-hint")),
-                ),
-            )
-            .child(save_as),
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(dp(8.0))
+                    .mt(dp(8.0))
+                    .child(
+                        div().w(dp(280.0)).child(
+                            TextField::new(&env.f.eq_name)
+                                .placeholder(aulos_core::fl!("settings-eq-name-hint")),
+                        ),
+                    )
+                    .child(save_as),
+            ),
     )
     .child(headphone_picker(app, env, cx))
+}
+
+/// Saves the current values as the preset `name`; the typed name stays when that fails.
+fn save_preset_as(
+    app: &mut AulosApp,
+    field: &InputField,
+    name: String,
+    cx: &mut Context<AulosApp>,
+) {
+    match app.session.eq_save_preset_as(name) {
+        Ok(()) => {
+            field.clear(cx);
+            app.session.config.save();
+        }
+        Err(error) => app.toast_error(error, cx),
+    }
+    cx.notify();
 }
 
 /// Most headphone profiles listed for a search.
@@ -551,6 +776,21 @@ fn set_headphone_profile(
 ) {
     app.session.eq_set_headphone_profile(profile);
     app.session.config.save();
+    cx.notify();
+}
+
+/// Loads a profile into the ten bands as a preset of its own.
+fn use_as_preset(app: &mut AulosApp, profile: &HeadphoneProfile, cx: &mut Context<AulosApp>) {
+    match app.session.eq_use_profile_as_preset(profile) {
+        Ok(name) => {
+            app.session.config.save();
+            app.toast(
+                aulos_core::fl!("settings-headphones-preset-loaded", name = name.as_str()),
+                cx,
+            );
+        }
+        Err(error) => app.toast_error(error, cx),
+    }
     cx.notify();
 }
 
@@ -612,7 +852,8 @@ fn headphone_picker(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -
                 .text_color(pal.text)
                 .child(aulos_core::fl!("settings-headphones-title")),
         )
-        .child(note(env, aulos_core::fl!("settings-headphones-desc")).text_color(pal.text_2));
+        .child(note(env, aulos_core::fl!("settings-headphones-desc")).text_color(pal.text_2))
+        .child(note(env, aulos_core::fl!("settings-headphones-uses")).text_color(pal.text_2));
 
     if let Some(profile) = &app.session.config.config.headphone_profile {
         sec = sec.child(
@@ -634,6 +875,19 @@ fn headphone_picker(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -
                                 .child(profile.name.clone()),
                         )
                         .child(note(env, profile_credit(profile)).truncate()),
+                )
+                .child(
+                    Pill::new(
+                        "headphones-to-preset",
+                        aulos_core::fl!("settings-headphones-use-preset"),
+                        PillKind::Secondary,
+                    )
+                    .height(28.0)
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        if let Some(profile) = app.session.config.config.headphone_profile.clone() {
+                            use_as_preset(app, &profile, cx);
+                        }
+                    })),
                 )
                 .child(
                     Pill::new(
@@ -694,6 +948,17 @@ fn headphone_picker(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -
         ),
     );
 
+    if let Some(error) = &app.session.equalizer.headphone_profiles_error {
+        sec = sec.child(
+            note(
+                env,
+                aulos_core::fl!("settings-headphones-load-failed", reason = error.as_str()),
+            )
+            .text_color(pal.danger)
+            .pt(dp(6.0)),
+        );
+    }
+
     let search = env.f.eq_search.text(cx);
     let total = profiles.len();
     let st = &mut app.views.settings;
@@ -710,41 +975,54 @@ fn headphone_picker(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -
         }
         for &index in results.iter().take(MAX_HEADPHONE_RESULTS) {
             let profile = &profiles[index];
-            let all = Arc::clone(&profiles);
-            list = list.child(
-                div()
-                    .id(ElementId::from(("headphones-result", index)))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(dp(12.0))
-                    .h(dp(28.0))
-                    .px(dp(8.0))
-                    .rounded(dp(6.0))
-                    .cursor_pointer()
-                    .hover_style(move |s| s.bg(pal.hover))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(dp(13.0))
-                            .text_color(pal.text_1)
-                            .child(profile.name.clone()),
+            let (all, all_too) = (Arc::clone(&profiles), Arc::clone(&profiles));
+            let uses = div()
+                .flex()
+                .flex_row()
+                .flex_none()
+                .gap(dp(6.0))
+                .child(
+                    Pill::new(
+                        ("headphones-correct", index),
+                        aulos_core::fl!("settings-headphones-use-correction"),
+                        PillKind::Secondary,
                     )
-                    .child(
-                        div()
-                            .flex_none()
-                            .max_w(dp(if env.compact { 130.0 } else { 260.0 }))
-                            .truncate()
-                            .text_size(dp(12.0))
-                            .text_color(pal.text_2)
-                            .child(profile_credit(profile)),
-                    )
+                    .height(26.0)
                     .on_click(cx.listener(move |app, _, _, cx| {
                         set_headphone_profile(app, Some(all[index].clone()), cx);
                     })),
-            );
+                )
+                .child(
+                    Pill::new(
+                        ("headphones-preset", index),
+                        aulos_core::fl!("settings-headphones-use-preset"),
+                        PillKind::Secondary,
+                    )
+                    .height(26.0)
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        use_as_preset(app, &all_too[index], cx);
+                    })),
+                );
+            let text = div()
+                .min_w_0()
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(dp(13.0))
+                        .text_color(pal.text_1)
+                        .child(profile.name.clone()),
+                )
+                .child(note(env, profile_credit(profile)).truncate());
+            let row = div().flex().py(dp(7.0)).border_b_1().border_color(pal.line);
+            list = list.child(if env.compact {
+                row.flex_col().gap(dp(6.0)).child(text).child(uses)
+            } else {
+                row.flex_row()
+                    .items_center()
+                    .gap(dp(12.0))
+                    .child(text.flex_1())
+                    .child(uses)
+            });
         }
         if results.len() > MAX_HEADPHONE_RESULTS {
             list = list.child(note(

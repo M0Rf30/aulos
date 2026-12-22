@@ -7,6 +7,7 @@ use crate::desktop::inhibit::InhibitToken;
 use crate::library::{Lyrics, LyricsProvider, LyricsQuery, Track};
 use crate::mpris::MprisHandle;
 use crate::online::scrobble::ScrobbleController;
+use crate::online::store::Episode;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::player::ActiveBackend;
 use crate::player::extras::PlaybackExtrasState;
@@ -53,6 +54,13 @@ pub enum PlaybackEvent {
     /// [`Session::open_files`](super::Session::open_files) call were read
     /// (unreadable files are skipped); `seq` is the call's number.
     FilesRead { seq: u64, tracks: Vec<Track> },
+    /// The stored episode behind the podcast track `source_uri` was looked
+    /// up (see [`Session::follow_episode`](super::Session)); `None` when no
+    /// subscription has it.
+    EpisodeFound {
+        source_uri: String,
+        episode: Option<Episode>,
+    },
     /// A podcast position write finished (nothing to do).
     PodcastPositionSaved,
     /// A write of the saved queue finished (see

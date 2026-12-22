@@ -54,13 +54,16 @@ pub(super) fn left_column(
                 .text_color(pal.text)
                 .children((!app.compact()).then(|| aulos_core::fl!("playlists"))),
         )
-        .child(square_button(
-            app,
-            "playlists-import",
-            Icon::DownloadSimple,
-            aulos_core::fl!("playlists-import-tooltip"),
-            cx.listener(|app, _, _, cx| import(app, cx)),
-        ))
+        // A browser hands out no paths, so there the import and export pickers cannot work.
+        .children((!cfg!(target_arch = "wasm32")).then(|| {
+            square_button(
+                app,
+                "playlists-import",
+                Icon::DownloadSimple,
+                aulos_core::fl!("playlists-import-tooltip"),
+                cx.listener(|app, _, _, cx| import(app, cx)),
+            )
+        }))
         .child(square_button(
             app,
             "playlists-new",
@@ -329,12 +332,14 @@ pub(super) fn item_menu(sel: &Sel, renamable: bool) -> Menu {
             move |app, window, cx| open_rename(app, &r, window, cx),
         );
     }
-    menu.action(
-        Icon::UploadSimple,
-        aulos_core::fl!("playlists-menu-export"),
-        move |app, _, cx| export(app, &c, cx),
-    )
-    .item(
+    if !cfg!(target_arch = "wasm32") {
+        menu = menu.action(
+            Icon::UploadSimple,
+            aulos_core::fl!("playlists-menu-export"),
+            move |app, _, cx| export(app, &c, cx),
+        );
+    }
+    menu.item(
         crate::overlay::MenuItem::new(Some(Icon::Trash), aulos_core::fl!("playlists-menu-delete"))
             .danger()
             .on_select(move |app, window, cx| open_delete(app, &d, window, cx)),

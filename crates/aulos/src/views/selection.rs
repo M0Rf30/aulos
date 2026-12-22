@@ -1,5 +1,5 @@
-//! The row selection of the library lists (songs, album, artist and genre detail): which rows
-//! are picked, what a click on a row does, and the keyboard cursor.
+//! The row selection of the library lists (songs, folders, playlists, album, artist and genre
+//! detail): which rows are picked, what a click on a row does, and the keyboard cursor.
 //!
 //! A click selects (`Ctrl`/`Cmd` toggles, `Shift` extends from the anchor to the clicked row), a
 //! double click plays, and on a touch screen a tap plays unless a selection is being built. The

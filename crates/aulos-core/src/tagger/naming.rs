@@ -293,74 +293,63 @@ fn not_renamable(file: &Path) -> Option<String> {
 }
 
 /// Carries out `moves` and returns how each went, in the same order. Files
-/// that would take another's name in the same batch (swaps, shifts by one)
-/// go through a temporary name so nothing is ever overwritten; a move whose
+/// that take another's name in the same batch wait until it is free, and swaps go
+/// through a temporary name, so nothing is ever overwritten; a move whose
 /// target exists fails instead of replacing it. Folders are created as
 /// needed.
 #[must_use]
 pub fn execute(moves: &[Move], options: &RenameOptions) -> Vec<MoveOutcome> {
-    // Phase 1: a file whose target is another move's source steps aside.
-    let sources: HashSet<String> = moves.iter().map(|m| key_of(&m.from)).collect();
+    let (order, aside) = move_order(
+        moves
+            .iter()
+            .map(|m| (m.from.as_path(), m.to.as_path()))
+            .collect::<Vec<_>>()
+            .as_slice(),
+    );
     let mut current: Vec<PathBuf> = moves.iter().map(|m| m.from.clone()).collect();
-    let mut aside: Vec<Option<io::Error>> = moves.iter().map(|_| None).collect();
-    let mut blocked: Vec<Option<String>> = moves.iter().map(|m| not_renamable(&m.from)).collect();
-    for (i, m) in moves.iter().enumerate() {
-        if blocked[i].is_none() && sources.contains(&key_of(&m.to)) {
-            let temp = temp_name(&m.from, i);
-            match std::fs::rename(&m.from, &temp) {
+    let mut results: Vec<Result<(), String>> = moves
+        .iter()
+        .map(|m| not_renamable(&m.from).map_or(Ok(()), Err))
+        .collect();
+    for i in aside {
+        if results[i].is_ok() {
+            let temp = temp_name(&moves[i].from, i);
+            match std::fs::rename(&moves[i].from, &temp) {
                 Ok(()) => current[i] = temp,
-                Err(e) => aside[i] = Some(e),
+                Err(e) => results[i] = Err(e.to_string()),
             }
         }
     }
-
-    // Phase 2: into place.
-    let mut outcomes: Vec<MoveOutcome> = Vec::with_capacity(moves.len());
-    let mut companion_dirs: HashMap<PathBuf, HashMap<String, PathBuf>> = HashMap::new();
-    for (i, m) in moves.iter().enumerate() {
-        let mut extras = 0;
-        let result = if let Some(reason) = blocked[i].take() {
-            Err(reason)
-        } else if let Some(e) = aside[i].take() {
-            Err(e.to_string())
-        } else {
-            let placed =
-                m.to.parent()
-                    .map_or(Ok(()), std::fs::create_dir_all)
-                    .and_then(|()| move_file(&current[i], &m.to));
-            match placed {
-                Ok(()) => {
-                    if options.companions
-                        && let Some(dir) = m.from.parent()
-                    {
-                        let files = companion_dirs
-                            .entry(dir.to_path_buf())
-                            .or_insert_with(|| listing(dir));
-                        for (source, ext) in companions_of(&m.from, files) {
-                            let target = m.to.with_extension(&ext);
-                            if !target.exists() && move_file(&source, &target).is_ok() {
-                                extras += 1;
-                            }
-                        }
-                    }
-                    Ok(())
-                }
-                Err(e) => {
-                    // Put a file that stepped aside back where it was.
-                    if current[i] != m.from {
-                        let _ = std::fs::rename(&current[i], &m.from);
-                    }
-                    Err(e.to_string())
-                }
+    for i in order {
+        if results[i].is_err() {
+            continue;
+        }
+        let m = &moves[i];
+        let placed =
+            m.to.parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| move_file(&current[i], &m.to));
+        results[i] = placed.map_err(|e| {
+            // Put a file that stepped aside back, unless its name is taken by now.
+            if current[i] != m.from && !m.from.exists() {
+                let _ = std::fs::rename(&current[i], &m.from);
             }
-        };
-        outcomes.push(MoveOutcome {
+            e.to_string()
+        });
+    }
+    let mut outcomes: Vec<MoveOutcome> = moves
+        .iter()
+        .zip(results)
+        .map(|(m, result)| MoveOutcome {
             file: m.file,
             from: m.from.clone(),
             to: m.to.clone(),
             result,
-            extras,
-        });
+            extras: 0,
+        })
+        .collect();
+    if options.companions {
+        move_companions(&mut outcomes);
     }
 
     // Folder-level follow-ups.
@@ -391,6 +380,95 @@ pub fn execute(moves: &[Move], options: &RenameOptions) -> Vec<MoveOutcome> {
         }
     }
     outcomes
+}
+
+/// The order in which to make `moves` (from, to), so that a name is free by
+/// the time another file takes it, and the files that have to step aside
+/// first: one of every circle, and those that only change the case.
+fn move_order(moves: &[(&Path, &Path)]) -> (Vec<usize>, Vec<usize>) {
+    let holders: HashMap<String, usize> = moves
+        .iter()
+        .enumerate()
+        .map(|(i, (from, _))| (key_of(from), i))
+        .collect();
+    let mut order = Vec::with_capacity(moves.len());
+    let mut aside = Vec::new();
+    let mut visited = vec![false; moves.len()];
+    for start in 0..moves.len() {
+        let mut chain = Vec::new();
+        let mut next = Some(start);
+        while let Some(i) = next {
+            if visited[i] {
+                if chain.contains(&i) {
+                    aside.push(i);
+                }
+                break;
+            }
+            visited[i] = true;
+            chain.push(i);
+            next = holders.get(&key_of(moves[i].1)).copied();
+        }
+        order.extend(chain.into_iter().rev());
+    }
+    (order, aside)
+}
+
+/// Takes the sidecar files of every renamed track along, in the same order
+/// as the audio: in a renumbering or a swap, the name one needs is
+/// still held by another's. A sidecar whose target stays taken is left alone.
+fn move_companions(outcomes: &mut [MoveOutcome]) {
+    let mut listings: HashMap<PathBuf, HashMap<String, PathBuf>> = HashMap::new();
+    let mut sources: HashSet<PathBuf> = HashSet::new();
+    let mut targets: HashSet<String> = HashSet::new();
+    // (outcome, source, target)
+    let mut moves: Vec<(usize, PathBuf, PathBuf)> = Vec::new();
+    for (i, o) in outcomes.iter().enumerate() {
+        let (Ok(()), Some(dir)) = (&o.result, o.from.parent()) else {
+            continue;
+        };
+        let files = listings
+            .entry(dir.to_path_buf())
+            .or_insert_with(|| listing(dir));
+        for (source, ext) in companions_of(&o.from, files) {
+            let target = o.to.with_extension(&ext);
+            if source != target && !sources.contains(&source) && targets.insert(key_of(&target)) {
+                sources.insert(source.clone());
+                moves.push((i, source, target));
+            }
+        }
+    }
+
+    // Drop the moves onto a name nobody is leaving, and then those that
+    // were waiting on them.
+    loop {
+        let leaving: HashSet<String> = moves.iter().map(|(_, from, _)| key_of(from)).collect();
+        let before = moves.len();
+        moves.retain(|(_, _, to)| !to.exists() || leaving.contains(&key_of(to)));
+        if moves.len() == before {
+            break;
+        }
+    }
+
+    let paths: Vec<(&Path, &Path)> = moves
+        .iter()
+        .map(|(_, from, to)| (from.as_path(), to.as_path()))
+        .collect();
+    let (order, aside) = move_order(&paths);
+    let mut current: Vec<PathBuf> = moves.iter().map(|(_, from, _)| from.clone()).collect();
+    for n in aside {
+        let temp = temp_name(&moves[n].1, n);
+        if std::fs::rename(&moves[n].1, &temp).is_ok() {
+            current[n] = temp;
+        }
+    }
+    for n in order {
+        let (i, from, to) = &moves[n];
+        if !to.exists() && move_file(&current[n], to).is_ok() {
+            outcomes[*i].extras += 1;
+        } else if current[n] != *from && !from.exists() {
+            let _ = std::fs::rename(&current[n], from);
+        }
+    }
 }
 
 /// Moves (no audio left behind) or copies the folder art of `from` to `to`;
@@ -832,6 +910,38 @@ mod tests {
         assert!(outcomes.iter().all(|o| o.result.is_ok()), "{outcomes:?}");
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "b.flac");
         assert_eq!(std::fs::read_to_string(&b).unwrap(), "a.flac");
+    }
+
+    #[test]
+    fn companion_files_follow_a_renumbering_and_a_swap() {
+        let options = RenameOptions {
+            companions: true,
+            ..RenameOptions::default()
+        };
+        let run = |names: &[(&str, &str)]| {
+            let dir = Scratch::new();
+            let moves: Vec<Move> = names
+                .iter()
+                .map(|(from, to)| {
+                    dir.file(&format!("{from}.lrc"));
+                    Move {
+                        file: 1,
+                        from: dir.file(&format!("{from}.flac")),
+                        to: dir.0.join(format!("{to}.flac")),
+                    }
+                })
+                .collect();
+            let outcomes = execute(&moves, &options);
+            assert!(outcomes.iter().all(|o| o.result.is_ok()), "{outcomes:?}");
+            for (from, to) in names {
+                assert_eq!(
+                    std::fs::read_to_string(dir.0.join(format!("{to}.lrc"))).unwrap(),
+                    format!("{from}.lrc")
+                );
+            }
+        };
+        run(&[("01", "02"), ("02", "03")]);
+        run(&[("a", "b"), ("b", "a")]);
     }
 
     #[test]

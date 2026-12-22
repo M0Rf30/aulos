@@ -33,6 +33,7 @@ pub struct IconButton {
     disabled: bool,
     dot: Option<Rgba>,
     round: bool,
+    toggled: Option<bool>,
     tip: Option<SharedString>,
     on_click: Option<ClickHandler>,
 }
@@ -51,6 +52,7 @@ impl IconButton {
             disabled: false,
             dot: None,
             round: false,
+            toggled: None,
             tip: None,
             on_click: None,
         }
@@ -113,6 +115,12 @@ impl IconButton {
         self
     }
 
+    /// An on/off button: screen readers hear its state.
+    pub fn toggled(mut self, on: bool) -> Self {
+        self.toggled = Some(on);
+        self
+    }
+
     pub fn tip(mut self, text: impl Into<SharedString>) -> Self {
         self.tip = Some(text.into());
         self
@@ -166,6 +174,11 @@ impl RenderOnce for IconButton {
         };
         let base = match name {
             Some(name) => base.aria_label(name),
+            None => base,
+        };
+        let base = match self.toggled {
+            Some(true) => base.aria_toggled(Toggled::True),
+            Some(false) => base.aria_toggled(Toggled::False),
             None => base,
         };
         if self.disabled {

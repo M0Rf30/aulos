@@ -134,6 +134,9 @@ pub(super) struct SharedStatus {
     /// `loading` flag to both source kinds (for local files this window is
     /// a header-probe's worth of time; for HTTP it is a real network RTT).
     pub(super) probing: AtomicBool,
+    /// Where a seek asked for while `probing` will start: the position
+    /// reported until the source is open.
+    pub(super) resume_nanos: AtomicU64,
     /// A network look-ahead is queued and not yet opening: the playback
     /// loops watch for the moment to start it (see [`start_pending_open`]).
     /// Written under the look-ahead slot's lock, by `queue_next` and by the
@@ -146,6 +149,7 @@ impl SharedStatus {
         self.probing.store(true, Ordering::Release);
         self.preopen_waiting.store(false, Ordering::Release);
         self.position_nanos.store(0, Ordering::Release);
+        self.resume_nanos.store(0, Ordering::Release);
         self.duration_nanos.store(0, Ordering::Release);
     }
 
@@ -153,7 +157,19 @@ impl SharedStatus {
         self.probing.store(false, Ordering::Release);
         self.preopen_waiting.store(false, Ordering::Release);
         self.position_nanos.store(0, Ordering::Release);
+        self.resume_nanos.store(0, Ordering::Release);
         self.duration_nanos.store(0, Ordering::Release);
+    }
+
+    /// The source is open, or never will be: a position asked for meanwhile
+    /// stands until the decoder has moved there (or for good, when it
+    /// cannot be opened, so the resume point is not lost).
+    pub(super) fn finish_probing(&self) {
+        let resume = self.resume_nanos.swap(0, Ordering::AcqRel);
+        if resume > 0 {
+            self.position_nanos.store(resume, Ordering::Release);
+        }
+        self.probing.store(false, Ordering::Release);
     }
 }
 
@@ -189,7 +205,7 @@ impl ThreadContext {
     /// Record that this thread is stopping because something failed (see
     /// [`PlaybackEvent::Failed`]). Ignored once the thread was told to stop.
     pub(super) fn report_failure(&self, message: impl Into<String>) {
-        self.status.probing.store(false, Ordering::Release);
+        self.status.finish_probing();
         self.events.failed(message.into());
     }
 }

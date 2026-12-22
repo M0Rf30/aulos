@@ -138,7 +138,13 @@ pub fn run(job: &ConvertJob) -> Result<Output, ConvertError> {
         }
     }
     let result = match job.kind {
-        JobKind::Convert => convert_file(&ctx, &job.source, 0, 1000),
+        JobKind::Convert => convert_file(
+            &ctx,
+            std::slice::from_ref(&job.source),
+            &job.source,
+            0,
+            1000,
+        ),
         JobKind::CueSplit if ctx.settings.split_cue => cue_split::run(&ctx),
         JobKind::CueSplit => convert_whole_sheet(&ctx),
     };
@@ -159,14 +165,21 @@ fn convert_whole_sheet(ctx: &Ctx<'_>) -> Result<(), ConvertError> {
     let count = u32::try_from(cue.audio.len()).unwrap_or(u32::MAX).max(1);
     for (i, audio) in cue.audio.iter().enumerate() {
         let i = i as u32;
-        convert_file(ctx, audio, 1000 * i / count, 1000 * (i + 1) / count)?;
+        let (from, to) = (1000 * i / count, 1000 * (i + 1) / count);
+        convert_file(ctx, &cue.audio, audio, from, to)?;
     }
     Ok(())
 }
 
 /// Converts the whole of `source` to one output named by the job's file name
 /// pattern. Progress goes from `from` to `to` permille of the job's.
-fn convert_file(ctx: &Ctx<'_>, source: &Path, from: u32, to: u32) -> Result<(), ConvertError> {
+fn convert_file(
+    ctx: &Ctx<'_>,
+    sources: &[PathBuf],
+    source: &Path,
+    from: u32,
+    to: u32,
+) -> Result<(), ConvertError> {
     let settings = ctx.settings;
     let stem = source
         .file_stem()
@@ -185,6 +198,7 @@ fn convert_file(ctx: &Ctx<'_>, source: &Path, from: u32, to: u32) -> Result<(), 
         None
     };
     let unit = Unit {
+        sources,
         source,
         window: Window::WHOLE,
         facts: Facts::probe(source),
@@ -204,6 +218,8 @@ fn convert_file(ctx: &Ctx<'_>, source: &Path, from: u32, to: u32) -> Result<(), 
 
 /// One output to produce: a file, or a slice of one.
 pub(super) struct Unit<'a> {
+    /// Every file the job reads: none may be overwritten.
+    pub sources: &'a [PathBuf],
     pub source: &'a Path,
     pub window: Window,
     pub facts: Facts,
@@ -242,7 +258,15 @@ pub(super) fn encode(
 ) -> Result<Option<Done>, ConvertError> {
     let settings = ctx.settings;
     let options = &settings.options;
-    let pending = match output::plan(settings, &unit.fields, ctx.job.id, unit.seq, &ctx.dirs)? {
+    let planned = output::plan(
+        settings,
+        &unit.fields,
+        unit.sources,
+        ctx.job.id,
+        unit.seq,
+        &ctx.dirs,
+    )?;
+    let pending = match planned {
         Planned::Write(pending) => pending,
         Planned::Skip(existing) => {
             tracing::debug!(

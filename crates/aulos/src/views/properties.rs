@@ -216,11 +216,14 @@ fn track_rows(app: &AulosApp, track: &Track) -> Vec<Line> {
     let mut lines = Vec::new();
     match state {
         Loadable::Loading => lines.push(Line::Status(aulos_core::fl!("props-reading-file"))),
-        Loadable::Failed(message) => lines.push(Line::Status(aulos_core::fl!(
-            "props-read-file-failed",
-            error = message.as_str()
-        ))),
-        Loadable::Idle | Loadable::Loaded(_) => {}
+        // A browser cannot probe files: there only what the library knows is shown.
+        Loadable::Failed(message) if !cfg!(target_arch = "wasm32") => {
+            lines.push(Line::Status(aulos_core::fl!(
+                "props-read-file-failed",
+                error = message.as_str()
+            )));
+        }
+        Loadable::Failed(_) | Loadable::Idle | Loadable::Loaded(_) => {}
     }
     let rows: Vec<(String, String)> = vec![
         (aulos_core::fl!("props-artist"), track.artist.clone()),
@@ -279,7 +282,11 @@ fn track_rows(app: &AulosApp, track: &Track) -> Vec<Line> {
             text_or_dash(info.remote_path.as_ref()),
         ),
     ];
-    lines.extend(rows.into_iter().map(|(k, v)| Line::Row(k, v)));
+    lines.extend(
+        rows.into_iter()
+            .filter(|(_, v)| !cfg!(target_arch = "wasm32") || v != MISSING)
+            .map(|(k, v)| Line::Row(k, v)),
+    );
     lines
 }
 

@@ -14,6 +14,14 @@ impl AulosApp {
             SessionNotice::Playback(PlaybackNotice::Queued(n)) => {
                 self.toast(aulos_core::fl!("app-toast-queued", count = (*n)), cx);
             }
+            SessionNotice::PlaylistTracksAdded { playlist, count } => self.toast(
+                aulos_core::fl!(
+                    "app-toast-added-to-playlist",
+                    count = (*count),
+                    playlist = playlist.to_string()
+                ),
+                cx,
+            ),
             SessionNotice::Playback(PlaybackNotice::OpenFilesFailed) => {
                 self.toast_error(aulos_core::fl!("app-toast-open-files-failed"), cx);
             }

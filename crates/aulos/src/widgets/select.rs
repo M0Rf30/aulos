@@ -90,6 +90,9 @@ impl RenderOnce for Segmented {
             .flex()
             .flex_row()
             .flex_none()
+            // Labels that do not fit side by side go on another line.
+            .flex_wrap()
+            .max_w_full()
             .p(dp(2.0))
             .rounded(dp(8.0))
             .bg(p.surface_2)
@@ -116,8 +119,10 @@ impl RenderOnce for Segmented {
                     Toggled::False
                 })
                 .flex()
+                .flex_none()
                 .items_center()
                 .justify_center()
+                .whitespace_nowrap()
                 .h(dp(self.height))
                 .min_w(dp(self.height))
                 .px(dp(match item {

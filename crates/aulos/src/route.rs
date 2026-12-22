@@ -95,6 +95,7 @@ impl Route {
         };
         match Self::from_key(key) {
             Some(Self::Converter) if !converter => Self::Home,
+            Some(Self::Tagger) if !crate::host::TAG_EDITOR => Self::Home,
             Some(Self::Search) | None => Self::Home,
             Some(route) => route,
         }

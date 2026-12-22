@@ -34,15 +34,17 @@ use std::time::Duration;
 /// [`Session::apply_library_event`].
 #[derive(Debug, Clone)]
 pub enum LibraryEvent {
-    /// A scan finished; `count` tracks were updated. `generation` and
+    /// A scan finished; `count` tracks were updated, or why it failed. `generation` and
     /// `provider_id` identify the reload/scan it belongs to, so stale
     /// results (superseded by a later reload or a provider switch) are
     /// ignored.
     ScanComplete {
         generation: u64,
         provider_id: String,
-        count: usize,
+        count: Result<usize, String>,
     },
+    /// The library's tracks were pointed at files renamed on disk.
+    Relocated,
     /// An incremental (watcher) scan finished. Unlike
     /// [`Self::ScanComplete`] it neither supersedes a running scan/reload
     /// nor touches the progress state.
@@ -178,8 +180,11 @@ pub enum LibraryApplied {
     /// Applied; nothing for the UI to do.
     Done,
     /// A scan finished; `reload` re-loads the library when the scan changed
-    /// anything.
-    ScanComplete { reload: Reload },
+    /// anything, `error` is why it failed.
+    ScanComplete {
+        reload: Reload,
+        error: Option<String>,
+    },
     /// The visible lists were replaced wholesale.
     Loaded { covers: CoverDelta },
     /// A batch arrived. `staged`: it went to the staging buffer (nothing
@@ -393,17 +398,17 @@ impl Session {
                             &progress,
                         )
                         .await
-                        .unwrap_or_else(|e| {
+                        .map_err(|e| {
                             tracing::error!("library scan failed: {e}");
-                            0
+                            e.to_string()
                         })
                     })
                 };
                 #[cfg(not(target_arch = "wasm32"))]
                 let scan = async move {
-                    provider.sync_library(progress).await.unwrap_or_else(|e| {
+                    provider.sync_library(progress).await.map_err(|e| {
                         tracing::error!("sync_library failed: {e}");
-                        0
+                        e.to_string()
                     })
                 };
                 Reload::effect(self.scan_with(scan))
@@ -429,14 +434,30 @@ impl Session {
         work: impl Future<Output = usize> + Send + 'static,
     ) -> Effect<LibraryEvent> {
         match self.providers.registry.active_shared() {
-            Some(p) if p.provider_type() == ProviderType::Local => self.scan_with(work),
+            Some(p) if p.provider_type() == ProviderType::Local => {
+                self.scan_with(async move { Ok(work.await) })
+            }
             _ => Effect::none(),
         }
     }
 
+    /// Runs `work`, which points the library's tracks at files renamed on
+    /// disk, whatever the active provider or a running scan: it carries the
+    /// only map from the old paths to the new ones. The library reloads
+    /// after it.
+    pub fn follow_renames(
+        &self,
+        work: impl Future<Output = usize> + Send + 'static,
+    ) -> Effect<LibraryEvent> {
+        Effect::future(async move {
+            work.await;
+            LibraryEvent::Relocated
+        })
+    }
+
     fn scan_with(
         &mut self,
-        work: impl Future<Output = usize> + Send + 'static,
+        work: impl Future<Output = Result<usize, String>> + Send + 'static,
     ) -> Effect<LibraryEvent> {
         if self.library.scan_running {
             // Dropping `work` unpolled: a full scan follows the running one
@@ -591,6 +612,9 @@ impl Session {
                 count,
             } => {
                 self.library.scan_running = false;
+                // A failed scan may have stored part of what it found.
+                let changed = !matches!(count, Ok(0));
+                let error = count.as_ref().err().cloned();
                 if self.is_stale_reload(generation, &provider_id) {
                     // A reload superseded the scan while it ran, so what it
                     // loaded may predate the scan's changes: the real
@@ -607,18 +631,22 @@ impl Session {
                         self.library.reload_after_scan = true;
                         return LibraryApplied::ScanComplete {
                             reload: self.scan_library(),
+                            error,
                         };
                     }
-                    if count == 0 && !pending {
+                    if !changed && !pending {
                         return LibraryApplied::Stale;
                     }
                     return LibraryApplied::ScanComplete {
                         reload: self.reload_library(),
+                        error,
                     };
                 }
                 self.library.scanning = false;
                 self.library.scan_progress.reset();
-                tracing::info!("Library scan complete: {count} tracks updated");
+                if let Ok(count) = &count {
+                    tracing::info!("Library scan complete: {count} tracks updated");
+                }
                 // Only reload if tracks actually changed, to avoid
                 // unnecessary view rebuilds (which reset scroll position).
                 let pending = std::mem::take(&mut self.library.reload_after_scan);
@@ -626,17 +654,35 @@ impl Session {
                     // Asked for while this one ran: scan again, and show
                     // both scans' changes once the second ends.
                     self.library.rescan_after_scan = false;
-                    self.library.reload_after_scan = pending || count > 0;
+                    self.library.reload_after_scan = pending || changed;
                     return LibraryApplied::ScanComplete {
                         reload: self.scan_library(),
+                        error,
                     };
                 }
-                let reload = if count > 0 || pending || self.library.tracks.is_empty() {
+                let reload = if changed || pending || self.library.tracks.is_empty() {
                     self.reload_library()
                 } else {
                     Reload::none()
                 };
-                LibraryApplied::ScanComplete { reload }
+                LibraryApplied::ScanComplete { reload, error }
+            }
+            LibraryEvent::Relocated => {
+                if !self.providers.active_is(ProviderType::Local) {
+                    return LibraryApplied::Done;
+                }
+                if self.library.scan_running {
+                    // It may have listed the files before they moved.
+                    self.library.rescan_after_scan = true;
+                } else if self.library.scanning {
+                    self.library.reload_after_scan = true;
+                } else {
+                    return LibraryApplied::ScanComplete {
+                        reload: self.reload_library(),
+                        error: None,
+                    };
+                }
+                LibraryApplied::Done
             }
             LibraryEvent::PathsScanned {
                 provider_id,
@@ -690,10 +736,14 @@ impl Session {
                             }
                         });
                     }
-                    return LibraryApplied::ScanComplete { reload };
+                    return LibraryApplied::ScanComplete {
+                        reload,
+                        error: None,
+                    };
                 }
                 LibraryApplied::ScanComplete {
                     reload: self.reload_library(),
+                    error: None,
                 }
             }
             LibraryEvent::Loaded {

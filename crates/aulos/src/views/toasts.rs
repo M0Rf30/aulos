@@ -10,8 +10,9 @@ use gpui::{
 };
 
 use crate::app::AulosApp;
-use crate::theme::{dp, size};
+use crate::theme::{dp, ink_on, size};
 use crate::toast::{Toast, ToastAction, ToastKind};
+use crate::views::chrome::window_height;
 use crate::widgets::{ControlExt, Icon, icon};
 
 /// Runs the action chip of toast `id` and dismisses the toast.
@@ -26,6 +27,10 @@ pub fn run_action(app: &mut AulosApp, id: u64, cx: &mut Context<AulosApp>) {
             app.run(effect, cx);
         }
         Some(ToastAction::AllowMusicFolders) => super::settings::allow_pending_folders(app, cx),
+        Some(ToastAction::UndoQueue) => {
+            let update = app.session.queue_undo();
+            app.run(update, cx);
+        }
         None => {}
     }
     cx.notify();
@@ -56,7 +61,7 @@ fn pill(toast: &Toast, app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement
     };
     let (bg, fg) = match toast.kind {
         ToastKind::Info => (pal.text, pal.bg),
-        ToastKind::Error => (pal.danger, gpui::rgb(0xffffff)),
+        ToastKind::Error => (pal.danger, ink_on(pal.danger)),
     };
     let fg: gpui::Rgba = fg;
     let id = toast.id;
@@ -65,6 +70,12 @@ fn pill(toast: &Toast, app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement
         ToastKind::Error => Icon::WarningCircle,
     });
     let max_w = (app.width - 24.0).min(560.0);
+    let touch = cfg!(target_os = "android") || crate::widgets::gesture::touch_ui();
+    let (close_w, chip_h) = if touch {
+        (size::TOUCH, size::TOUCH)
+    } else {
+        (26.0, 30.0)
+    };
     let mut row = div()
         .id(("toast", id))
         // Announced when it appears: errors interrupt, the rest wait for a pause.
@@ -81,7 +92,10 @@ fn pill(toast: &Toast, app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement
         .flex_row()
         .items_center()
         .gap(dp(12.0))
-        .h(dp(42.0))
+        .min_h(dp(if touch { size::TOUCH } else { 42.0 }))
+        .py(dp(6.0))
+        // A click on the pill must not reach the row or button behind it.
+        .occlude()
         .max_w(dp(max_w))
         .pl(dp(14.0))
         .pr(dp(6.0))
@@ -99,7 +113,8 @@ fn pill(toast: &Toast, app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement
                 .flex()
                 .items_center()
                 .min_w_0()
-                .child(div().truncate().child(toast.text.clone()))
+                // Wraps rather than cutting off a reason or a name.
+                .child(div().min_w_0().line_clamp(3).child(toast.text.clone()))
                 .children(toast.subject.clone().map(|subject| {
                     div()
                         .flex()
@@ -117,7 +132,7 @@ fn pill(toast: &Toast, app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement
                 .flex()
                 .flex_none()
                 .items_center()
-                .h(dp(30.0))
+                .h(dp(chip_h))
                 .px(dp(12.0))
                 .rounded(dp(7.0))
                 .bg(fg.opacity(0.10))
@@ -137,8 +152,8 @@ fn pill(toast: &Toast, app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement
             .flex_none()
             .items_center()
             .justify_center()
-            .w(dp(26.0))
-            .h(dp(30.0))
+            .w(dp(close_w))
+            .h(dp(chip_h))
             .cursor_pointer()
             .opacity(0.6)
             .hover_style(|s| s.opacity(1.0))
@@ -156,13 +171,26 @@ fn pill(toast: &Toast, app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement
 
 pub fn render(app: &AulosApp, window: &Window, cx: &mut Context<AulosApp>) -> AnyElement {
     let toasts = &app.overlays.toasts;
-    // The stack sits above the now bar, which itself sits above the system navigation.
+    // What the stack must stay clear of: the phone's transport, its bars, or the now bar.
+    let phone_player =
+        app.views.expanded.open && super::expanded::phone_layout(app.width, window_height(window));
+    let keyboard = window.insets().ime.bottom > gpui::px(0.0);
+    let lift = if phone_player {
+        super::expanded::TOAST_CLEARANCE
+    } else if app.views.mini.on || (app.compact() && keyboard) {
+        8.0
+    } else if app.compact() {
+        size::MINI_BAR + size::TAB_BAR + 8.0
+    } else {
+        size::NOW_BAR + 16.0
+    };
+    // Above the system navigation.
     let bottom = window.insets().effective().bottom.max(gpui::px(0.0));
     div()
         .absolute()
         .left_0()
         .right_0()
-        .bottom(dp(size::NOW_BAR + 16.0).to_pixels(window.rem_size()) + bottom)
+        .bottom(dp(lift).to_pixels(window.rem_size()) + bottom)
         .flex()
         .flex_col()
         .items_center()
