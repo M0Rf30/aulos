@@ -69,7 +69,7 @@ mod backend {
     pub enum Inhibitor {
         Portal(Box<ashpd::desktop::Request<()>>),
         /// Held only for its `Drop` (closes the logind inhibitor fd).
-        Logind(#[allow(dead_code)] zbus::zvariant::OwnedFd),
+        Logind(#[allow(dead_code)] zbus::OwnedFd),
     }
 
     impl Inhibitor {
@@ -122,7 +122,7 @@ mod backend {
             .await
     }
 
-    async fn acquire_logind(reason: &str) -> zbus::Result<zbus::zvariant::OwnedFd> {
+    async fn acquire_logind(reason: &str) -> zbus::Result<zbus::OwnedFd> {
         let conn = zbus::Connection::system().await?;
         let reply = conn
             .call_method(
@@ -133,7 +133,7 @@ mod backend {
                 &("sleep:idle", "Aulos", reason, "block"),
             )
             .await?;
-        reply.body().deserialize::<zbus::zvariant::OwnedFd>()
+        reply.body().deserialize::<zbus::OwnedFd>()
     }
 }
 

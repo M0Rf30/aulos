@@ -21,7 +21,7 @@ all-features = true
 [advisories]
 version = 2
 # Vulnerabilities always fail. "Unmaintained" and "unsound" notices only count
-# for crates we depend on directly: transitive ones (zbus family, paste,
+# for crates we depend on directly: transitive ones (paste,
 # basic-toml, heapless via flacenc, ...) have no fix on our side.
 # Dependabot alerts cover vulnerabilities published between lockfile changes.
 unmaintained = "workspace"
@@ -75,9 +75,8 @@ highlight = "all"
 workspace-default-features = "allow"
 external-default-features = "allow"
 allow = []
-# zbus 6 is linked next to zbus 5: gpui_ce_linux asks for oo7 0.7, whose ashpd 0.14 is on zbus 6,
-# so it cannot be banned. Cargo.lock keeps notify-rust at 4.18.2 so that it does not add to it.
-deny = []
+# One D-Bus stack: zbus 6. keepawake asks for zbus 5 on Linux only, where we do not use it.
+deny = [{ crate = "zbus", version = "<6", wrappers = ["keepawake"] }]
 skip = []
 skip-tree = []
 

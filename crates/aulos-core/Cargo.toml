@@ -234,18 +234,14 @@ ashpd.workspace = true
 zbus.workspace = true
 
 # Credential storage (system keyring)
-# keyring 4 is a thin facade re-exporting keyring-core; on Linux it only wires up
-# the D-Bus secret service backend, not the kernel keyutils one. We depend on
-# keyring-core directly and pick a default store ourselves (see src/credentials.rs),
-# preferring kernel keyutils and falling back to the D-Bus secret service, matching
-# legacy keyring v3 behavior.
+# keyring-core with stores of our own choice (see src/credentials.rs): the D-Bus Secret Service,
+# through oo7 (src/credentials/secret_service.rs), and the kernel keyutils when there is none.
+# oo7 takes one of `tokio` and `async-std`; gpui-ce already picks the latter.
 linux-keyutils-keyring-store = "1"
-zbus-secret-service-keyring-store = { version = "1", features = ["rt-tokio-crypto-rust"] }
+oo7 = { version = "0.7", default-features = false, features = ["async-std", "native_crypto"] }
 
 # MPRIS2 D-Bus media player interface (media keys, shell/panel integration).
-# Rides the zbus 5.x already pulled in by ashpd and the secret-service keyring
-# store, so this adds no new transitive D-Bus stack.
-mpris-server = { version = "0.10", features = ["tokio"] }
+mpris-server = { version = "0.11", features = ["tokio"] }
 
 # MPD visualizer audio: capture MPD's own PipeWire playback stream (aulos only
 # remote-controls MPD, so no PCM passes through the in-app engine tap).

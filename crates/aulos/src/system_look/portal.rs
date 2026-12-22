@@ -1,7 +1,7 @@
 //! Reads the Settings portal and follows its `SettingChanged` signal.
 
 use ashpd::desktop::settings::Settings;
-use ashpd::zvariant::Value;
+use ashpd::zbus::Variant;
 use aulos_core::task::Spawner;
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedSender;
@@ -51,7 +51,7 @@ async fn follow(tx: UnboundedSender<Incoming>) -> ashpd::Result<()> {
 }
 
 /// Takes one setting into `look`; whether it changed anything.
-fn apply(look: &mut SystemLook, namespace: &str, key: &str, value: &Value<'_>) -> bool {
+fn apply(look: &mut SystemLook, namespace: &str, key: &str, value: &Variant<'_>) -> bool {
     let before = look.clone();
     match (namespace, key) {
         (APPEARANCE, "accent-color") => look.accent = accent_color(value),
@@ -86,48 +86,48 @@ fn apply(look: &mut SystemLook, namespace: &str, key: &str, value: &Value<'_>) -
 }
 
 /// The value inside any number of variant wrappers.
-fn inner<'a, 'b>(value: &'a Value<'b>) -> &'a Value<'b> {
+fn inner<'a, 'b>(value: &'a Variant<'b>) -> &'a Variant<'b> {
     match value {
-        Value::Value(inner) => self::inner(inner),
+        Variant::Variant(inner) => self::inner(inner),
         other => other,
     }
 }
 
-fn string(value: &Value<'_>) -> Option<String> {
+fn string(value: &Variant<'_>) -> Option<String> {
     match inner(value) {
-        Value::Str(s) => Some(s.as_str().to_owned()),
+        Variant::Str(s) => Some(s.as_str().to_owned()),
         _ => None,
     }
 }
 
 /// `(ddd)`, each component in 0..=1; anything else (the spec's out-of-range "no accent") is none.
-fn accent_color(value: &Value<'_>) -> Option<Rgba> {
-    let Value::Structure(fields) = inner(value) else {
+fn accent_color(value: &Variant<'_>) -> Option<Rgba> {
+    let Variant::Structure(fields) = inner(value) else {
         return None;
     };
     let [r, g, b] = fields.fields() else {
         return None;
     };
-    let channel = |v: &Value<'_>| match inner(v) {
-        Value::F64(c) if (0.0..=1.0).contains(c) => Some(*c as f32),
+    let channel = |v: &Variant<'_>| match inner(v) {
+        Variant::F64(c) if (0.0..=1.0).contains(c) => Some(*c as f32),
         _ => None,
     };
     Some(Rgba::new(channel(r)?, channel(g)?, channel(b)?, 1.0))
 }
 
 /// A sane text scale; 1.0 when the value is not one.
-fn text_scale(value: &Value<'_>) -> f32 {
+fn text_scale(value: &Variant<'_>) -> f32 {
     match inner(value) {
-        Value::F64(scale) if scale.is_finite() && *scale > 0.0 => (*scale as f32).clamp(0.5, 3.0),
+        Variant::F64(scale) if scale.is_finite() && *scale > 0.0 => (*scale as f32).clamp(0.5, 3.0),
         _ => 1.0,
     }
 }
 
-fn font_family(value: &Value<'_>) -> Option<String> {
+fn font_family(value: &Variant<'_>) -> Option<String> {
     string(value).and_then(|name| family_of(&name))
 }
 
-fn hex_color(value: &Value<'_>) -> Option<Rgba> {
+fn hex_color(value: &Variant<'_>) -> Option<Rgba> {
     parse_hex(&string(value)?)
 }
 
@@ -161,8 +161,8 @@ fn parse_hex(text: &str) -> Option<Rgba> {
 mod tests {
     use super::*;
 
-    fn s(text: &str) -> Value<'_> {
-        Value::from(text)
+    fn s(text: &str) -> Variant<'_> {
+        Variant::from(text)
     }
 
     #[test]
@@ -215,7 +215,7 @@ mod tests {
             &mut look,
             INTERFACE,
             "text-scaling-factor",
-            &Value::from(1.25_f64)
+            &Variant::from(1.25_f64)
         ));
         assert_eq!(look.text_scale, 1.25);
         assert!(apply(&mut look, INTERFACE, "font-name", &s("Inter 11")));
@@ -230,8 +230,8 @@ mod tests {
     #[test]
     fn the_palette_accent_wins_over_the_appearance_accent() {
         let mut look = SystemLook::default();
-        let accent = Value::from(
-            ashpd::zvariant::StructureBuilder::new()
+        let accent = Variant::from(
+            ashpd::zbus::wire::StructureBuilder::new()
                 .add_field(0.0_f64)
                 .add_field(0.5_f64)
                 .add_field(1.0_f64)
@@ -244,8 +244,8 @@ mod tests {
         assert!(apply(&mut look, PALETTE, "accent", &s("#ff0000")));
         assert_eq!(look.accent_fill(), parse_hex("#ff0000"));
         // The spec's "no accent" is out of range.
-        let none = Value::from(
-            ashpd::zvariant::StructureBuilder::new()
+        let none = Variant::from(
+            ashpd::zbus::wire::StructureBuilder::new()
                 .add_field(-1.0_f64)
                 .add_field(-1.0_f64)
                 .add_field(-1.0_f64)
@@ -258,10 +258,10 @@ mod tests {
 
     #[test]
     fn absurd_text_scales_are_clamped_or_ignored() {
-        assert_eq!(text_scale(&Value::from(10.0_f64)), 3.0);
-        assert_eq!(text_scale(&Value::from(0.1_f64)), 0.5);
-        assert_eq!(text_scale(&Value::from(-2.0_f64)), 1.0);
-        assert_eq!(text_scale(&Value::from(f64::NAN)), 1.0);
+        assert_eq!(text_scale(&Variant::from(10.0_f64)), 3.0);
+        assert_eq!(text_scale(&Variant::from(0.1_f64)), 0.5);
+        assert_eq!(text_scale(&Variant::from(-2.0_f64)), 1.0);
+        assert_eq!(text_scale(&Variant::from(f64::NAN)), 1.0);
         assert_eq!(text_scale(&s("big")), 1.0);
     }
 }

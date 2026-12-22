@@ -25,20 +25,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "accesskit_atspi_common"
-version = "0.19.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "023da0e5097f46df7092d5280b02efb9bbf8d93298daeced42652463e357d636"
-dependencies = [
- "accesskit",
- "accesskit_consumer 0.38.0",
- "atspi-common",
- "phf",
- "serde",
- "zvariant",
-]
-
-[[package]]
 name = "accesskit_consumer"
 version = "0.37.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -70,24 +56,6 @@ dependencies = [
  "objc2 0.5.3",
  "objc2-app-kit 0.2.2",
  "objc2-foundation 0.2.2",
-]
-
-[[package]]
-name = "accesskit_unix"
-version = "0.22.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "03e156ed3802e35eefe894ef2671bc6c889303d8a7e110b5e1b48f504b91362f"
-dependencies = [
- "accesskit",
- "accesskit_atspi_common",
- "async-channel",
- "async-executor",
- "async-task",
- "atspi",
- "futures-lite",
- "futures-util",
- "serde",
- "zbus 5.19.0",
 ]
 
 [[package]]
@@ -379,20 +347,6 @@ dependencies = [
 
 [[package]]
 name = "ashpd"
-version = "0.13.13"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fb8421aaa9644a5faf26735f258b669b15f063313ef8f8e2bdb28912a1a6f111"
-dependencies = [
- "enumflags2",
- "futures-util",
- "getrandom 0.4.4",
- "serde",
- "serde_repr",
- "zbus 5.19.0",
-]
-
-[[package]]
-name = "ashpd"
 version = "0.14.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b60a01f4fbcba6a522ec4d285893bd0ce36f5987a8b3bf636e6aeb2d2acdf8ac"
@@ -575,43 +529,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
-name = "atspi"
-version = "0.29.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c77886257be21c9cd89a4ae7e64860c6f0eefca799bb79127913052bd0eefb3d"
-dependencies = [
- "atspi-common",
- "atspi-proxies",
-]
-
-[[package]]
-name = "atspi-common"
-version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20c5617155740c98003016429ad13fe43ce7a77b007479350a9f8bf95a29f63d"
-dependencies = [
- "enumflags2",
- "serde",
- "static_assertions",
- "zbus 5.19.0",
- "zbus-lockstep",
- "zbus-lockstep-macros",
- "zbus_names",
- "zvariant",
-]
-
-[[package]]
-name = "atspi-proxies"
-version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2230e48787ed3eb4088996eab66a32ca20c0b67bbd4fd6cdfe79f04f1f04c9fc"
-dependencies = [
- "atspi-common",
- "serde",
- "zbus 5.19.0",
-]
-
-[[package]]
 name = "audio-codec-algorithms"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -649,7 +566,7 @@ name = "aulos"
 version = "0.29.3"
 dependencies = [
  "android-activity",
- "ashpd 0.13.13",
+ "ashpd",
  "aulos-core",
  "chrono",
  "futures",
@@ -692,7 +609,7 @@ name = "aulos-core"
 version = "0.29.3"
 dependencies = [
  "apple-native-keyring-store",
- "ashpd 0.13.13",
+ "ashpd",
  "async-trait",
  "bytes",
  "chrono",
@@ -724,6 +641,7 @@ dependencies = [
  "mpris-server",
  "notify",
  "notify-rust",
+ "oo7",
  "open",
  "opensubsonic",
  "orf-api",
@@ -758,8 +676,7 @@ dependencies = [
  "web-time",
  "webpki-root-certs",
  "windows-native-keyring-store",
- "zbus 5.19.0",
- "zbus-secret-service-keyring-store",
+ "zbus 6.7.0",
 ]
 
 [[package]]
@@ -2852,7 +2769,7 @@ dependencies = [
 [[package]]
 name = "gpui-ce"
 version = "0.4.0"
-source = "git+https://github.com/M0Rf30/gpui-ce?rev=3d6cc13b680ed322988f8c5faff9f9764d9a975f#3d6cc13b680ed322988f8c5faff9f9764d9a975f"
+source = "git+https://github.com/M0Rf30/gpui-ce?rev=7315c0c01437d345f088cd4742d9fa16e0c2a667#7315c0c01437d345f088cd4742d9fa16e0c2a667"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2927,7 +2844,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_apple"
 version = "0.4.0"
-source = "git+https://github.com/M0Rf30/gpui-ce?rev=3d6cc13b680ed322988f8c5faff9f9764d9a975f#3d6cc13b680ed322988f8c5faff9f9764d9a975f"
+source = "git+https://github.com/M0Rf30/gpui-ce?rev=7315c0c01437d345f088cd4742d9fa16e0c2a667#7315c0c01437d345f088cd4742d9fa16e0c2a667"
 dependencies = [
  "anyhow",
  "block",
@@ -2953,7 +2870,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_collections"
 version = "0.4.0"
-source = "git+https://github.com/M0Rf30/gpui-ce?rev=3d6cc13b680ed322988f8c5faff9f9764d9a975f#3d6cc13b680ed322988f8c5faff9f9764d9a975f"
+source = "git+https://github.com/M0Rf30/gpui-ce?rev=7315c0c01437d345f088cd4742d9fa16e0c2a667#7315c0c01437d345f088cd4742d9fa16e0c2a667"
 dependencies = [
  "gpui_ce_util",
  "indexmap",
@@ -2963,7 +2880,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_derive_refineable"
 version = "0.4.0"
-source = "git+https://github.com/M0Rf30/gpui-ce?rev=3d6cc13b680ed322988f8c5faff9f9764d9a975f#3d6cc13b680ed322988f8c5faff9f9764d9a975f"
+source = "git+https://github.com/M0Rf30/gpui-ce?rev=7315c0c01437d345f088cd4742d9fa16e0c2a667#7315c0c01437d345f088cd4742d9fa16e0c2a667"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2973,7 +2890,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_elements"
 version = "0.4.0"
-source = "git+https://github.com/M0Rf30/gpui-ce?rev=3d6cc13b680ed322988f8c5faff9f9764d9a975f#3d6cc13b680ed322988f8c5faff9f9764d9a975f"
+source = "git+https://github.com/M0Rf30/gpui-ce?rev=7315c0c01437d345f088cd4742d9fa16e0c2a667#7315c0c01437d345f088cd4742d9fa16e0c2a667"
 dependencies = [
  "derive_setters",
  "gpui-ce",
@@ -2985,13 +2902,12 @@ dependencies = [
 [[package]]
 name = "gpui_ce_linux"
 version = "0.4.0"
-source = "git+https://github.com/M0Rf30/gpui-ce?rev=3d6cc13b680ed322988f8c5faff9f9764d9a975f#3d6cc13b680ed322988f8c5faff9f9764d9a975f"
+source = "git+https://github.com/M0Rf30/gpui-ce?rev=7315c0c01437d345f088cd4742d9fa16e0c2a667#7315c0c01437d345f088cd4742d9fa16e0c2a667"
 dependencies = [
  "accesskit",
- "accesskit_unix",
  "anyhow",
  "as-raw-xcb-connection",
- "ashpd 0.14.3",
+ "ashpd",
  "bitflags 2.13.2",
  "bytemuck",
  "calloop",
@@ -3034,7 +2950,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_macos"
 version = "0.4.0"
-source = "git+https://github.com/M0Rf30/gpui-ce?rev=3d6cc13b680ed322988f8c5faff9f9764d9a975f#3d6cc13b680ed322988f8c5faff9f9764d9a975f"
+source = "git+https://github.com/M0Rf30/gpui-ce?rev=7315c0c01437d345f088cd4742d9fa16e0c2a667#7315c0c01437d345f088cd4742d9fa16e0c2a667"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -3087,7 +3003,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_macros"
 version = "0.4.0"
-source = "git+https://github.com/M0Rf30/gpui-ce?rev=3d6cc13b680ed322988f8c5faff9f9764d9a975f#3d6cc13b680ed322988f8c5faff9f9764d9a975f"
+source = "git+https://github.com/M0Rf30/gpui-ce?rev=7315c0c01437d345f088cd4742d9fa16e0c2a667#7315c0c01437d345f088cd4742d9fa16e0c2a667"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -3098,7 +3014,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_media"
 version = "0.4.0"
-source = "git+https://github.com/M0Rf30/gpui-ce?rev=3d6cc13b680ed322988f8c5faff9f9764d9a975f#3d6cc13b680ed322988f8c5faff9f9764d9a975f"
+source = "git+https://github.com/M0Rf30/gpui-ce?rev=7315c0c01437d345f088cd4742d9fa16e0c2a667#7315c0c01437d345f088cd4742d9fa16e0c2a667"
 dependencies = [
  "anyhow",
  "bindgen",
@@ -3112,7 +3028,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_mobile"
 version = "0.4.0"
-source = "git+https://github.com/M0Rf30/gpui-ce?rev=3d6cc13b680ed322988f8c5faff9f9764d9a975f#3d6cc13b680ed322988f8c5faff9f9764d9a975f"
+source = "git+https://github.com/M0Rf30/gpui-ce?rev=7315c0c01437d345f088cd4742d9fa16e0c2a667#7315c0c01437d345f088cd4742d9fa16e0c2a667"
 dependencies = [
  "accesskit",
  "accesskit_android",
@@ -3141,7 +3057,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_parley"
 version = "0.4.0"
-source = "git+https://github.com/M0Rf30/gpui-ce?rev=3d6cc13b680ed322988f8c5faff9f9764d9a975f#3d6cc13b680ed322988f8c5faff9f9764d9a975f"
+source = "git+https://github.com/M0Rf30/gpui-ce?rev=7315c0c01437d345f088cd4742d9fa16e0c2a667#7315c0c01437d345f088cd4742d9fa16e0c2a667"
 dependencies = [
  "anyhow",
  "fontique",
@@ -3155,7 +3071,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_platform"
 version = "0.4.0"
-source = "git+https://github.com/M0Rf30/gpui-ce?rev=3d6cc13b680ed322988f8c5faff9f9764d9a975f#3d6cc13b680ed322988f8c5faff9f9764d9a975f"
+source = "git+https://github.com/M0Rf30/gpui-ce?rev=7315c0c01437d345f088cd4742d9fa16e0c2a667#7315c0c01437d345f088cd4742d9fa16e0c2a667"
 dependencies = [
  "console_error_panic_hook",
  "gpui-ce",
@@ -3170,7 +3086,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_refineable"
 version = "0.4.0"
-source = "git+https://github.com/M0Rf30/gpui-ce?rev=3d6cc13b680ed322988f8c5faff9f9764d9a975f#3d6cc13b680ed322988f8c5faff9f9764d9a975f"
+source = "git+https://github.com/M0Rf30/gpui-ce?rev=7315c0c01437d345f088cd4742d9fa16e0c2a667#7315c0c01437d345f088cd4742d9fa16e0c2a667"
 dependencies = [
  "gpui_ce_derive_refineable",
 ]
@@ -3178,7 +3094,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_render"
 version = "0.4.0"
-source = "git+https://github.com/M0Rf30/gpui-ce?rev=3d6cc13b680ed322988f8c5faff9f9764d9a975f#3d6cc13b680ed322988f8c5faff9f9764d9a975f"
+source = "git+https://github.com/M0Rf30/gpui-ce?rev=7315c0c01437d345f088cd4742d9fa16e0c2a667#7315c0c01437d345f088cd4742d9fa16e0c2a667"
 dependencies = [
  "anyhow",
  "gpui-ce",
@@ -3195,7 +3111,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_scheduler"
 version = "0.4.0"
-source = "git+https://github.com/M0Rf30/gpui-ce?rev=3d6cc13b680ed322988f8c5faff9f9764d9a975f#3d6cc13b680ed322988f8c5faff9f9764d9a975f"
+source = "git+https://github.com/M0Rf30/gpui-ce?rev=7315c0c01437d345f088cd4742d9fa16e0c2a667#7315c0c01437d345f088cd4742d9fa16e0c2a667"
 dependencies = [
  "async-task",
  "backtrace",
@@ -3210,7 +3126,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_shared_string"
 version = "0.4.0"
-source = "git+https://github.com/M0Rf30/gpui-ce?rev=3d6cc13b680ed322988f8c5faff9f9764d9a975f#3d6cc13b680ed322988f8c5faff9f9764d9a975f"
+source = "git+https://github.com/M0Rf30/gpui-ce?rev=7315c0c01437d345f088cd4742d9fa16e0c2a667#7315c0c01437d345f088cd4742d9fa16e0c2a667"
 dependencies = [
  "schemars",
  "serde",
@@ -3220,7 +3136,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_sum_tree"
 version = "0.4.0"
-source = "git+https://github.com/M0Rf30/gpui-ce?rev=3d6cc13b680ed322988f8c5faff9f9764d9a975f#3d6cc13b680ed322988f8c5faff9f9764d9a975f"
+source = "git+https://github.com/M0Rf30/gpui-ce?rev=7315c0c01437d345f088cd4742d9fa16e0c2a667#7315c0c01437d345f088cd4742d9fa16e0c2a667"
 dependencies = [
  "heapless 0.9.4",
  "log",
@@ -3231,7 +3147,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_util"
 version = "0.4.0"
-source = "git+https://github.com/M0Rf30/gpui-ce?rev=3d6cc13b680ed322988f8c5faff9f9764d9a975f#3d6cc13b680ed322988f8c5faff9f9764d9a975f"
+source = "git+https://github.com/M0Rf30/gpui-ce?rev=7315c0c01437d345f088cd4742d9fa16e0c2a667#7315c0c01437d345f088cd4742d9fa16e0c2a667"
 dependencies = [
  "anyhow",
  "log",
@@ -3241,7 +3157,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_web"
 version = "0.4.0"
-source = "git+https://github.com/M0Rf30/gpui-ce?rev=3d6cc13b680ed322988f8c5faff9f9764d9a975f#3d6cc13b680ed322988f8c5faff9f9764d9a975f"
+source = "git+https://github.com/M0Rf30/gpui-ce?rev=7315c0c01437d345f088cd4742d9fa16e0c2a667#7315c0c01437d345f088cd4742d9fa16e0c2a667"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -3266,7 +3182,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_wgpu"
 version = "0.4.0"
-source = "git+https://github.com/M0Rf30/gpui-ce?rev=3d6cc13b680ed322988f8c5faff9f9764d9a975f#3d6cc13b680ed322988f8c5faff9f9764d9a975f"
+source = "git+https://github.com/M0Rf30/gpui-ce?rev=7315c0c01437d345f088cd4742d9fa16e0c2a667#7315c0c01437d345f088cd4742d9fa16e0c2a667"
 dependencies = [
  "anyhow",
  "core-foundation",
@@ -3298,7 +3214,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_windows"
 version = "0.4.0"
-source = "git+https://github.com/M0Rf30/gpui-ce?rev=3d6cc13b680ed322988f8c5faff9f9764d9a975f#3d6cc13b680ed322988f8c5faff9f9764d9a975f"
+source = "git+https://github.com/M0Rf30/gpui-ce?rev=7315c0c01437d345f088cd4742d9fa16e0c2a667#7315c0c01437d345f088cd4742d9fa16e0c2a667"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -3661,7 +3577,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.61.2",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
@@ -4239,17 +4155,15 @@ dependencies = [
 
 [[package]]
 name = "ksni"
-version = "0.3.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a8d7f1e0780c380123b30566c46f273a42612eb54b607724ed99a6f7dedb332"
+version = "0.3.8"
 dependencies = [
- "arc-swap",
  "crossbeam-queue",
  "futures-util",
  "pastey 0.2.3",
+ "rustc-hash 2.1.4",
  "serde",
  "tokio",
- "zbus 5.19.0",
+ "zbus 6.7.0",
 ]
 
 [[package]]
@@ -4878,15 +4792,15 @@ dependencies = [
 
 [[package]]
 name = "mpris-server"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "70cf358e9a9516cc35ed40eebd56cbe80f5190a7a2b3cd0c2d358c86b879132b"
+checksum = "0b8bd72df87f89d5c791fa8a8155fce408596ae20c34fefce84c17168c5d304a"
 dependencies = [
  "async-channel",
  "futures-channel",
  "serde",
  "trait-variant",
- "zbus 5.19.0",
+ "zbus 6.7.0",
 ]
 
 [[package]]
@@ -5139,16 +5053,16 @@ dependencies = [
 
 [[package]]
 name = "notify-rust"
-version = "4.18.2"
+version = "4.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4587364a9a0074333429b3df75a30a205340c56a536ca3eb6ca0e59b87bbf8af"
+checksum = "218ebf2ec539038fbd9ffbc292e78a186586efcf1e39e51a2df102d0b9b4ef46"
 dependencies = [
  "futures-lite",
  "log",
  "mac-notification-sys",
  "serde",
  "tauri-winrt-notification",
- "zbus 5.19.0",
+ "zbus 6.7.0",
 ]
 
 [[package]]
@@ -5699,7 +5613,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ec8290d90d67eebc9b4cbd26536f222c52a4ef99c449ee4d462057e70af2fc8"
 dependencies = [
  "aes",
- "ashpd 0.14.3",
+ "ashpd",
  "async-fs",
  "async-io",
  "async-lock",
@@ -7151,25 +7065,6 @@ name = "seahash"
 version = "4.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c107b6f4780854c8b126e228ea8869f4d7b71260f962fefb57b996b8959ba6b"
-
-[[package]]
-name = "secret-service"
-version = "5.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5107b24b91445dd2aa449a258a1807b63240942157292354dc5bfdbeb8bc6db8"
-dependencies = [
- "aes",
- "cbc",
- "futures-util",
- "getrandom 0.4.4",
- "hkdf",
- "hybrid-array",
- "num",
- "once_cell",
- "serde",
- "sha2",
- "zbus 5.19.0",
-]
 
 [[package]]
 name = "security-framework"
@@ -10726,7 +10621,6 @@ dependencies = [
  "rustix 1.1.6",
  "serde",
  "serde_repr",
- "tokio",
  "tracing",
  "uds_windows",
  "uuid",
@@ -10763,41 +10657,6 @@ dependencies = [
  "zcheapstr",
  "zocket",
  "zruntime",
-]
-
-[[package]]
-name = "zbus-lockstep"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6998de05217a084b7578728a9443d04ea4cd80f2a0839b8d78770b76ccd45863"
-dependencies = [
- "zbus_xml",
- "zvariant",
-]
-
-[[package]]
-name = "zbus-lockstep-macros"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10da05367f3a7b7553c8cdf8fa91aee6b64afebe32b51c95177957efc47ca3a0"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
- "zbus-lockstep",
- "zbus_xml",
- "zvariant",
-]
-
-[[package]]
-name = "zbus-secret-service-keyring-store"
-version = "1.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "74801d001b9e7729adb4f1825b67b398185fed424749aa3d8bacf70417137d9a"
-dependencies = [
- "keyring-core",
- "secret-service",
- "zbus 5.19.0",
 ]
 
 [[package]]
@@ -10849,18 +10708,6 @@ dependencies = [
  "serde",
  "syn 3.0.10",
  "winnow",
-]
-
-[[package]]
-name = "zbus_xml"
-version = "5.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d1586c021a01ca0a9216dcd874e546382e156a5cbab5fab6cb5f10087e22682a"
-dependencies = [
- "serde",
- "winnow",
- "zbus_names",
- "zvariant",
 ]
 
 [[package]]

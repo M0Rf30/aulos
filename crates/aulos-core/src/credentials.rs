@@ -27,6 +27,8 @@ use keyring_core::api::CredentialStore;
     )
 )]
 mod file_store;
+#[cfg(target_os = "linux")]
+mod secret_service;
 #[cfg(target_arch = "wasm32")]
 mod web_store;
 
@@ -42,13 +44,12 @@ static INIT: Once = Once::new();
 
 /// The platform's credential store, `None` when it cannot be reached.
 ///
-/// On Linux the `keyring` facade only wires up the D-Bus secret service, so
-/// the stack is built here: the secret service first (passwords persist on
-/// disk), the kernel keyutils store only when no secret service is reachable
-/// (keyutils reports `UntilReboot`: its passwords vanish at reboot).
+/// The secret service first (passwords persist on disk), the kernel keyutils
+/// store only when no secret service is reachable (keyutils reports
+/// `UntilReboot`: its passwords vanish at reboot).
 #[cfg(target_os = "linux")]
 fn platform_store() -> Option<Arc<CredentialStore>> {
-    zbus_secret_service_keyring_store::Store::new()
+    secret_service::Store::new()
         .map(|store| store as Arc<CredentialStore>)
         .or_else(|_| {
             linux_keyutils_keyring_store::Store::new().map(|store| store as Arc<CredentialStore>)
