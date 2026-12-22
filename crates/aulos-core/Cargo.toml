@@ -55,7 +55,7 @@ parking_lot = "0.13"
 # Database for music library
 rusqlite = { version = "0.44", features = ["bundled", "functions"] }
 
-# Lyrics fetching and AutoEQ profile fetching
+# Lyrics and headphone profile fetching
 reqwest.workspace = true
 # Subsonic/OpenSubsonic API client: async reqwest, so `fetch` in the browser.
 opensubsonic.workspace = true
@@ -129,6 +129,8 @@ notify = "9"
 # Opens URLs in the default browser (the web build uses `window.open`).
 open.workspace = true
 reqwest = { workspace = true, features = ["blocking", "rustls"] }
+# The headphone profile database is downloaded compressed.
+flate2 = "1"
 # Downloadable preset packs (`visualizer::packs`); the browser has no files to unpack into.
 lactea-host = { version = "0.3.7", features = ["packs"], optional = true }
 i18n-embed = { workspace = true, features = ["desktop-requester"] }
@@ -168,6 +170,7 @@ web-sys = { version = "0.3", features = [
     "BiquadFilterNode",
     "BiquadFilterType",
     "GainNode",
+    "IirFilterNode",
     # Fetching HTTP tracks.
     "Response",
     # Local files (`web_fs`): folder pickers and their permissions, the

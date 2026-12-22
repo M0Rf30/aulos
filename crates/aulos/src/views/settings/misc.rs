@@ -394,7 +394,7 @@ pub fn experimental(app: &mut AulosApp, env: &Env, _cx: &mut Context<AulosApp>) 
 }
 
 /// Opens a web page in the system browser.
-fn open_page(app: &mut AulosApp, url: &str, cx: &mut Context<AulosApp>) {
+pub(super) fn open_page(app: &mut AulosApp, url: &str, cx: &mut Context<AulosApp>) {
     if let Err(error) = aulos_core::desktop::browser::open_in_browser(url) {
         app.toast_error(error, cx);
     }

@@ -1259,6 +1259,7 @@ impl Session {
                     eq.set_all(&gains);
                 }
                 eq.set_preamp_db(self.config.config.equalizer_preamp);
+                eq.set_profile(self.config.config.headphone_profile.as_ref());
 
                 // Apply the saved master volume; a fresh `Player` hardcodes
                 // 0.8, so without this a provider switch would reset the

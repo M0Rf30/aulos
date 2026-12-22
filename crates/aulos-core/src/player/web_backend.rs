@@ -68,7 +68,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
     AudioBuffer, AudioBufferSourceNode, AudioContext, AudioContextOptions, AudioContextState,
-    AudioScheduledSourceNode, BiquadFilterNode, BiquadFilterType, GainNode,
+    AudioScheduledSourceNode, BiquadFilterNode, BiquadFilterType, GainNode, IirFilterNode,
 };
 use web_time::Instant;
 
@@ -570,12 +570,21 @@ impl Feeder {
 struct Graph {
     ctx: AudioContext,
     rate: u32,
-    /// First filter of the equaliser chain: where sources connect.
-    input: BiquadFilterNode,
+    /// The equaliser's preamp: where sources connect.
+    input: GainNode,
+    /// The headphone correction, between the preamp and the bands.
+    correction: Vec<IirFilterNode>,
     filters: Vec<BiquadFilterNode>,
     master: GainNode,
     /// The equaliser gains the filters were last set to.
     applied_eq: Option<[f32; NUM_BANDS]>,
+    /// The preamp (linear) last set.
+    applied_preamp: f32,
+    /// The generation of the headphone correction in the chain; `None` for
+    /// none, as while the equaliser is off.
+    applied_profile: Option<u32>,
+    /// The correction's own preamp (linear).
+    profile_preamp: f32,
 }
 
 impl Graph {
@@ -611,13 +620,19 @@ impl Graph {
             return Err("Web Audio is not available".to_string());
         };
         last.connect_with_audio_node(&master).map_err(unavailable)?;
+        let input = ctx.create_gain().map_err(unavailable)?;
+        input.connect_with_audio_node(first).map_err(unavailable)?;
         Ok(Self {
             ctx,
             rate,
-            input: first.clone(),
+            input,
+            correction: Vec::new(),
             filters,
             master,
             applied_eq: None,
+            applied_preamp: 1.0,
+            applied_profile: None,
+            profile_preamp: 1.0,
         })
     }
 
@@ -664,9 +679,65 @@ impl Graph {
         }
     }
 
-    /// Follows the equaliser: its gains when enabled, flat otherwise.
+    /// Puts `sections` between the preamp and the bands, in place of the
+    /// previous ones.
+    fn set_correction(&mut self, sections: &[playcore::dsp::BiquadCoeffs]) -> Result<(), JsValue> {
+        let coefficients = |values: [f64; 3]| js_sys::Float64Array::from(&values[..]);
+        // `IIRFilterNode` rather than `BiquadFilterNode`, whose shelves have
+        // no adjustable Q.
+        let nodes = sections
+            .iter()
+            .map(|c| {
+                self.ctx.create_iir_filter(
+                    &coefficients([c.b0, c.b1, c.b2]),
+                    &coefficients([1.0, c.a1, c.a2]),
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        self.input.disconnect()?;
+        for node in std::mem::replace(&mut self.correction, nodes) {
+            node.disconnect()?;
+        }
+        let mut tail: &web_sys::AudioNode = &self.input;
+        for node in &self.correction {
+            tail.connect_with_audio_node(node)?;
+            tail = node;
+        }
+        if let Some(first) = self.filters.first() {
+            tail.connect_with_audio_node(first)?;
+        }
+        Ok(())
+    }
+
+    /// Follows the equaliser: its preamp, headphone correction and gains
+    /// when enabled, flat otherwise.
     fn sync_eq(&mut self, eq: &EqController) {
         let enabled = eq.is_enabled();
+        let profile = enabled.then(|| eq.profile_generation());
+        if self.applied_profile != profile {
+            self.applied_profile = profile;
+            let (preamp, sections) = if enabled {
+                eq.profile_sections(f64::from(self.rate))
+            } else {
+                (1.0, Vec::new())
+            };
+            self.profile_preamp = preamp;
+            if let Err(e) = self.set_correction(&sections) {
+                tracing::warn!("headphone correction failed: {}", js_message(&e));
+            }
+        }
+        let preamp = if enabled {
+            eq.preamp_linear() * self.profile_preamp
+        } else {
+            1.0
+        };
+        if self.applied_preamp != preamp {
+            self.applied_preamp = preamp;
+            let _ = self
+                .input
+                .gain()
+                .set_target_at_time(preamp, self.now(), VOLUME_TAU);
+        }
         let gains = eq.gains();
         let target: [f32; NUM_BANDS] =
             std::array::from_fn(|i| if enabled { gains[i] } else { 0.0 });

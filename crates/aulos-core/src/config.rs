@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::library::album_sort::AlbumSort;
+use crate::player::parametric::HeadphoneProfile;
 use serde::{Deserialize, Serialize};
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
@@ -359,6 +360,9 @@ pub struct Config {
     pub equalizer_enabled: bool,
     /// Preamp gain in dB (-20.0 to +10.0), applied before EQ bands.
     pub equalizer_preamp: f32,
+    /// Headphone correction, applied before the ten bands while the
+    /// equalizer is enabled.
+    pub headphone_profile: Option<HeadphoneProfile>,
     /// Name of the currently active EQ preset (empty = no preset selected).
     pub active_eq_preset_name: String,
     /// Last active view ("albums", "artists", "songs", "playlists").
@@ -595,6 +599,7 @@ impl Default for Config {
             equalizer_bands: vec![0.0; 10],
             equalizer_enabled: false,
             equalizer_preamp: 0.0,
+            headphone_profile: None,
             active_eq_preset_name: String::new(),
             last_view: "albums".to_string(),
             startup_page: "home".to_string(),
@@ -1129,6 +1134,8 @@ mod persistence_tests {
 
     #[test]
     fn save_then_load_round_trips() {
+        use crate::player::parametric::{FilterKind, ParametricFilter};
+
         let dir = scratch("roundtrip");
         let path = dir.join("nested").join(SETTINGS_FILE);
         let config = Config {
@@ -1139,6 +1146,18 @@ mod persistence_tests {
             music_dirs: vec![PathBuf::from("/music"), PathBuf::from("/more music")],
             active_provider: Some("mpd-home".into()),
             equalizer_bands: vec![1.5, -2.0, 0.0],
+            headphone_profile: Some(HeadphoneProfile {
+                name: "Sennheiser HD 650".into(),
+                author: "oratory1990".into(),
+                details: "Harman Target".into(),
+                preamp_db: -6.1,
+                filters: vec![ParametricFilter {
+                    kind: FilterKind::LowShelf,
+                    freq: 105.0,
+                    gain_db: 5.5,
+                    q: 0.7,
+                }],
+            }),
             mpd_servers: vec![MpdConfigEntry::default()],
             theme_mode: ThemeMode::Light,
             gapless: false,

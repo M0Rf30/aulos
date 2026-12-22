@@ -22,7 +22,7 @@
 //!   `crate::config::Config::fetch_artist_bio`).
 //! - **Caching**: a flat JSON index (`artist_info/index.json` under the
 //!   data dir) of bio text + a "do we have a cached image" flag, TTL'd
-//!   like `crate::autoeq::manager`'s disk cache; images themselves live
+//!   like `crate::headphones::opra`'s disk cache; images themselves live
 //!   as separate files under `artist_info/images/`, decoded lazily.
 //!   Negative results (nothing found) are cached too, with a shorter
 //!   TTL, so a networked lookup for an artist with no online presence
@@ -170,7 +170,7 @@ impl ArtistInfoWanted {
 /// method is best-effort — a cache read/write failure (missing
 /// permissions, a corrupt/truncated file from a crash mid-write) is
 /// treated as a miss rather than a fatal error, matching
-/// `crate::autoeq::manager`'s disk cache.
+/// `crate::headphones::opra`'s disk cache.
 pub struct ArtistInfoStore {
     index_path: PathBuf,
     images_dir: PathBuf,

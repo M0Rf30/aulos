@@ -2,25 +2,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::Session;
-use crate::autoeq::{AutoEQManager, AutoEQProfile, AutoEQProfileMetadata};
 use crate::config::Config;
+use crate::headphones::opra;
 use crate::player::eq_presets::EqPresetManager;
 use crate::player::eq_source::{clamp_band_db, clamp_preamp_db};
 use crate::player::equalizer::{EqPreset, EqPresetData, PresetSource};
+use crate::player::parametric::HeadphoneProfile;
 use crate::task::Effect;
-use std::time::Duration;
+use std::sync::Arc;
 
-/// How long an AutoEQ index/profile download may take.
-const AUTOEQ_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// Async results of the AutoEQ workflows; feed them to
+/// Async results of the equalizer workflows; feed them to
 /// [`Session::apply_equalizer_event`].
 #[derive(Debug, Clone)]
 pub enum EqualizerEvent {
-    /// The AutoEQ profile index finished downloading.
-    IndexLoaded(Result<Vec<AutoEQProfileMetadata>, String>),
-    /// An AutoEQ profile finished downloading.
-    ProfileLoaded(Result<AutoEQProfile, String>),
+    /// The headphone profile database was loaded, or why it was not.
+    ProfilesLoaded(Result<Arc<[HeadphoneProfile]>, String>),
 }
 
 /// Equalizer presets and their editing/dirty bookkeeping.
@@ -30,9 +26,10 @@ pub struct EqualizerState {
     pub all_presets: Vec<EqPresetData>,
     pub active_preset_name: Option<String>,
     pub dirty: bool,
-    /// AutoEQ profiles loaded from GitHub, available in the preset dropdown.
-    pub autoeq_profiles: Vec<AutoEQProfileMetadata>,
-    pub autoeq_loading: bool,
+    /// The headphone profiles to choose from; empty until
+    /// [`Session::load_headphone_profiles`] has run.
+    pub headphone_profiles: Arc<[HeadphoneProfile]>,
+    pub headphone_profiles_loading: bool,
 }
 
 impl EqualizerState {
@@ -61,8 +58,8 @@ impl EqualizerState {
             all_presets,
             active_preset_name,
             dirty: false,
-            autoeq_profiles: Vec::new(),
-            autoeq_loading: false,
+            headphone_profiles: Arc::default(),
+            headphone_profiles_loading: false,
         }
     }
 }
@@ -209,20 +206,12 @@ impl Session {
 
     /// Resets to Flat: all bands 0, preamp 0, no preset selected.
     pub fn eq_reset(&mut self) {
-        self.eq_apply_bands(&[0.0; 10], 0.0);
-    }
-
-    /// Sets bands + preamp from an unnamed source (Flat, an AutoEQ profile):
-    /// clears the preset selection (the user can "Save As" to keep it).
-    fn eq_apply_bands(&mut self, bands: &[f32; 10], preamp: f32) {
-        let bands = bands.map(clamp_band_db);
-        let preamp = clamp_preamp_db(preamp);
-        self.config.config.equalizer_bands = bands.to_vec();
-        self.config.config.equalizer_preamp = preamp;
+        self.config.config.equalizer_bands = vec![0.0; 10];
+        self.config.config.equalizer_preamp = 0.0;
         if let Some(player) = &self.playback.player {
             let eq = player.eq_controller();
-            eq.set_all(&bands);
-            eq.set_preamp_db(preamp);
+            eq.set_all(&[0.0; 10]);
+            eq.set_preamp_db(0.0);
         }
         self.equalizer.active_preset_name = None;
         self.config.config.active_eq_preset_name = String::new();
@@ -230,87 +219,76 @@ impl Session {
         self.equalizer.dirty = false;
     }
 
-    /// Downloads the AutoEQ profile index; a no-op while one is already
-    /// being fetched.
-    pub fn fetch_autoeq_index(&mut self) -> Effect<EqualizerEvent> {
-        if self.equalizer.autoeq_loading {
+    /// Applies a headphone correction profile, or removes the current one.
+    ///
+    /// Up to 0.29 a correction was written into the ten bands, so the first
+    /// profile resets them: it must not be corrected twice. Later ones keep
+    /// what the user has set on top.
+    pub fn eq_set_headphone_profile(&mut self, profile: Option<HeadphoneProfile>) {
+        if profile.is_some() && self.config.config.headphone_profile.is_none() {
+            self.eq_reset();
+        }
+        if let Some(player) = &self.playback.player {
+            player.eq_controller().set_profile(profile.as_ref());
+        }
+        self.config.config.headphone_profile = profile;
+    }
+
+    /// Loads the headphone profile database; a no-op while that is already
+    /// under way.
+    pub fn load_headphone_profiles(&mut self) -> Effect<EqualizerEvent> {
+        if self.equalizer.headphone_profiles_loading {
             return Effect::none();
         }
-        self.equalizer.autoeq_loading = true;
-        Effect::future(async move {
-            let result = match autoeq_manager().await {
-                Ok(mut manager) => manager.fetch_index().await.map_err(|e| e.to_string()),
-                Err(e) => Err(e),
-            };
-            EqualizerEvent::IndexLoaded(result)
+        self.equalizer.headphone_profiles_loading = true;
+        Effect::future(async {
+            EqualizerEvent::ProfilesLoaded(opra::load(crate::paths::cache_dir()).await)
         })
     }
 
-    /// Downloads the AutoEQ profile at repository path `path`.
-    pub fn fetch_autoeq_profile(&self, path: String) -> Effect<EqualizerEvent> {
-        let name = self
-            .equalizer
-            .autoeq_profiles
-            .iter()
-            .find(|p| p.path == path)
-            .map(|p| p.name.as_str())
-            .unwrap_or_default();
-        tracing::info!("Fetching AutoEQ profile: {} ({})", name, path);
-        Effect::future(async move {
-            let result = match autoeq_manager().await {
-                Ok(mut manager) => manager
-                    .fetch_profile(&path)
-                    .await
-                    .map_err(|e| e.to_string()),
-                Err(e) => Err(e),
-            };
-            EqualizerEvent::ProfileLoaded(result)
-        })
-    }
-
-    /// Applies an async AutoEQ result.
+    /// Takes in an async result.
     pub fn apply_equalizer_event(&mut self, event: EqualizerEvent) {
         match event {
-            EqualizerEvent::IndexLoaded(result) => {
-                self.equalizer.autoeq_loading = false;
+            EqualizerEvent::ProfilesLoaded(result) => {
+                self.equalizer.headphone_profiles_loading = false;
                 match result {
                     Ok(profiles) => {
-                        tracing::info!("Loaded {} AutoEQ profiles", profiles.len());
-                        self.equalizer.autoeq_profiles = profiles;
+                        tracing::info!("Loaded {} headphone profiles", profiles.len());
+                        self.equalizer.headphone_profiles = profiles;
                     }
-                    Err(e) => tracing::error!("Failed to fetch AutoEQ index: {}", e),
+                    Err(e) => tracing::error!("Failed to load the headphone profiles: {e}"),
                 }
             }
-            EqualizerEvent::ProfileLoaded(result) => match result {
-                Ok(profile) => {
-                    self.eq_apply_bands(&profile.bands, profile.preamp);
-                    tracing::info!(
-                        "Applied AutoEQ profile: {} (preamp: {:+.1} dB)",
-                        profile.name,
-                        profile.preamp
-                    );
-                }
-                Err(e) => tracing::error!("Failed to load AutoEQ profile: {}", e),
-            },
         }
     }
 }
 
-/// The one manager of the process, so its in-memory caches serve every
-/// request (a fresh one per request would only ever use the disk cache).
-static AUTOEQ: std::sync::LazyLock<futures::lock::Mutex<Option<AutoEQManager>>> =
-    std::sync::LazyLock::new(|| futures::lock::Mutex::new(None));
+#[cfg(test)]
+mod tests {
+    use crate::player::parametric::HeadphoneProfile;
+    use crate::session::test_support::test_session;
 
-async fn autoeq_manager()
--> Result<futures::lock::MappedMutexGuard<'static, Option<AutoEQManager>, AutoEQManager>, String> {
-    let mut slot = AUTOEQ.lock().await;
-    if slot.is_none() {
-        *slot = Some(
-            AutoEQManager::new(crate::paths::cache_dir().join("autoeq"), AUTOEQ_TIMEOUT)
-                .map_err(|e| e.to_string())?,
-        );
+    fn profile(name: &str) -> HeadphoneProfile {
+        HeadphoneProfile {
+            name: name.into(),
+            author: String::new(),
+            details: String::new(),
+            preamp_db: -3.0,
+            filters: Vec::new(),
+        }
     }
-    Ok(futures::lock::MutexGuard::map(slot, |manager| {
-        manager.as_mut().expect("filled above")
-    }))
+
+    #[test]
+    fn only_the_first_headphone_profile_resets_the_bands() {
+        let mut session = test_session();
+        session.eq_set_band(0, 6.0);
+        session.eq_set_headphone_profile(Some(profile("a")));
+        assert_eq!(session.config.config.equalizer_bands, [0.0; 10]);
+
+        session.eq_set_band(0, 2.0);
+        session.eq_set_headphone_profile(Some(profile("b")));
+        session.eq_set_headphone_profile(None);
+        assert_eq!(session.config.config.equalizer_bands[0], 2.0);
+        assert_eq!(session.config.config.headphone_profile, None);
+    }
 }

@@ -82,8 +82,7 @@ impl EqPreset {
 /// # Preamp Behavior
 ///
 /// The `preamp` field specifies a global gain adjustment in dB that should be applied
-/// to all audio before the EQ bands. This is particularly important for AutoEQ profiles,
-/// which often include negative preamp values to prevent clipping when the EQ boosts
+/// to all audio before the EQ bands. Negative values prevent clipping when the EQ boosts
 /// certain frequencies.
 ///
 /// **Application order:**
@@ -96,7 +95,7 @@ impl EqPreset {
 /// **Audio backend integration:**
 /// The preamp should be implemented as a volume adjustment before the EQ stage.
 /// If the audio backend doesn't support separate preamp, it can be baked into the
-/// EQ band gains, but this is less accurate for AutoEQ profiles.
+/// EQ band gains, but this is less accurate.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EqPresetData {
     pub name: String,
@@ -113,7 +112,10 @@ pub struct EqPresetData {
 pub enum PresetSource {
     Builtin,
     Custom,
-    AutoEQ { headphone: String },
+    /// Still found in preset files saved by old versions.
+    AutoEQ {
+        headphone: String,
+    },
 }
 
 impl EqPresetData {

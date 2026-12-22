@@ -37,7 +37,7 @@ The name comes from the *aulos*, the double pipe of ancient Greece; the logo's t
 ## Features
 
 - Three music sources, local files, MPD and Subsonic/OpenSubsonic, with playlists, favorites, ratings and scrobbling ([music sources](docs/usage/music-sources.md))
-- Gapless playback, crossfade, fades, ReplayGain, bit-exact DSD over DoP and a 10-band equalizer with AutoEq profiles ([playback](docs/usage/playback.md))
+- Gapless playback, crossfade, fades, ReplayGain, bit-exact DSD over DoP and a 10-band equalizer with parametric headphone correction from OPRA ([playback](docs/usage/playback.md))
 - Albums, artists, songs, genres, folders, smart playlists, quality badges, cover art and synced lyrics ([library](docs/usage/library.md))
 - Internet radio (radio-browser.info) and podcasts (iTunes directory or any RSS/Atom feed) ([radio and podcasts](docs/usage/radio-and-podcasts.md))
 - Picard-style tag editor with MusicBrainz and AcoustID ([tag editor](docs/usage/tag-editor.md))

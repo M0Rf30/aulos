@@ -1,18 +1,20 @@
 // SPDX-FileCopyrightText: 2026 Gianluca Boiano
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! 10-band parametric equalizer DSP implemented as an [`AudioFilter`].
+//! Equalizer DSP implemented as an [`AudioFilter`]: the optional headphone
+//! correction ([`HeadphoneProfile`]) followed by the 10 graphic bands.
 //!
-//! Uses cascaded second-order IIR (biquad) peaking-EQ filters, one per band.
+//! Uses cascaded second-order IIR (biquad) filters, one per band.
 //! Coefficients and bypass state are shared via atomics so the audio thread
 //! never blocks on a mutex when the UI adjusts a slider.
 //!
 //! [`AudioFilter`]: playcore::filter::AudioFilter
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use super::equalizer::BAND_FREQUENCIES;
+use super::parametric::{HeadphoneProfile, MAX_FILTERS, ParametricFilter};
 
 /// Number of EQ bands (fixed at 10).
 pub const NUM_BANDS: usize = 10;
@@ -160,6 +162,16 @@ pub fn clamp_preamp_db(preamp_db: f32) -> f32 {
     }
 }
 
+/// Clamps the preamp of a headphone profile, which may need more headroom
+/// than the slider offers; non-finite becomes 0.
+fn clamp_profile_preamp_db(preamp_db: f32) -> f32 {
+    if preamp_db.is_finite() {
+        preamp_db.clamp(-40.0, PREAMP_MAX_DB)
+    } else {
+        0.0
+    }
+}
+
 /// Converts a gain in dB to a linear amplitude factor.
 #[must_use]
 pub fn db_to_linear(db: f32) -> f32 {
@@ -173,6 +185,41 @@ pub struct SharedEq {
     gains: [AtomicU32; NUM_BANDS],
     /// Linear preamp gain as `f32` bits.
     preamp: AtomicU32,
+    /// The headphone correction. The audio thread only ever `try_lock`s it,
+    /// and only after `profile_generation` has changed.
+    profile: Mutex<Correction>,
+    /// Counts the changes of `profile`; 0 is the initial, empty one.
+    profile_generation: AtomicU32,
+}
+
+/// The part of a [`HeadphoneProfile`] the DSP needs.
+struct Correction {
+    /// Linear gain.
+    preamp: f32,
+    filters: Vec<ParametricFilter>,
+}
+
+impl Correction {
+    const NONE: Self = Self {
+        preamp: 1.0,
+        filters: Vec::new(),
+    };
+
+    fn of(profile: &HeadphoneProfile) -> Self {
+        let count = profile.filters.len().min(MAX_FILTERS);
+        Self {
+            preamp: db_to_linear(clamp_profile_preamp_db(profile.preamp_db)),
+            filters: profile.filters[..count].to_vec(),
+        }
+    }
+
+    /// The filters that act at `sample_rate`.
+    fn sections(&self, sample_rate: f64) -> impl Iterator<Item = playcore::dsp::BiquadCoeffs> {
+        self.filters
+            .iter()
+            .map(move |filter| filter.coefficients(sample_rate))
+            .filter(|c| !c.is_identity())
+    }
 }
 
 /// Shared handle to the EQ's atomic state.
@@ -183,6 +230,8 @@ pub fn new_shared_coeffs() -> SharedCoeffs {
     Arc::new(SharedEq {
         gains: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
         preamp: AtomicU32::new(1.0_f32.to_bits()),
+        profile: Mutex::new(Correction::NONE),
+        profile_generation: AtomicU32::new(0),
     })
 }
 
@@ -192,7 +241,7 @@ pub fn new_shared_coeffs() -> SharedCoeffs {
 
 /// Controller for adjusting EQ parameters from the UI thread.
 ///
-/// All operations are lock-free (atomic stores) so they never block audio.
+/// No operation ever blocks the audio thread.
 #[derive(Clone)]
 pub struct EqController {
     shared: SharedCoeffs,
@@ -244,6 +293,41 @@ impl EqController {
         }
     }
 
+    /// Sets or removes the headphone correction. Like the bands it only
+    /// acts while the EQ is enabled.
+    pub fn set_profile(&self, profile: Option<&HeadphoneProfile>) {
+        let correction = profile.map_or(Correction::NONE, Correction::of);
+        let mut slot = self
+            .shared
+            .profile
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        *slot = correction;
+        // While locked, so that a reader sees a matching pair.
+        self.shared
+            .profile_generation
+            .fetch_add(1, Ordering::Release);
+    }
+
+    /// Changes whenever [`Self::set_profile`] is called.
+    pub fn profile_generation(&self) -> u32 {
+        self.shared.profile_generation.load(Ordering::Acquire)
+    }
+
+    /// The headphone correction for an output running at `sample_rate`: its
+    /// linear preamp and its filters.
+    pub fn profile_sections(&self, sample_rate: f64) -> (f32, Vec<playcore::dsp::BiquadCoeffs>) {
+        let correction = self
+            .shared
+            .profile
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        (
+            correction.preamp,
+            correction.sections(sample_rate).collect(),
+        )
+    }
+
     /// Enable or disable (bypass) the EQ.
     pub fn set_enabled(&self, enabled: bool) {
         self.bypass.store(!enabled, Ordering::Release);
@@ -260,7 +344,8 @@ impl EqController {
 // ---------------------------------------------------------------------------
 
 /// An [`AudioFilter`](playcore::filter::AudioFilter) that applies
-/// a 10-band parametric EQ to a whole interleaved buffer per call.
+/// the headphone correction and the 10 bands to a whole interleaved buffer
+/// per call.
 ///
 /// Reads the band gains from shared atomics (lock-free), derives the
 /// coefficients for this stream's sample rate (only for bands whose gain
@@ -288,6 +373,14 @@ pub struct EqFilter {
     /// is not run (`active[..active_len]`).
     active: [usize; NUM_BANDS],
     active_len: usize,
+    /// The generation of the headphone correction the fields below hold.
+    profile_generation: u32,
+    /// Linear preamp of the correction.
+    profile_preamp: f32,
+    /// In `f64`: narrow filters at 20 Hz of a 192 kHz stream are beyond `f32`.
+    profile_coeffs: Vec<playcore::dsp::BiquadCoeffs>,
+    /// One state per filter and channel, all channels of a filter together.
+    profile_states: Vec<playcore::dsp::BiquadState>,
 }
 
 impl EqFilter {
@@ -315,6 +408,10 @@ impl EqFilter {
             preamp_gain: 1.0,
             active: [0; NUM_BANDS],
             active_len: 0,
+            profile_generation: 0,
+            profile_preamp: 1.0,
+            profile_coeffs: Vec::new(),
+            profile_states: Vec::new(),
         }
     }
 
@@ -323,7 +420,9 @@ impl EqFilter {
     /// (no limiting of a bit-perfect signal).
     pub fn is_shaping(&self) -> bool {
         !self.bypass.load(Ordering::Relaxed)
-            && (self.active_len > 0 || (self.preamp_gain - 1.0).abs() > f32::EPSILON)
+            && (self.active_len > 0
+                || !self.profile_coeffs.is_empty()
+                || (self.preamp_gain - 1.0).abs() > f32::EPSILON)
     }
 
     /// Recompute the coefficients of every band whose shared gain changed
@@ -361,6 +460,28 @@ impl EqFilter {
         }
     }
 
+    /// Takes over a changed headphone correction. When the UI is just
+    /// writing it, the next buffer tries again.
+    fn refresh_profile(&mut self) {
+        if self.shared.profile_generation.load(Ordering::Acquire) == self.profile_generation {
+            return;
+        }
+        let Ok(correction) = self.shared.profile.try_lock() else {
+            return;
+        };
+        self.profile_generation = self.shared.profile_generation.load(Ordering::Acquire);
+        self.profile_preamp = correction.preamp;
+        self.profile_coeffs.clear();
+        self.profile_coeffs
+            .extend(correction.sections(f64::from(self.sample_rate)));
+        drop(correction);
+        self.profile_states.clear();
+        self.profile_states.resize(
+            self.profile_coeffs.len() * usize::from(self.channels.get()),
+            playcore::dsp::BiquadState::default(),
+        );
+    }
+
     /// Reset all filter states (e.g. after a seek).
     pub fn reset_states(&mut self) {
         for band in &mut self.states {
@@ -368,6 +489,8 @@ impl EqFilter {
                 ch.reset();
             }
         }
+        self.profile_states
+            .fill(playcore::dsp::BiquadState::default());
     }
 }
 
@@ -384,18 +507,23 @@ impl playcore::filter::AudioFilter for EqFilter {
             self.active_len = 0;
             // Everything is recomputed when the EQ comes back on.
             self.applied_gains = [0.0_f32.to_bits(); NUM_BANDS];
+            self.profile_generation = 0;
+            self.profile_preamp = 1.0;
+            self.profile_coeffs.clear();
             return;
         }
 
         // Re-read the gains once per buffer instead of once per sample: the
         // UI updates them at most a few times a second.
         self.refresh_coeffs();
+        self.refresh_profile();
         let coeffs = self.coeffs;
         let active = self.active;
         let active = &active[..self.active_len];
 
         // Ramp the preamp linearly across the buffer to avoid zipper noise.
-        let target = f32::from_bits(self.shared.preamp.load(Ordering::Relaxed));
+        let target =
+            f32::from_bits(self.shared.preamp.load(Ordering::Relaxed)) * self.profile_preamp;
         let mut gain = self.preamp_gain;
         let step = if buf.is_empty() {
             0.0
@@ -403,14 +531,23 @@ impl playcore::filter::AudioFilter for EqFilter {
             (target - gain) / buf.len() as f32
         };
         self.preamp_gain = target;
+        let channels = usize::from(self.channels.get());
 
         for sample in buf.iter_mut() {
             let ch = self.channel_idx as usize;
             self.channel_idx = (self.channel_idx + 1) % self.channels;
 
-            // Preamp first, then cascade through all 10 bands.
+            // Preamp first, then the headphone correction, then the bands.
             gain += step;
             let mut out = *sample * gain;
+            if !self.profile_coeffs.is_empty() {
+                let mut corrected = f64::from(out);
+                let states = self.profile_states[ch..].iter_mut().step_by(channels);
+                for (state, c) in states.zip(&self.profile_coeffs) {
+                    corrected = state.process(c, corrected);
+                }
+                out = corrected as f32;
+            }
             for &band in active {
                 out = self.states[band][ch].process(out, &coeffs[band]);
             }
@@ -492,6 +629,76 @@ mod tests {
         controller.set_band(4, 0.0);
         let mut again = signal(256);
         filter.apply(&mut again);
+        assert!(!filter.is_shaping());
+    }
+
+    #[test]
+    fn a_headphone_profile_acts_on_every_channel_until_removed() {
+        use crate::player::parametric::FilterKind;
+
+        let shared = new_shared_coeffs();
+        let bypass = Arc::new(AtomicBool::new(false));
+        let controller = EqController::new(Arc::clone(&shared), Arc::clone(&bypass));
+        let channels = std::num::NonZero::new(2u16).unwrap();
+        let mut filter = EqFilter::new(channels, 48_000, shared, Arc::clone(&bypass));
+        controller.set_profile(Some(&HeadphoneProfile {
+            name: "Test".into(),
+            author: String::new(),
+            details: String::new(),
+            preamp_db: -6.0,
+            filters: vec![
+                ParametricFilter {
+                    kind: FilterKind::Peaking,
+                    freq: 1000.0,
+                    gain_db: 14.0,
+                    q: 2.0,
+                },
+                // Beyond this stream: leaves the cascade.
+                ParametricFilter {
+                    kind: FilterKind::HighShelf,
+                    freq: 30_000.0,
+                    gain_db: 12.0,
+                    q: 0.7,
+                },
+            ],
+        }));
+
+        // The left channel at the filter's centre, the right far below it.
+        let signal = || -> Vec<f32> {
+            (0..48_000)
+                .flat_map(|n| {
+                    let t = n as f32 / 48_000.0 * 2.0 * std::f32::consts::PI;
+                    [0.1 * (1000.0 * t).sin(), 0.1 * (20.0 * t).sin()]
+                })
+                .collect()
+        };
+        let peak_db = |buf: &[f32], ch: usize| {
+            let tail = buf[buf.len() / 2..].iter().skip(ch).step_by(2);
+            20.0 * (tail.fold(0.0_f32, |m, s| m.max(s.abs())) / 0.1).log10()
+        };
+        let mut buf = signal();
+        filter.apply(&mut buf);
+        // The preamp ramps over the first buffer only.
+        let mut buf = signal();
+        filter.apply(&mut buf);
+        assert!((peak_db(&buf, 0) - 8.0).abs() < 0.1, "{}", peak_db(&buf, 0));
+        assert!((peak_db(&buf, 1) + 6.0).abs() < 0.1, "{}", peak_db(&buf, 1));
+        assert!(filter.is_shaping());
+
+        // Bypassing and enabling again brings it back.
+        controller.set_enabled(false);
+        let mut buf = signal();
+        filter.apply(&mut buf);
+        assert_eq!(buf, signal());
+        controller.set_enabled(true);
+        filter.apply(&mut signal());
+        assert!(filter.is_shaping());
+
+        controller.set_profile(None);
+        filter.apply(&mut signal());
+        let mut buf = signal();
+        filter.apply(&mut buf);
+        assert_eq!(buf, signal(), "bit-exact without a profile");
         assert!(!filter.is_shaping());
     }
 
