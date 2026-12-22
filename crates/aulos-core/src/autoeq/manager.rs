@@ -9,6 +9,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 use web_time::SystemTime;
 
+/// Not `index.json`: the one written up to 0.29.3 has paths cut at their
+/// first `)`.
+const INDEX_CACHE_FILE: &str = "index-2.json";
 const INDEX_CACHE_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60); // 7 days
 const PROFILE_CACHE_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60); // 30 days
 
@@ -231,7 +234,7 @@ impl AutoEQManager {
     // Disk cache functions
 
     fn save_index_to_disk(&self, profiles: &[AutoEQProfileMetadata]) -> Result<()> {
-        let cache_path = self.cache_dir.join("index.json");
+        let cache_path = self.cache_dir.join(INDEX_CACHE_FILE);
         let cache_data = CachedIndex {
             timestamp: SystemTime::now(),
             profiles: profiles.to_vec(),
@@ -242,7 +245,7 @@ impl AutoEQManager {
     }
 
     fn load_index_from_disk(&self) -> Result<Option<Vec<AutoEQProfileMetadata>>> {
-        let cache_path = self.cache_dir.join("index.json");
+        let cache_path = self.cache_dir.join(INDEX_CACHE_FILE);
         if !cache_path.exists() {
             return Ok(None);
         }
@@ -363,7 +366,7 @@ mod tests {
         // mid-write — must fall back to a fresh fetch, not permanently
         // break the feature with a propagated parse error.
         let dir = temp_cache_dir("index");
-        std::fs::write(dir.join("index.json"), b"not valid json{{{").unwrap();
+        std::fs::write(dir.join(INDEX_CACHE_FILE), b"not valid json{{{").unwrap();
         let manager = AutoEQManager::new(dir, Duration::from_secs(5)).unwrap();
         assert!(matches!(manager.load_index_from_disk(), Ok(None)));
     }

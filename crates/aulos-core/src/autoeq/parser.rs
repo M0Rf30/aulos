@@ -10,8 +10,11 @@ use regex::Regex;
 ///
 /// The INDEX.md file contains markdown links in the format:
 /// `- [Display Name](./path/to/profile)`
+///
+/// Paths are percent-encoded except for parentheses, so a path runs to the
+/// last `)` before a space: `(./source/1MORE%20Aero%20(ANC%20Off))`.
 pub fn parse_index(content: &str) -> Result<Vec<AutoEQProfileMetadata>> {
-    let link_regex = Regex::new(r"-\s*\[([^\]]+)\]\(\./([^)]+)\)")
+    let link_regex = Regex::new(r"-\s*\[([^\]]+)\]\(\./(\S+)\)")
         .map_err(|e| AutoEQError::InvalidFormat(format!("Regex error: {}", e)))?;
 
     let mut profiles = Vec::new();
@@ -214,6 +217,19 @@ mod tests {
         assert_eq!(profiles[0].name, "Sennheiser HD 650");
         assert_eq!(profiles[0].source, "oratory1990");
         assert_eq!(profiles[0].type_, "over-ear");
+    }
+
+    #[test]
+    fn index_paths_keep_their_parentheses() {
+        let content = "- [1MORE Aero (ANC Off)](./HypetheSonics/GRAS%20RA0045%20in-ear/1MORE%20Aero%20(ANC%20Off)) by HypetheSonics on GRAS RA0045 (Harman)";
+
+        let profiles = parse_index(content).unwrap();
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(profiles[0].name, "1MORE Aero (ANC Off)");
+        assert_eq!(
+            profiles[0].path,
+            "HypetheSonics/GRAS%20RA0045%20in-ear/1MORE%20Aero%20(ANC%20Off)"
+        );
     }
 
     #[test]
