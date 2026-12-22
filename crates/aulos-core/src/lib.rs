@@ -13,7 +13,6 @@ use std::path::PathBuf;
 /// handed out plus a few recent ones.
 pub(crate) const COVER_CACHE_KEEP: usize = 8;
 
-pub mod autoeq;
 pub mod channel_mix;
 pub mod config;
 pub mod convert;
@@ -21,6 +20,7 @@ pub mod credentials;
 pub mod desktop;
 pub mod edit_staging;
 pub mod format;
+pub mod headphones;
 pub mod http;
 pub mod i18n;
 pub mod library;

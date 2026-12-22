@@ -22,6 +22,7 @@ mod range_fetch;
 #[cfg_attr(target_arch = "wasm32", path = "web_backend.rs")]
 pub mod local_backend;
 pub mod mpd_backend;
+pub mod parametric;
 pub mod party;
 pub mod pcm;
 #[cfg(all(feature = "visualizer", target_os = "linux"))]

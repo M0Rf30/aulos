@@ -697,6 +697,7 @@ dependencies = [
  "ebur128",
  "feed-rs",
  "flacenc",
+ "flate2",
  "fluent-syntax",
  "futures",
  "getrandom 0.2.17",

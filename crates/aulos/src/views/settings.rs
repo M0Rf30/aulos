@@ -199,9 +199,9 @@ struct CardRef {
     index: usize,
 }
 
-/// Last AutoEQ search: query, index size, and the (name, source, path) of the first nine
-/// matches (`None` while the query is too short).
-type EqResults = (String, usize, Option<Vec<(String, String, String)>>);
+/// Last headphone search: query, number of profiles, and the indices of the first matches (`None`
+/// while the query is too short).
+type EqResults = (String, usize, Option<Vec<usize>>);
 
 /// Picks one of the release preference lists of the tag editor's settings.
 type ListOf = fn(&mut MetadataSettings) -> &mut Vec<String>;

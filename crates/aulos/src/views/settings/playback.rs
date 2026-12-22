@@ -1,10 +1,13 @@
 //! The Playback and Equalizer sections.
 
-use aulos_core::autoeq;
+use std::sync::{Arc, LazyLock};
+
 use aulos_core::config::{AutoPlayMode, ReplayGainMode};
+use aulos_core::headphones;
+use aulos_core::player::parametric::HeadphoneProfile;
 use gpui::{
-    Context, Div, ElementId, FontWeight, InteractiveElement, ParentElement,
-    StatefulInteractiveElement, Styled, div,
+    Context, Div, ElementId, FontWeight, Image, ImageFormat, InteractiveElement, ParentElement,
+    StatefulInteractiveElement, Styled, div, img,
 };
 
 use super::controls::{Env, heading, note, section, seg_row, select_row, slider_row, toggle_row};
@@ -511,72 +514,206 @@ pub fn equalizer(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> D
             )
             .child(save_as),
     )
-    .child(autoeq_picker(app, env, cx))
+    .child(headphone_picker(app, env, cx))
 }
 
-fn autoeq_picker(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
-    let pal = env.pal;
-    let mut sec = div().flex().flex_col().mt(dp(14.0)).child(
-        div()
-            .text_size(dp(13.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(pal.text)
-            .child(aulos_core::fl!("settings-autoeq-title")),
+/// Most headphone profiles listed for a search.
+const MAX_HEADPHONE_RESULTS: usize = 12;
+
+/// The OPRA logo in dark or light ink; its licence asks for it wherever the database is browsed.
+fn opra_logo(dark_theme: bool) -> Arc<Image> {
+    static DARK_INK: LazyLock<Arc<Image>> =
+        LazyLock::new(|| png(include_bytes!("../../../assets/opra-dark.png")));
+    static LIGHT_INK: LazyLock<Arc<Image>> =
+        LazyLock::new(|| png(include_bytes!("../../../assets/opra-light.png")));
+    let png = if dark_theme { &LIGHT_INK } else { &DARK_INK };
+    Arc::clone(png)
+}
+
+fn png(bytes: &[u8]) -> Arc<Image> {
+    Arc::new(Image::from_bytes(ImageFormat::Png, bytes.to_vec()))
+}
+
+/// Who made a profile and for what, as far as known.
+fn profile_credit(profile: &HeadphoneProfile) -> String {
+    [&profile.author, &profile.details]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+fn set_headphone_profile(
+    app: &mut AulosApp,
+    profile: Option<HeadphoneProfile>,
+    cx: &mut Context<AulosApp>,
+) {
+    app.session.eq_set_headphone_profile(profile);
+    app.session.config.save();
+    cx.notify();
+}
+
+/// Applies the profile read from a file the user picked, or says why it cannot be.
+fn imported(
+    app: &mut AulosApp,
+    result: Result<HeadphoneProfile, String>,
+    cx: &mut Context<AulosApp>,
+) {
+    match result {
+        Ok(profile) => set_headphone_profile(app, Some(profile), cx),
+        Err(reason) => app.toast_error(
+            aulos_core::fl!("settings-headphones-import-failed", reason = reason),
+            cx,
+        ),
+    }
+}
+
+/// Lets the user pick a `ParametricEQ.txt` file and applies it.
+#[cfg(not(target_arch = "wasm32"))]
+fn import_profile(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
+    app.pick_file(
+        aulos_core::fl!("settings-headphones-title"),
+        Some(crate::dialogs::Filter::new("ParametricEQ.txt", ["txt"])),
+        cx,
+        |app, path, cx| imported(app, headphones::import_file(&path), cx),
     );
-    sec = sec.child(note(env, aulos_core::fl!("settings-autoeq-desc")).text_color(pal.text_2));
-    sec = sec.child(div().h(dp(8.0)));
-    let loading = app.session.equalizer.autoeq_loading;
-    let loaded = !app.session.equalizer.autoeq_profiles.is_empty();
-    if !loaded {
-        let label = if loading {
-            aulos_core::fl!("settings-autoeq-loading-list")
-        } else {
-            aulos_core::fl!("settings-autoeq-load-list")
+}
+
+/// Lets the user pick a `ParametricEQ.txt` file and applies it.
+#[cfg(target_arch = "wasm32")]
+fn import_profile(_app: &mut AulosApp, cx: &mut Context<AulosApp>) {
+    cx.spawn(async move |this, cx| {
+        let picked = aulos_core::web_fs::pick_files(".txt", headphones::IMPORT_LIMIT).await;
+        let result = match picked {
+            Ok(picked) => match picked.files.first() {
+                Some((name, bytes)) => headphones::import(name, &String::from_utf8_lossy(bytes)),
+                None if picked.too_large > 0 => Err("the file is too large".to_owned()),
+                None => return,
+            },
+            Err(reason) => Err(reason),
         };
-        return sec.child(
-            div().flex().flex_row().child(
-                Pill::new("autoeq-load", label, PillKind::Secondary)
-                    .icon(Icon::DownloadSimple)
+        this.update(cx, |app, cx| imported(app, result, cx)).ok();
+    })
+    .detach();
+}
+
+/// Headphone correction: the profile in use, the search in the OPRA database and the file import.
+fn headphone_picker(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
+    let pal = env.pal;
+    let mut sec = div()
+        .flex()
+        .flex_col()
+        .mt(dp(14.0))
+        .child(
+            div()
+                .text_size(dp(13.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(pal.text)
+                .child(aulos_core::fl!("settings-headphones-title")),
+        )
+        .child(note(env, aulos_core::fl!("settings-headphones-desc")).text_color(pal.text_2));
+
+    if let Some(profile) = &app.session.config.config.headphone_profile {
+        sec = sec.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(dp(12.0))
+                .mt(dp(8.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(dp(13.0))
+                                .text_color(pal.text)
+                                .child(profile.name.clone()),
+                        )
+                        .child(note(env, profile_credit(profile)).truncate()),
+                )
+                .child(
+                    Pill::new(
+                        "headphones-remove",
+                        aulos_core::fl!("remove"),
+                        PillKind::Secondary,
+                    )
+                    .icon(Icon::Trash)
                     .height(28.0)
-                    .enabled(!loading)
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        let effect = app.session.fetch_autoeq_index();
-                        app.run(effect, cx);
-                    })),
+                    .on_click(cx.listener(|app, _, _, cx| set_headphone_profile(app, None, cx))),
+                ),
+        );
+    }
+
+    let loading = app.session.equalizer.headphone_profiles_loading;
+    let profiles = Arc::clone(&app.session.equalizer.headphone_profiles);
+    let mut tools = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(dp(8.0))
+        .mt(dp(8.0));
+    if profiles.is_empty() {
+        let label = if loading {
+            aulos_core::fl!("settings-headphones-loading-list")
+        } else {
+            aulos_core::fl!("settings-headphones-load-list")
+        };
+        tools = tools.child(
+            Pill::new("headphones-load", label, PillKind::Secondary)
+                .icon(Icon::DownloadSimple)
+                .height(28.0)
+                .enabled(!loading)
+                .on_click(cx.listener(|app, _, _, cx| {
+                    let effect = app.session.load_headphone_profiles();
+                    app.run(effect, cx);
+                })),
+        );
+    } else {
+        tools = tools.child(
+            div().w(dp(260.0)).child(
+                TextField::new(&env.f.eq_search)
+                    .placeholder(aulos_core::fl!("settings-headphones-search-hint")),
             ),
         );
     }
-    let search = env.f.eq_search.text(cx);
-    let total = app.session.equalizer.autoeq_profiles.len();
-    let st = &mut app.views.settings;
-    let stale = !matches!(&st.eq_results, Some((q, n, _)) if *q == search && *n == total);
-    if stale {
-        let found =
-            autoeq::search_profiles(&app.session.equalizer.autoeq_profiles, &search).map(|r| {
-                r.iter()
-                    .take(9)
-                    .map(|p| (p.name.clone(), p.source.clone(), p.path.clone()))
-                    .collect()
-            });
-        st.eq_results = Some((search, total, found));
-    }
     sec = sec.child(
-        div().w(dp(260.0)).child(
-            TextField::new(&env.f.eq_search)
-                .placeholder(aulos_core::fl!("settings-autoeq-search-hint")),
+        tools.child(
+            Pill::new(
+                "headphones-import",
+                aulos_core::fl!("settings-data-import"),
+                PillKind::Secondary,
+            )
+            .icon(Icon::FolderOpen)
+            .height(28.0)
+            .on_click(cx.listener(|app, _, _, cx| import_profile(app, cx))),
         ),
     );
-    let results = st.eq_results.as_ref().and_then(|(_, _, r)| r.clone());
-    if let Some(results) = results {
+
+    let search = env.f.eq_search.text(cx);
+    let total = profiles.len();
+    let st = &mut app.views.settings;
+    if !matches!(&st.eq_results, Some((q, n, _)) if *q == search && *n == total) {
+        // One more than is listed, to know whether to ask for a longer query.
+        let found = headphones::search(&profiles, &search, MAX_HEADPHONE_RESULTS + 1);
+        st.eq_results = Some((search, total, found));
+    }
+    let results = st.eq_results.as_ref().and_then(|(_, _, r)| r.as_ref());
+    if let Some(results) = results.filter(|_| total > 0) {
         let mut list = div().flex().flex_col().mt(dp(6.0));
         if results.is_empty() {
-            list = list.child(note(env, aulos_core::fl!("settings-autoeq-no-match")));
+            list = list.child(note(env, aulos_core::fl!("settings-headphones-no-match")));
         }
-        for (i, (name, source, path)) in results.iter().take(8).enumerate() {
-            let path = path.clone();
+        for &index in results.iter().take(MAX_HEADPHONE_RESULTS) {
+            let profile = &profiles[index];
+            let all = Arc::clone(&profiles);
             list = list.child(
                 div()
-                    .id(ElementId::from(("autoeq-result", i)))
+                    .id(ElementId::from(("headphones-result", index)))
                     .flex()
                     .flex_row()
                     .items_center()
@@ -593,31 +730,50 @@ fn autoeq_picker(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> D
                             .truncate()
                             .text_size(dp(13.0))
                             .text_color(pal.text_1)
-                            .child(name.clone()),
+                            .child(profile.name.clone()),
                     )
                     .child(
                         div()
                             .flex_none()
-                            .max_w(dp(150.0))
+                            .max_w(dp(if env.compact { 130.0 } else { 260.0 }))
                             .truncate()
                             .text_size(dp(12.0))
-                            .text_color(pal.text_3)
-                            .child(source.clone()),
+                            .text_color(pal.text_2)
+                            .child(profile_credit(profile)),
                     )
                     .on_click(cx.listener(move |app, _, _, cx| {
-                        let effect = app.session.fetch_autoeq_profile(path.clone());
-                        app.run(effect, cx);
-                        app.session.config.save();
-                        app.toast(aulos_core::fl!("settings-autoeq-applying"), cx);
+                        set_headphone_profile(app, Some(all[index].clone()), cx);
                     })),
             );
         }
-        if results.len() > 8 {
-            list = list.child(note(env, aulos_core::fl!("settings-autoeq-keep-typing")));
+        if results.len() > MAX_HEADPHONE_RESULTS {
+            list = list.child(note(
+                env,
+                aulos_core::fl!("settings-headphones-keep-typing"),
+            ));
         }
         sec = sec.child(list);
     }
-    sec
+
+    sec.child(
+        div()
+            .id("headphones-opra")
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(dp(10.0))
+            .mt(dp(10.0))
+            .cursor_pointer()
+            .on_click(cx.listener(|app, _, _, cx| {
+                super::misc::open_page(app, headphones::opra::HOME_URL, cx);
+            }))
+            .child(img(opra_logo(pal.dark)).flex_none().w(dp(46.0)).h(dp(18.0)))
+            .child(
+                note(env, aulos_core::fl!("settings-headphones-opra"))
+                    .flex_1()
+                    .min_w_0(),
+            ),
+    )
 }
 
 #[cfg(test)]

@@ -140,8 +140,8 @@ fn session_with(config_path: Option<PathBuf>, config: Config) -> Session {
             all_presets: Vec::new(),
             active_preset_name: None,
             dirty: false,
-            autoeq_profiles: Vec::new(),
-            autoeq_loading: false,
+            headphone_profiles: Default::default(),
+            headphone_profiles_loading: false,
         },
         artist_info: ArtistInfoState {
             store: Arc::new(ArtistInfoStore::open(&scratch)),
