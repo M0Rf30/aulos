@@ -76,7 +76,7 @@ workspace-default-features = "allow"
 external-default-features = "allow"
 allow = []
 # One D-Bus stack: zbus 6. keepawake asks for zbus 5 on Linux only, where we do not use it.
-deny = [{ crate = "zbus", version = "<6", wrappers = ["keepawake"] }]
+deny = [{ crate = "zbus:<6", wrappers = ["keepawake"] }]
 skip = []
 skip-tree = []
 
