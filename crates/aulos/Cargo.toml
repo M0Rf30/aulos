@@ -26,7 +26,7 @@ tracing.workspace = true
 # gpui-ce comes from the M0Rf30/gpui-ce fork (branch `aulos-2026-12-zbus6`): upstream's
 # unreleased 0.4 plus wgpu 31, the Android `gpui_ce_mobile` crate, window insets and the window
 # visibility API of 0.3.0. Every gpui dependency must name the same rev.
-lactea = "0.3.7"
+lactea = "0.3.8"
 wgpu = { version = "31", default-features = false }
 
 # The gpui-ce build: desktop (Linux, FreeBSD, macOS, Windows) and the browser.

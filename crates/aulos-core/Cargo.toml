@@ -132,7 +132,7 @@ reqwest = { workspace = true, features = ["blocking", "rustls"] }
 # The headphone profile database is downloaded compressed.
 flate2 = "1"
 # Downloadable preset packs (`visualizer::packs`); the browser has no files to unpack into.
-lactea-host = { version = "0.3.7", features = ["packs"], optional = true }
+lactea-host = { version = "0.3.8", features = ["packs"], optional = true }
 i18n-embed = { workspace = true, features = ["desktop-requester"] }
 
 # Android: reqwest's default rustls verifier (rustls-platform-verifier) needs a

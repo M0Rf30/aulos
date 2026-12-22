@@ -1268,7 +1268,7 @@ checksum = "af491d569909a7e4dee0ad7db7f5341fef5c614d5b8ec8cf765732aba3cff681"
 dependencies = [
  "serde",
  "termcolor",
- "unicode-width 0.2.3",
+ "unicode-width 0.1.14",
 ]
 
 [[package]]
@@ -2097,7 +2097,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2763,7 +2763,7 @@ dependencies = [
  "log",
  "presser",
  "thiserror 2.0.21",
- "windows 0.62.2",
+ "windows 0.61.3",
 ]
 
 [[package]]
@@ -3577,7 +3577,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.62.2",
+ "windows-core 0.61.2",
 ]
 
 [[package]]
@@ -4180,9 +4180,9 @@ dependencies = [
 
 [[package]]
 name = "lactea"
-version = "0.3.7"
+version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9c2246ce2710562373b07b88381a05e06ec99f460853c92ff641d1e79fa9c467"
+checksum = "23e2c3bb06d4b302999ac9fa2a7fc2c932a0f8ad278d6c8ecd1d327eaa943249"
 dependencies = [
  "gif",
  "lactea-abi",
@@ -4198,45 +4198,46 @@ dependencies = [
 
 [[package]]
 name = "lactea-abi"
-version = "0.3.7"
+version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "07dac5da4110b2e7ab853b8b9b3398650c9dafeaffd4c2df36548e139c90dea9"
+checksum = "25008328e4fa2254b48659676c486c7606812c1810dde442b25360d22438268a"
 dependencies = [
  "bytemuck",
 ]
 
 [[package]]
 name = "lactea-audio"
-version = "0.3.7"
+version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "452c3c095ae41ed06e9b66059a9f54c2d3b13d55b7baf05a99222264c60e63dc"
+checksum = "7504b0b7a39864e924a758719d69587472261079ac7e1afa9738ff0b6878a696"
 
 [[package]]
 name = "lactea-eel"
-version = "0.3.7"
+version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "19fee881b2d759bd1de70f5b4ba959535088cb2fd59ff8c94e97067063aa70af"
+checksum = "c07c5cb89bbcd2c9c54181e4973fd72e96e736c5fc648a9e5f0ee6721f6f053b"
 
 [[package]]
 name = "lactea-hlsl"
-version = "0.3.7"
+version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ab77a157d1e67557513fb761e80ab02a492bacd74002a2cda9c4715f46fcbed"
+checksum = "91d1772391db0e5ec0907b17621dbc7f47f94a06dc1f123fd0e6888677fb3073"
 dependencies = [
  "lactea-abi",
 ]
 
 [[package]]
 name = "lactea-host"
-version = "0.3.7"
+version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "93b42efe3fc61aaed399ce44e916ebe3df543f117a0b6df464914d272e5fc455"
+checksum = "27df2f3a74c914ba13d4dddfa1e1b8b83003ed5ec4aab99d1fcf53a05204899f"
 dependencies = [
  "ash",
  "flate2",
  "image",
  "lactea",
  "lactea-jpeg",
+ "lactea-preset",
  "log",
  "objc2 0.6.5",
  "objc2-metal 0.3.2",
@@ -4250,21 +4251,21 @@ dependencies = [
 
 [[package]]
 name = "lactea-jpeg"
-version = "0.3.7"
+version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "070b29462ede3c6c4711a221379d40c78562aff54d88ec16282f4c2f6321f9a3"
+checksum = "1ff8fa128eec51c5c3b1006601b3e065ac07a504f9e954fef50ec4eec5dbb87a"
 
 [[package]]
 name = "lactea-preset"
-version = "0.3.7"
+version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a3aeebaf67fa37f859d9d8f092b2594b763d4c1404cb9eadd7e00817a8832b61"
+checksum = "52ff41a74127dd45e78ec2ab36162796dea25e2fd7e5aa57cf8bccd29311a2e1"
 
 [[package]]
 name = "lactea-render"
-version = "0.3.7"
+version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5f63ef0aed00d01a19fd6608071ecf86461847b08c08b9a4ceb4ec4f40c8b4b6"
+checksum = "f264a45ef68b232c2ba1222cd74f154464df716a2d0f562b27da1c5d0e84ab25"
 dependencies = [
  "bytemuck",
  "lactea-abi",
@@ -6356,7 +6357,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6917,7 +6918,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6974,7 +6975,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -8595,7 +8596,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -9925,7 +9926,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
