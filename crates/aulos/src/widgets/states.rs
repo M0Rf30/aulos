@@ -120,6 +120,8 @@ impl ActionsRow for gpui::Div {
             div()
                 .flex()
                 .flex_row()
+                .flex_wrap()
+                .justify_center()
                 .gap(dp(8.0))
                 .mt(dp(10.0))
                 .children(actions),

@@ -1313,7 +1313,7 @@ fn hero(
     let block = div()
         .flex_1()
         .min_w_0()
-        .h(dp(size))
+        .min_h(dp(size))
         .flex()
         .flex_col()
         .justify_end()
@@ -1340,6 +1340,7 @@ fn hero(
     let top = div()
         .flex()
         .flex_row()
+        .items_start()
         .gap(dp(if compact { 14.0 } else { 24.0 }))
         .child(art)
         .child(block);

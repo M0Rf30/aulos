@@ -315,7 +315,7 @@ impl State {
 
 /// Width of the section list in dp.
 fn nav_width(app: &AulosApp) -> f32 {
-    if app.narrow() { 190.0 } else { 220.0 }
+    if app.narrow() { 220.0 } else { 236.0 }
 }
 
 /// Creates the fields and wires the sliders and the fields that persist while typing.

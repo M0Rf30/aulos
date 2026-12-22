@@ -546,7 +546,7 @@ pub fn equalizer(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> D
             .gap(dp(8.0))
             .mt(dp(8.0))
             .child(
-                div().w(dp(220.0)).child(
+                div().w(dp(280.0)).child(
                     TextField::new(&env.f.eq_name)
                         .placeholder(aulos_core::fl!("settings-eq-name-hint")),
                 ),

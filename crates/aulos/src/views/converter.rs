@@ -1032,10 +1032,10 @@ fn queue(app: &AulosApp, env: &Env) -> Div {
                 .child(aulos_core::fl!("converter-queue-title")),
         )
         .child(
+            // The buttons go on another line rather than cut it.
             div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
+                .flex_none()
+                .mr_auto()
                 .text_size(dp(13.0))
                 .text_color(pal.text_2)
                 .child(summary),
@@ -1091,28 +1091,37 @@ fn queue(app: &AulosApp, env: &Env) -> Div {
             head = head.child(pause_pill(env, paused));
         }
     } else {
+        // The pair moves to another line together.
         head = head.child(
-            Pill::new(
-                "converter-add",
-                aulos_core::fl!("convert-add-files"),
-                PillKind::Secondary,
-            )
-            .icon(Icon::Plus)
-            .height(28.0)
-            .on_click(env.click(Intent::AddFiles)),
-        );
-        if !IN_BROWSER {
-            head = head.child(
-                Pill::new(
-                    "converter-add-folder",
-                    aulos_core::fl!("convert-add-folder"),
-                    PillKind::Secondary,
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .max_w_full()
+                .gap(dp(8.0))
+                .child(
+                    Pill::new(
+                        "converter-add",
+                        aulos_core::fl!("convert-add-files"),
+                        PillKind::Secondary,
+                    )
+                    .icon(Icon::Plus)
+                    .height(28.0)
+                    .on_click(env.click(Intent::AddFiles)),
                 )
-                .icon(Icon::FolderOpen)
-                .height(28.0)
-                .on_click(env.click(Intent::AddFolder)),
-            );
-        }
+                .when(!IN_BROWSER, |d| {
+                    d.child(
+                        Pill::new(
+                            "converter-add-folder",
+                            aulos_core::fl!("convert-add-folder"),
+                            PillKind::Secondary,
+                        )
+                        .icon(Icon::FolderOpen)
+                        .height(28.0)
+                        .on_click(env.click(Intent::AddFolder)),
+                    )
+                }),
+        );
     }
 
     let mut col = div()
@@ -2469,13 +2478,12 @@ fn output_card(app: &AulosApp, env: &Env, fields: &Fields, full: bool) -> Div {
         .flex_row()
         .items_center()
         .gap(dp(10.0))
-        .h(dp(34.0))
+        .min_h(dp(34.0))
         .flex_none()
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .truncate()
                 .text_size(dp(12.0))
                 .text_color(pal.text_2)
                 .child(summary),

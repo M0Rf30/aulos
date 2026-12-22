@@ -297,14 +297,23 @@ pub fn view(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
         .gap(dp(10.0))
         .child(add_button);
     if paths {
-        add_row = add_row
-            .child(
-                div().w(dp(240.0)).child(
-                    TextField::new(&env.f.path)
-                        .placeholder(aulos_core::fl!("settings-folder-path-hint")),
-                ),
-            )
-            .child(add_path);
+        add_row = add_row.child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_1()
+                .flex_basis(dp(260.0))
+                .max_w(dp(380.0))
+                .items_center()
+                .gap(dp(10.0))
+                .child(
+                    div().flex_1().min_w_0().child(
+                        TextField::new(&env.f.path)
+                            .placeholder(aulos_core::fl!("settings-folder-path-hint")),
+                    ),
+                )
+                .child(add_path),
+        );
     }
     sec = sec.child(add_row);
 

@@ -41,13 +41,13 @@ use crate::widgets::{Icon, InputField, Seg, Segmented};
 use ui::{Bar, GAP, Handler, Look, banner, busy_rail, spinner, tool_button, tool_icon};
 
 /// The files table takes this share of the page, within these bounds.
-const FILES_SHARE: f32 = 0.42;
+const FILES_SHARE: f32 = 0.38;
 const FILES_W_MIN: f32 = 280.0;
 const FILES_W_MAX: f32 = 620.0;
-const FILES_W_NARROW: f32 = 220.0;
 const SIDE_W: f32 = 280.0;
-/// Below this width the right column's cards move under the field table.
-const NARROW_BELOW: f32 = 940.0;
+/// The least the centre column works with. When the three columns do not fit, the right one's
+/// cards move under the field table.
+const META_W_MIN: f32 = 520.0;
 const PAD: f32 = 16.0;
 
 /// One row of the files list.
@@ -431,11 +431,15 @@ fn body(
             .into_any_element();
     }
 
-    let narrow = content_w < NARROW_BELOW;
+    // What the files table can have beside the other two columns.
+    let files_room = content_w - SIDE_W - META_W_MIN - 2.0 * GAP;
+    let narrow = files_room < FILES_W_MIN;
     let files_w = if narrow {
-        FILES_W_NARROW
+        (content_w * 0.36).clamp(220.0, 340.0)
     } else {
-        (content_w * FILES_SHARE).clamp(FILES_W_MIN, FILES_W_MAX)
+        (content_w * FILES_SHARE)
+            .min(files_room)
+            .clamp(FILES_W_MIN, FILES_W_MAX)
     };
     let files = files::panel(app, facts.busy, facts.unsaved, files_w, cx);
     if narrow {
@@ -445,7 +449,7 @@ fn body(
             .child(stacked(app, window, facts, rest, cx))
             .into_any_element();
     }
-    let meta_w = (content_w - files_w - SIDE_W - 2.0 * GAP).max(360.0);
+    let meta_w = (content_w - files_w - SIDE_W - 2.0 * GAP).max(META_W_MIN);
     let meta = center(app, window, facts, true, meta_w, cx);
     let side = side::cards(app, window, editable, SIDE_W, cx);
     frame()
@@ -506,7 +510,7 @@ fn center(
         .w(dp(width))
         .gap(dp(GAP))
         .when(pinned, |d| d.h_full())
-        .child(div().flex_none().w_full().child(bar))
+        .child(div().flex_none().flex().w_full().child(bar))
         .child(if pinned {
             div().flex_1().min_h_0().child(content)
         } else {
@@ -568,14 +572,21 @@ fn header(app: &AulosApp, facts: &Facts, cx: &mut Context<AulosApp>) -> Div {
         TaggerMessage::RevertAll
     };
 
-    div()
+    // Undo, redo and save stay together at the right end; the tools wrap in the space left.
+    let tools = div()
         .flex()
         .flex_row()
         .flex_wrap()
+        .map(|d| {
+            if app.compact() {
+                d.w_full()
+            } else {
+                d.flex_1()
+            }
+        })
+        .min_w_0()
         .items_center()
-        .flex_none()
         .gap(dp(8.0))
-        .min_h(dp(32.0))
         .child(
             div()
                 .flex_none()
@@ -640,8 +651,45 @@ fn header(app: &AulosApp, facts: &Facts, cx: &mut Context<AulosApp>) -> Div {
         .when(st.loading() > 0, |d| {
             d.child(spinner("tagger-loading-spin", 15.0, pal.text_2))
         })
-        .children(scan_ui)
-        .child(div().flex_1())
+        .child(tool_button(
+            "tagger-submit",
+            submit_label,
+            Icon::PaperPlaneTilt,
+            Look::Tool,
+            can_submit,
+            submit_tip,
+            &pal,
+            act(cx, TaggerMessage::SubmitAcoustIds),
+        ))
+        .children(scan_ui);
+    let edits = div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .gap(dp(8.0))
+        .when(st.undoable_saves() > 0, |d| {
+            d.child(tool_button(
+                "tagger-undo-save",
+                aulos_core::fl!("tagger-ui-undo-save"),
+                Icon::ArrowCounterClockwise,
+                Look::Ghost,
+                !facts.busy,
+                Some(aulos_core::fl!("tagger-ui-undo-save-hover")),
+                &pal,
+                act(cx, TaggerMessage::UndoSave),
+            ))
+        })
+        .child(tool_button(
+            "tagger-revert",
+            aulos_core::fl!("tagger-revert"),
+            Icon::X,
+            Look::Ghost,
+            !st.is_saving() && facts.unsaved > 0,
+            None,
+            &pal,
+            act(cx, revert_msg),
+        ))
         .child(tool_icon(
             "tagger-undo",
             Icon::ArrowCounterClockwise,
@@ -667,39 +715,17 @@ fn header(app: &AulosApp, facts: &Facts, cx: &mut Context<AulosApp>) -> Div {
             None,
             &pal,
             act(cx, TaggerMessage::Save),
-        ))
-        .child(tool_button(
-            "tagger-submit",
-            submit_label,
-            Icon::PaperPlaneTilt,
-            Look::Tool,
-            can_submit,
-            submit_tip,
-            &pal,
-            act(cx, TaggerMessage::SubmitAcoustIds),
-        ))
-        .when(st.undoable_saves() > 0, |d| {
-            d.child(tool_button(
-                "tagger-undo-save",
-                aulos_core::fl!("tagger-ui-undo-save"),
-                Icon::ArrowCounterClockwise,
-                Look::Ghost,
-                !facts.busy,
-                Some(aulos_core::fl!("tagger-ui-undo-save-hover")),
-                &pal,
-                act(cx, TaggerMessage::UndoSave),
-            ))
-        })
-        .child(tool_button(
-            "tagger-revert",
-            aulos_core::fl!("tagger-revert"),
-            Icon::ArrowCounterClockwise,
-            Look::Ghost,
-            !st.is_saving() && facts.unsaved > 0,
-            None,
-            &pal,
-            act(cx, revert_msg),
-        ))
+        ));
+    div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_start()
+        .gap(dp(8.0))
+        .min_h(dp(32.0))
+        .when(app.compact(), |d| d.flex_wrap())
+        .child(tools)
+        .child(edits)
 }
 
 /// The AcoustID scan progress: label, rail and a cancel control.

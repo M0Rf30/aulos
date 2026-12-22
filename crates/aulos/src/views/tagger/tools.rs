@@ -1185,7 +1185,6 @@ pub(super) fn panel(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .truncate()
                         .text_size(dp(12.0))
                         .text_color(tone_color(&pal, tone))
                         .child(summary),

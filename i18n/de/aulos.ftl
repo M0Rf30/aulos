@@ -22,7 +22,7 @@ save = Speichern
 remove = Entfernen
 connected = Verbunden
 connection-failed = Verbindung fehlgeschlagen
-playlists = Wiedergabelisten
+playlists = Playlists
 genres = Genres
 delete-playlist = Löschen
 rename-playlist = Umbenennen
@@ -105,7 +105,7 @@ split-artist-tags-description = Tags wie „Artist A feat. B“ in einzelne Kün
 artist-tag-delimiters = Trennzeichen
 artist-tag-delimiters-description = Trennzeichen zum Aufteilen von Künstler-Tags, das längste wird zuerst versucht. Als mit „ | “ getrennte Liste bearbeiten.
 
-new-smart-playlist = Neue intelligente Wiedergabeliste
+new-smart-playlist = Neue Smart-Playlist
 add-rule = Regel hinzufügen
 remove-rule-tooltip = Regel entfernen
 smart-playlist-value-placeholder = Wert...
@@ -189,7 +189,7 @@ properties = Eigenschaften
 menu-go-to-album = Zum Album
 menu-go-to-artist = Zum Künstler
 menu-stop-after = Nach dem aktuellen Titel stoppen
-menu-add-to-playlist = Zur Wiedergabeliste hinzufügen
+menu-add-to-playlist = Zur Playlist hinzufügen
 menu-edit-tags = Tags bearbeiten…
 menu-edit-album-tags = Album-Tags bearbeiten…
 menu-lookup-musicbrainz = In MusicBrainz nachschlagen
@@ -344,10 +344,10 @@ home-in-library = In der Mediathek
 settings-search-placeholder = Einstellungen durchsuchen
 
 ## Playlist import / export (M3U)
-settings-playlists = Wiedergabelisten
-settings-playlists-description = Wie Wiedergabelisten in M3U-Dateien exportiert werden.
-m3u-relative-paths = Relative Pfade in exportierten Wiedergabelisten verwenden
-m3u-relative-paths-description = Titelpfade relativ zur Wiedergabelistendatei schreiben, damit sie auch nach dem Verschieben des Ordners funktioniert. Ausschalten, um absolute Pfade zu schreiben.
+settings-playlists = Playlists
+settings-playlists-description = Wie Playlists in M3U-Dateien exportiert werden.
+m3u-relative-paths = Relative Pfade in exportierten Playlists verwenden
+m3u-relative-paths-description = Titelpfade relativ zur Playlist-Datei schreiben, damit sie auch nach dem Verschieben des Ordners funktioniert. Ausschalten, um absolute Pfade zu schreiben.
 
 ## Mini player
 mini-player = Mini-Player
@@ -1473,8 +1473,8 @@ settings-missing-purge = Alle fehlenden entfernen
 settings-missing-purged = Fehlende Titel entfernt: { $count }
 settings-missing-purge-confirm =
     { $count ->
-         [one] 1 fehlender Titel wird endgültig entfernt, samt Favorit, Bewertung, Wiedergaben und Einträgen in Wiedergabelisten. Dies kann nicht rückgängig gemacht werden.
-        *[other] { $count } fehlende Titel werden endgültig entfernt, samt Favoriten, Bewertungen, Wiedergaben und Einträgen in Wiedergabelisten. Dies kann nicht rückgängig gemacht werden.
+         [one] 1 fehlender Titel wird endgültig entfernt, samt Favorit, Bewertung, Wiedergaben und Einträgen in Playlists. Dies kann nicht rückgängig gemacht werden.
+        *[other] { $count } fehlende Titel werden endgültig entfernt, samt Favoriten, Bewertungen, Wiedergaben und Einträgen in Playlists. Dies kann nicht rückgängig gemacht werden.
     }
 settings-data-title = Deine Daten
 settings-data-note = Favoriten, Bewertungen, Wiedergaben und Playlists liegen in der Bibliotheksdatenbank.
