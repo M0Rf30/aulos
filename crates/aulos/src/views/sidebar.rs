@@ -375,12 +375,10 @@ fn wide_body(app: &AulosApp, pal: &Palette, cx: &mut Context<AulosApp>) -> AnyEl
         .flex_col()
         .flex_none()
         .gap(dp(1.0))
-        .when(crate::host::FILE_TOOLS, |d| {
+        .when(crate::host::TAG_EDITOR, |d| {
             d.child(tool(Route::Tagger, false, cx))
         })
-        .when(converter && crate::host::FILE_TOOLS, |d| {
-            d.child(tool(Route::Converter, true, cx))
-        })
+        .when(converter, |d| d.child(tool(Route::Converter, true, cx)))
         .child(div().h(dp(8.0)))
         .child(rule(&pal).mx(dp(4.0)))
         .child(div().h(dp(8.0)))
@@ -501,12 +499,15 @@ fn rail_body(app: &AulosApp, pal: &Palette, cx: &mut Context<AulosApp>) -> AnyEl
         nav = nav.child(rail_row(app, route, cx));
     }
 
-    if crate::host::FILE_TOOLS {
+    let converter = app.session.config.config.experimental_converter;
+    if crate::host::TAG_EDITOR || converter {
         nav = nav.child(rule(&pal).w(dp(24.0)).my(dp(8.0)));
+    }
+    if crate::host::TAG_EDITOR {
         nav = nav.child(rail_row(app, Route::Tagger, cx));
-        if app.session.config.config.experimental_converter {
-            nav = nav.child(rail_row(app, Route::Converter, cx));
-        }
+    }
+    if converter {
+        nav = nav.child(rail_row(app, Route::Converter, cx));
     }
 
     let ok = app.session.providers.active_index.is_some();

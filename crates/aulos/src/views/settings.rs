@@ -92,7 +92,7 @@ impl Sec {
     /// Sections about files on disk or the desktop are left out in a browser.
     fn shown(self) -> bool {
         match self {
-            Sec::Tagger | Sec::Experimental => crate::host::FILE_TOOLS,
+            Sec::Tagger => crate::host::TAG_EDITOR,
             Sec::Desktop => cfg!(not(target_arch = "wasm32")),
             _ => true,
         }
@@ -823,9 +823,7 @@ fn group_heading(sec: Sec) -> Option<String> {
         Sec::Playback => aulos_core::fl!("settings-playback"),
         Sec::Online => aulos_core::fl!("settings-sec-online"),
         Sec::Appearance => aulos_core::fl!("settings-appearance"),
-        // The "About" group starts where Experimental is, or would be.
-        Sec::Experimental if crate::host::FILE_TOOLS => aulos_core::fl!("settings-about"),
-        Sec::About if !crate::host::FILE_TOOLS => aulos_core::fl!("settings-about"),
+        Sec::Experimental => aulos_core::fl!("settings-about"),
         _ => return None,
     })
 }

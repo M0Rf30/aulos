@@ -131,7 +131,12 @@ impl AulosApp {
             && !self.compact()
             && !matches!(
                 self.route,
-                Route::Albums | Route::Artists | Route::Genres | Route::Songs | Route::Search
+                Route::Albums
+                    | Route::Artists
+                    | Route::Genres
+                    | Route::Songs
+                    | Route::Playlists
+                    | Route::Search
             )
         {
             self.navigate(Route::Songs, cx);

@@ -17,9 +17,9 @@ use crate::app::{AulosApp, Incoming};
 use crate::route::Route;
 use crate::tray::{self, TrayCommand, TrayEvent, TrayIcon};
 
-/// Whether the Tag editor and the Converter exist: they work on files a browser cannot reach.
-/// Every entry to them is hidden when not.
-pub const FILE_TOOLS: bool = cfg!(not(target_arch = "wasm32"));
+/// Whether the Tag editor exists: it writes to files a browser cannot reach. Every entry to it is
+/// hidden when not. (The Converter has its own way to files there.)
+pub const TAG_EDITOR: bool = cfg!(not(target_arch = "wasm32"));
 
 /// Smallest window restored from the settings (the window's own minimum size).
 #[cfg_attr(any(target_arch = "wasm32", target_os = "android"), allow(dead_code))] // the OS sizes it

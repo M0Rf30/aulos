@@ -387,8 +387,7 @@ pub fn tracks_menu(app: &AulosApp, tracks: Arc<Vec<Arc<Track>>>) -> Menu {
 
 /// Whether the converter is on and any of `tracks` is a local file it can take.
 fn converter_accepts(app: &AulosApp, tracks: &[Arc<Track>]) -> bool {
-    crate::host::FILE_TOOLS
-        && app.session.config.config.experimental_converter
+    app.session.config.config.experimental_converter
         && tracks.iter().any(|t| &*t.provider_id == "local")
 }
 

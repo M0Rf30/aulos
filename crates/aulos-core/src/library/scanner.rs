@@ -155,7 +155,6 @@ impl LibraryScanner {
         progress: &ScanProgress,
         probe: &(dyn Fn(&Path) -> Result<Track, String> + Sync),
     ) -> Result<ScanReport, String> {
-        let previous = progress.last_report();
         progress.reset();
         let mut report = ScanReport::default();
         let known = db.known_files()?;
@@ -253,11 +252,12 @@ impl LibraryScanner {
         // Phase 2: retire what is gone before reading what arrived, so a
         // moved file finds the entry it takes over.
         let mut marked: HashMap<i64, usize> = HashMap::new();
-        let mut distrusted: HashSet<usize> = HashSet::new();
+        // Per folder that is not believed: the sizes of the files not found.
+        let mut distrusted: HashMap<usize, HashSet<i64>> = HashMap::new();
         for (index, unread) in &retiring {
             let index = *index;
             let root = &mut report.roots[index];
-            let live: Vec<i64> = known
+            let live: Vec<(i64, i64)> = known
                 .iter()
                 .filter(|(path, k)| {
                     let path = Path::new(path.as_str());
@@ -265,20 +265,17 @@ impl LibraryScanner {
                         && path.starts_with(&root.path)
                         && !unread.iter().any(|skipped| path.starts_with(skipped))
                 })
-                .map(|(_, k)| k.id)
+                .map(|(_, k)| (k.id, k.size))
                 .collect();
             let gone: Vec<i64> = live
                 .iter()
-                .copied()
+                .map(|&(id, _)| id)
                 .filter(|id| !seen.contains(id))
                 .collect();
             if gone.is_empty() {
                 continue;
             }
-            let confirmed = previous
-                .as_ref()
-                .and_then(|p| p.root(&root.path))
-                .is_some_and(|p| matches!(p.status, RootStatus::MostlyGone { .. }));
+            let confirmed = db.awaits_confirmation(&root.path)?;
             if live.len() >= MASS_GONE_MIN_TRACKS
                 && gone.len() as f64 > live.len() as f64 * MASS_GONE_SHARE
                 && !confirmed
@@ -293,11 +290,18 @@ impl LibraryScanner {
                     gone: gone.len(),
                     known: live.len(),
                 };
-                distrusted.insert(index);
+                let sizes = live.iter().filter(|(id, _)| !seen.contains(id));
+                distrusted.insert(index, sizes.map(|&(_, size)| size).collect());
                 continue;
             }
             root.missing = db.mark_missing(&gone)?;
             marked.extend(gone.iter().map(|&id| (id, index)));
+        }
+        // Stored, so the next scan confirms even after a restart; any other
+        // outcome for the folder starts over.
+        for root in &report.roots {
+            let waiting = matches!(root.status, RootStatus::MostlyGone { .. });
+            db.set_awaits_confirmation(&root.path, waiting)?;
         }
         for &(_, index) in &revive {
             report.roots[index].revived += 1;
@@ -305,14 +309,18 @@ impl LibraryScanner {
         db.revive(&revive.iter().map(|&(id, _)| id).collect::<Vec<_>>())?;
         db.backfill_sizes(&backfill)?;
 
-        // New paths in a folder that is not believed wait with it: read now,
-        // they would be second entries, and the confirming scan could no
-        // longer move the old ones (ratings, plays, playlists) over to them.
+        // A new file that may be one of those moved (the size relocation
+        // matches on) waits for the confirming scan: read now, it would be a
+        // second entry, and the old one (ratings, plays, playlists) could no
+        // longer be moved over to it. Everything else is read at once.
         if !distrusted.is_empty() {
             let before = todo.len();
             todo.retain(|pending| {
-                !distrusted.contains(&pending.root)
-                    || known.contains_key(pending.path.to_string_lossy().as_ref())
+                distrusted.get(&pending.root).is_none_or(|sizes| {
+                    // A size of 0 is unknown: it could be any file.
+                    !(sizes.contains(&pending.stamp.size) || sizes.contains(&0))
+                        || known.contains_key(pending.path.to_string_lossy().as_ref())
+                })
             });
             progress.advance_by(before - todo.len());
         }
@@ -1182,11 +1190,17 @@ mod tests {
             fs::rename(root.join(&name), root.join("moved").join(&name)).unwrap();
         }
 
+        write_track(&root.join("new.mp3"), "Brand new song", "B", "Other", 300);
+
+        // Unrelated new music does not wait for the confirmation.
         let first = scan(&db, dirs, &progress);
-        assert_eq!(first.added(), 0);
-        let second = scan(&db, dirs, &progress);
+        assert_eq!(first.added(), 1);
+        // The confirming scan may well be after a restart.
+        let second = scan(&db, dirs, &ScanProgress::default());
         assert_eq!((second.relocated(), second.added()), (20, 0));
-        assert_eq!(ids(&db), before);
+        let after = ids(&db);
+        assert_eq!(after.len(), before.len() + 1);
+        assert!(before.iter().all(|id| after.contains(id)));
         fs::remove_dir_all(root).unwrap();
     }
 

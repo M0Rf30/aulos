@@ -204,11 +204,6 @@ impl VisualizerView {
         self.viz.take_stale()
     }
 
-    /// Whether the view or its search field holds the keyboard focus.
-    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
-        self.focus.is_focused(window) || self.field.is_focused(window, cx)
-    }
-
     fn touch(&mut self, cx: &mut Context<Self>) {
         self.last_input = Instant::now();
         cx.notify();
