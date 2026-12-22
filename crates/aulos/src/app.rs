@@ -20,9 +20,9 @@ use aulos_core::task::{Effect, Spawner, TaskHandle};
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{
-    App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    MouseButton, NavigationDirection, ParentElement, RenderImage, Styled, Subscription, Task,
-    Window,
+    App, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton,
+    NavigationDirection, ParentElement, RenderImage, Styled, Subscription, Task, Window,
+    context::AppContextEntity as _,
 };
 
 use crate::art::is_dark;
@@ -150,7 +150,7 @@ impl AulosApp {
         let config = &session.config.config;
         let pal = Palette::new(is_dark(config.theme_mode, window));
         let accent = Accent::from_cover(None, &pal);
-        cx.set_global(Theme { pal, accent });
+        crate::globals::set_global(cx, Theme { pal, accent });
         crate::theme::set_reduce_motion(cx, config.reduce_motion);
         let start_route = Route::startup(
             &config.startup_page,
@@ -750,7 +750,7 @@ fn is_quiet(update: &SessionUpdate) -> bool {
 /// Registers the fonts and key bindings the window needs.
 pub fn setup(cx: &mut App) {
     fonts::install(cx);
-    cx.set_global(crate::system_look::SystemLook::default());
+    crate::globals::set_global(cx, crate::system_look::SystemLook::default());
     bind_input_keys(cx);
     bind_slider_keys(cx);
     shortcuts::bind(cx);

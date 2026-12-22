@@ -88,7 +88,7 @@ pub fn tool_button(
         return base.opacity(0.4);
     }
     base.cursor_pointer()
-        .hover(move |s| s.bg(hover))
+        .hover_style(move |s| s.bg(hover))
         .on_click(on_click)
 }
 
@@ -117,7 +117,7 @@ pub fn tool_icon(
         return base.opacity(0.4);
     }
     base.cursor_pointer()
-        .hover(move |s| s.bg(hover))
+        .hover_style(move |s| s.bg(hover))
         .on_click(on_click)
 }
 
@@ -142,7 +142,7 @@ pub fn link(
         return base;
     }
     base.cursor_pointer()
-        .hover(move |s| s.text_color(hover))
+        .hover_style(move |s| s.text_color(hover))
         .on_click(on_click)
 }
 
@@ -262,7 +262,7 @@ pub fn banner(
                 .text_color(pal.text_15)
                 .underline()
                 .cursor_pointer()
-                .hover({
+                .hover_style({
                     let hover = pal.text;
                     move |s| s.text_color(hover)
                 })
@@ -566,7 +566,7 @@ impl RenderOnce for FieldDropdown {
             return base.opacity(0.4).into_any_element();
         }
         base.cursor_pointer()
-            .hover(move |s| s.border_color(pal.stroke_strong))
+            .hover_style(move |s| s.border_color(pal.stroke_strong))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(move |_, window, cx| {
                 let bounds = probe_click.bounds();

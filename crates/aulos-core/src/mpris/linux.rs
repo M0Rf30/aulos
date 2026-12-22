@@ -5,7 +5,7 @@
 //! `mpris-server` crate) so Aulos responds to desktop media keys and shows up
 //! in the COSMIC/GNOME Shell/KDE media applets.
 //!
-//! API surface verified against `mpris-server` 0.10: `RootInterface` and
+//! API surface verified against `mpris-server` 0.11: `RootInterface` and
 //! `PlayerInterface` are plain `async fn` traits usable from a
 //! `tokio`-backed, multi-threaded executor. `Server::new(bus_name_suffix,
 //! imp)` only requires `T: PlayerInterface` (which itself requires

@@ -122,7 +122,7 @@ pub fn play_disc(
         .rounded(dp(size / 2.0))
         .bg(pal.text.opacity(0.94))
         .cursor_pointer()
-        .hover(move |s| s.bg(pal.text))
+        .hover_style(move |s| s.bg(pal.text))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(on_click)
         .child(icon(Icon::Play, size * 0.42, true, pal.bg));
@@ -132,7 +132,7 @@ pub fn play_disc(
         disc = disc
             .tab_stop(false)
             .invisible()
-            .group_hover(group, |s| s.visible());
+            .group_hover_style(group, |s| s.visible());
     }
     disc
 }
@@ -180,8 +180,8 @@ pub fn more_trigger(
             .bg(gpui::rgba(0x0F0E0D99))
             .tab_stop(false)
             .invisible()
-            .group_hover(group, |s| s.visible())
-            .hover(|s| s.bg(gpui::rgba(0x0F0E0DCC)))
+            .group_hover_style(group, |s| s.visible())
+            .hover_style(|s| s.bg(gpui::rgba(0x0F0E0DCC)))
             .child(dots)
     };
     more.cursor_pointer()
@@ -199,7 +199,7 @@ pub fn cover_scrim(group: &'static str, radius: f32) -> Div {
         .size_full()
         .rounded(dp(radius))
         .invisible()
-        .group_hover(group, |s| s.visible())
+        .group_hover_style(group, |s| s.visible())
         .bg(linear_gradient(
             180.0,
             linear_color_stop(gpui::rgba(0x00000000), 0.45),

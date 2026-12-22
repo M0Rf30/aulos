@@ -114,7 +114,7 @@ pub async fn send(
 mod backend {
     use super::{APP_NAME, escape_markup};
     use std::collections::HashMap;
-    use zbus::zvariant::Value;
+    use zbus::Variant;
 
     const DESKTOP_ENTRY: &str = crate::config::APP_ID;
     /// How long the bubble stays up (ms); the server may override.
@@ -139,14 +139,14 @@ mod backend {
     ) -> zbus::Result<u32> {
         let conn = zbus::Connection::session().await?;
 
-        let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
-        hints.insert("desktop-entry", Value::from(DESKTOP_ENTRY));
+        let mut hints: HashMap<&str, Variant<'_>> = HashMap::new();
+        hints.insert("desktop-entry", Variant::from(DESKTOP_ENTRY));
         // Don't pile into the notification history/tray for every track.
-        hints.insert("transient", Value::from(true));
-        hints.insert("category", Value::from("x-gnome.music"));
+        hints.insert("transient", Variant::from(true));
+        hints.insert("category", Variant::from("x-gnome.music"));
         let image_path = image.map(|p| p.to_string_lossy().into_owned());
         if let Some(path) = image_path.as_deref() {
-            hints.insert("image-path", Value::from(path));
+            hints.insert("image-path", Variant::from(path));
         }
 
         let reply = conn

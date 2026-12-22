@@ -433,7 +433,7 @@ fn table_header(app: &AulosApp, lead: f32, cx: &mut Context<AulosApp>) -> Div {
                 .h_full()
                 .cursor_pointer()
                 .when(right, |d| d.justify_end())
-                .hover(move |s| s.text_color(pal.text))
+                .hover_style(move |s| s.text_color(pal.text))
                 .on_click(cx.listener(move |app, _, _, cx| {
                     toggle_sort(app, col);
                     cx.notify();
@@ -785,7 +785,7 @@ fn file_row(app: &mut AulosApp, id: FileId, cx: &mut Context<AulosApp>) -> AnyEl
         .rounded(dp(5.0))
         .cursor_pointer()
         .when(selected, |d| d.bg(pal.row_sel))
-        .when(!selected, |d| d.hover(move |s| s.bg(pal.hover)))
+        .when(!selected, |d| d.hover_style(move |s| s.bg(pal.hover)))
         .on_click(cx.listener(move |app, ev: &ClickEvent, window, cx| {
             let m = ev.modifiers();
             let anchor = app.views.tagger.anchor;

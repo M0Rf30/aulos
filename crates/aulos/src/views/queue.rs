@@ -240,7 +240,7 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
         .flex()
         .flex_col()
         .size_full()
-        .drag_over::<crate::widgets::TrackDrag>(move |s, _, _, _| s.bg(pal.surface_sel))
+        .on_drag_over::<crate::widgets::TrackDrag>(move |s, _, _, _| s.bg(pal.surface_sel))
         .on_drop(cx.listener(|app, drag: &crate::widgets::TrackDrag, _, cx| {
             menus::drop_on_queue(app, drag, cx);
         }))
@@ -495,7 +495,7 @@ fn up_row(app: &mut AulosApp, abs: usize, cx: &mut Context<AulosApp>) -> AnyElem
         .child(
             div()
                 .when(!touch, |d| {
-                    d.invisible().group_hover("trk", |s| s.visible())
+                    d.invisible().group_hover_style("trk", |s| s.visible())
                 })
                 .child(icon(Icon::X, 13.0, false, pal.text_3)),
         );
@@ -510,7 +510,7 @@ fn up_row(app: &mut AulosApp, abs: usize, cx: &mut Context<AulosApp>) -> AnyElem
         .child(
             div()
                 .when(!touch, |d| {
-                    d.invisible().group_hover("trk", |s| s.visible())
+                    d.invisible().group_hover_style("trk", |s| s.visible())
                 })
                 .child(icon(Icon::DotsSixVertical, 14.0, false, pal.text_3)),
         )

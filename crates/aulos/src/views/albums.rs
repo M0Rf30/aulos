@@ -586,7 +586,7 @@ impl SelectedBg for Stateful<gpui::Div> {
         if on {
             self.bg(pal.row_sel)
         } else {
-            self.hover(move |s| s.bg(pal.hover))
+            self.hover_style(move |s| s.bg(pal.hover))
         }
     }
 }
@@ -934,7 +934,7 @@ fn album_row(
                 .absolute()
                 .size_full()
                 .invisible()
-                .group_hover("arow", |s| s.visible())
+                .group_hover_style("arow", |s| s.visible())
                 .bg(gpui::rgba(0x00000073)),
         )
         .child(
@@ -946,7 +946,7 @@ fn album_row(
                 .items_center()
                 .justify_center()
                 .invisible()
-                .group_hover("arow", |s| s.visible())
+                .group_hover_style("arow", |s| s.visible())
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |app, _, _, cx| app.play_album(&play_key, 0, cx)))
                 .child(icon(Icon::Play, 16.0, true, gpui::rgb(0xFFFFFF))),
@@ -1045,7 +1045,7 @@ fn album_row(
     row = if playing {
         row.bg(accent.row_tint)
     } else {
-        row.hover(move |s| s.bg(pal.hover))
+        row.hover_style(move |s| s.bg(pal.hover))
     };
     row.into_any_element()
 }
@@ -1275,7 +1275,7 @@ fn hero(
         .text_size(dp(if compact { 14.0 } else { 15.0 }))
         .font_weight(FontWeight::MEDIUM)
         .text_color(pal.text_15)
-        .hover(move |s| s.text_color(accent.text))
+        .hover_style(move |s| s.text_color(accent.text))
         .cursor_pointer()
         .child(artist_text)
         .on_click(cx.listener(move |app, _, _, cx| {

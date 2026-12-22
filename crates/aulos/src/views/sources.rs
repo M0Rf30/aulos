@@ -151,7 +151,7 @@ pub fn chip(app: &AulosApp, cx: &mut Context<AulosApp>) -> Option<AnyElement> {
         .px(dp(10.0))
         .rounded(dp(radius::SM))
         .cursor_pointer()
-        .hover(move |s| s.bg(pal.hover))
+        .hover_style(move |s| s.bg(pal.hover))
         .tooltip(tip(tooltip(&active)))
         .child(probe.element())
         .child(icon(

@@ -428,7 +428,7 @@ fn artist_cell(
     let ring = if playing {
         ring
     } else {
-        ring.invisible().group_hover("acell", |s| s.visible())
+        ring.invisible().group_hover_style("acell", |s| s.visible())
     };
     let circle = div()
         .relative()
@@ -643,7 +643,7 @@ fn artist_row(
         .gap(dp(14.0))
         .rounded(dp(radius::SM))
         .cursor_pointer()
-        .hover(move |s| s.bg(pal.hover))
+        .hover_style(move |s| s.bg(pal.hover))
         .on_context_menu(cx.entity(), move |app, _| {
             menus::artist_menu(app, &menu_name)
         })

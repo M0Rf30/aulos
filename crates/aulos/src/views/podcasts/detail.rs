@@ -545,7 +545,7 @@ pub(super) fn episode_row(
         .px(dp(8.0))
         .rounded(dp(8.0))
         .cursor_pointer()
-        .hover(move |s| s.bg(pal.hover))
+        .hover_style(move |s| s.bg(pal.hover))
         .child(play_btn)
         .child(text)
         .children(status)
