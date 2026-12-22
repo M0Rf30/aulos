@@ -223,6 +223,7 @@ fn transport(app: &mut AulosApp, width: f32, cx: &mut Context<AulosApp>) -> AnyE
     let has_track = playback.current_track.is_some();
     let config = &app.session.config.config;
     let (shuffle, repeat) = (config.shuffle, config.repeat_mode);
+    let stop_after = app.session.stop_after_armed();
 
     let ghost = |id: &'static str, glyph: Icon, color, glyph_size: f32| {
         IconButton::new(id, glyph, color, pal.hover).size(30.0, glyph_size)
@@ -272,12 +273,21 @@ fn transport(app: &mut AulosApp, width: f32, cx: &mut Context<AulosApp>) -> AnyE
             .on_click(cx.listener(|app, _, _, cx| app.toggle_play(cx))),
         );
     if !narrow {
+        let stop = ghost("stop", Icon::Stop, pal.text_2, 15.0)
+            .filled()
+            .disabled(!has_track)
+            .when(stop_after, |b| b.dot(accent.text))
+            .tip(aulos_core::fl!("nowbar-stop"))
+            .on_click(cx.listener(|app, _, _, cx| app.stop(cx)));
         buttons = buttons.child(
-            ghost("stop", Icon::Stop, pal.text_2, 15.0)
-                .filled()
-                .disabled(!has_track)
-                .tip(aulos_core::fl!("nowbar-stop"))
-                .on_click(cx.listener(|app, _, _, cx| app.stop(cx))),
+            div()
+                .flex_none()
+                .when(has_track, |d| {
+                    d.on_context_menu(cx.entity(), |app, _| {
+                        menus::stop_menu(app.session.stop_after_armed())
+                    })
+                })
+                .child(stop),
         );
     }
     buttons = buttons
