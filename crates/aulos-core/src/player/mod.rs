@@ -211,6 +211,9 @@ pub struct Player {
     /// and the next play starts the track at this position. Any explicit
     /// start or stop of a track clears it.
     parked: Option<Duration>,
+    /// [`Self::parked`] as it was before the last queue removal, for
+    /// [`Self::queue_undo`].
+    parked_before_removal: Option<Duration>,
 }
 
 impl Player {
@@ -233,6 +236,7 @@ impl Player {
             gapless: true,
             crossfade_secs: 0.0,
             parked: None,
+            parked_before_removal: None,
         })
     }
 
@@ -578,6 +582,7 @@ impl Player {
     /// currently-playing entry, plays whatever slid into its place, or
     /// stops if the queue is now empty.
     pub fn queue_remove(&mut self, play_idx: usize) -> Result<QueueEditOutcome, String> {
+        self.parked_before_removal = self.parked;
         let Some(outcome) = self.queue.remove(play_idx) else {
             return Ok(QueueEditOutcome::Unchanged);
         };
@@ -623,6 +628,35 @@ impl Player {
         self.invalidate_pre_queue();
     }
 
+    /// Whether [`Self::queue_undo`] has something to put back.
+    pub fn can_undo_queue(&self) -> bool {
+        self.queue.can_undo_removal()
+    }
+
+    /// Puts back what the last removal or clear took out (see
+    /// [`queue::PlayQueue::undo_removal`]); nothing starts or stops. `None`
+    /// when there was nothing to put back. A stopped queue that lost its
+    /// current entry gets it back as the current one, at its resume point:
+    /// that track is returned.
+    pub fn queue_undo(&mut self) -> Option<Option<Track>> {
+        let former = self.queue.undo_removal()?;
+        if self.state() == PlaybackState::Stopped
+            && let Some(index) = former
+        {
+            self.queue.jump(index);
+            self.parked = self.parked_before_removal;
+            return Some(self.queue.current().cloned());
+        }
+        self.refresh_pre_queue_if_playing();
+        Some(None)
+    }
+
+    /// Drops the pending undo: the queue was changed by something else than
+    /// the user's removal.
+    pub fn forget_queue_undo(&mut self) {
+        self.queue.forget_removal();
+    }
+
     /// Jump to and play the entry at play-order index `play_idx`.
     pub fn jump_to(&mut self, play_idx: usize) -> Result<Option<Track>, String> {
         if !self.queue.jump(play_idx) {
@@ -664,7 +698,12 @@ impl Player {
     /// Replaces queued tracks by the fresh copy `lookup` finds for them
     /// (`None`: keep); see [`queue::PlayQueue::refresh_tracks`].
     pub fn refresh_queue(&mut self, lookup: impl FnMut(&Track) -> Option<Arc<Track>>) {
+        let next = self.queue.peek_next_auto().map(|t| t.path.clone());
         self.queue.refresh_tracks(lookup);
+        // A renamed next track: the look-ahead still names the old file.
+        if self.queue.peek_next_auto().map(|t| &t.path) != next.as_ref() {
+            self.refresh_pre_queue_if_playing();
+        }
     }
 
     /// Current position in PLAY order.

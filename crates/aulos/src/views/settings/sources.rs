@@ -1,7 +1,8 @@
 //! The Sources section: the MPD and Subsonic server cards and their editor.
 
 use gpui::{
-    ColorExt as _, Context, Div, FontWeight, IntoElement, ParentElement, Rgba, Styled, div, px,
+    ColorExt as _, Context, Div, FontWeight, IntoElement, ParentElement, Rgba, Styled, Window, div,
+    px,
 };
 
 use super::controls::{Env, SelectBox, card, field, heading, note, section};
@@ -73,17 +74,47 @@ fn valid(app: &AulosApp, at: CardRef) -> bool {
 /// Opens the editor of card `at` (loading its fields), or closes it if it is the open one.
 pub fn toggle_editor(app: &mut AulosApp, at: CardRef, cx: &mut Context<AulosApp>) {
     if app.views.settings.edit == Some(at) {
-        app.views.settings.edit = None;
-        app.views.settings.edit_error = None;
+        discard_editor(app, cx);
         cx.notify();
     } else {
         open_editor(app, at, cx);
     }
 }
 
+/// Closes the open editor without saving: a saved card goes back to what the config holds, a
+/// card never saved is dropped.
+pub fn discard_editor(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
+    let st = &mut app.views.settings;
+    st.edit_error = None;
+    let Some(at) = st.edit.take() else {
+        return;
+    };
+    if !valid(app, at) {
+        return;
+    }
+    if configured(app, at) {
+        reset_editor_fields(app, at, cx);
+    } else {
+        remove_server(app, at, cx);
+    }
+}
+
+/// Whether card `at` is saved in the config.
+fn configured(app: &AulosApp, at: CardRef) -> bool {
+    let cfg = &app.session.config.config;
+    match at.kind {
+        Kind::Mpd => at.index < cfg.mpd_servers.len(),
+        Kind::Subsonic => at.index < cfg.subsonic_servers.len(),
+    }
+}
+
 /// Opens the editor of card `at`, filling the fields from the card.
 pub fn open_editor(app: &mut AulosApp, at: CardRef, cx: &mut Context<AulosApp>) {
     super::ensure_fields(app, cx);
+    // The other editor's unsaved card is the last of its kind, so `at` keeps its index.
+    if app.views.settings.edit != Some(at) {
+        discard_editor(app, cx);
+    }
     if !valid(app, at) {
         return;
     }
@@ -253,22 +284,44 @@ fn reset_editor_fields(app: &mut AulosApp, at: CardRef, cx: &mut Context<AulosAp
     app.run(effect, cx);
 }
 
-fn close_or_remove(app: &mut AulosApp, at: CardRef, remove: bool, cx: &mut Context<AulosApp>) {
-    let cfg = &app.session.config.config;
-    let configured = match at.kind {
-        Kind::Mpd => at.index < cfg.mpd_servers.len(),
-        Kind::Subsonic => at.index < cfg.subsonic_servers.len(),
-    };
-    // Cancelling a saved card only closes the editor; a card never saved is dropped.
-    if remove || !configured {
-        remove_server(app, at, cx);
-    } else {
-        reset_editor_fields(app, at, cx);
+/// The editor's Remove button: a saved server is only removed once confirmed.
+fn ask_remove(app: &mut AulosApp, at: CardRef, window: &mut Window, cx: &mut Context<AulosApp>) {
+    if !configured(app, at) {
+        discard_editor(app, cx);
+        cx.notify();
+        return;
     }
-    let st = &mut app.views.settings;
-    st.edit = None;
-    st.edit_error = None;
-    cx.notify();
+    let p = &app.session.providers;
+    let body = match at.kind {
+        Kind::Mpd => p
+            .mpd_edit_states
+            .get(at.index)
+            .map(|s| aulos_core::fl!("settings-server-remove-confirm", name = s.name.as_str())),
+        Kind::Subsonic => p.subsonic_edit_states.get(at.index).map(|s| {
+            aulos_core::fl!(
+                "settings-server-remove-cached-confirm",
+                name = s.name.as_str()
+            )
+        }),
+    };
+    let Some(body) = body else {
+        return;
+    };
+    app.confirm(
+        aulos_core::fl!("remove"),
+        body,
+        aulos_core::fl!("remove"),
+        true,
+        move |app, _, cx| {
+            remove_server(app, at, cx);
+            let st = &mut app.views.settings;
+            st.edit = None;
+            st.edit_error = None;
+            cx.notify();
+        },
+        window,
+        cx,
+    );
 }
 
 pub fn view(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
@@ -314,6 +367,8 @@ pub fn view(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
             .icon(Icon::Plus)
             .height(28.0)
             .on_click(cx.listener(move |app, _, _, cx| {
+                // Before adding: dropping an unsaved card afterwards would shift the new one.
+                discard_editor(app, cx);
                 let p = &mut app.session.providers;
                 let index = match kind {
                     Kind::Mpd => {
@@ -328,26 +383,27 @@ pub fn view(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
                 open_editor(app, CardRef { kind, index }, cx);
             }))
     };
-    sec = sec.child(
-        div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(dp(8.0))
-            .mt(dp(10.0))
-            .child(add(
-                "add-mpd",
-                aulos_core::fl!("settings-add-mpd"),
-                Kind::Mpd,
-                cx,
-            ))
-            .child(add(
-                "add-subsonic",
-                aulos_core::fl!("settings-add-subsonic"),
-                Kind::Subsonic,
-                cx,
-            )),
-    );
+    let mut adds = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .gap(dp(8.0))
+        .mt(dp(10.0));
+    // A browser cannot open MPD's TCP connection.
+    if cfg!(not(target_arch = "wasm32")) {
+        adds = adds.child(add(
+            "add-mpd",
+            aulos_core::fl!("settings-add-mpd"),
+            Kind::Mpd,
+            cx,
+        ));
+    }
+    sec = sec.child(adds.child(add(
+        "add-subsonic",
+        aulos_core::fl!("settings-add-subsonic"),
+        Kind::Subsonic,
+        cx,
+    )));
 
     if let Some(at) = app.views.settings.edit {
         sec = sec.child(editor(app, env, at, cx).mt(dp(8.0)));
@@ -671,13 +727,16 @@ fn editor(app: &mut AulosApp, env: &Env, at: CardRef, cx: &mut Context<AulosApp>
                 PillKind::Ghost,
             )
             .height(30.0)
-            .on_click(cx.listener(move |app, _, _, cx| close_or_remove(app, at, false, cx))),
+            .on_click(cx.listener(move |app, _, _, cx| {
+                discard_editor(app, cx);
+                cx.notify();
+            })),
         )
         .child(
             Pill::new("editor-remove", aulos_core::fl!("remove"), PillKind::Danger)
                 .icon(Icon::Trash)
                 .height(30.0)
-                .on_click(cx.listener(move |app, _, _, cx| close_or_remove(app, at, true, cx))),
+                .on_click(cx.listener(move |app, _, window, cx| ask_remove(app, at, window, cx))),
         );
     let buttons = if at.kind == Kind::Subsonic {
         buttons.child(

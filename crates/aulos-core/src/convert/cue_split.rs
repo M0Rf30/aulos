@@ -156,6 +156,7 @@ pub(super) fn run(ctx: &Ctx<'_>) -> Result<(), ConvertError> {
             let encoded = encode(
                 ctx,
                 &Unit {
+                    sources: &cue.audio,
                     source: &cue.audio[unit.audio],
                     window: unit.window,
                     facts: unit.facts,

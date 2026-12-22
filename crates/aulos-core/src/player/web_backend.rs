@@ -268,7 +268,7 @@ impl PlaybackBackend for LocalBackend {
             Some(now) if shared.state != PlaybackState::Stopped && !shared.loading => {
                 Duration::from_secs_f64(shared.timeline.position(now))
             }
-            _ => Duration::ZERO,
+            _ => Duration::from_secs_f64(shared.resume_at.max(0.0)),
         }
     }
 
@@ -844,6 +844,10 @@ struct Shared {
     next_epoch: u64,
     /// The current track's bytes are being read.
     loading: bool,
+    /// Seconds into the current track while nothing is scheduled for it:
+    /// where a load starts (a seek made meanwhile), or where a failure
+    /// stopped it.
+    resume_at: f64,
     /// The token `queue_next` was given: the identity of the track queued
     /// behind the current one.
     queued_token: u64,
@@ -855,6 +859,9 @@ struct Shared {
     /// Bumped on pause/resume: a pending suspend checks it is still wanted.
     pause_epoch: u64,
     error: Option<String>,
+    /// Decoding broke off: the failure to report once the audio scheduled
+    /// before it has played out.
+    feed_error: Option<String>,
     /// Planar scratch for building `AudioBuffer`s.
     planar: Vec<f32>,
     /// Decoder trimming of encoder delay and padding for tracks opened next.
@@ -880,10 +887,12 @@ impl Shared {
             generation: 0,
             next_epoch: 0,
             loading: false,
+            resume_at: 0.0,
             queued_token: 0,
             crossed: None,
             pause_epoch: 0,
             error: None,
+            feed_error: None,
             planar: Vec::new(),
             gapless: true,
             #[cfg(feature = "visualizer")]
@@ -974,6 +983,8 @@ impl Shared {
         self.loading = false;
         self.crossed = None;
         self.error = None;
+        self.feed_error = None;
+        self.resume_at = 0.0;
     }
 
     /// `play` after the source was accepted: stops what plays and waits for
@@ -1005,15 +1016,24 @@ impl Shared {
         if generation != self.generation {
             return;
         }
-        self.loading = false;
+        let resume_at = self.resume_at;
         let opened = loaded.and_then(|data| {
             let rate = self.graph.as_ref().map_or(48_000, |g| g.rate);
-            Feeder::open(&data, rate, self.gapless).map(|feeder| (data, feeder))
+            let mut feeder = Feeder::open(&data, rate, self.gapless)?;
+            let secs = match feeder.duration() {
+                Some(duration) => resume_at.min((duration - 0.05).max(0.0)),
+                None => resume_at,
+            };
+            if secs > 0.0 {
+                feeder.seek(secs)?;
+            }
+            Ok((data, feeder, secs))
         });
         match opened {
-            Ok((data, feeder)) => {
+            Ok((data, feeder, secs)) => {
+                self.loading = false;
                 let now = self.now().unwrap_or(0.0);
-                self.timeline.start(now, LEAD, 0.0, feeder.duration());
+                self.timeline.start(now, LEAD, secs, feeder.duration());
                 self.current = Some(data);
                 self.feeder = Some(feeder);
                 self.fill(BUDGET_URGENT);
@@ -1039,6 +1059,12 @@ impl Shared {
     /// Gives up the current track.
     fn fail(&mut self, message: String) {
         tracing::warn!("playback failed: {message}");
+        // Keep the place reached; a failed load keeps the one asked for.
+        if !self.loading
+            && let Some(now) = self.now()
+        {
+            self.resume_at = self.timeline.position(now);
+        }
         self.retire_chunks(false);
         self.feeder = None;
         self.timeline.clear();
@@ -1069,6 +1095,7 @@ impl Shared {
                 }
             }
             // It was decoding the upcoming track.
+            self.feed_error = None;
             self.feeder = None;
             self.upcoming = None;
         }
@@ -1076,7 +1103,11 @@ impl Shared {
 
     /// Restarts the current track's audio at `secs`.
     fn seek(&mut self, secs: f64) -> Result<(), String> {
-        if self.loading || self.graph.is_none() {
+        if self.loading {
+            self.resume_at = secs;
+            return Ok(());
+        }
+        if self.graph.is_none() {
             return Ok(());
         }
         let Some(current) = self.current.clone() else {
@@ -1094,6 +1125,7 @@ impl Shared {
             self.next = Next::Ready(upcoming);
             self.feeder = None;
         }
+        self.feed_error = None;
         let fade = self.state == PlaybackState::Playing;
         self.retire_chunks(fade);
         let result = match self.feeder.take() {
@@ -1109,6 +1141,7 @@ impl Shared {
             Ok(feeder) => feeder,
             Err(message) => {
                 self.fail(message);
+                self.resume_at = secs;
                 return Ok(());
             }
         };
@@ -1132,6 +1165,7 @@ impl Shared {
     /// about to start.
     fn ended(&self) -> bool {
         self.state == PlaybackState::Playing
+            && self.feed_error.is_none()
             && matches!(self.next, Next::None)
             && self.now().is_some_and(|now| self.timeline.ended(now))
     }
@@ -1140,6 +1174,12 @@ impl Shared {
     /// playable: that is the failure to report (the current track itself
     /// played fine, so it was not one before).
     fn settle_failed_look_ahead(&mut self) {
+        if self.state == PlaybackState::Playing
+            && self.now().is_some_and(|now| self.timeline.ended(now))
+            && let Some(message) = self.feed_error.take()
+        {
+            self.fail(message);
+        }
         if self.state == PlaybackState::Playing
             && matches!(self.next, Next::Failed(_))
             && self.now().is_some_and(|now| self.timeline.ended(now))
@@ -1279,7 +1319,8 @@ impl Shared {
     /// Whether there is audio left to schedule and room for it.
     fn wants_more(&self, now: f64) -> bool {
         let source_left = self.feeder.is_some()
-            || (self.timeline.feed_ended()
+            || (self.feed_error.is_none()
+                && self.timeline.feed_ended()
                 && !self.timeline.has_upcoming()
                 && matches!(self.next, Next::Ready(_)));
         source_left && self.timeline.ahead(now) < Self::ahead_target()
@@ -1309,7 +1350,8 @@ impl Shared {
 
     /// The current track has run out of data: continues with the queued one.
     fn attach_next(&mut self) -> bool {
-        if !matches!(self.next, Next::Ready(_))
+        if self.feed_error.is_some()
+            || !matches!(self.next, Next::Ready(_))
             || !self.timeline.feed_ended()
             || self.timeline.has_upcoming()
         {
@@ -1346,13 +1388,13 @@ impl Shared {
             Ok(samples) if samples.is_empty() => {}
             Ok(samples) => {
                 if let Err(message) = self.place(&samples, channels, now) {
-                    self.error = Some(message);
+                    self.feed_error = Some(message);
                     ended = true;
                 }
             }
             Err(message) => {
                 tracing::warn!("{message}");
-                self.error = Some(message);
+                self.feed_error = Some(message);
                 ended = true;
             }
         }

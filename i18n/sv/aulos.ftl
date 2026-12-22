@@ -52,6 +52,7 @@ track-rate = Betygsätt { $stars } av 5
 track-more = Fler åtgärder
 selection-count = Markerade: { $count }
 selection-clear = Rensa markering
+menu-select = Markera
 rating-current = Betyg: { $stars } av 5
 rate-track = Betygsätt
 
@@ -178,6 +179,8 @@ queue-now-playing-label = Spelas nu
 queue-up-next-one = Näst på tur · { $count } spår · { $duration }
 queue-up-next-other = Näst på tur · { $count } spår · { $duration }
 queue-clear = Töm
+queue-cleared-toast = Kön rensad
+queue-removed-toast = Borttagen från kön
 queue-play-next = Spela upp härnäst
 queue-add = Lägg till i kön
 
@@ -976,8 +979,6 @@ expanded-search-online = Sök online
 
 # --- library.ftl ---
 # albums (views/albums.rs)
-albums-toast-playing-next = Spelas härnäst
-albums-toast-added-to-queue = Tillagd i kön
 albums-no-match-search-title = Inga album matchar
 albums-no-match-search-body = Inget i ditt bibliotek matchar den här sökningen.
 albums-no-match-search-clear = Rensa sökning
@@ -1005,6 +1006,7 @@ albums-search-song-count =
        *[other] { $count } låtar
     }
 albums-search-clears = rensar
+search-showing = Visar { $shown } av { $total }
 albums-scanning = Söker igenom ditt bibliotek…
 albums-empty-title = Inget på hyllorna ännu
 albums-empty-body = Lägg till en musikmapp eller anslut en MPD- eller Subsonic-server. Skanningen körs i bakgrunden – spela upp det första albumet så fort det dyker upp.
@@ -1160,7 +1162,10 @@ radio-unreachable-body = { $count ->
    *[other] Upptäck kräver den nätbaserade stationskatalogen. Dina { $count } sparade stationer spelas fortfarande.
 }
 radio-go-to-saved = Gå till Sparade
-radio-votes = { $votes } röster
+radio-votes = { $count ->
+    [one] { $votes } röst
+   *[other] { $votes } röster
+}
 radio-on-air = I LUFTEN
 radio-now = ♪ Nu: { $title }
 radio-remove-from-saved = Ta bort från sparade
@@ -1247,6 +1252,7 @@ converter-title = Konverterare
 converter-lab-badge = LAB
 converter-experimental-note = Experimentellt. Original ändras aldrig; utdata hamnar i
 converter-dir-error = Kunde inte använda utdatamappen: { $error }
+converter-error-replaces-source = Att skriva över skulle ersätta källfilen. Välj en annan utdatamapp eller ett annat alternativ för befintliga filer.
 converter-change-folder = Byt mapp
 converter-ffmpeg-missing = { $format } kräver ffmpeg, som inte hittades på det här systemet. Installera det för att konvertera till det här formatet.
 converter-checking-ffmpeg = Söker efter ffmpeg…
@@ -1452,7 +1458,7 @@ settings-folder-unavailable = Inte tillgänglig · hoppas över när du är offl
 settings-folder-result-nested = Genomsökt som en del av { $parent }
 settings-folder-result-empty = Inga musikfiler hittades, så inget togs bort
 settings-folder-result-mostly-gone = { $gone } av { $known } spår hittades inte. Inget har tagits bort än: sök igenom igen för att bekräfta
-settings-folder-result-incomplete = En del av mappen kunde inte läsas, så inget togs bort
+settings-folder-result-incomplete = En del av den här mappen kunde inte läsas; spåren i den behölls
 settings-folder-result-unreadable = { $count } filer kunde inte läsas
 settings-folder-result-changes = Senaste genomsökning: { $added } nya, { $updated } ändrade, { $moved } flyttade, { $missing } saknade
 settings-folder-add = Lägg till mapp
@@ -1465,6 +1471,11 @@ settings-missing-none = Inga spår saknas
 settings-missing-more = …och { $count } till
 settings-missing-purge = Ta bort alla saknade
 settings-missing-purged = Saknade spår borttagna: { $count }
+settings-missing-purge-confirm =
+    { $count ->
+         [one] 1 saknat spår tas bort permanent, tillsammans med favoritmarkering, betyg, uppspelningar och poster i spellistor. Detta kan inte ångras.
+        *[other] { $count } saknade spår tas bort permanent, tillsammans med favoritmarkeringar, betyg, uppspelningar och poster i spellistor. Detta kan inte ångras.
+    }
 settings-data-title = Dina data
 settings-data-note = Favoriter, betyg, uppspelningar och spellistor finns i biblioteksdatabasen.
 settings-data-backup = Säkerhetskopiera biblioteket…
@@ -1538,6 +1549,8 @@ settings-err-name-url = Ange ett namn och en URL för servern.
 settings-err-url-scheme = URL:en måste börja med http:// eller https://.
 settings-err-username = Ange användarnamnet.
 settings-server-saved = Servern sparades
+settings-server-remove-confirm = ”{ $name }” och det sparade lösenordet tas bort.
+settings-server-remove-cached-confirm = ”{ $name }”, det sparade lösenordet och cachad data tas bort.
 
 # Settings page: playback
 settings-off = Av
@@ -1566,6 +1579,8 @@ settings-eq-enabled-desc = Kringgå den utan att förlora dina inställningar.
 settings-eq-preset-desc = Inbyggda kurvor och dina sparade.
 settings-eq-modified = { $name } (ändrad)
 settings-eq-custom = Anpassad
+settings-eq-overwrite-confirm = Ersätta förinställningen ”{ $name }” med de nuvarande inställningarna?
+settings-eq-delete-confirm = Förinställningen ”{ $name }” raderas.
 settings-eq-preamp-desc = Sänk den när förstärkta band börjar klippa.
 settings-eq-reset-flat = Återställ till platt
 settings-eq-save-preset = Spara förval
@@ -1581,6 +1596,7 @@ settings-headphones-search-hint = Sök hörlurar (minst 2 tecken)
 settings-headphones-no-match = Ingen profil matchar
 settings-headphones-keep-typing = Fortsätt skriva för att begränsa listan.
 settings-headphones-import-failed = Det gick inte att importera profilen: { $reason }
+settings-headphones-load-failed = Det gick inte att läsa in listan: { $reason }
 
 # Settings page: scrobbling
 settings-scrobbling-note = En uppspelning räknas efter 50 % eller 4 minuter
@@ -1635,14 +1651,15 @@ settings-acoustid-app-title = AcoustID-programnyckel
 settings-acoustid-app-desc = Krävs för fingeravtrycksuppslagning. Inte hemlig.
 settings-acoustid-app-hint = Programnyckel
 settings-acoustid-user-title = AcoustID-användarnyckel
-settings-acoustid-user-desc-stored = Din egen nyckel lagras i systemets nyckelring. Ange en ny för att ersätta den, eller spara ett tomt fält för att ta bort den.
+settings-acoustid-user-desc-stored = Din egen nyckel lagras i systemets nyckelring. Ange en ny för att ersätta den.
 settings-acoustid-user-desc-optional = Valfri. Låter dig skicka in fingeravtryck. Lagras i systemets nyckelring, aldrig i inställningsfilen.
 settings-acoustid-user-desc-checking = Kontrollerar systemets nyckelring…
 settings-acoustid-user-hint = Användarnyckel
 settings-discogs-title = Discogs-token
-settings-discogs-desc-stored = Din personliga token finns i systemets nyckelring. Ange en ny för att ersätta den, eller spara ett tomt fält för att ta bort den.
+settings-discogs-desc-stored = Din personliga token finns i systemets nyckelring. Ange en ny för att ersätta den.
 settings-discogs-desc-missing = Behövs för att söka på Discogs; skapa en i Discogs utvecklarinställningar. Sparas i systemets nyckelring, aldrig i inställningsfilen.
 settings-discogs-hint = Personlig token
+settings-secret-remove-confirm = ”{ $name }” tas bort från systemets nyckelring.
 settings-caa-title = Föredra omslag från Cover Art Archive
 settings-caa-desc = När en MusicBrainz-utgåva tillämpas i taggredigeraren.
 
@@ -1729,6 +1746,11 @@ app-toast-queued =
         [one] 1 spår lades till i kön
        *[other] { $count } spår lades till i kön
     }
+app-toast-added-to-playlist =
+    { $count ->
+        [one] 1 spår lades till i { $playlist }
+        *[other] { $count } spår lades till i { $playlist }
+    }
 app-toast-open-files-failed = Kunde inte öppna filerna
 app-toast-playback-failed = Uppspelningen misslyckades: { $reason }
 app-toast-action-failed = Åtgärden misslyckades: { $reason }
@@ -1776,6 +1798,8 @@ nowbar-play = Spela upp
 nowbar-stop = Stoppa
 nowbar-next = Nästa
 nowbar-repeat = Upprepa
+nowbar-repeat-all = Upprepa alla
+nowbar-repeat-one = Upprepa en
 nowbar-live = LIVE
 nowbar-volume = Volym
 nowbar-mute = Ljud av

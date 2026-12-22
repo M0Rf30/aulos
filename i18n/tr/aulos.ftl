@@ -52,6 +52,7 @@ track-rate = 5 üzerinden { $stars } ver
 track-more = Diğer eylemler
 selection-count = Seçili: { $count }
 selection-clear = Seçimi temizle
+menu-select = Seç
 rating-current = Puan: 5 üzerinden { $stars }
 rate-track = Puanla
 
@@ -178,6 +179,8 @@ queue-now-playing-label = Şimdi çalıyor
 queue-up-next-one = Sıradaki · { $count } parça · { $duration }
 queue-up-next-other = Sıradaki · { $count } parça · { $duration }
 queue-clear = Temizle
+queue-cleared-toast = Kuyruk temizlendi
+queue-removed-toast = Kuyruktan kaldırıldı
 queue-play-next = Sıradaki olarak oynat
 queue-add = Sıraya ekle
 
@@ -976,8 +979,6 @@ expanded-search-online = Çevrimiçi ara
 
 # --- library.ftl ---
 # albums (views/albums.rs)
-albums-toast-playing-next = Sıradaki olarak çalınacak
-albums-toast-added-to-queue = Sıraya eklendi
 albums-no-match-search-title = Eşleşen albüm yok
 albums-no-match-search-body = Kitaplığınızda bu aramayla eşleşen bir şey yok.
 albums-no-match-search-clear = Aramayı temizle
@@ -1005,6 +1006,7 @@ albums-search-song-count =
        *[other] { $count } şarkı
     }
 albums-search-clears = temizler
+search-showing = { $total } sonuçtan { $shown } tanesi gösteriliyor
 albums-scanning = Kitaplığınız taranıyor…
 albums-empty-title = Raflar henüz boş
 albums-empty-body = Bir müzik klasörü ekleyin veya bir MPD ya da Subsonic sunucusuna bağlanın. Tarama arka planda çalışır — ilk albüm gelir gelmez oynatabilirsiniz.
@@ -1160,7 +1162,10 @@ radio-unreachable-body = { $count ->
    *[other] Keşfet, çevrimiçi istasyon dizinine ihtiyaç duyar. Kayıtlı { $count } istasyonunuz yine de çalar.
 }
 radio-go-to-saved = Kaydedilenlere git
-radio-votes = { $votes } oy
+radio-votes = { $count ->
+    [one] { $votes } oy
+   *[other] { $votes } oy
+}
 radio-on-air = YAYINDA
 radio-now = ♪ Şimdi: { $title }
 radio-remove-from-saved = Kaydedilenlerden kaldır
@@ -1247,6 +1252,7 @@ converter-title = Dönüştürücü
 converter-lab-badge = LAB
 converter-experimental-note = Deneysel. Orijinaller asla değiştirilmez; çıktı şuraya gider:
 converter-dir-error = Çıktı klasörü kullanılamadı: { $error }
+converter-error-replaces-source = Üzerine yazmak kaynak dosyanın yerini alır. Başka bir çıktı klasörü veya var olan dosyalar için başka bir seçenek belirleyin.
 converter-change-folder = Klasörü değiştir
 converter-ffmpeg-missing = { $format } için ffmpeg gerekir, ancak bu sistemde bulunamadı. Bu biçime dönüştürmek için kurun.
 converter-checking-ffmpeg = ffmpeg kontrol ediliyor…
@@ -1452,7 +1458,7 @@ settings-folder-unavailable = Kullanılamıyor · çevrimdışıyken atlanır, k
 settings-folder-result-nested = { $parent } kapsamında tarandı
 settings-folder-result-empty = Müzik dosyası bulunamadı, bu yüzden hiçbir şey kaldırılmadı
 settings-folder-result-mostly-gone = { $known } parçanın { $gone } tanesi bulunamadı. Henüz hiçbir şey kaldırılmadı: doğrulamak için yeniden tarayın
-settings-folder-result-incomplete = Bu klasörün bir kısmı okunamadı, bu yüzden hiçbir şey kaldırılmadı
+settings-folder-result-incomplete = Bu klasörün bir bölümü okunamadı; içindeki parçalar korundu
 settings-folder-result-unreadable = { $count } dosya okunamadı
 settings-folder-result-changes = Son tarama: { $added } yeni, { $updated } değişen, { $moved } taşınan, { $missing } eksik
 settings-folder-add = Klasör ekle
@@ -1465,6 +1471,11 @@ settings-missing-none = Eksik parça yok
 settings-missing-more = …ve { $count } tane daha
 settings-missing-purge = Eksiklerin hepsini kaldır
 settings-missing-purged = Kaldırılan eksik parçalar: { $count }
+settings-missing-purge-confirm =
+    { $count ->
+         [one] 1 eksik parça; favorisi, puanı, dinlemeleri ve çalma listesi kayıtlarıyla birlikte kalıcı olarak kaldırılacak. Bu işlem geri alınamaz.
+        *[other] { $count } eksik parça; favorileri, puanları, dinlemeleri ve çalma listesi kayıtlarıyla birlikte kalıcı olarak kaldırılacak. Bu işlem geri alınamaz.
+    }
 settings-data-title = Verileriniz
 settings-data-note = Favoriler, puanlar, çalmalar ve çalma listeleri kitaplık veritabanında tutulur.
 settings-data-backup = Kitaplığı yedekle…
@@ -1538,6 +1549,8 @@ settings-err-name-url = Sunucuya bir ad ve URL verin.
 settings-err-url-scheme = URL http:// veya https:// ile başlamalıdır.
 settings-err-username = Kullanıcı adını girin.
 settings-server-saved = Sunucu kaydedildi
+settings-server-remove-confirm = “{ $name }” ve kayıtlı parolası kaldırılacak.
+settings-server-remove-cached-confirm = “{ $name }”, kayıtlı parolası ve önbellekteki verileri kaldırılacak.
 
 # Settings page: playback
 settings-off = Kapalı
@@ -1566,6 +1579,8 @@ settings-eq-enabled-desc = Ayarlarınızı kaybetmeden devre dışı bırakın.
 settings-eq-preset-desc = Yerleşik şekiller ve kaydettikleriniz.
 settings-eq-modified = { $name } (değiştirildi)
 settings-eq-custom = Özel
+settings-eq-overwrite-confirm = “{ $name }” ön ayarı geçerli ayarlarla değiştirilsin mi?
+settings-eq-delete-confirm = “{ $name }” ön ayarı silinecek.
 settings-eq-preamp-desc = Yükseltilmiş bantlar kırpılmaya başladığında düşürün.
 settings-eq-reset-flat = Düze sıfırla
 settings-eq-save-preset = Ön ayarı kaydet
@@ -1581,6 +1596,7 @@ settings-headphones-search-hint = Kulaklık ara (en az 2 harf)
 settings-headphones-no-match = Eşleşen profil yok
 settings-headphones-keep-typing = Listeyi daraltmak için yazmaya devam edin.
 settings-headphones-import-failed = Profil içe aktarılamadı: { $reason }
+settings-headphones-load-failed = Liste yüklenemedi: { $reason }
 
 # Settings page: scrobbling
 settings-scrobbling-note = Bir oynatma %50 veya 4 dakika sonra sayılır
@@ -1635,14 +1651,15 @@ settings-acoustid-app-title = AcoustID uygulama anahtarı
 settings-acoustid-app-desc = Parmak izi aramaları için gereklidir. Gizli değildir.
 settings-acoustid-app-hint = Uygulama anahtarı
 settings-acoustid-user-title = AcoustID kullanıcı anahtarı
-settings-acoustid-user-desc-stored = Kendi anahtarınız sistem anahtar zincirinde saklanır. Değiştirmek için yenisini girin veya silmek için boş alanı kaydedin.
+settings-acoustid-user-desc-stored = Kendi anahtarınız sistem anahtar zincirinde saklanır. Değiştirmek için yenisini girin.
 settings-acoustid-user-desc-optional = İsteğe bağlı. Parmak izi göndermenizi sağlar. Sistem anahtar zincirinde saklanır, hiçbir zaman ayar dosyasında değil.
 settings-acoustid-user-desc-checking = Sistem anahtar zinciri denetleniyor…
 settings-acoustid-user-hint = Kullanıcı anahtarı
 settings-discogs-title = Discogs jetonu
-settings-discogs-desc-stored = Kişisel jetonunuz sistem anahtarlığında saklanıyor. Değiştirmek için yenisini girin, silmek için boş alanı kaydedin.
+settings-discogs-desc-stored = Kişisel jetonunuz sistem anahtarlığında saklanıyor. Değiştirmek için yenisini girin.
 settings-discogs-desc-missing = Discogs'ta arama için gerekir; Discogs geliştirici ayarlarında oluşturun. Sistem anahtarlığında saklanır, ayar dosyasında asla.
 settings-discogs-hint = Kişisel jeton
+settings-secret-remove-confirm = “{ $name }” sistem anahtar zincirinden kaldırılacak.
 settings-caa-title = Cover Art Archive kapaklarını tercih et
 settings-caa-desc = Etiket düzenleyicide bir MusicBrainz sürümü uygulanırken.
 
@@ -1729,6 +1746,11 @@ app-toast-queued =
         [one] Sıraya 1 parça eklendi
        *[other] Sıraya { $count } parça eklendi
     }
+app-toast-added-to-playlist =
+    { $count ->
+        [one] { $playlist } listesine 1 parça eklendi
+        *[other] { $playlist } listesine { $count } parça eklendi
+    }
 app-toast-open-files-failed = Bu dosyalar açılamadı
 app-toast-playback-failed = Oynatma başarısız: { $reason }
 app-toast-action-failed = İşlem başarısız: { $reason }
@@ -1776,6 +1798,8 @@ nowbar-play = Oynat
 nowbar-stop = Durdur
 nowbar-next = Sonraki
 nowbar-repeat = Tekrarla
+nowbar-repeat-all = Tümünü tekrarla
+nowbar-repeat-one = Birini tekrarla
 nowbar-live = CANLI
 nowbar-volume = Ses
 nowbar-mute = Sessiz

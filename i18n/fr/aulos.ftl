@@ -52,6 +52,7 @@ track-rate = Noter { $stars } sur 5
 track-more = Plus d’actions
 selection-count = Sélection : { $count }
 selection-clear = Effacer la sélection
+menu-select = Sélectionner
 rating-current = Note : { $stars } sur 5
 rate-track = Noter
 
@@ -178,6 +179,8 @@ queue-now-playing-label = En cours de lecture
 queue-up-next-one = À suivre · { $count } titre · { $duration }
 queue-up-next-other = À suivre · { $count } titres · { $duration }
 queue-clear = Vider
+queue-cleared-toast = File d’attente vidée
+queue-removed-toast = Retiré de la file d’attente
 queue-play-next = Lire ensuite
 queue-add = Ajouter à la file d'attente
 
@@ -976,8 +979,6 @@ expanded-search-online = Rechercher en ligne
 
 # --- library.ftl ---
 # albums (views/albums.rs)
-albums-toast-playing-next = Lecture ensuite
-albums-toast-added-to-queue = Ajouté à la file
 albums-no-match-search-title = Aucun album correspondant
 albums-no-match-search-body = Rien dans votre bibliothèque ne correspond à cette recherche.
 albums-no-match-search-clear = Effacer la recherche
@@ -1005,6 +1006,7 @@ albums-search-song-count =
        *[other] { $count } titres
     }
 albums-search-clears = efface
+search-showing = { $shown } sur { $total } affichés
 albums-scanning = Analyse de votre bibliothèque…
 albums-empty-title = Les étagères sont encore vides
 albums-empty-body = Ajoutez un dossier de musique ou connectez un serveur MPD ou Subsonic. L’analyse s’exécute en arrière-plan — lancez le premier album dès qu’il arrive.
@@ -1160,7 +1162,10 @@ radio-unreachable-body = { $count ->
    *[other] Découvrir nécessite l’annuaire de stations en ligne. Vos { $count } stations enregistrées restent lisibles.
 }
 radio-go-to-saved = Aller aux enregistrées
-radio-votes = { $votes } votes
+radio-votes = { $count ->
+    [one] { $votes } vote
+   *[other] { $votes } votes
+}
 radio-on-air = EN DIRECT
 radio-now = ♪ En cours : { $title }
 radio-remove-from-saved = Retirer des enregistrées
@@ -1247,6 +1252,7 @@ converter-title = Convertisseur
 converter-lab-badge = LABO
 converter-experimental-note = Expérimental. Les originaux ne sont jamais modifiés ; la sortie est placée dans
 converter-dir-error = Impossible d’utiliser le dossier de sortie : { $error }
+converter-error-replaces-source = L’écrasement remplacerait le fichier source. Choisissez un autre dossier de sortie ou une autre option pour les fichiers existants.
 converter-change-folder = Changer de dossier
 converter-ffmpeg-missing = { $format } nécessite ffmpeg, introuvable sur ce système. Installez-le pour convertir vers ce format.
 converter-checking-ffmpeg = Recherche de ffmpeg…
@@ -1453,7 +1459,7 @@ settings-folder-unavailable = Indisponible · ignoré hors ligne, non supprimé
 settings-folder-result-nested = Analysé avec { $parent }
 settings-folder-result-empty = Aucun fichier musical trouvé, donc rien n'a été supprimé
 settings-folder-result-mostly-gone = { $gone } titres sur { $known } sont introuvables. Rien n'a encore été supprimé : relancez l'analyse pour confirmer
-settings-folder-result-incomplete = Une partie de ce dossier n'a pas pu être lue, donc rien n'a été supprimé
+settings-folder-result-incomplete = Une partie de ce dossier n’a pas pu être lue ; les pistes qu’elle contient ont été conservées
 settings-folder-result-unreadable = { $count } fichiers n'ont pas pu être lus
 settings-folder-result-changes = Dernière analyse : { $added } nouveaux, { $updated } modifiés, { $moved } déplacés, { $missing } manquants
 settings-folder-add = Ajouter un dossier
@@ -1466,6 +1472,11 @@ settings-missing-none = Aucun titre ne manque
 settings-missing-more = …et { $count } de plus
 settings-missing-purge = Supprimer tous les manquants
 settings-missing-purged = Titres manquants supprimés : { $count }
+settings-missing-purge-confirm =
+    { $count ->
+         [one] 1 piste manquante sera supprimée définitivement, avec son favori, sa note, ses écoutes et ses entrées dans les listes de lecture. Cette action est irréversible.
+        *[other] { $count } pistes manquantes seront supprimées définitivement, avec leurs favoris, notes, écoutes et entrées dans les listes de lecture. Cette action est irréversible.
+    }
 settings-data-title = Vos données
 settings-data-note = Les favoris, notes, lectures et listes de lecture sont conservés dans la base de données de la bibliothèque.
 settings-data-backup = Sauvegarder la bibliothèque…
@@ -1539,6 +1550,8 @@ settings-err-name-url = Donnez un nom et une URL au serveur.
 settings-err-url-scheme = L’URL doit commencer par http:// ou https://.
 settings-err-username = Saisissez le nom d’utilisateur.
 settings-server-saved = Serveur enregistré
+settings-server-remove-confirm = « { $name } » et son mot de passe enregistré seront supprimés.
+settings-server-remove-cached-confirm = « { $name } », son mot de passe enregistré et ses données en cache seront supprimés.
 
 # Settings page: playback
 settings-off = Désactivé
@@ -1567,6 +1580,8 @@ settings-eq-enabled-desc = Contournez-le sans perdre vos réglages.
 settings-eq-preset-desc = Courbes intégrées et celles que vous avez enregistrées.
 settings-eq-modified = { $name } (modifié)
 settings-eq-custom = Personnalisé
+settings-eq-overwrite-confirm = Remplacer le préréglage « { $name } » par les réglages actuels ?
+settings-eq-delete-confirm = Le préréglage « { $name } » sera supprimé.
 settings-eq-preamp-desc = Baissez-le lorsque les bandes amplifiées commencent à saturer.
 settings-eq-reset-flat = Remettre à plat
 settings-eq-save-preset = Enregistrer le préréglage
@@ -1582,6 +1597,7 @@ settings-headphones-search-hint = Rechercher un casque (2 lettres min.)
 settings-headphones-no-match = Aucun profil correspondant
 settings-headphones-keep-typing = Continuez à saisir pour affiner la liste.
 settings-headphones-import-failed = Impossible d’importer le profil : { $reason }
+settings-headphones-load-failed = Impossible de charger la liste : { $reason }
 
 # Settings page: scrobbling
 settings-scrobbling-note = Une écoute compte après 50 % ou 4 minutes
@@ -1636,14 +1652,15 @@ settings-acoustid-app-title = Clé d’application AcoustID
 settings-acoustid-app-desc = Requise pour la recherche par empreinte. Ce n’est pas un secret.
 settings-acoustid-app-hint = Clé d’application
 settings-acoustid-user-title = Clé utilisateur AcoustID
-settings-acoustid-user-desc-stored = Votre propre clé est stockée dans le trousseau système. Saisissez-en une nouvelle pour la remplacer, ou enregistrez un champ vide pour la supprimer.
+settings-acoustid-user-desc-stored = Votre propre clé est stockée dans le trousseau système. Saisissez-en une nouvelle pour la remplacer.
 settings-acoustid-user-desc-optional = Facultatif. Permet de soumettre des empreintes. Stockée dans le trousseau système, jamais dans le fichier de réglages.
 settings-acoustid-user-desc-checking = Vérification du trousseau système…
 settings-acoustid-user-hint = Clé utilisateur
 settings-discogs-title = Jeton Discogs
-settings-discogs-desc-stored = Votre jeton personnel est enregistré dans le trousseau du système. Saisissez-en un nouveau pour le remplacer, ou enregistrez un champ vide pour le supprimer.
+settings-discogs-desc-stored = Votre jeton personnel est enregistré dans le trousseau du système. Saisissez-en un nouveau pour le remplacer.
 settings-discogs-desc-missing = Nécessaire pour chercher sur Discogs ; créez-le dans les paramètres développeur de Discogs. Enregistré dans le trousseau du système, jamais dans le fichier de réglages.
 settings-discogs-hint = Jeton personnel
+settings-secret-remove-confirm = « { $name } » sera supprimé du trousseau système.
 settings-caa-title = Préférer les pochettes de Cover Art Archive
 settings-caa-desc = Lors de l’application d’une sortie MusicBrainz dans l’éditeur de tags.
 
@@ -1730,6 +1747,11 @@ app-toast-queued =
         [one] 1 titre ajouté à la file d’attente
        *[other] { $count } titres ajoutés à la file d’attente
     }
+app-toast-added-to-playlist =
+    { $count ->
+        [one] 1 titre ajouté à { $playlist }
+        *[other] { $count } titres ajoutés à { $playlist }
+    }
 app-toast-open-files-failed = Impossible d’ouvrir ces fichiers
 app-toast-playback-failed = Échec de la lecture : { $reason }
 app-toast-action-failed = Échec de l’action : { $reason }
@@ -1778,6 +1800,8 @@ nowbar-play = Lecture
 nowbar-stop = Arrêter
 nowbar-next = Suivant
 nowbar-repeat = Répéter
+nowbar-repeat-all = Tout répéter
+nowbar-repeat-one = Répéter un titre
 nowbar-live = DIRECT
 nowbar-volume = Volume
 nowbar-mute = Couper le son

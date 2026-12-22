@@ -95,6 +95,7 @@ impl Route {
         };
         match Self::from_key(key) {
             Some(Self::Converter) if !converter => Self::Home,
+            Some(Self::Tagger | Self::Converter) if !crate::host::FILE_TOOLS => Self::Home,
             Some(Self::Search) | None => Self::Home,
             Some(route) => route,
         }

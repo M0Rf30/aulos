@@ -321,7 +321,7 @@ impl LibraryDb {
             .conn
             .unchecked_transaction()
             .map_err(|e| format!("Upsert transaction error: {e}"))?;
-        let mut providers: HashSet<&str> = HashSet::new();
+        let mut touched: HashMap<&str, HashSet<&str>> = HashMap::new();
         {
             let mut stmt = tx
                 .prepare(
@@ -348,7 +348,10 @@ impl LibraryDb {
                 )
                 .map_err(|e| format!("Upsert error: {e}"))?;
             for track in tracks.iter().map(Borrow::borrow) {
-                providers.insert(&track.provider_id);
+                touched
+                    .entry(&track.provider_id)
+                    .or_default()
+                    .insert(&track.album);
                 stmt.execute(params![
                     track.path.to_string_lossy().as_ref(),
                     track.title,
@@ -382,8 +385,11 @@ impl LibraryDb {
                 .map_err(|e| format!("Upsert error: {e}"))?;
             }
         }
-        for provider in providers {
-            super::missing::regroup(&tx, provider, None)?;
+        // Only these albums: regrouping the whole provider after every batch
+        // of a sync would get slower with every batch.
+        for (provider, albums) in touched {
+            let albums: Vec<String> = albums.into_iter().map(str::to_owned).collect();
+            super::missing::regroup(&tx, provider, Some(&albums))?;
         }
         tx.commit()
             .map_err(|e| format!("Upsert commit error: {e}"))?;

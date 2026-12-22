@@ -272,7 +272,8 @@ impl RenderOnce for TextField {
             .relative()
             .on_action(move |_: &InputCancel, window, cx| match &on_cancel {
                 Some(handler) => handler(window, cx),
-                None => window.blur(cx),
+                // The open dialog closes, else the app blurs the field.
+                None => cx.propagate(),
             })
             .on_action(move |_: &Enter, window, cx| {
                 if let Some(handler) = &on_submit {

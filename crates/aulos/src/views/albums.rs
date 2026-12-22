@@ -46,6 +46,8 @@ pub struct State {
     list_scroll: UniformListScrollHandle,
     /// The album detail's rows, virtualised (the hero is the first item).
     detail_list: ListState,
+    /// The album `detail_list` is scrolled for.
+    scrolled: String,
 }
 
 impl Default for State {
@@ -57,13 +59,19 @@ impl Default for State {
             grid_scroll: UniformListScrollHandle::default(),
             list_scroll: UniformListScrollHandle::default(),
             detail_list: ListState::new(0, ListAlignment::Top, px(600.0)),
+            scrolled: String::new(),
         }
     }
 }
 
 pub fn enter(app: &mut AulosApp, _cx: &mut Context<AulosApp>) {
-    // A fresh list: a newly opened album starts at its top.
-    app.views.albums.detail_list = ListState::new(0, ListAlignment::Top, px(600.0));
+    // Another album starts at its top; going back to the last one keeps its place.
+    if let Route::Album(key) = &app.route
+        && app.views.albums.scrolled != *key
+    {
+        app.views.albums.scrolled.clone_from(key);
+        app.views.albums.detail_list = ListState::new(0, ListAlignment::Top, px(600.0));
+    }
 }
 
 /// The name shown for an album; untagged files have none.
@@ -1180,6 +1188,7 @@ fn detail(app: &mut AulosApp, key: &str, cx: &mut Context<AulosApp>) -> AnyEleme
                         height,
                         current.as_deref().is_some_and(|k| track.has_key(k)),
                         picked(app, &track),
+                        Some(i),
                         row_click(i, track.clone(), at, move |app, cx| {
                             app.play_album(&play_key, i, cx);
                         }),
@@ -1414,14 +1423,6 @@ fn queue_album(app: &mut AulosApp, album: usize, next: bool, cx: &mut Context<Au
         .session
         .queue_from(QueueSource::Album { album, track: None }, next);
     app.run(update, cx);
-    app.toast(
-        if next {
-            aulos_core::fl!("albums-toast-playing-next")
-        } else {
-            aulos_core::fl!("albums-toast-added-to-queue")
-        },
-        cx,
-    );
 }
 
 pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {

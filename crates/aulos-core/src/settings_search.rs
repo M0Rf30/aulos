@@ -50,6 +50,13 @@ pub mod keywords {
             fl!("settings-library"),
             fl!("settings-library-description"),
             fl!("add-music-folder"),
+            fl!("settings-watch-title"),
+            fl!("settings-missing-title"),
+            fl!("settings-missing-purge"),
+            fl!("settings-data-title"),
+            fl!("settings-data-backup"),
+            fl!("settings-data-export"),
+            fl!("settings-data-import"),
         ]
     }
 
@@ -61,6 +68,9 @@ pub mod keywords {
             fl!("split-artist-tags-description"),
             fl!("artist-tag-delimiters"),
             fl!("artist-tag-delimiters-description"),
+            fl!("settings-artist-tags-heading"),
+            fl!("settings-split-title"),
+            fl!("settings-delimiters-title"),
         ]
     }
 
@@ -70,6 +80,8 @@ pub mod keywords {
             fl!("settings-compilations-description"),
             fl!("show-compilations-in-artists"),
             fl!("show-compilations-in-artists-description"),
+            fl!("settings-compilations-heading"),
+            fl!("settings-show-va-title"),
         ]
     }
 
@@ -79,6 +91,24 @@ pub mod keywords {
             fl!("settings-playlists-description"),
             fl!("m3u-relative-paths"),
             fl!("m3u-relative-paths-description"),
+            fl!("settings-m3u-relative-title"),
+        ]
+    }
+
+    pub fn sources() -> Vec<String> {
+        vec![
+            fl!("settings-sec-sources"),
+            fl!("settings-sources-note"),
+            fl!("settings-add-mpd"),
+            fl!("settings-add-subsonic"),
+            fl!("settings-field-host"),
+            fl!("settings-field-port"),
+            fl!("settings-field-server-url"),
+            fl!("settings-field-username"),
+            fl!("settings-accept-invalid-certs"),
+            fl!("settings-stream-quality-title"),
+            fl!("settings-field-stream-format"),
+            fl!("settings-field-stream-bitrate"),
         ]
     }
 
@@ -93,6 +123,10 @@ pub mod keywords {
             fl!("replay-gain"),
             fl!("replay-gain-description"),
             fl!("volume"),
+            fl!("settings-gapless-title"),
+            fl!("settings-stop-after-title"),
+            fl!("settings-crossfade-title"),
+            fl!("settings-replaygain-desc"),
         ]
     }
 
@@ -107,6 +141,9 @@ pub mod keywords {
             fl!("party-mode"),
             fl!("party-mode-description"),
             fl!("party-genres"),
+            fl!("settings-fade-title"),
+            fl!("settings-autoplay-title"),
+            fl!("settings-party-title"),
         ]
     }
 
@@ -120,6 +157,11 @@ pub mod keywords {
             fl!("inhibit-suspend-description"),
             fl!("background-playback"),
             fl!("background-playback-description"),
+            fl!("settings-background-title"),
+            fl!("settings-notify-title"),
+            fl!("settings-inhibit-title"),
+            fl!("settings-close-tray-title"),
+            fl!("settings-minimize-tray-title"),
         ]
     }
 
@@ -130,6 +172,11 @@ pub mod keywords {
             fl!("startup-page-description"),
             fl!("startup-provider"),
             fl!("startup-provider-description"),
+            fl!("settings-display-name-title"),
+            fl!("settings-startup-page-title"),
+            fl!("settings-startup-source-title"),
+            fl!("settings-autoplay-launch-title"),
+            fl!("settings-remember-queue-title"),
         ]
     }
 
@@ -139,6 +186,14 @@ pub mod keywords {
             fl!("settings-appearance-description"),
             fl!("grid-size"),
             fl!("grid-size-description"),
+            fl!("language"),
+            fl!("language-desc"),
+            fl!("settings-theme-title"),
+            fl!("settings-tint-title"),
+            fl!("settings-follow-system-colors-title"),
+            fl!("settings-reduce-motion-title"),
+            fl!("settings-home-rows-wheel-title"),
+            fl!("settings-ui-scale-title"),
         ]
     }
 
@@ -155,6 +210,8 @@ pub mod keywords {
             fl!("settings-experimental"),
             fl!("experimental-converter"),
             fl!("experimental-converter-description"),
+            fl!("settings-converter-title"),
+            fl!("settings-converter-desc"),
         ]
     }
 
@@ -176,6 +233,13 @@ pub mod keywords {
             fl!("settings-tagger-cover-size-title"),
             fl!("settings-tagger-cover-fallback-title"),
             fl!("settings-tagger-cover-extras-title"),
+            fl!("settings-acoustid-app-title"),
+            fl!("settings-acoustid-user-title"),
+            fl!("settings-discogs-title"),
+            fl!("settings-tagger-writing"),
+            fl!("settings-tagger-releases"),
+            fl!("settings-tagger-cover"),
+            fl!("settings-caa-title"),
         ]
     }
 

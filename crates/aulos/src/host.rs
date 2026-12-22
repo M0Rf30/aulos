@@ -14,7 +14,12 @@ use gpui::{
 };
 
 use crate::app::{AulosApp, Incoming};
+use crate::route::Route;
 use crate::tray::{self, TrayCommand, TrayEvent, TrayIcon};
+
+/// Whether the Tag editor and the Converter exist: they work on files a browser cannot reach.
+/// Every entry to them is hidden when not.
+pub const FILE_TOOLS: bool = cfg!(not(target_arch = "wasm32"));
 
 /// Smallest window restored from the settings (the window's own minimum size).
 #[cfg_attr(any(target_arch = "wasm32", target_os = "android"), allow(dead_code))] // the OS sizes it
@@ -180,6 +185,12 @@ impl AulosApp {
 
     /// Quits for real, whatever the close setting says.
     pub(crate) fn quit_app(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.ask_about_unsaved_tags(window, cx) {
+            self.quit_now(window, cx);
+        }
+    }
+
+    fn quit_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.host.quitting = true;
         self.track_window_geometry(window, cx);
         cx.quit();
@@ -199,11 +210,34 @@ impl AulosApp {
                 self.hide_window(window, cx);
                 false
             }
+            CloseOutcome::Close if self.ask_about_unsaved_tags(window, cx) => false,
             CloseOutcome::Close => {
                 self.track_window_geometry(window, cx);
                 true
             }
         }
+    }
+
+    /// Quitting would lose tag edits that are not saved: shows the tag editor and asks first.
+    /// Accepting quits without coming back here; refusing leaves the app open.
+    fn ask_about_unsaved_tags(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let unsaved = self.session.tagger.unsaved_count();
+        if unsaved == 0 {
+            return false;
+        }
+        // Quit can come from the tray or the media controls while the window is away.
+        self.show_window(window, cx);
+        self.navigate(Route::Tagger, cx);
+        self.confirm(
+            aulos_core::fl!("tray-quit"),
+            aulos_core::fl!("tagger-ui-discard-banner", count = unsaved),
+            aulos_core::fl!("tagger-discard"),
+            true,
+            Self::quit_now,
+            window,
+            cx,
+        );
+        true
     }
 
     /// The window stopped being presented: with "minimize to tray" on and a tray icon showing,

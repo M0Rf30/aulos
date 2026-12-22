@@ -125,7 +125,7 @@ pub(super) fn delete(app: &mut AulosApp, sel: &Sel, cx: &mut Context<AulosApp>) 
     let st = &mut app.views.playlists;
     if st.sel.as_ref() == Some(sel) {
         st.sel = None;
-        st.row_sel = None;
+        app.views.selection.clear();
     }
     cx.notify();
 }

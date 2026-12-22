@@ -89,6 +89,15 @@ fn terms(list: &str) -> Vec<String> {
 }
 
 impl Sec {
+    /// Sections about files on disk or the desktop are left out in a browser.
+    fn shown(self) -> bool {
+        match self {
+            Sec::Tagger | Sec::Experimental => crate::host::FILE_TOOLS,
+            Sec::Desktop => cfg!(not(target_arch = "wasm32")),
+            _ => true,
+        }
+    }
+
     fn label(self) -> String {
         match self {
             Sec::Library => aulos_core::fl!("settings-library"),
@@ -138,7 +147,11 @@ impl Sec {
                 terms(&aulos_core::fl!("settings-kw-library")),
             ]
             .concat(),
-            Sec::Sources => terms(&aulos_core::fl!("settings-kw-sources")),
+            Sec::Sources => [
+                keywords::sources(),
+                terms(&aulos_core::fl!("settings-kw-sources")),
+            ]
+            .concat(),
             Sec::Playback => [
                 keywords::playback(),
                 keywords::playback_extras(),
@@ -262,6 +275,8 @@ pub struct State {
     edit_error: Option<String>,
     testing: Vec<CardRef>,
     eq_results: Option<EqResults>,
+    /// Commits the delimiters field when it loses focus.
+    delimiters_blur: Option<Subscription>,
 }
 
 impl State {
@@ -278,8 +293,11 @@ impl State {
         self.hits = self
             .keywords
             .iter()
-            .map(|kw| {
-                if self.parsed.is_empty() {
+            .zip(SECTIONS)
+            .map(|(kw, sec)| {
+                if !sec.shown() {
+                    0
+                } else if self.parsed.is_empty() {
                     1
                 } else if self.parsed.matches(kw) {
                     kw.iter()
@@ -448,8 +466,10 @@ fn ensure_fields(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
             }
         },
     ));
-    for field in [&f.search, &f.eq_search, &f.eq_name] {
-        subs.push(cx.subscribe(&field.state(), |_, _, _: &TextChanged, cx| cx.notify()));
+    let typed = [&f.search, &f.eq_search, &f.eq_name].map(InputField::state);
+    let secrets = [&f.acoustid_user, &f.discogs_token].map(SecretField::state);
+    for state in typed.into_iter().chain(secrets) {
+        subs.push(cx.subscribe(&state, |_, _, _: &TextChanged, cx| cx.notify()));
     }
     let st = &mut app.views.settings;
     st.fields = Some(f);
@@ -462,9 +482,8 @@ pub fn enter(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     #[cfg(not(target_arch = "wasm32"))]
     app.packs.refresh();
     let delimiters = app.session.config.config.artist_tag_delimiters.join(" | ");
+    sources::discard_editor(app, cx);
     let st = &mut app.views.settings;
-    st.edit = None;
-    st.edit_error = None;
     st.open = false;
     if let Some(f) = st.fields.clone() {
         f.delimiters.set_text(&delimiters, cx);
@@ -741,12 +760,18 @@ fn apply_loved(app: &mut AulosApp, loved: &[(String, String)], cx: &mut Context<
 
 // --------------------------------------------------------------------- render
 
-pub fn render(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
+pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp>) -> AnyElement {
     ensure_fields(app, cx);
     app.views.settings.ensure_search();
     let pal = app.pal;
     let pad = app.page_pad();
     let f = app.views.settings.fields.clone().expect("fields exist");
+    if app.views.settings.delimiters_blur.is_none() {
+        let handle = f.delimiters.focus_handle(cx);
+        app.views.settings.delimiters_blur = Some(cx.on_blur(&handle, window, |app, _, cx| {
+            library::commit_delimiters(app, cx);
+        }));
+    }
     let query = f.search.text(cx);
     if app.views.settings.query != query {
         app.views.settings.query = query;
@@ -798,7 +823,9 @@ fn group_heading(sec: Sec) -> Option<String> {
         Sec::Playback => aulos_core::fl!("settings-playback"),
         Sec::Online => aulos_core::fl!("settings-sec-online"),
         Sec::Appearance => aulos_core::fl!("settings-appearance"),
-        Sec::Experimental => aulos_core::fl!("settings-about"),
+        // The "About" group starts where Experimental is, or would be.
+        Sec::Experimental if crate::host::FILE_TOOLS => aulos_core::fl!("settings-about"),
+        Sec::About if !crate::host::FILE_TOOLS => aulos_core::fl!("settings-about"),
         _ => return None,
     })
 }
@@ -818,6 +845,9 @@ fn nav(app: &mut AulosApp, f: &Fields, cx: &mut Context<AulosApp>) -> impl IntoE
         .flex_col()
         .gap(dp(2.0));
     for (i, sec) in SECTIONS.iter().enumerate() {
+        if !sec.shown() {
+            continue;
+        }
         let hit = st.hits.get(i).copied().unwrap_or(0);
         let miss = searching && hit == 0;
         // A phone's list has nothing pre-selected: the page opens on tap.

@@ -5,6 +5,7 @@ use std::sync::{Arc, LazyLock};
 use aulos_core::config::{AutoPlayMode, ReplayGainMode};
 use aulos_core::headphones;
 use aulos_core::player::parametric::HeadphoneProfile;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Context, Div, ElementId, FontWeight, Image, ImageFormat, InteractiveElement, ParentElement,
     StatefulInteractiveElement, Styled, div, img,
@@ -14,7 +15,7 @@ use super::controls::{Env, heading, note, section, seg_row, select_row, slider_r
 use crate::app::AulosApp;
 use crate::overlay::{Menu, MenuAnchor, MenuItem};
 use crate::theme::{dp, font_mono};
-use crate::widgets::{AnchorProbe, Icon, Pill, PillKind, TextField, icon};
+use crate::widgets::{AnchorProbe, Icon, InputField, Pill, PillKind, TextField, icon};
 
 /// Most genre suggestions listed by the party-mode "+ Genre" menu.
 const MAX_GENRE_SUGGESTIONS: usize = 60;
@@ -119,20 +120,23 @@ pub fn view(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Div {
             stop_after,
             |app, on, _, _| app.session.set_stop_after_each_track(on),
         ))
-        .child(slider_row(
-            env,
-            aulos_core::fl!("settings-crossfade-title"),
-            aulos_core::fl!("settings-crossfade-desc"),
-            &env.f.crossfade,
-            secs_label(crossfade),
-        ))
-        .child(slider_row(
-            env,
-            aulos_core::fl!("settings-fade-title"),
-            aulos_core::fl!("settings-fade-desc"),
-            &env.f.fade,
-            secs_label(fade),
-        ))
+        // The browser's audio output has neither.
+        .when(cfg!(not(target_arch = "wasm32")), |d| {
+            d.child(slider_row(
+                env,
+                aulos_core::fl!("settings-crossfade-title"),
+                aulos_core::fl!("settings-crossfade-desc"),
+                &env.f.crossfade,
+                secs_label(crossfade),
+            ))
+            .child(slider_row(
+                env,
+                aulos_core::fl!("settings-fade-title"),
+                aulos_core::fl!("settings-fade-desc"),
+                &env.f.fade,
+                secs_label(fade),
+            ))
+        })
         .child(seg_row(
             env,
             "replaygain",
@@ -420,7 +424,9 @@ pub fn equalizer(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> D
                 .height(28.0)
                 .enabled(dirty)
                 .on_click(cx.listener(|app, _, _, cx| {
-                    app.session.eq_save_preset();
+                    if let Err(error) = app.session.eq_save_preset() {
+                        app.toast_error(error, cx);
+                    }
                     cx.notify();
                 })),
             )
@@ -432,10 +438,25 @@ pub fn equalizer(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> D
                 )
                 .icon(Icon::Trash)
                 .height(28.0)
-                .on_click(cx.listener(|app, _, _, cx| {
-                    app.session.eq_delete_preset();
-                    app.session.config.save();
-                    cx.notify();
+                .on_click(cx.listener(|app, _, window, cx| {
+                    let Some(name) = app.session.equalizer.active_preset_name.clone() else {
+                        return;
+                    };
+                    app.confirm(
+                        aulos_core::fl!("settings-eq-delete-preset"),
+                        aulos_core::fl!("settings-eq-delete-confirm", name = name.as_str()),
+                        aulos_core::fl!("settings-eq-delete-preset"),
+                        true,
+                        |app, _, cx| {
+                            match app.session.eq_delete_preset() {
+                                Ok(()) => app.session.config.save(),
+                                Err(error) => app.toast_error(error, cx),
+                            }
+                            cx.notify();
+                        },
+                        window,
+                        cx,
+                    );
                 })),
             );
     }
@@ -450,11 +471,29 @@ pub fn equalizer(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> D
     )
     .height(28.0)
     .enabled(!name.is_empty())
-    .on_click(cx.listener(move |app, _, _, cx| {
-        eq_name.clear(cx);
-        app.session.eq_save_preset_as(name.clone());
-        app.session.config.save();
-        cx.notify();
+    .on_click(cx.listener(move |app, _, window, cx| {
+        let manager = &app.session.equalizer.preset_manager;
+        let exists = !manager.is_builtin_name(&name)
+            && app
+                .session
+                .equalizer
+                .all_presets
+                .iter()
+                .any(|p| p.name == name);
+        if !exists {
+            save_preset_as(app, &eq_name, name.clone(), cx);
+            return;
+        }
+        let (eq_name, name) = (eq_name.clone(), name.clone());
+        app.confirm(
+            aulos_core::fl!("settings-eq-save-as"),
+            aulos_core::fl!("settings-eq-overwrite-confirm", name = name.as_str()),
+            aulos_core::fl!("save"),
+            true,
+            move |app, _, cx| save_preset_as(app, &eq_name, name, cx),
+            window,
+            cx,
+        );
     }));
     let names_for_pick = names.clone();
 
@@ -515,6 +554,23 @@ pub fn equalizer(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> D
             .child(save_as),
     )
     .child(headphone_picker(app, env, cx))
+}
+
+/// Saves the current values as the preset `name`; the typed name stays when that fails.
+fn save_preset_as(
+    app: &mut AulosApp,
+    field: &InputField,
+    name: String,
+    cx: &mut Context<AulosApp>,
+) {
+    match app.session.eq_save_preset_as(name) {
+        Ok(()) => {
+            field.clear(cx);
+            app.session.config.save();
+        }
+        Err(error) => app.toast_error(error, cx),
+    }
+    cx.notify();
 }
 
 /// Most headphone profiles listed for a search.
@@ -693,6 +749,17 @@ fn headphone_picker(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -
             .on_click(cx.listener(|app, _, _, cx| import_profile(app, cx))),
         ),
     );
+
+    if let Some(error) = &app.session.equalizer.headphone_profiles_error {
+        sec = sec.child(
+            note(
+                env,
+                aulos_core::fl!("settings-headphones-load-failed", reason = error.as_str()),
+            )
+            .text_color(pal.danger)
+            .pt(dp(6.0)),
+        );
+    }
 
     let search = env.f.eq_search.text(cx);
     let total = profiles.len();

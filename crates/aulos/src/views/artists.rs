@@ -65,10 +65,6 @@ struct TopTracks {
 }
 
 pub fn enter(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
-    app.views
-        .artists
-        .detail_scroll
-        .set_offset(point(px(0.0), px(0.0)));
     match app.route.clone() {
         Route::Artist(name) => {
             let effect = app.session.fetch_artist_info_for(&name);
@@ -747,6 +743,8 @@ fn detail(app: &mut AulosApp, name: &str, cx: &mut Context<AulosApp>) -> AnyElem
     if app.views.artists.detail != name {
         let state = &mut app.views.artists;
         state.detail = name.to_owned();
+        // Another artist starts at the top; going back to the last one keeps its place.
+        state.detail_scroll.set_offset(point(px(0.0), px(0.0)));
         state.bio_expanded = false;
         state.top = None;
     }
@@ -985,6 +983,7 @@ fn top_tracks(app: &mut AulosApp, idx: usize, cx: &mut Context<AulosApp>) -> Any
             Columns::media(false, false),
             current.as_deref().is_some_and(|k| track.has_key(k)),
             picked(app, track),
+            Some(i),
             row_click(i, track.clone(), at.clone(), move |app, cx| {
                 play_artist(app, idx, Some(&key), cx);
             }),

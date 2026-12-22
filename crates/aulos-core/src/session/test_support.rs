@@ -142,6 +142,7 @@ fn session_with(config_path: Option<PathBuf>, config: Config) -> Session {
             dirty: false,
             headphone_profiles: Default::default(),
             headphone_profiles_loading: false,
+            headphone_profiles_error: None,
         },
         artist_info: ArtistInfoState {
             store: Arc::new(ArtistInfoStore::open(&scratch)),

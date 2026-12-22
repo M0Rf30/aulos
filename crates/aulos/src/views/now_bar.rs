@@ -242,6 +242,7 @@ fn transport(app: &mut AulosApp, width: f32, cx: &mut Context<AulosApp>) -> AnyE
                 16.0,
             )
             .when(shuffle, |b| b.dot(accent.text))
+            .toggled(shuffle)
             .tip(aulos_core::fl!("nowbar-shuffle"))
             .on_click(cx.listener(|app, _, _, cx| app.toggle_shuffle(cx))),
         )
@@ -303,7 +304,12 @@ fn transport(app: &mut AulosApp, width: f32, cx: &mut Context<AulosApp>) -> AnyE
                 16.0,
             )
             .when(repeat != RepeatMode::None, |b| b.dot(accent.text))
-            .tip(aulos_core::fl!("nowbar-repeat"))
+            .toggled(repeat != RepeatMode::None)
+            .tip(match repeat {
+                RepeatMode::None => aulos_core::fl!("nowbar-repeat"),
+                RepeatMode::All => aulos_core::fl!("nowbar-repeat-all"),
+                RepeatMode::One => aulos_core::fl!("nowbar-repeat-one"),
+            })
             .on_click(cx.listener(|app, _, _, cx| app.cycle_repeat(cx))),
         );
 
@@ -388,7 +394,7 @@ fn side_controls(app: &mut AulosApp, width: f32, cx: &mut Context<AulosApp>) -> 
                 app.open_sheet(Sheet::Properties, cx);
             })),
         );
-        if crate::viz::SUPPORTED {
+        if crate::viz::supported() {
             row = row.child(
                 IconButton::ghost("visualizer", Icon::Waveform, cx)
                     .size(30.0, 16.0)
@@ -730,6 +736,11 @@ pub fn render_compact(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElem
         pal.surface_2
     })
     .disabled(!has_track)
+    .tip(if playing {
+        aulos_core::fl!("nowbar-pause")
+    } else {
+        aulos_core::fl!("nowbar-play")
+    })
     .on_click(cx.listener(|app, _, _, cx| app.toggle_play(cx)));
     let next = IconButton::new(
         "mini-next",
@@ -740,6 +751,7 @@ pub fn render_compact(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElem
     .size(size::TOUCH, 18.0)
     .filled()
     .disabled(!has_track)
+    .tip(aulos_core::fl!("nowbar-next"))
     .on_click(cx.listener(|app, _, _, cx| app.next_track(cx)));
 
     div()

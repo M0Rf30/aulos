@@ -99,6 +99,8 @@ pub enum ConvertError {
     Cue(String),
     #[error("cancelled")]
     Cancelled,
+    #[error("{}", crate::fl!("converter-error-replaces-source"))]
+    ReplacesSource,
 }
 
 /// Output format/sample-rate/directory a job runs (or ran) with.

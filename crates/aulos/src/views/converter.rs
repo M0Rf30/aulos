@@ -560,6 +560,25 @@ fn pause_pill(env: &Env, paused: bool) -> impl IntoElement {
         .on_click(env.click(intent))
 }
 
+/// Whether the chosen format needs an ffmpeg that is missing (or not checked yet).
+fn ffmpeg_blocked(config: &Config) -> bool {
+    config.convert_format.requires_ffmpeg()
+        && convert::ffmpeg::cached(config.convert_options.ffmpeg_path.as_deref())
+            .is_none_or(|caps| !caps.is_some_and(|c| c.supports(config.convert_format)))
+}
+
+/// The button that starts the queued jobs.
+fn start_pill(env: &Env, ready: bool) -> Pill {
+    Pill::new(
+        "converter-start",
+        aulos_core::fl!("convert"),
+        PillKind::Primary,
+    )
+    .icon(Icon::ArrowsLeftRight)
+    .enabled(ready)
+    .on_click(env.click(Intent::Start))
+}
+
 /// Everything a job row draws, copied out of the job so the list closure can own it.
 struct RowModel {
     id: JobId,
@@ -1065,8 +1084,12 @@ fn queue(app: &AulosApp, env: &Env) -> Div {
                     .tip(aulos_core::fl!("convert-add-folder"))
                     .on_click(env.click(Intent::AddFolder)),
                 )
-            })
-            .child(pause_pill(env, app.session.convert.is_paused()));
+            });
+        // Nothing to pause until the queue was started.
+        let paused = app.session.convert.is_paused();
+        if counts.running > 0 || paused {
+            head = head.child(pause_pill(env, paused));
+        }
     } else {
         head = head.child(
             Pill::new(
@@ -1148,6 +1171,7 @@ fn queue(app: &AulosApp, env: &Env) -> Div {
     let panel = detail
         .and_then(|id| jobs.iter().find(|j| j.id == id))
         .map(|job| detail_panel(env, job));
+    let env_start = env;
     let env = env.clone();
     let list = crate::widgets::uniform_rows(
         "converter-queue",
@@ -1155,8 +1179,16 @@ fn queue(app: &AulosApp, env: &Env) -> Div {
         &app.views.converter.scroll,
         move |range, _, _| range.map(|i| job_row(&env, &rows[i])).collect::<Vec<_>>(),
     );
+    // A phone shows the Output pane, and its Convert button, apart from the queue.
+    let start = (app.compact() && counts.queued > 0).then(|| {
+        div().flex().flex_none().justify_end().child(start_pill(
+            env_start,
+            !ffmpeg_blocked(&app.session.config.config),
+        ))
+    });
     col.child(div().flex_1().min_h_0().child(list))
         .children(panel)
+        .children(start)
 }
 
 // ---------------------------------------------------------------- presets
@@ -2398,10 +2430,7 @@ fn output_card(app: &AulosApp, env: &Env, fields: &Fields, full: bool) -> Div {
         .child(folder_section(env, config));
 
     let counts = JobCounts::compute(jobs);
-    let ffmpeg_blocked = config.convert_format.requires_ffmpeg()
-        && convert::ffmpeg::cached(config.convert_options.ffmpeg_path.as_deref())
-            .is_none_or(|caps| !caps.is_some_and(|c| c.supports(config.convert_format)));
-    let ready = counts.queued > 0 && !ffmpeg_blocked;
+    let ready = counts.queued > 0 && !ffmpeg_blocked(config);
     let summary = if counts.queued == 0 {
         aulos_core::fl!("converter-nothing-queued")
     } else {
@@ -2451,16 +2480,7 @@ fn output_card(app: &AulosApp, env: &Env, fields: &Fields, full: bool) -> Div {
                 .text_color(pal.text_2)
                 .child(summary),
         )
-        .child(
-            Pill::new(
-                "converter-start",
-                aulos_core::fl!("convert"),
-                PillKind::Primary,
-            )
-            .icon(Icon::ArrowsLeftRight)
-            .enabled(ready)
-            .on_click(env.click(Intent::Start)),
-        );
+        .child(start_pill(env, ready));
 
     let card = div()
         .flex_none()

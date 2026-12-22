@@ -465,6 +465,20 @@ fn output_failure_is_reported_and_is_not_a_finished_track() {
 }
 
 #[test]
+fn a_seek_before_the_source_is_open_is_the_position_even_if_it_never_opens() {
+    let mut engine = idle_engine();
+    let (tx, _rx) = std::sync::mpsc::channel();
+    engine.command_tx = Some(tx);
+    engine.status.reset_for_play();
+    let resume = Duration::from_secs(40);
+    engine.seek(resume).expect("seek while opening");
+    assert_eq!(engine.position(), resume);
+
+    engine.context().report_failure("offline");
+    assert_eq!(engine.position(), resume, "the resume point survives");
+}
+
+#[test]
 fn rebuild_budget_allows_a_few_reopens_in_a_row() {
     let mut budget = RebuildBudget::new();
     for _ in 0..MAX_OUTPUT_REBUILDS {

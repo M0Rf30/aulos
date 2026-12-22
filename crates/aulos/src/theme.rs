@@ -55,6 +55,8 @@ pub mod size {
 pub mod motion {
     pub const ACCENT: f32 = 0.40;
     pub const TOAST_LIFE: f32 = 5.0;
+    /// Errors take longer to read.
+    pub const TOAST_ERROR_LIFE: f32 = 9.0;
     pub const PANEL: f32 = 0.18;
     pub const CROSSFADE: f32 = 0.24;
     pub const CROSSFADE_SLOW: f32 = 0.60;
@@ -441,14 +443,14 @@ impl Accent {
         }
     }
 
+    /// The accent as text or an active glyph on the surfaces that stay dark in every theme (the
+    /// expanded view, the visualizer).
+    pub fn text_on_dark(&self) -> Rgba {
+        Self::from_fill(self.fill, &Palette::new(true)).text
+    }
+
     fn from_fill(fill: Rgba, pal: &Palette) -> Self {
-        let dark_ink = rgb(0x06_161B);
-        let white = rgb(0xFFFFFF);
-        let on_fill = if contrast(white, fill) > contrast(dark_ink, fill) {
-            white
-        } else {
-            dark_ink
-        };
+        let on_fill = ink_on(fill);
         let (l, c, h) = oklch_of(channels(fill));
         let text = if pal.dark {
             from_oklch(l.max(0.84), c, h)
@@ -461,6 +463,17 @@ impl Accent {
             text,
             row_tint: fill.opacity(0.10),
         }
+    }
+}
+
+/// White or the dark ink, whichever reads better on `fill`.
+pub fn ink_on(fill: Rgba) -> Rgba {
+    let dark_ink = rgb(0x06_161B);
+    let white = rgb(0xFFFFFF);
+    if contrast(white, fill) > contrast(dark_ink, fill) {
+        white
+    } else {
+        dark_ink
     }
 }
 
@@ -647,6 +660,20 @@ mod tests {
         for dark in [true, false] {
             let pal = Palette::from_system(&desktop(dark), dark);
             assert_readable(&pal, if dark { "system dark" } else { "system light" });
+        }
+    }
+
+    #[test]
+    fn fills_and_dark_surfaces_keep_their_text_readable() {
+        for dark in [true, false] {
+            let pal = Palette::new(dark);
+            // Error toasts.
+            let ratio = contrast(ink_on(pal.danger), pal.danger);
+            assert!(ratio >= MIN_TEXT_CONTRAST, "ink on danger is {ratio:.2}:1");
+            // The expanded view's base.
+            let text = Accent::from_cover(None, &pal).text_on_dark();
+            let ratio = contrast(text, rgb(0x061218));
+            assert!(ratio >= MIN_TEXT_CONTRAST, "accent on dark is {ratio:.2}:1");
         }
     }
 

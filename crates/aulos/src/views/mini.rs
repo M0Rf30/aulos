@@ -52,6 +52,7 @@ impl AulosApp {
         if on {
             self.views.mini.saved = Some(window.bounds().size);
             self.views.mini.on = true;
+            self.set_visualizer(false, cx);
             self.close_sheet(cx);
             self.close_menu(cx);
             window.request_decorations(WindowDecorations::Client);

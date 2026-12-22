@@ -74,7 +74,7 @@ pub(super) fn header(
                 .on_click(cx.listener(|app, _, _, cx| app.toggle_sheet(Sheet::Queue, cx))),
         );
     }
-    if crate::viz::SUPPORTED {
+    if crate::viz::supported() {
         right = right.child(
             header_button("expanded-viz", Icon::Waveform, hex(SUB))
                 .tip(aulos_core::fl!("viz-toggle"))
@@ -92,7 +92,7 @@ pub(super) fn header(
         );
     }
 
-    let buttons = usize::from(crate::viz::SUPPORTED)
+    let buttons = usize::from(crate::viz::supported())
         + usize::from(AulosApp::mini_supported())
         + usize::from(narrow);
     let side = 20.0
@@ -187,6 +187,11 @@ pub(super) fn header(
                 .child(
                     header_button("expanded-mute-popover", speaker, speaker_color)
                         .size(26.0, 18.0)
+                        .tip(if muted {
+                            aulos_core::fl!("expanded-unmute")
+                        } else {
+                            aulos_core::fl!("expanded-mute")
+                        })
                         .on_click(cx.listener(|app, _, _, cx| app.toggle_mute(cx))),
                 )
                 .child(div().flex_1().children(volume_slider)),

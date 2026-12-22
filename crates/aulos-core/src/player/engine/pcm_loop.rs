@@ -366,7 +366,7 @@ pub(super) fn run_pcm(
         }
     };
 
-    ctx.status.probing.store(false, Ordering::Release);
+    ctx.status.finish_probing();
     ctx.status
         .duration_nanos
         .store(secs_to_nanos(decoder.duration()), Ordering::Release);

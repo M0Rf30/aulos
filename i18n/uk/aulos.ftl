@@ -52,6 +52,7 @@ track-rate = Оцінити на { $stars } з 5
 track-more = Інші дії
 selection-count = Вибрано: { $count }
 selection-clear = Зняти виділення
+menu-select = Вибрати
 rating-current = Оцінка: { $stars } з 5
 rate-track = Оцінити
 
@@ -226,6 +227,8 @@ queue-up-next-other =
        *[other] Далі · { $count } композиції · { $duration }
     }
 queue-clear = Очистити
+queue-cleared-toast = Чергу очищено
+queue-removed-toast = Вилучено з черги
 queue-play-next = Відтворити наступною
 queue-add = Додати до черги
 
@@ -1068,8 +1071,6 @@ expanded-search-online = Шукати в інтернеті
 
 # --- library.ftl ---
 # albums (views/albums.rs)
-albums-toast-playing-next = Відтворюватиметься наступним
-albums-toast-added-to-queue = Додано до черги
 albums-no-match-search-title = Відповідних альбомів немає
 albums-no-match-search-body = У вашій бібліотеці немає нічого за цим запитом.
 albums-no-match-search-clear = Очистити пошук
@@ -1101,6 +1102,7 @@ albums-search-song-count =
        *[other] { $count } композиції
     }
 albums-search-clears = скидає
+search-showing = Показано { $shown } з { $total }
 albums-scanning = Сканування бібліотеки…
 albums-empty-title = На полицях поки порожньо
 albums-empty-body = Додайте теку з музикою або підключіть сервер MPD чи Subsonic. Сканування працює у фоні — відтворіть перший альбом, щойно він з’явиться.
@@ -1266,7 +1268,12 @@ radio-unreachable-body = { $count ->
    *[other] Для «Огляду» потрібен онлайн-каталог станцій. Ваші { $count } збереженої станції все одно грають.
 }
 radio-go-to-saved = Перейти до збережених
-radio-votes = Голосів: { $votes }
+radio-votes = { $count ->
+    [one] { $votes } голос
+    [few] { $votes } голоси
+    [many] { $votes } голосів
+   *[other] { $votes } голосу
+}
 radio-on-air = В ЕФІРІ
 radio-now = ♪ Зараз: { $title }
 radio-remove-from-saved = Вилучити зі збережених
@@ -1361,6 +1368,7 @@ converter-title = Конвертер
 converter-lab-badge = ЛАБ
 converter-experimental-note = Експериментально. Оригінали ніколи не змінюються; результат зберігається в
 converter-dir-error = Не вдалося використати теку виводу: { $error }
+converter-error-replaces-source = Перезапис замінив би вихідний файл. Виберіть іншу теку виведення або інший варіант для наявних файлів.
 converter-change-folder = Змінити теку
 converter-ffmpeg-missing = Для { $format } потрібен ffmpeg, якого не знайдено в цій системі. Встановіть його, щоб конвертувати в цей формат.
 converter-checking-ffmpeg = Пошук ffmpeg…
@@ -1584,7 +1592,7 @@ settings-folder-unavailable = Недоступно · пропускається
 settings-folder-result-nested = Проскановано у складі { $parent }
 settings-folder-result-empty = Музичних файлів не знайдено, тому нічого не видалено
 settings-folder-result-mostly-gone = Не знайдено треків: { $gone } з { $known }. Поки нічого не видалено: проскануйте ще раз для підтвердження
-settings-folder-result-incomplete = Частину цієї теки не вдалося прочитати, тому нічого не видалено
+settings-folder-result-incomplete = Частину цієї теки не вдалося прочитати; доріжки в ній збережено
 settings-folder-result-unreadable = Не вдалося прочитати файлів: { $count }
 settings-folder-result-changes = Останнє сканування: нових { $added }, змінених { $updated }, переміщених { $moved }, відсутніх { $missing }
 settings-folder-add = Додати теку
@@ -1597,6 +1605,12 @@ settings-missing-none = Відсутніх треків немає
 settings-missing-more = …і ще { $count }
 settings-missing-purge = Видалити всі відсутні
 settings-missing-purged = Видалено відсутніх треків: { $count }
+settings-missing-purge-confirm =
+    { $count ->
+         [one] { $count } відсутній трек буде вилучено назавжди разом з обраним, оцінкою, прослуховуваннями та записами у списках відтворення. Це не можна скасувати.
+         [few] { $count } відсутні треки буде вилучено назавжди разом з обраним, оцінками, прослуховуваннями та записами у списках відтворення. Це не можна скасувати.
+        *[other] { $count } відсутніх треків буде вилучено назавжди разом з обраним, оцінками, прослуховуваннями та записами у списках відтворення. Це не можна скасувати.
+    }
 settings-data-title = Ваші дані
 settings-data-note = Вибране, оцінки, прослуховування та плейлисти зберігаються в базі даних медіатеки.
 settings-data-backup = Резервна копія медіатеки…
@@ -1670,6 +1684,8 @@ settings-err-name-url = Вкажіть назву й URL сервера.
 settings-err-url-scheme = URL має починатися з http:// або https://.
 settings-err-username = Введіть ім’я користувача.
 settings-server-saved = Сервер збережено
+settings-server-remove-confirm = «{ $name }» і збережений пароль буде вилучено.
+settings-server-remove-cached-confirm = «{ $name }», збережений пароль і кешовані дані буде вилучено.
 
 # Settings page: playback
 settings-off = Вимк.
@@ -1698,6 +1714,8 @@ settings-eq-enabled-desc = Обійти його, не втрачаючи нал
 settings-eq-preset-desc = Вбудовані криві та ваші збережені.
 settings-eq-modified = { $name } (змінено)
 settings-eq-custom = Власний
+settings-eq-overwrite-confirm = Замінити пресет «{ $name }» поточними налаштуваннями?
+settings-eq-delete-confirm = Пресет «{ $name }» буде видалено.
 settings-eq-preamp-desc = Зменште, коли підсилені смуги починають перевантажуватися.
 settings-eq-reset-flat = Скинути до рівної кривої
 settings-eq-save-preset = Зберегти пресет
@@ -1713,6 +1731,7 @@ settings-headphones-search-hint = Пошук навушників (2+ літер
 settings-headphones-no-match = Відповідних профілів немає
 settings-headphones-keep-typing = Продовжуйте вводити, щоб звузити список.
 settings-headphones-import-failed = Не вдалося імпортувати профіль: { $reason }
+settings-headphones-load-failed = Не вдалося завантажити список: { $reason }
 
 # Settings page: scrobbling
 settings-scrobbling-note = Відтворення зараховується після 50% або 4 хвилин
@@ -1769,14 +1788,15 @@ settings-acoustid-app-title = Ключ застосунку AcoustID
 settings-acoustid-app-desc = Потрібен для пошуку за відбитками. Не є секретом.
 settings-acoustid-app-hint = Ключ застосунку
 settings-acoustid-user-title = Ключ користувача AcoustID
-settings-acoustid-user-desc-stored = Ваш власний ключ зберігається в системній в’язці ключів. Введіть новий, щоб замінити його, або збережіть порожнє поле, щоб видалити.
+settings-acoustid-user-desc-stored = Ваш власний ключ зберігається в системній в’язці ключів. Введіть новий, щоб замінити його.
 settings-acoustid-user-desc-optional = Необов’язково. Дозволяє надсилати відбитки. Зберігається в системній в’язці ключів, а не у файлі налаштувань.
 settings-acoustid-user-desc-checking = Перевірка системної в’язки ключів…
 settings-acoustid-user-hint = Ключ користувача
 settings-discogs-title = Токен Discogs
-settings-discogs-desc-stored = Ваш особистий токен зберігається в системній в’язці ключів. Введіть новий, щоб замінити його, або збережіть порожнє поле, щоб видалити.
+settings-discogs-desc-stored = Ваш особистий токен зберігається в системній в’язці ключів. Введіть новий, щоб замінити його.
 settings-discogs-desc-missing = Потрібен для пошуку в Discogs; створіть його в налаштуваннях розробника Discogs. Зберігається в системній в’язці ключів, а не у файлі налаштувань.
 settings-discogs-hint = Особистий токен
+settings-secret-remove-confirm = «{ $name }» буде вилучено із системної в’язки ключів.
 settings-caa-title = Надавати перевагу обкладинкам Cover Art Archive
 settings-caa-desc = Під час застосування релізу MusicBrainz у редакторі тегів.
 
@@ -1865,6 +1885,13 @@ app-toast-queued =
         [many] До черги додано { $count } композицій
        *[other] До черги додано { $count } композиції
     }
+app-toast-added-to-playlist =
+    { $count ->
+        [one] { $count } композицію додано до «{ $playlist }»
+        [few] { $count } композиції додано до «{ $playlist }»
+        [many] { $count } композицій додано до «{ $playlist }»
+        *[other] { $count } композиції додано до «{ $playlist }»
+    }
 app-toast-open-files-failed = Не вдалося відкрити ці файли
 app-toast-playback-failed = Помилка відтворення: { $reason }
 app-toast-action-failed = Не вдалося виконати дію: { $reason }
@@ -1918,6 +1945,8 @@ nowbar-play = Відтворити
 nowbar-stop = Зупинити
 nowbar-next = Далі
 nowbar-repeat = Повтор
+nowbar-repeat-all = Повторювати все
+nowbar-repeat-one = Повторювати одну
 nowbar-live = НАЖИВО
 nowbar-volume = Гучність
 nowbar-mute = Вимкнути звук

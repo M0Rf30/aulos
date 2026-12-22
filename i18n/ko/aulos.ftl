@@ -52,6 +52,7 @@ track-rate = 5점 만점에 { $stars }점 주기
 track-more = 더 많은 작업
 selection-count = 선택됨: { $count }
 selection-clear = 선택 해제
+menu-select = 선택
 rating-current = 평점: 5점 중 { $stars }점
 rate-track = 평점
 
@@ -178,6 +179,8 @@ queue-now-playing-label = 지금 재생 중
 queue-up-next-one = 다음 곡 · 트랙 { $count }개 · { $duration }
 queue-up-next-other = 다음 곡 · 트랙 { $count }개 · { $duration }
 queue-clear = 비우기
+queue-cleared-toast = 대기열을 비웠습니다
+queue-removed-toast = 대기열에서 제거했습니다
 queue-play-next = 다음에 재생
 queue-add = 대기열에 추가
 
@@ -951,8 +954,6 @@ expanded-search-online = 온라인에서 검색
 
 # --- library.ftl ---
 # albums (views/albums.rs)
-albums-toast-playing-next = 다음에 재생합니다
-albums-toast-added-to-queue = 대기열에 추가했습니다
 albums-no-match-search-title = 일치하는 앨범 없음
 albums-no-match-search-body = 라이브러리에 이 검색어와 일치하는 항목이 없습니다.
 albums-no-match-search-clear = 검색 지우기
@@ -978,6 +979,7 @@ albums-search-song-count =
        *[other] 곡 { $count }개
     }
 albums-search-clears = 지우기
+search-showing = { $total }개 중 { $shown }개 표시
 albums-scanning = 라이브러리 스캔 중…
 albums-empty-title = 아직 앨범이 없습니다
 albums-empty-body = 음악 폴더를 추가하거나 MPD 또는 Subsonic 서버에 연결하세요. 스캔은 백그라운드에서 실행되며, 첫 앨범이 나타나면 바로 재생할 수 있습니다.
@@ -1126,7 +1128,9 @@ radio-open-discover = 둘러보기 열기
 radio-unreachable-title = 방송국 디렉터리에 연결할 수 없습니다
 radio-unreachable-body = 둘러보기에는 온라인 방송국 디렉터리가 필요합니다. 저장한 방송국 { $count }개는 계속 재생할 수 있습니다.
 radio-go-to-saved = 저장됨으로 이동
-radio-votes = 추천 { $votes }
+radio-votes = { $count ->
+   *[other] 추천 { $votes }
+}
 radio-on-air = ON AIR
 radio-now = ♪ 재생 중: { $title }
 radio-remove-from-saved = 저장 목록에서 제거
@@ -1201,6 +1205,7 @@ converter-title = 변환기
 converter-lab-badge = LAB
 converter-experimental-note = 실험 기능입니다. 원본은 수정되지 않으며, 출력 위치:
 converter-dir-error = 출력 폴더를 사용할 수 없습니다: { $error }
+converter-error-replaces-source = 덮어쓰면 원본 파일이 교체됩니다. 다른 출력 폴더를 선택하거나 기존 파일 옵션을 변경하세요.
 converter-change-folder = 폴더 변경
 converter-ffmpeg-missing = { $format }에는 ffmpeg가 필요하지만 이 시스템에서 찾을 수 없습니다. 이 형식으로 변환하려면 설치하세요.
 converter-checking-ffmpeg = ffmpeg 확인 중…
@@ -1389,7 +1394,7 @@ settings-folder-unavailable = 사용할 수 없음 · 오프라인 중에는 건
 settings-folder-result-nested = { $parent }의 일부로 검색함
 settings-folder-result-empty = 음악 파일을 찾지 못해 아무것도 제거하지 않았습니다
 settings-folder-result-mostly-gone = { $known }곡 중 { $gone }곡을 찾지 못했습니다. 아직 아무것도 제거하지 않았습니다. 다시 검색해 확인하세요
-settings-folder-result-incomplete = 이 폴더의 일부를 읽을 수 없어 아무것도 제거하지 않았습니다
+settings-folder-result-incomplete = 이 폴더의 일부를 읽을 수 없어 그 안의 곡은 유지되었습니다
 settings-folder-result-unreadable = 파일 { $count }개를 읽을 수 없습니다
 settings-folder-result-changes = 마지막 검색: 새 항목 { $added }, 변경 { $updated }, 이동 { $moved }, 누락 { $missing }
 settings-folder-add = 폴더 추가
@@ -1402,6 +1407,10 @@ settings-missing-none = 누락된 곡이 없습니다
 settings-missing-more = …외 { $count }곡
 settings-missing-purge = 누락된 곡 모두 제거
 settings-missing-purged = 누락된 곡을 제거했습니다: { $count }
+settings-missing-purge-confirm =
+    { $count ->
+        *[other] 찾을 수 없는 트랙 { $count }개를 즐겨찾기, 평점, 재생 기록, 재생목록 항목과 함께 영구 삭제합니다. 되돌릴 수 없습니다.
+    }
 settings-data-title = 내 데이터
 settings-data-note = 즐겨찾기, 평점, 재생 기록, 재생목록은 라이브러리 데이터베이스에 저장됩니다.
 settings-data-backup = 라이브러리 백업…
@@ -1475,6 +1484,8 @@ settings-err-name-url = 서버 이름과 URL을 입력하세요.
 settings-err-url-scheme = URL은 http:// 또는 https://로 시작해야 합니다.
 settings-err-username = 사용자 이름을 입력하세요.
 settings-server-saved = 서버를 저장했습니다
+settings-server-remove-confirm = “{ $name }” 및 저장된 비밀번호를 제거합니다.
+settings-server-remove-cached-confirm = “{ $name }”, 저장된 비밀번호, 캐시된 데이터를 제거합니다.
 
 # Settings page: playback
 settings-off = 끔
@@ -1503,6 +1514,8 @@ settings-eq-enabled-desc = 설정을 잃지 않고 우회합니다.
 settings-eq-preset-desc = 기본 제공 프리셋과 저장한 프리셋입니다.
 settings-eq-modified = { $name } (수정됨)
 settings-eq-custom = 사용자 지정
+settings-eq-overwrite-confirm = 프리셋 “{ $name }”을(를) 현재 설정으로 바꿀까요?
+settings-eq-delete-confirm = 프리셋 “{ $name }”을(를) 삭제합니다.
 settings-eq-preamp-desc = 높인 대역이 클리핑되기 시작하면 낮추세요.
 settings-eq-reset-flat = 플랫으로 초기화
 settings-eq-save-preset = 프리셋 저장
@@ -1518,6 +1531,7 @@ settings-headphones-search-hint = 헤드폰 검색 (2글자 이상)
 settings-headphones-no-match = 일치하는 프로필 없음
 settings-headphones-keep-typing = 계속 입력해 목록을 좁히세요.
 settings-headphones-import-failed = 프로필을 가져올 수 없습니다: { $reason }
+settings-headphones-load-failed = 목록을 불러올 수 없습니다: { $reason }
 
 # Settings page: scrobbling
 settings-scrobbling-note = 50% 또는 4분 후에 재생으로 집계됩니다
@@ -1568,14 +1582,15 @@ settings-acoustid-app-title = AcoustID 애플리케이션 키
 settings-acoustid-app-desc = 핑거프린트 조회에 필요합니다. 비밀 정보가 아닙니다.
 settings-acoustid-app-hint = 애플리케이션 키
 settings-acoustid-user-title = AcoustID 사용자 키
-settings-acoustid-user-desc-stored = 내 키가 시스템 키링에 저장되어 있습니다. 새 키를 입력하면 교체되고, 빈 필드로 저장하면 삭제됩니다.
+settings-acoustid-user-desc-stored = 내 키가 시스템 키링에 저장되어 있습니다. 새 키를 입력하면 교체됩니다.
 settings-acoustid-user-desc-optional = 선택 사항입니다. 핑거프린트를 제출할 수 있습니다. 설정 파일이 아닌 시스템 키링에 저장됩니다.
 settings-acoustid-user-desc-checking = 시스템 키링 확인 중…
 settings-acoustid-user-hint = 사용자 키
 settings-discogs-title = Discogs 토큰
-settings-discogs-desc-stored = 개인 토큰이 시스템 키링에 저장되어 있습니다. 새 토큰을 입력하면 교체되고, 빈 칸으로 저장하면 삭제됩니다.
+settings-discogs-desc-stored = 개인 토큰이 시스템 키링에 저장되어 있습니다. 새 토큰을 입력하면 교체됩니다.
 settings-discogs-desc-missing = Discogs 검색에 필요합니다. Discogs 개발자 설정에서 만들 수 있습니다. 시스템 키링에 저장되며 설정 파일에는 저장되지 않습니다.
 settings-discogs-hint = 개인 토큰
+settings-secret-remove-confirm = “{ $name }”을(를) 시스템 키링에서 제거합니다.
 settings-caa-title = Cover Art Archive 커버 우선 사용
 settings-caa-desc = 태그 편집기에서 MusicBrainz 릴리스를 적용할 때 사용합니다.
 
@@ -1661,6 +1676,10 @@ app-toast-queued =
     { $count ->
        *[other] 트랙 { $count }개를 대기열에 추가했습니다
     }
+app-toast-added-to-playlist =
+    { $count ->
+        *[other] 트랙 { $count }개를 { $playlist }에 추가했습니다
+    }
 app-toast-open-files-failed = 해당 파일을 열 수 없습니다
 app-toast-playback-failed = 재생 실패: { $reason }
 app-toast-action-failed = 작업 실패: { $reason }
@@ -1705,6 +1724,8 @@ nowbar-play = 재생
 nowbar-stop = 정지
 nowbar-next = 다음
 nowbar-repeat = 반복
+nowbar-repeat-all = 전체 반복
+nowbar-repeat-one = 한 곡 반복
 nowbar-live = LIVE
 nowbar-volume = 볼륨
 nowbar-mute = 음소거

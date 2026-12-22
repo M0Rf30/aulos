@@ -52,6 +52,7 @@ track-rate = Βαθμολογία { $stars } από 5
 track-more = Περισσότερες ενέργειες
 selection-count = Επιλεγμένα: { $count }
 selection-clear = Εκκαθάριση επιλογής
+menu-select = Επιλογή
 rating-current = Βαθμολογία: { $stars } από 5
 rate-track = Βαθμολόγηση
 
@@ -178,6 +179,8 @@ queue-now-playing-label = Αναπαράγεται τώρα
 queue-up-next-one = Επόμενο · { $count } κομμάτι · { $duration }
 queue-up-next-other = Επόμενα · { $count } κομμάτια · { $duration }
 queue-clear = Εκκαθάριση
+queue-cleared-toast = Η ουρά εκκαθαρίστηκε
+queue-removed-toast = Αφαιρέθηκε από την ουρά
 queue-play-next = Αναπαραγωγή ως επόμενο
 queue-add = Προσθήκη στην ουρά
 
@@ -976,8 +979,6 @@ expanded-search-online = Αναζήτηση στο διαδίκτυο
 
 # --- library.ftl ---
 # albums (views/albums.rs)
-albums-toast-playing-next = Αναπαραγωγή ως επόμενο
-albums-toast-added-to-queue = Προστέθηκε στην ουρά
 albums-no-match-search-title = Κανένα άλμπουμ δεν ταιριάζει
 albums-no-match-search-body = Τίποτα στη βιβλιοθήκη σας δεν ταιριάζει με αυτή την αναζήτηση.
 albums-no-match-search-clear = Εκκαθάριση αναζήτησης
@@ -1005,6 +1006,7 @@ albums-search-song-count =
        *[other] { $count } τραγούδια
     }
 albums-search-clears = εκκαθαρίζει
+search-showing = Εμφανίζονται { $shown } από { $total }
 albums-scanning = Σάρωση της βιβλιοθήκης σας…
 albums-empty-title = Τα ράφια είναι ακόμη άδεια
 albums-empty-body = Προσθέστε έναν φάκελο μουσικής ή συνδεθείτε σε διακομιστή MPD ή Subsonic. Η σάρωση εκτελείται στο παρασκήνιο — παίξτε το πρώτο άλμπουμ μόλις εμφανιστεί.
@@ -1160,7 +1162,10 @@ radio-unreachable-body = { $count ->
    *[other] Η Ανακάλυψη χρειάζεται τον διαδικτυακό κατάλογο σταθμών. Οι { $count } αποθηκευμένοι σταθμοί σας εξακολουθούν να παίζουν.
 }
 radio-go-to-saved = Μετάβαση στα Αποθηκευμένα
-radio-votes = { $votes } ψήφοι
+radio-votes = { $count ->
+    [one] { $votes } ψήφος
+   *[other] { $votes } ψήφοι
+}
 radio-on-air = ΣΕ ΕΚΠΟΜΠΗ
 radio-now = ♪ Τώρα: { $title }
 radio-remove-from-saved = Αφαίρεση από τα αποθηκευμένα
@@ -1247,6 +1252,7 @@ converter-title = Μετατροπέας
 converter-lab-badge = LAB
 converter-experimental-note = Πειραματικό. Τα πρωτότυπα δεν τροποποιούνται ποτέ· η έξοδος αποθηκεύεται στο
 converter-dir-error = Δεν ήταν δυνατή η χρήση του φακέλου εξόδου: { $error }
+converter-error-replaces-source = Η αντικατάσταση θα αντικαθιστούσε το αρχείο προέλευσης. Επιλέξτε άλλον φάκελο εξόδου ή άλλη επιλογή για τα υπάρχοντα αρχεία.
 converter-change-folder = Αλλαγή φακέλου
 converter-ffmpeg-missing = Το { $format } απαιτεί ffmpeg, το οποίο δεν βρέθηκε στο σύστημα. Εγκαταστήστε το για μετατροπή σε αυτή τη μορφή.
 converter-checking-ffmpeg = Έλεγχος για ffmpeg…
@@ -1452,7 +1458,7 @@ settings-folder-unavailable = Μη διαθέσιμος · παραλείπετ�
 settings-folder-result-nested = Σαρώθηκε ως μέρος του { $parent }
 settings-folder-result-empty = Δεν βρέθηκαν αρχεία μουσικής, οπότε δεν αφαιρέθηκε τίποτα
 settings-folder-result-mostly-gone = { $gone } από { $known } κομμάτια δεν βρέθηκαν. Δεν έχει αφαιρεθεί ακόμη τίποτα: σαρώστε ξανά για επιβεβαίωση
-settings-folder-result-incomplete = Ένα μέρος του φακέλου δεν μπόρεσε να διαβαστεί, οπότε δεν αφαιρέθηκε τίποτα
+settings-folder-result-incomplete = Δεν ήταν δυνατή η ανάγνωση μέρους αυτού του φακέλου· τα κομμάτια σε αυτό διατηρήθηκαν
 settings-folder-result-unreadable = { $count } αρχεία δεν μπόρεσαν να διαβαστούν
 settings-folder-result-changes = Τελευταία σάρωση: { $added } νέα, { $updated } τροποποιημένα, { $moved } μετακινημένα, { $missing } που λείπουν
 settings-folder-add = Προσθήκη φακέλου
@@ -1465,6 +1471,11 @@ settings-missing-none = Δεν λείπει κανένα κομμάτι
 settings-missing-more = …και { $count } ακόμη
 settings-missing-purge = Αφαίρεση όλων όσων λείπουν
 settings-missing-purged = Αφαιρέθηκαν κομμάτια που έλειπαν: { $count }
+settings-missing-purge-confirm =
+    { $count ->
+         [one] 1 κομμάτι που λείπει θα αφαιρεθεί οριστικά, μαζί με τα αγαπημένα, την αξιολόγηση, τις αναπαραγωγές και τις καταχωρίσεις του σε λίστες. Η ενέργεια δεν αναιρείται.
+        *[other] { $count } κομμάτια που λείπουν θα αφαιρεθούν οριστικά, μαζί με τα αγαπημένα, τις αξιολογήσεις, τις αναπαραγωγές και τις καταχωρίσεις τους σε λίστες. Η ενέργεια δεν αναιρείται.
+    }
 settings-data-title = Τα δεδομένα σας
 settings-data-note = Τα αγαπημένα, οι βαθμολογίες, οι αναπαραγωγές και οι λίστες φυλάσσονται στη βάση δεδομένων της βιβλιοθήκης.
 settings-data-backup = Αντίγραφο ασφαλείας βιβλιοθήκης…
@@ -1538,6 +1549,8 @@ settings-err-name-url = Δώστε στον διακομιστή ένα όνομ
 settings-err-url-scheme = Το URL πρέπει να ξεκινά με http:// ή https://.
 settings-err-username = Εισαγάγετε το όνομα χρήστη.
 settings-server-saved = Ο διακομιστής αποθηκεύτηκε
+settings-server-remove-confirm = Το «{ $name }» και ο αποθηκευμένος κωδικός του θα αφαιρεθούν.
+settings-server-remove-cached-confirm = Το «{ $name }», ο αποθηκευμένος κωδικός και τα δεδομένα της προσωρινής μνήμης του θα αφαιρεθούν.
 
 # Settings page: playback
 settings-off = Ανενεργό
@@ -1566,6 +1579,8 @@ settings-eq-enabled-desc = Παρακάμψτε τον χωρίς να χάσε�
 settings-eq-preset-desc = Ενσωματωμένες καμπύλες και οι δικές σας αποθηκευμένες.
 settings-eq-modified = { $name } (τροποποιημένη)
 settings-eq-custom = Προσαρμοσμένη
+settings-eq-overwrite-confirm = Αντικατάσταση της προεπιλογής «{ $name }» με τις τρέχουσες ρυθμίσεις;
+settings-eq-delete-confirm = Η προεπιλογή «{ $name }» θα διαγραφεί.
 settings-eq-preamp-desc = Μειώστε την όταν οι ενισχυμένες ζώνες αρχίζουν να παραμορφώνουν.
 settings-eq-reset-flat = Επαναφορά σε επίπεδη καμπύλη
 settings-eq-save-preset = Αποθήκευση προεπιλογής
@@ -1581,6 +1596,7 @@ settings-headphones-search-hint = Αναζήτηση ακουστικών (2+ γ
 settings-headphones-no-match = Κανένα προφίλ δεν ταιριάζει
 settings-headphones-keep-typing = Συνεχίστε να πληκτρολογείτε για να περιορίσετε τη λίστα.
 settings-headphones-import-failed = Δεν ήταν δυνατή η εισαγωγή του προφίλ: { $reason }
+settings-headphones-load-failed = Δεν ήταν δυνατή η φόρτωση της λίστας: { $reason }
 
 # Settings page: scrobbling
 settings-scrobbling-note = Μια αναπαραγωγή μετράει μετά το 50% ή τα 4 λεπτά
@@ -1635,14 +1651,15 @@ settings-acoustid-app-title = Κλειδί εφαρμογής AcoustID
 settings-acoustid-app-desc = Απαιτείται για αναζητήσεις αποτυπωμάτων. Δεν είναι μυστικό.
 settings-acoustid-app-hint = Κλειδί εφαρμογής
 settings-acoustid-user-title = Κλειδί χρήστη AcoustID
-settings-acoustid-user-desc-stored = Το δικό σας κλειδί είναι αποθηκευμένο στο keyring του συστήματος. Εισαγάγετε νέο για αντικατάσταση ή αποθηκεύστε κενό πεδίο για διαγραφή.
+settings-acoustid-user-desc-stored = Το δικό σας κλειδί είναι αποθηκευμένο στο keyring του συστήματος. Εισαγάγετε νέο για αντικατάσταση.
 settings-acoustid-user-desc-optional = Προαιρετικό. Σας επιτρέπει να υποβάλλετε αποτυπώματα. Αποθηκεύεται στο keyring του συστήματος, ποτέ στο αρχείο ρυθμίσεων.
 settings-acoustid-user-desc-checking = Έλεγχος του keyring του συστήματος…
 settings-acoustid-user-hint = Κλειδί χρήστη
 settings-discogs-title = Διακριτικό Discogs
-settings-discogs-desc-stored = Το προσωπικό σας διακριτικό είναι αποθηκευμένο στην κλειδοθήκη του συστήματος. Εισαγάγετε νέο για αντικατάσταση ή αποθηκεύστε κενό πεδίο για διαγραφή.
+settings-discogs-desc-stored = Το προσωπικό σας διακριτικό είναι αποθηκευμένο στην κλειδοθήκη του συστήματος. Εισαγάγετε νέο για αντικατάσταση.
 settings-discogs-desc-missing = Απαιτείται για αναζήτηση στο Discogs· δημιουργήστε το στις ρυθμίσεις προγραμματιστή του Discogs. Αποθηκεύεται στην κλειδοθήκη του συστήματος, ποτέ στο αρχείο ρυθμίσεων.
 settings-discogs-hint = Προσωπικό διακριτικό
+settings-secret-remove-confirm = Το «{ $name }» θα αφαιρεθεί από το keyring του συστήματος.
 settings-caa-title = Προτίμηση εξωφύλλων Cover Art Archive
 settings-caa-desc = Κατά την εφαρμογή μιας κυκλοφορίας MusicBrainz στον επεξεργαστή ετικετών.
 
@@ -1729,6 +1746,11 @@ app-toast-queued =
         [one] Προστέθηκε 1 κομμάτι στην ουρά
        *[other] Προστέθηκαν { $count } κομμάτια στην ουρά
     }
+app-toast-added-to-playlist =
+    { $count ->
+        [one] Προστέθηκε 1 κομμάτι στη λίστα { $playlist }
+        *[other] Προστέθηκαν { $count } κομμάτια στη λίστα { $playlist }
+    }
 app-toast-open-files-failed = Δεν ήταν δυνατό το άνοιγμα αυτών των αρχείων
 app-toast-playback-failed = Η αναπαραγωγή απέτυχε: { $reason }
 app-toast-action-failed = Η ενέργεια απέτυχε: { $reason }
@@ -1776,6 +1798,8 @@ nowbar-play = Αναπαραγωγή
 nowbar-stop = Διακοπή
 nowbar-next = Επόμενο
 nowbar-repeat = Επανάληψη
+nowbar-repeat-all = Επανάληψη όλων
+nowbar-repeat-one = Επανάληψη ενός
 nowbar-live = ΖΩΝΤΑΝΑ
 nowbar-volume = Ένταση
 nowbar-mute = Σίγαση

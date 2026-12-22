@@ -41,6 +41,8 @@ pub struct PlaylistEditing {
 /// Async results of the playlist workflows.
 #[derive(Debug, Clone)]
 pub enum PlaylistEvent {
+    /// `count` tracks were added to the playlist named `playlist`.
+    TracksAdded { playlist: String, count: usize },
     /// The active provider's playlists, tracks included; `Err` when they
     /// could not be listed (the loaded ones stay). `generation` is the
     /// [`PlaylistsState`] load generation the request was made at; a result
@@ -90,6 +92,8 @@ pub enum PlaylistOutcome {
     Created,
     /// A playlist was deleted.
     Deleted,
+    /// Tracks were added to a playlist.
+    TracksAdded { playlist: String, count: usize },
     /// A provider mutation failed; the UI shows `reason`.
     Failed(String),
     /// Playlist files were imported.
@@ -431,14 +435,33 @@ impl Session {
         })
     }
 
-    /// Appends a track (by [`playlist_track_id`]) to the playlist `playlist_id`.
-    pub fn add_to_playlist(&self, playlist_id: String, track_id: String) -> Effect<PlaylistEvent> {
+    /// Appends tracks (by [`playlist_track_id`]), in their order, to the
+    /// playlist `playlist_id`.
+    pub fn add_to_playlist(
+        &self,
+        playlist_id: String,
+        track_ids: Vec<String>,
+    ) -> Effect<PlaylistEvent> {
+        if track_ids.is_empty() {
+            return Effect::none();
+        }
         let Some(provider) = self.playlist_provider() else {
             return Effect::none();
         };
+        let playlist = self
+            .playlists
+            .playlists
+            .iter()
+            .find(|p| p.id == playlist_id)
+            .map_or_else(|| playlist_id.clone(), |p| p.name.clone());
         Effect::future(async move {
-            let result = provider.add_to_playlist(&playlist_id, &[track_id]).await;
-            op_done(PlaylistOp::AddTrack, result)
+            match provider.add_to_playlist(&playlist_id, &track_ids).await {
+                Ok(()) => PlaylistEvent::TracksAdded {
+                    playlist,
+                    count: track_ids.len(),
+                },
+                Err(e) => op_done(PlaylistOp::AddTrack, Err(e)),
+            }
         })
     }
 
@@ -520,14 +543,16 @@ impl Session {
             } => PlaylistUpdate::outcome(PlaylistOutcome::Failed(reason)),
             PlaylistEvent::OpDone { op, result } => match result {
                 Ok(()) => match op {
-                    PlaylistOp::AddTrack => PlaylistUpdate::outcome(PlaylistOutcome::None),
                     PlaylistOp::Create => {
                         PlaylistUpdate::new(self.load_playlists(), PlaylistOutcome::Created)
                     }
                     PlaylistOp::Delete => {
                         PlaylistUpdate::new(self.load_playlists(), PlaylistOutcome::Deleted)
                     }
-                    PlaylistOp::Rename | PlaylistOp::RemoveTrack | PlaylistOp::MoveTrack => {
+                    PlaylistOp::AddTrack
+                    | PlaylistOp::Rename
+                    | PlaylistOp::RemoveTrack
+                    | PlaylistOp::MoveTrack => {
                         PlaylistUpdate::new(self.load_playlists(), PlaylistOutcome::None)
                     }
                 },
@@ -542,6 +567,10 @@ impl Session {
                     PlaylistUpdate::new(effect, PlaylistOutcome::Failed(e))
                 }
             },
+            PlaylistEvent::TracksAdded { playlist, count } => PlaylistUpdate::new(
+                self.load_playlists(),
+                PlaylistOutcome::TracksAdded { playlist, count },
+            ),
             PlaylistEvent::SmartLoaded(Ok(playlists)) => {
                 self.playlists.smart_playlists = playlists;
                 PlaylistUpdate::outcome(PlaylistOutcome::None)

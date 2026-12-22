@@ -52,6 +52,7 @@ track-rate = Vota { $stars } ncopp' a 5
 track-more = Cchiù azzioni
 selection-count = Sceglliute: { $count }
 selection-clear = Leva â selezione
+menu-select = Scegli
 rating-current = Voto: { $stars } ncopp’ a 5
 rate-track = Vota
 
@@ -178,6 +179,8 @@ queue-now-playing-label = Mo sta sunanno
 queue-up-next-one = Apprìesso · { $count } traccia · { $duration }
 queue-up-next-other = Apprìesso · { $count } tracce · { $duration }
 queue-clear = Pulezza
+queue-cleared-toast = Coda svacantata
+queue-removed-toast = Luvato d’’a coda
 queue-play-next = Sona apprìesso
 queue-add = Aggiungi â coda
 
@@ -976,8 +979,6 @@ expanded-search-online = Cerca online
 
 # --- library.ftl ---
 # albums (views/albums.rs)
-albums-toast-playing-next = Sona apprìesso
-albums-toast-added-to-queue = Aggiunto â coda
 albums-no-match-search-title = Nisciun album currisponne
 albums-no-match-search-body = Nun ce sta niente dint' â libbreria toja ca currisponne a chesta ricerca.
 albums-no-match-search-clear = Pulezza 'a ricerca
@@ -1005,6 +1006,7 @@ albums-search-song-count =
        *[other] { $count } canzone
     }
 albums-search-clears = pulezza
+search-showing = { $shown } ’e { $total } ammustate
 albums-scanning = Scansione d' â libbreria toja…
 albums-empty-title = Ancora niente ncopp' ê scaffale
 albums-empty-body = Aggiungi na cartella 'e museca o cunnettete a nu server MPD o Subsonic. 'A scansione va 'n sottofunno — sona 'o primmo album appena arriva.
@@ -1160,7 +1162,10 @@ radio-unreachable-body = { $count ->
    *[other] Scopre ha bisogno d' ô catalogo online d' 'e stazione. 'E { $count } stazione ca hê sarvato sonano ancora.
 }
 radio-go-to-saved = Vaje ê sarvate
-radio-votes = { $votes } voti
+radio-votes = { $count ->
+    [one] { $votes } voto
+   *[other] { $votes } voti
+}
 radio-on-air = 'N ONDA
 radio-now = ♪ Mo: { $title }
 radio-remove-from-saved = Lleva d' ê sarvate
@@ -1247,6 +1252,7 @@ converter-title = Cunvertitore
 converter-lab-badge = LAB
 converter-experimental-note = Sperimentale. L'urigginale nun se cagnano maje; l'output va a
 converter-dir-error = Nun s'è pututa usà 'a cartella 'e output: { $error }
+converter-error-replaces-source = Scrivenno ncoppa se perdesse ’o file d’origgene. Scigliete n’ata cartella d’asciuta o n’ata opzione p’ ’e file ca ce stanno già.
 converter-change-folder = Cagna cartella
 converter-ffmpeg-missing = { $format } ha bisogno 'e ffmpeg, ca nun s'è truvato ncopp' a stu sistema. Nstallalo pe cunvertì a stu furmato.
 converter-checking-ffmpeg = Cuntrollanno ffmpeg…
@@ -1452,7 +1458,7 @@ settings-folder-unavailable = Nun disponibbile · sautata quanno si offline, nun
 settings-folder-result-nested = Scannata comme parte 'e { $parent }
 settings-folder-result-empty = Nisciuna canzone truvata, accussì nun s'è luvato niente
 settings-folder-result-mostly-gone = { $gone } canzone ncopp' a { $known } nun se só truvate. Nun s'è luvato ancora niente: scansiona n'ata vota pe cunfermà
-settings-folder-result-incomplete = Na parte 'e chesta cartella nun s'è pututa leggere, accussì nun s'è luvato niente
+settings-folder-result-incomplete = Na parte ’e sta cartella nun s’è pututa leggere; ’e canzone llà dinto so’ state tenute
 settings-folder-result-unreadable = { $count } file nun se só pututi leggere
 settings-folder-result-changes = Ultima scansione: { $added } nuove, { $updated } cagnate, { $moved } spustate, { $missing } mancante
 settings-folder-add = Aggiungi cartella
@@ -1465,6 +1471,11 @@ settings-missing-none = Nun manca nisciuna canzone
 settings-missing-more = …e n'ate { $count }
 settings-missing-purge = Lieva tutte 'e mancante
 settings-missing-purged = Canzone mancante luvate: { $count }
+settings-missing-purge-confirm =
+    { $count ->
+         [one] 1 traccia ca manca sarrà llevata pe sempe, nzieme a preferito, vuto, ascolte e presenze dint' ê playlist. Nun se pò turnà arreto.
+        *[other] { $count } tracce ca mancano sarranno llevate pe sempe, nzieme a preferite, vute, ascolte e presenze dint' ê playlist. Nun se pò turnà arreto.
+    }
 settings-data-title = I dati tuoi
 settings-data-note = Preferite, voti, ascolte e playlist stanno into 'o database d'a libreria.
 settings-data-backup = Fa 'o backup d'a libreria…
@@ -1538,6 +1549,8 @@ settings-err-name-url = Dà nu nomme e n'URL ô server.
 settings-err-url-scheme = L'URL adda accumincià cu http:// o https://.
 settings-err-username = Mmetti 'o nomme utente.
 settings-server-saved = Server sarvato
+settings-server-remove-confirm = «{ $name }» e 'a password sarvata sarranno llevate.
+settings-server-remove-cached-confirm = «{ $name }», 'a password sarvata e 'e date dint' â cache sarranno llevate.
 
 # Settings page: playback
 settings-off = Stutato
@@ -1566,6 +1579,8 @@ settings-eq-enabled-desc = Saltalo senza perdere 'e mpostazione toje.
 settings-eq-preset-desc = Furme ncorporate e chelle ca hê sarvato.
 settings-eq-modified = { $name } (cagnato)
 settings-eq-custom = Personalizzato
+settings-eq-overwrite-confirm = Sostituì 'o preset «{ $name }» cu 'e mpustaziune 'e mo?
+settings-eq-delete-confirm = 'O preset «{ $name }» sarrà scancellato.
 settings-eq-preamp-desc = Abbassalo quanno 'e bande aumentate accumincianno a sature.
 settings-eq-reset-flat = Rimposta a piatto
 settings-eq-save-preset = Sarva 'o preset
@@ -1581,6 +1596,7 @@ settings-headphones-search-hint = Cerca cuffie (2+ lettere)
 settings-headphones-no-match = Nisciun profilo currisponne
 settings-headphones-keep-typing = Cuntinua a scrivere pe restrignere 'a lista.
 settings-headphones-import-failed = Nun se pò mpurtà 'o profilo: { $reason }
+settings-headphones-load-failed = Nun se pò carrecà ll'elenco: { $reason }
 
 # Settings page: scrobbling
 settings-scrobbling-note = Na sunata se cunta doppo 'o 50% o 4 minute
@@ -1635,14 +1651,15 @@ settings-acoustid-app-title = Chiave d'applicazione AcoustID
 settings-acoustid-app-desc = Serve pe 'e ricerche p' 'e mpronte. Nun è nu secret.
 settings-acoustid-app-hint = Chiave d'applicazione
 settings-acoustid-user-title = Chiave utente AcoustID
-settings-acoustid-user-desc-stored = 'A chiave toja sta sarvata dint' ô keyring d' ô sistema. Mmetti na nova pe 'a sostituì, o sarva nu campo vacante pe 'a cancellà.
+settings-acoustid-user-desc-stored = 'A chiave toja sta sarvata dint' ô keyring d' ô sistema. Mmetti na nova pe 'a sostituì.
 settings-acoustid-user-desc-optional = Facoltativa. Te fa mannà 'e mpronte. Sarvata dint' ô keyring d' ô sistema, maje dint' ô file d' 'e mpostazione.
 settings-acoustid-user-desc-checking = Cuntrollanno 'o keyring d' ô sistema…
 settings-acoustid-user-hint = Chiave utente
 settings-discogs-title = Token 'e Discogs
-settings-discogs-desc-stored = 'O token personale tuojo sta int' 'o portachiavi d' 'o sistema. Mmetteme n'ato pe 'o sostituì, o sarva 'o campo vacante pe 'o scancellà.
+settings-discogs-desc-stored = 'O token personale tuojo sta int' 'o portachiavi d' 'o sistema. Mmetteme n'ato pe 'o sostituì.
 settings-discogs-desc-missing = Serve pe ricercà ncopp'a Discogs; 'o criei int' 'e mpostazione sviluppatore 'e Discogs. Sta int' 'o portachiavi d' 'o sistema, maje int' 'o file d' 'e mpostazione.
 settings-discogs-hint = Token personale
+settings-secret-remove-confirm = «{ $name }» sarrà llevato d' ô keyring d' ô sistema.
 settings-caa-title = Preferisce 'e copertine d' ô Cover Art Archive
 settings-caa-desc = Quanno s'appicca na release MusicBrainz dint' â l'editor 'e tag.
 
@@ -1729,6 +1746,11 @@ app-toast-queued =
         [one] Aggiunta 1 traccia â coda
        *[other] Aggiunte { $count } tracce â coda
     }
+app-toast-added-to-playlist =
+    { $count ->
+        [one] Aggiunta 1 traccia a { $playlist }
+        *[other] Aggiunte { $count } tracce a { $playlist }
+    }
 app-toast-open-files-failed = Nun s'è pututo arapì chilli file
 app-toast-playback-failed = Riproduzzione fallita: { $reason }
 app-toast-action-failed = Azione fallita: { $reason }
@@ -1776,6 +1798,8 @@ nowbar-play = Sona
 nowbar-stop = Ferma
 nowbar-next = Apprìesso
 nowbar-repeat = Rripete
+nowbar-repeat-all = Rripete tutto
+nowbar-repeat-one = Rripete una
 nowbar-live = DIRETTA
 nowbar-volume = Vulume
 nowbar-mute = Zitto

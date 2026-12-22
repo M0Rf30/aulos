@@ -40,7 +40,8 @@ impl AulosApp {
     }
 
     pub fn can_go_back(&self) -> bool {
-        if self.settings_section_open() || self.podcast_detail_open() {
+        if self.settings_section_open() || self.podcast_detail_open() || views::can_step_back(self)
+        {
             return true;
         }
         self.history.can_go_back()
@@ -61,6 +62,11 @@ impl AulosApp {
     }
 
     pub fn go_back(&mut self, cx: &mut Context<Self>) {
+        // What covers the page goes first (the mouse's back button, Alt+Left).
+        if self.views.expanded.open || self.visualizer_open {
+            self.reveal_page(cx);
+            return;
+        }
         if self.podcast_detail_open() {
             views::podcasts::close_detail(self, cx);
             return;
@@ -70,23 +76,33 @@ impl AulosApp {
             cx.notify();
             return;
         }
+        if views::step_back(self, cx) {
+            return;
+        }
         if let Some(route) = self.history.back().cloned() {
             self.enter(route, cx);
         }
     }
 
     pub fn go_forward(&mut self, cx: &mut Context<Self>) {
+        self.reveal_page(cx);
         if let Some(route) = self.history.forward().cloned() {
             self.enter(route, cx);
+        }
+    }
+
+    /// Closes what covers the page: the visualizer and the expanded view.
+    pub(crate) fn reveal_page(&mut self, cx: &mut Context<Self>) {
+        self.set_visualizer(false, cx);
+        if self.views.expanded.open {
+            self.set_expanded(false, cx);
         }
     }
 
     /// Makes `route` current: remembers it for the next launch and lets its page prepare.
     pub(crate) fn enter(&mut self, route: Route, cx: &mut Context<Self>) {
         self.close_menu(cx);
-        if self.visualizer_open {
-            self.set_visualizer(false, cx);
-        }
+        self.reveal_page(cx);
         if route.tab() == Some(Tab::Library) && !route.is_detail() {
             self.views.library.last = Some(route.clone());
         }
@@ -103,7 +119,7 @@ impl AulosApp {
     // -- search --------------------------------------------------------------------------
 
     /// The search box changed: filters the library, and shows Songs when typing on a page that
-    /// has no results of its own.
+    /// does not filter itself.
     pub(crate) fn search_changed(&mut self, cx: &mut Context<Self>) {
         let query = self.search.text(cx);
         if query == self.session.library.search_query() {
@@ -113,7 +129,10 @@ impl AulosApp {
         self.run(effect, cx);
         if !query.trim().is_empty()
             && !self.compact()
-            && matches!(self.route, Route::Home | Route::Folders)
+            && !matches!(
+                self.route,
+                Route::Albums | Route::Artists | Route::Genres | Route::Songs | Route::Search
+            )
         {
             self.navigate(Route::Songs, cx);
         }
@@ -129,6 +148,12 @@ impl AulosApp {
 
     /// Focuses the search box (`/`, Ctrl+F).
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reveal_page(cx);
+        // Phones only have the field on the Search page.
+        if self.compact() {
+            self.close_sheet(cx);
+            self.navigate(Route::Search, cx);
+        }
         self.search.focus(window, cx);
     }
 
@@ -137,7 +162,7 @@ impl AulosApp {
     /// Opens or closes the full-window visualizer. Opening starts the capture the renderer
     /// reads; closing stops it and keeps the user's preset choices.
     pub fn set_visualizer(&mut self, open: bool, cx: &mut Context<Self>) {
-        if open == self.visualizer_open || (open && !crate::viz::SUPPORTED) {
+        if open == self.visualizer_open || (open && !crate::viz::supported()) {
             return;
         }
         self.visualizer_open = open;

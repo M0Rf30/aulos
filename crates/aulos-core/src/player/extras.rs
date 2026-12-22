@@ -217,6 +217,7 @@ impl PlaybackExtrasState {
             && player.active_backend_type() == ActiveBackend::Local
         {
             player.queue_clear_upcoming();
+            player.forget_queue_undo();
         }
         self.top_up_dry = None;
     }
@@ -250,6 +251,7 @@ impl PlaybackExtrasState {
             return (!picks.is_empty()).then_some(picks);
         }
         player.queue_clear_upcoming();
+        player.forget_queue_undo();
         self.top_up(player, current, all_tracks, config);
         None
     }

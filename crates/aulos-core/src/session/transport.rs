@@ -13,12 +13,15 @@
 use super::playback::{
     OpenOutcome, PlaybackEvent, PlaybackNotice, PlaybackUpdate, QueuePlacement, capped_position,
 };
+use super::podcasts::find_episode;
 use super::{Session, mpd};
 use crate::config::{RepeatMode, ReplayGainMode};
 use crate::desktop::{inhibit, notify};
+use crate::library::history::LOCAL_PROVIDER;
 use crate::library::queue_source::QueueSource;
 use crate::library::{LibraryScanner, Track};
 use crate::mpris::{LoopMode, MprisCommand, MprisSnapshot, MprisStatus};
+use crate::online::store::Episode;
 use crate::player::backend::PlaybackEvent as BackendEvent;
 use crate::player::extras::{InhibitStep, toggle_party_genre, toggle_stop_after, wants_inhibit};
 use crate::player::{
@@ -38,6 +41,10 @@ pub const SEEK_STEP: Duration = Duration::from_secs(5);
 
 /// Volume change of one volume-up/down shortcut press.
 pub const VOLUME_STEP: f32 = 0.05;
+
+/// A podcast that played less than this is taken to have just started: a
+/// stored resume point still applies.
+const EPISODE_RESUME_WINDOW: Duration = Duration::from_secs(5);
 
 /// The seek-bar fraction an MPRIS `Seek` (`relative`, an offset from
 /// `position`) or `SetPosition` (absolute) request names; `None` when the
@@ -89,8 +96,8 @@ impl Session {
     }
 
     /// Like [`Self::start_track`] for a player result: a started track
-    /// becomes current, `None` changes nothing, an error is logged as
-    /// `failure` and surfaced as [`PlaybackNotice::PlayFailed`]. Whatever
+    /// becomes current, `None` changes nothing, an error goes to
+    /// [`Self::play_failed`]. Whatever
     /// the player did to the queue is saved.
     fn start_or_log(
         &mut self,
@@ -100,14 +107,98 @@ impl Session {
         let update = match result {
             Ok(Some(track)) => self.start_track(track),
             Ok(None) => PlaybackUpdate::none(),
-            Err(e) => {
-                tracing::error!("{failure}: {e}");
-                let mut update = PlaybackUpdate::none();
-                update.notice = Some(PlaybackNotice::PlayFailed(e));
-                update
-            }
+            Err(e) => self.play_failed(failure, e),
         };
         update.also(self.save_queue_if_due())
+    }
+
+    /// A track failed to start: logged as `failure` and surfaced as
+    /// [`PlaybackNotice::PlayFailed`]. The queue had already moved on, so
+    /// its current entry becomes the current track.
+    fn play_failed(&mut self, failure: &str, error: String) -> PlaybackUpdate {
+        tracing::error!("{failure}: {error}");
+        let mut update = PlaybackUpdate::none();
+        let queued = self
+            .playback
+            .player
+            .as_ref()
+            .and_then(|p| p.queue().get(p.queue_index()))
+            .filter(|queued| {
+                self.playback.current_track.as_ref().is_none_or(|current| {
+                    current.source_uri != queued.source_uri || current.path != queued.path
+                })
+            })
+            .map(|queued| Track::clone(queued));
+        if let Some(track) = queued {
+            // A position parked for another track is not this one's.
+            if let Some(player) = &mut self.playback.player
+                && player.is_parked()
+            {
+                player.park_current(Duration::ZERO);
+            }
+            self.playback.begin_track(track);
+            self.playback.reset_for_new_track();
+            update = PlaybackUpdate::effect(self.publish_mpris());
+            update.track_changed = true;
+        }
+        update.notice = Some(PlaybackNotice::PlayFailed(error));
+        update
+    }
+
+    /// Looks up the stored episode of a podcast track nothing follows yet
+    /// (restored, replayed or reached through the queue), so its progress is
+    /// saved; see [`Self::follow_episode`].
+    fn find_current_episode(&self) -> Effect<PlaybackEvent> {
+        if self.podcasts.current_episode_id.is_some() {
+            return Effect::none();
+        }
+        let Some(track) = self
+            .playback
+            .current_track
+            .as_ref()
+            .filter(|t| &*t.provider_id == "podcast")
+        else {
+            return Effect::none();
+        };
+        let (show, source_uri) = (track.album.clone(), track.source_uri.clone());
+        let url = source_uri.clone();
+        Effect::blocking(
+            move || Ok(find_episode(&show, &url)),
+            move |episode| PlaybackEvent::EpisodeFound {
+                source_uri,
+                episode: episode.ok().flatten(),
+            },
+        )
+    }
+
+    /// Starts following `episode`, the one of the current track, and resumes
+    /// it where it was left if it has only just started.
+    fn follow_episode(&mut self, source_uri: &str, episode: Episode) -> PlaybackUpdate {
+        let current = self
+            .playback
+            .current_track
+            .as_ref()
+            .is_some_and(|t| &*t.provider_id == "podcast" && t.source_uri == source_uri);
+        // `episode_playback` may have got there first.
+        if !current || self.podcasts.current_episode_id.is_some() {
+            return PlaybackUpdate::none();
+        }
+        let started = self
+            .playback
+            .player
+            .as_ref()
+            .is_some_and(|p| p.state() != PlayerState::Stopped);
+        let resume = (started
+            && !episode.played
+            && episode.position_ms > 0
+            && self.playback.position < EPISODE_RESUME_WINDOW)
+            .then(|| Duration::from_millis(episode.position_ms as u64));
+        self.podcasts
+            .start_episode(episode.id, resume.or(Some(self.playback.position)));
+        match resume {
+            Some(position) => self.seek_to(position),
+            None => PlaybackUpdate::none(),
+        }
     }
 
     /// Bookkeeping whenever the current track changes (queue advance, jump
@@ -121,7 +212,9 @@ impl Session {
         let mpris = self.publish_mpris();
         let notify = self.notify_track_changed();
         let queue_save = self.save_queue_if_due();
-        let mut update = PlaybackUpdate::effect(Effect::batch([mpd, mpris, notify, queue_save]));
+        let episode = self.find_current_episode();
+        let mut update =
+            PlaybackUpdate::effect(Effect::batch([mpd, mpris, notify, queue_save, episode]));
         update.track_changed = true;
         update
     }
@@ -134,6 +227,7 @@ impl Session {
         tracks: Vec<impl Into<Arc<Track>>>,
         start_index: usize,
     ) -> PlaybackUpdate {
+        self.radio.supersede_play();
         let podcast_save = self.leave_podcast_episode(false);
         let Some(player) = &mut self.playback.player else {
             return PlaybackUpdate::effect(podcast_save);
@@ -312,6 +406,7 @@ impl Session {
     /// `Stopped` must never silently replace a queue the user still has
     /// loaded).
     pub fn toggle_playback(&mut self) -> PlaybackUpdate {
+        self.radio.supersede_play();
         let mut update = PlaybackUpdate::none();
         if let Some(player) = &mut self.playback.player {
             if player.state() == PlayerState::Stopped {
@@ -324,10 +419,16 @@ impl Session {
                 } else {
                     Ok(None)
                 };
-                update = self.start_or_log(result, "Resume from stopped failed");
-                if let Some(position) = parked {
-                    self.playback.position = position;
-                }
+                update = match (result, parked) {
+                    // The position goes in before the track-change
+                    // bookkeeping, which saves it.
+                    (Ok(Some(track)), Some(position)) => {
+                        self.playback.begin_track(track);
+                        self.playback.position = position;
+                        self.on_track_changed()
+                    }
+                    (result, _) => self.start_or_log(result, "Resume from stopped failed"),
+                };
             } else {
                 let was_playing = player.state() == PlayerState::Playing;
                 if let Err(e) = player.toggle_playback() {
@@ -346,6 +447,7 @@ impl Session {
 
     /// Skips to the next track.
     pub fn next_track(&mut self) -> PlaybackUpdate {
+        self.radio.supersede_play();
         let Some(player) = &mut self.playback.player else {
             return PlaybackUpdate::none();
         };
@@ -358,6 +460,7 @@ impl Session {
     /// Goes to the previous track, or restarts the current one when it has
     /// played for a while.
     pub fn previous_track(&mut self) -> PlaybackUpdate {
+        self.radio.supersede_play();
         let position = self.playback.position;
         let Some(player) = &mut self.playback.player else {
             return PlaybackUpdate::none();
@@ -381,14 +484,16 @@ impl Session {
             }
             Ok(None) => PlaybackUpdate::none(),
             Err(e) => {
-                tracing::error!("Previous track failed: {e}");
-                PlaybackUpdate::none()
+                let podcast_save = self.leave_podcast_episode(false);
+                self.play_failed("Previous track failed", e)
+                    .also(podcast_save)
             }
         }
     }
 
     /// Stops playback, keeping the queue so a later play resumes it.
     pub fn stop(&mut self) -> PlaybackUpdate {
+        self.radio.supersede_play();
         let mut mpd = Effect::none();
         let mut podcast_save = Effect::none();
         if let Some(player) = &mut self.playback.player {
@@ -547,6 +652,7 @@ impl Session {
 
     /// Jumps to and plays the queue entry at play-order index `index`.
     pub fn queue_jump(&mut self, index: usize) -> PlaybackUpdate {
+        self.radio.supersede_play();
         let Some(player) = &mut self.playback.player else {
             return PlaybackUpdate::none();
         };
@@ -574,16 +680,18 @@ impl Session {
             }
             Ok(QueueEditOutcome::Selected(track)) => {
                 // Nothing played: the next entry is the current one, waiting.
+                let podcast_save = self.leave_podcast_episode(false);
                 self.playback.begin_track(track);
                 self.playback.reset_for_new_track();
-                let mut update = PlaybackUpdate::effect(self.publish_mpris());
+                let mut update = PlaybackUpdate::effect(self.publish_mpris()).also(podcast_save);
                 update.track_changed = true;
                 update
             }
             Ok(QueueEditOutcome::Unchanged) => PlaybackUpdate::none(),
             Err(e) => {
-                tracing::error!("Queue remove failed: {e}");
-                PlaybackUpdate::none()
+                let podcast_save = self.leave_podcast_episode(false);
+                self.play_failed("Queue remove failed", e)
+                    .also(podcast_save)
             }
         };
         update.also(self.save_queue_if_due())
@@ -603,6 +711,35 @@ impl Session {
             player.queue_clear_upcoming();
         }
         PlaybackUpdate::effect(self.save_queue_if_due())
+    }
+
+    /// Whether [`Self::queue_undo`] has something to put back.
+    pub fn can_undo_queue(&self) -> bool {
+        self.playback
+            .player
+            .as_ref()
+            .is_some_and(Player::can_undo_queue)
+    }
+
+    /// Puts what the last [`Self::queue_clear`] or [`Self::queue_remove`]
+    /// took out back where it was. Any other queue change drops the offer.
+    pub fn queue_undo(&mut self) -> PlaybackUpdate {
+        let Some(player) = &mut self.playback.player else {
+            return PlaybackUpdate::none();
+        };
+        let Some(reselected) = player.queue_undo() else {
+            return PlaybackUpdate::none();
+        };
+        let position = player.position();
+        let mut update = PlaybackUpdate::none();
+        if let Some(track) = reselected {
+            self.playback.begin_track(track);
+            self.playback.position = position;
+            self.playback.reset_for_new_track();
+            update = PlaybackUpdate::effect(self.publish_mpris());
+            update.track_changed = true;
+        }
+        update.also(self.save_queue_if_due())
     }
 
     /// Queues `tracks` (right after the current track, or at the end). When
@@ -625,18 +762,16 @@ impl Session {
             QueuePlacement::End => (player.queue_append(tracks), "Add to queue failed"),
         };
         match result {
-            Ok(Some(track)) => self.start_track(track),
+            Ok(Some(track)) => {
+                self.radio.supersede_play();
+                self.start_track(track)
+            }
             Ok(None) => {
                 let mut update = PlaybackUpdate::effect(self.save_queue_if_due());
                 update.notice = Some(PlaybackNotice::Queued(added));
                 update
             }
-            Err(e) => {
-                tracing::error!("{failure}: {e}");
-                let mut update = PlaybackUpdate::none();
-                update.notice = Some(PlaybackNotice::PlayFailed(e));
-                update
-            }
+            Err(e) => self.play_failed(failure, e),
         }
     }
 
@@ -772,9 +907,27 @@ impl Session {
         let result = player.advance_on_finish(boundary);
         // A finished episode is saved before the queue's next track becomes
         // the current one.
+        let replayed = self.podcasts.current_episode_id.zip(
+            self.playback
+                .current_track
+                .as_ref()
+                .map(|t| t.source_uri.clone()),
+        );
         let finished = self.leave_podcast_episode(true);
-        self.start_or_log(result, "Advance on finish failed")
-            .also(finished)
+        let update = self
+            .start_or_log(result, "Advance on finish failed")
+            .also(finished);
+        // Repeating it starts over: the store may not say "played" yet.
+        if let Some((id, uri)) = replayed
+            && self
+                .playback
+                .current_track
+                .as_ref()
+                .is_some_and(|t| t.source_uri == uri)
+        {
+            self.podcasts.start_episode(id, None);
+        }
+        update
     }
 
     /// Applies a polled MPD status. While the user drags the seek slider
@@ -984,6 +1137,13 @@ impl Session {
             PlaybackEvent::QueueRestoreSnapshot(result) => {
                 self.finish_queue_restore_snapshot(result)
             }
+            PlaybackEvent::EpisodeFound {
+                source_uri,
+                episode,
+            } => match episode {
+                Some(episode) => self.follow_episode(&source_uri, episode),
+                None => PlaybackUpdate::none(),
+            },
             PlaybackEvent::PodcastPositionSaved
             | PlaybackEvent::InhibitReleased
             | PlaybackEvent::ServerScrobbled => PlaybackUpdate::none(),
@@ -1176,8 +1336,10 @@ impl Session {
     }
 
     /// Gives the queue (and the current track) the library's present copy of
-    /// every track in it, after a rescan or a tag edit changed them; the
-    /// queue would otherwise bring back the stale tags with Previous/Next.
+    /// every track in it, after a rescan, a tag edit or a rename changed
+    /// them; the queue would otherwise bring back the stale tags (or paths)
+    /// with Previous/Next. Local tracks are matched by id, which a rename
+    /// keeps, then by path.
     pub(super) fn refresh_queue_from_library(&mut self) {
         let active = self.providers.registry.active_id().to_owned();
         let by_path: HashMap<&Path, &Arc<Track>> = self
@@ -1186,11 +1348,24 @@ impl Session {
             .iter()
             .map(|t| (t.path.as_path(), t))
             .collect();
+        let by_id: HashMap<i64, &Arc<Track>> = if active == LOCAL_PROVIDER {
+            self.library
+                .tracks
+                .iter()
+                .filter(|t| t.id > 0)
+                .map(|t| (t.id, t))
+                .collect()
+        } else {
+            HashMap::new()
+        };
         let fresh = |track: &Track| {
             if *track.provider_id != *active {
                 return None;
             }
-            by_path.get(track.path.as_path()).map(|&t| Arc::clone(t))
+            by_id
+                .get(&track.id)
+                .or_else(|| by_path.get(track.path.as_path()))
+                .map(|&t| Arc::clone(t))
         };
         if let Some(player) = &mut self.playback.player {
             player.refresh_queue(&fresh);
@@ -1223,6 +1398,13 @@ impl Session {
     /// (MPD when it is connected), re-applying the saved EQ, volume and
     /// extras settings.
     pub fn recreate_player(&mut self) {
+        // The new player has an empty queue: nothing of the old one stays on
+        // show.
+        self.radio.supersede_play();
+        self.podcasts.current_episode_id = None;
+        self.playback.current_track = None;
+        self.playback.position = Duration::ZERO;
+        self.playback.reset_for_new_track();
         let active_id = self.providers.registry.active_id();
         #[cfg(not(target_arch = "wasm32"))]
         let mpd_backend = self
@@ -1279,6 +1461,8 @@ impl Session {
         }
         // Its queue is empty, not the saved one.
         self.playback.queue_memory.player_replaced();
+        // With no track there is no cover to resolve, so nothing to run.
+        let _ = self.publish_mpris();
     }
 
     // -- Extras: stop-after, party, auto-play, inhibit, notifications ---
@@ -1576,6 +1760,37 @@ mod tests {
             OpenOutcome::Replace(_)
         ));
         assert!(matches!(batch.finish(b, Vec::new()), OpenOutcome::Pending));
+    }
+
+    #[test]
+    fn queue_undo_puts_removed_entries_back_until_the_queue_changes_again() {
+        let mut session = test_session();
+        let mut player = Player::new(None).expect("player");
+        // The files do not exist: the entries queue, nothing plays.
+        let _ = player.queue_append(vec![track(1), track(2), track(3), track(4)]);
+        player.set_repeat_mode(RepeatMode::None);
+        session.playback.player = Some(player);
+        let ids = |session: &Session| {
+            let player = session.playback.player.as_ref().expect("player");
+            player.queue().iter().map(|t| t.id).collect::<Vec<_>>()
+        };
+
+        let _ = session.queue_remove(2);
+        assert_eq!(ids(&session), [1, 2, 4]);
+        let _ = session.queue_undo();
+        assert_eq!(ids(&session), [1, 2, 3, 4]);
+        assert!(!session.can_undo_queue(), "one step only");
+
+        let _ = session.queue_clear();
+        assert_eq!(ids(&session), [1]);
+        let _ = session.queue_undo();
+        assert_eq!(ids(&session), [1, 2, 3, 4]);
+
+        let _ = session.queue_remove(1);
+        let _ = session.queue_move(0, 1);
+        assert!(!session.can_undo_queue());
+        let _ = session.queue_undo();
+        assert_eq!(ids(&session), [3, 1, 4]);
     }
 
     #[test]

@@ -52,6 +52,7 @@ track-rate = Valorar con { $stars } de 5
 track-more = Más acciones
 selection-count = Seleccionadas: { $count }
 selection-clear = Quitar selección
+menu-select = Seleccionar
 rating-current = Valoración: { $stars } de 5
 rate-track = Valorar
 
@@ -178,6 +179,8 @@ queue-now-playing-label = Reproduciendo
 queue-up-next-one = A continuación · { $count } canción · { $duration }
 queue-up-next-other = A continuación · { $count } canciones · { $duration }
 queue-clear = Vaciar
+queue-cleared-toast = Cola vaciada
+queue-removed-toast = Quitado de la cola
 queue-play-next = Reproducir a continuación
 queue-add = Añadir a la cola
 
@@ -976,8 +979,6 @@ expanded-search-online = Buscar en línea
 
 # --- library.ftl ---
 # albums (views/albums.rs)
-albums-toast-playing-next = Se reproducirá a continuación
-albums-toast-added-to-queue = Añadido a la cola
 albums-no-match-search-title = Ningún álbum coincide
 albums-no-match-search-body = Nada en tu biblioteca coincide con esta búsqueda.
 albums-no-match-search-clear = Borrar búsqueda
@@ -1005,6 +1006,7 @@ albums-search-song-count =
        *[other] { $count } canciones
     }
 albums-search-clears = borra
+search-showing = Mostrando { $shown } de { $total }
 albums-scanning = Analizando tu biblioteca…
 albums-empty-title = Aún no hay nada en las estanterías
 albums-empty-body = Añade una carpeta de música o conecta un servidor MPD o Subsonic. El análisis se ejecuta en segundo plano: reproduce el primer álbum en cuanto aparezca.
@@ -1160,7 +1162,10 @@ radio-unreachable-body = { $count ->
    *[other] Descubrir necesita el directorio de emisoras en línea. Tus { $count } emisoras guardadas siguen funcionando.
 }
 radio-go-to-saved = Ir a Guardadas
-radio-votes = { $votes } votos
+radio-votes = { $count ->
+    [one] { $votes } voto
+   *[other] { $votes } votos
+}
 radio-on-air = EN EL AIRE
 radio-now = ♪ Ahora: { $title }
 radio-remove-from-saved = Quitar de guardadas
@@ -1247,6 +1252,7 @@ converter-title = Conversor
 converter-lab-badge = LAB
 converter-experimental-note = Experimental. Los originales nunca se modifican; el resultado se guarda en
 converter-dir-error = No se pudo usar la carpeta de salida: { $error }
+converter-error-replaces-source = Sobrescribir reemplazaría el archivo de origen. Elige otra carpeta de salida u otra opción para los archivos existentes.
 converter-change-folder = Cambiar carpeta
 converter-ffmpeg-missing = { $format } necesita ffmpeg, que no se encontró en este sistema. Instálalo para convertir a este formato.
 converter-checking-ffmpeg = Comprobando ffmpeg…
@@ -1452,7 +1458,7 @@ settings-folder-unavailable = No disponible · se omite sin conexión, no se qui
 settings-folder-result-nested = Analizada como parte de { $parent }
 settings-folder-result-empty = No se encontraron archivos de música, así que no se quitó nada
 settings-folder-result-mostly-gone = No se encontraron { $gone } de { $known } pistas. Aún no se quitó nada: vuelve a analizar para confirmar
-settings-folder-result-incomplete = No se pudo leer una parte de esta carpeta, así que no se quitó nada
+settings-folder-result-incomplete = No se pudo leer una parte de esta carpeta; se conservaron las pistas que contiene
 settings-folder-result-unreadable = No se pudieron leer { $count } archivos
 settings-folder-result-changes = Último análisis: { $added } nuevas, { $updated } modificadas, { $moved } movidas, { $missing } ausentes
 settings-folder-add = Añadir carpeta
@@ -1465,6 +1471,11 @@ settings-missing-none = No falta ninguna pista
 settings-missing-more = …y { $count } más
 settings-missing-purge = Quitar todas las ausentes
 settings-missing-purged = Pistas ausentes quitadas: { $count }
+settings-missing-purge-confirm =
+    { $count ->
+         [one] Se quitará para siempre 1 pista que falta, junto con su favorito, valoración, reproducciones y apariciones en listas. No se puede deshacer.
+        *[other] Se quitarán para siempre { $count } pistas que faltan, junto con sus favoritos, valoraciones, reproducciones y apariciones en listas. No se puede deshacer.
+    }
 settings-data-title = Tus datos
 settings-data-note = Los favoritos, valoraciones, reproducciones y listas se guardan en la base de datos de la biblioteca.
 settings-data-backup = Copia de seguridad de la biblioteca…
@@ -1538,6 +1549,8 @@ settings-err-name-url = Indica un nombre y una URL para el servidor.
 settings-err-url-scheme = La URL debe empezar por http:// o https://.
 settings-err-username = Introduce el nombre de usuario.
 settings-server-saved = Servidor guardado
+settings-server-remove-confirm = Se quitarán «{ $name }» y su contraseña guardada.
+settings-server-remove-cached-confirm = Se quitarán «{ $name }», su contraseña guardada y sus datos en caché.
 
 # Settings page: playback
 settings-off = Desactivado
@@ -1566,6 +1579,8 @@ settings-eq-enabled-desc = Desactívalo sin perder tus ajustes.
 settings-eq-preset-desc = Curvas integradas y las que hayas guardado.
 settings-eq-modified = { $name } (modificado)
 settings-eq-custom = Personalizado
+settings-eq-overwrite-confirm = ¿Reemplazar el preajuste «{ $name }» con los ajustes actuales?
+settings-eq-delete-confirm = Se eliminará el preajuste «{ $name }».
 settings-eq-preamp-desc = Bájalo cuando las bandas realzadas empiecen a saturar.
 settings-eq-reset-flat = Restablecer a plano
 settings-eq-save-preset = Guardar preajuste
@@ -1581,6 +1596,7 @@ settings-headphones-search-hint = Buscar auriculares (2+ letras)
 settings-headphones-no-match = Ningún perfil coincide
 settings-headphones-keep-typing = Sigue escribiendo para acotar la lista.
 settings-headphones-import-failed = No se pudo importar el perfil: { $reason }
+settings-headphones-load-failed = No se pudo cargar la lista: { $reason }
 
 # Settings page: scrobbling
 settings-scrobbling-note = Una reproducción cuenta tras el 50 % o 4 minutos
@@ -1635,14 +1651,15 @@ settings-acoustid-app-title = Clave de aplicación de AcoustID
 settings-acoustid-app-desc = Necesaria para buscar huellas. No es un secreto.
 settings-acoustid-app-hint = Clave de aplicación
 settings-acoustid-user-title = Clave de usuario de AcoustID
-settings-acoustid-user-desc-stored = Tu propia clave se guarda en el llavero del sistema. Introduce una nueva para reemplazarla, o guarda el campo vacío para eliminarla.
+settings-acoustid-user-desc-stored = Tu propia clave se guarda en el llavero del sistema. Introduce una nueva para reemplazarla.
 settings-acoustid-user-desc-optional = Opcional. Permite enviar huellas. Se guarda en el llavero del sistema, nunca en el archivo de ajustes.
 settings-acoustid-user-desc-checking = Comprobando el llavero del sistema…
 settings-acoustid-user-hint = Clave de usuario
 settings-discogs-title = Token de Discogs
-settings-discogs-desc-stored = Tu token personal está guardado en el llavero del sistema. Introduce uno nuevo para sustituirlo o guarda el campo vacío para borrarlo.
+settings-discogs-desc-stored = Tu token personal está guardado en el llavero del sistema. Introduce uno nuevo para sustituirlo.
 settings-discogs-desc-missing = Necesario para buscar en Discogs; créalo en los ajustes de desarrollador de Discogs. Se guarda en el llavero del sistema, nunca en el archivo de ajustes.
 settings-discogs-hint = Token personal
+settings-secret-remove-confirm = «{ $name }» se eliminará del llavero del sistema.
 settings-caa-title = Preferir carátulas de Cover Art Archive
 settings-caa-desc = Al aplicar un lanzamiento de MusicBrainz en el editor de etiquetas.
 
@@ -1729,6 +1746,11 @@ app-toast-queued =
         [one] Se añadió 1 canción a la cola
        *[other] Se añadieron { $count } canciones a la cola
     }
+app-toast-added-to-playlist =
+    { $count ->
+        [one] Se añadió 1 canción a { $playlist }
+        *[other] Se añadieron { $count } canciones a { $playlist }
+    }
 app-toast-open-files-failed = No se pudieron abrir esos archivos
 app-toast-playback-failed = Error de reproducción: { $reason }
 app-toast-action-failed = Error en la acción: { $reason }
@@ -1776,6 +1798,8 @@ nowbar-play = Reproducir
 nowbar-stop = Detener
 nowbar-next = Siguiente
 nowbar-repeat = Repetir
+nowbar-repeat-all = Repetir todo
+nowbar-repeat-one = Repetir una
 nowbar-live = EN DIRECTO
 nowbar-volume = Volumen
 nowbar-mute = Silenciar

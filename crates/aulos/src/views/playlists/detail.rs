@@ -123,7 +123,11 @@ pub(super) fn right_item(
     cx: &mut Context<AulosApp>,
 ) -> AnyElement {
     if ix == 0 {
-        return detail_header(app, cx);
+        let header = detail_header(app, cx);
+        return match selection_bar(app, cx) {
+            Some(bar) => div().child(header).child(bar).into_any_element(),
+            None => header,
+        };
     }
     let mut ix = ix - 1;
     if shape.editor {
@@ -300,16 +304,18 @@ pub(super) fn detail_header(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> A
         );
     }
     let s = sel.clone();
-    buttons = buttons.child(
-        Pill::new(
-            "pl-export",
-            aulos_core::fl!("playlists-export"),
-            PillKind::Secondary,
-        )
-        .icon(Icon::UploadSimple)
-        .height(32.0)
-        .on_click(cx.listener(move |app, _, _, cx| export(app, &s, cx))),
-    );
+    if !cfg!(target_arch = "wasm32") {
+        buttons = buttons.child(
+            Pill::new(
+                "pl-export",
+                aulos_core::fl!("playlists-export"),
+                PillKind::Secondary,
+            )
+            .icon(Icon::UploadSimple)
+            .height(32.0)
+            .on_click(cx.listener(move |app, _, _, cx| export(app, &s, cx))),
+        );
+    }
     let s = sel;
     buttons = buttons.child(
         Pill::new(
@@ -322,58 +328,63 @@ pub(super) fn detail_header(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> A
         .on_click(cx.listener(move |app, _, window, cx| open_delete(app, &s, window, cx))),
     );
 
-    div()
-        .pb(dp(18.0))
+    let info = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .gap(dp(6.0))
         .child(
             div()
                 .flex()
                 .flex_row()
-                .items_end()
-                .gap(dp(20.0))
-                .h(dp(HEADER_H))
-                .child(mosaic)
+                .items_center()
+                .gap(dp(6.0))
+                .child(icon(glyph, 12.0, smart, pal.text_3))
                 .child(
                     div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(dp(6.0))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(dp(6.0))
-                                .child(icon(glyph, 12.0, smart, pal.text_3))
-                                .child(
-                                    div()
-                                        .text_size(dp(11.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(pal.text_3)
-                                        .child(kind),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(dp(30.0))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(pal.text)
-                                .child(name),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(dp(13.0))
-                                .text_color(pal.text_2)
-                                .child(meta),
-                        )
-                        .child(div().h(dp(2.0)))
-                        .child(buttons),
+                        .text_size(dp(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(pal.text_3)
+                        .child(kind),
                 ),
         )
-        .into_any_element()
+        .child(
+            div()
+                .truncate()
+                .text_size(dp(30.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(pal.text)
+                .child(name),
+        )
+        .child(
+            div()
+                .truncate()
+                .text_size(dp(13.0))
+                .text_color(pal.text_2)
+                .child(meta),
+        );
+    let top = div()
+        .flex()
+        .flex_row()
+        .items_end()
+        .gap(dp(20.0))
+        .child(mosaic);
+    // In a narrow column the buttons wrap to several lines: they go under the cover and title,
+    // and the height follows them.
+    let header = if app.narrow() {
+        div()
+            .flex()
+            .flex_col()
+            .gap(dp(12.0))
+            .child(top.child(info))
+            .child(buttons)
+    } else {
+        top.h(dp(HEADER_H))
+            .child(info.child(div().h(dp(2.0))).child(buttons))
+    };
+
+    div().pb(dp(18.0)).child(header).into_any_element()
 }
 
 /// The 120 dp header cover: a 2×2 mosaic of the playlist's albums (one cover when it has a
@@ -435,7 +446,13 @@ pub(super) fn track_row(app: &mut AulosApp, i: usize, cx: &mut Context<AulosApp>
         .current_track
         .as_ref()
         .is_some_and(|c| c.id == track.id && c.source_uri == track.source_uri);
-    let selected = app.views.playlists.row_sel == Some(i);
+    let selected = picked(app, &track);
+    let at: TrackAt = Rc::new(|app, i| {
+        shown_tracks(app)
+            .and_then(|t| t.get(i))
+            .cloned()
+            .map(Arc::new)
+    });
     let cols = Columns::media(false, !app.narrow());
     let this = cx.entity();
     let touch = app.compact() || gesture::touch_ui();
@@ -459,6 +476,7 @@ pub(super) fn track_row(app: &mut AulosApp, i: usize, cx: &mut Context<AulosApp>
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |app, _, _, cx| {
                 if let Some(idx) = playlist_index(app, &id) {
+                    app.views.selection.clear();
                     let effect = app.session.remove_track_from_playlist(idx, i);
                     app.run(effect, cx);
                 }
@@ -514,10 +532,10 @@ pub(super) fn track_row(app: &mut AulosApp, i: usize, cx: &mut Context<AulosApp>
         cols,
         current,
         selected,
-        move |app, _, _, cx| {
-            app.views.playlists.row_sel = Some(i);
+        Some(i),
+        row_click(i, track.clone(), at, move |app, cx| {
             play(app, &click_sel, false, Some(i), cx);
-        },
+        }),
     )
     .height(ROW_H);
     if let Some(grip) = grip {

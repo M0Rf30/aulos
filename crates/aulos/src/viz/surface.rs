@@ -37,6 +37,12 @@ fn usable(backend: WgpuBackend) -> bool {
 }
 
 /// Opens lactea on `window`'s device. `Ok(None)`: the device is lost, try again later.
+/// Whether `window` renders with a backend lactea cannot use.
+#[cfg(target_arch = "wasm32")]
+pub(super) fn unusable(window: &Window) -> bool {
+    WgpuContextHandle::from_window(window).is_some_and(|context| !usable(context.backend()))
+}
+
 pub(super) fn open(
     window: &Window,
     window_size: [u32; 2],

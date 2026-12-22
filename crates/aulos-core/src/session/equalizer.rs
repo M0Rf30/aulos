@@ -30,6 +30,8 @@ pub struct EqualizerState {
     /// [`Session::load_headphone_profiles`] has run.
     pub headphone_profiles: Arc<[HeadphoneProfile]>,
     pub headphone_profiles_loading: bool,
+    /// Why the last load of the profiles failed; cleared when a load starts.
+    pub headphone_profiles_error: Option<String>,
 }
 
 impl EqualizerState {
@@ -60,6 +62,7 @@ impl EqualizerState {
             dirty: false,
             headphone_profiles: Arc::default(),
             headphone_profiles_loading: false,
+            headphone_profiles_error: None,
         }
     }
 }
@@ -150,58 +153,62 @@ impl Session {
     }
 
     /// Overwrites the active custom preset with the current values.
-    pub fn eq_save_preset(&mut self) {
+    ///
+    /// # Errors
+    /// The active preset is built in, or it could not be written.
+    pub fn eq_save_preset(&mut self) -> Result<(), String> {
         let Some(name) = self.equalizer.active_preset_name.clone() else {
-            return;
+            return Ok(());
         };
-        if self.equalizer.preset_manager.is_builtin_name(&name) {
-            tracing::warn!("Cannot overwrite built-in preset '{}'", name);
-            return;
-        }
         let preset = self.eq_snapshot(name);
-        if let Err(e) = self.equalizer.preset_manager.save_preset(&preset) {
-            tracing::error!("Failed to save preset: {}", e);
-        } else {
-            self.equalizer.all_presets = self.equalizer.preset_manager.load_all();
-            self.equalizer.dirty = false;
-        }
+        self.equalizer
+            .preset_manager
+            .save_preset(&preset)
+            .inspect_err(|e| tracing::error!("Failed to save preset: {e}"))?;
+        self.equalizer.all_presets = self.equalizer.preset_manager.load_all();
+        self.equalizer.dirty = false;
+        Ok(())
     }
 
     /// Saves the current values as a new custom preset called `name` and
     /// makes it the active one.
-    pub fn eq_save_preset_as(&mut self, name: String) {
+    ///
+    /// # Errors
+    /// The name is blank or a built-in preset's, or the preset could not be
+    /// written.
+    pub fn eq_save_preset_as(&mut self, name: String) -> Result<(), String> {
         if name.trim().is_empty() {
-            tracing::warn!("Cannot save preset with empty name");
-        } else if self.equalizer.preset_manager.is_builtin_name(&name) {
-            tracing::warn!("Cannot use the name of a built-in preset: '{}'", name);
-        } else {
-            let preset = self.eq_snapshot(name.clone());
-            if let Err(e) = self.equalizer.preset_manager.save_preset(&preset) {
-                tracing::error!("Failed to save preset: {}", e);
-            } else {
-                self.equalizer.all_presets = self.equalizer.preset_manager.load_all();
-                self.equalizer.active_preset_name = Some(name.clone());
-                self.config.config.active_eq_preset_name = name;
-                self.equalizer.dirty = false;
-            }
+            return Err("Cannot save preset with empty name".to_owned());
         }
+        let preset = self.eq_snapshot(name.clone());
+        self.equalizer
+            .preset_manager
+            .save_preset(&preset)
+            .inspect_err(|e| tracing::error!("Failed to save preset: {e}"))?;
+        self.equalizer.all_presets = self.equalizer.preset_manager.load_all();
+        self.equalizer.active_preset_name = Some(name.clone());
+        self.config.config.active_eq_preset_name = name;
+        self.equalizer.dirty = false;
+        Ok(())
     }
 
     /// Deletes the active custom preset.
-    pub fn eq_delete_preset(&mut self) {
+    ///
+    /// # Errors
+    /// The active preset is built in, or it could not be removed.
+    pub fn eq_delete_preset(&mut self) -> Result<(), String> {
         let Some(name) = self.equalizer.active_preset_name.clone() else {
-            return;
+            return Ok(());
         };
-        if self.equalizer.preset_manager.is_builtin_name(&name) {
-            tracing::warn!("Cannot delete built-in preset '{}'", name);
-        } else if let Err(e) = self.equalizer.preset_manager.delete_preset(&name) {
-            tracing::error!("Failed to delete preset: {}", e);
-        } else {
-            self.equalizer.all_presets = self.equalizer.preset_manager.load_all();
-            self.equalizer.active_preset_name = None;
-            self.config.config.active_eq_preset_name = String::new();
-            self.equalizer.dirty = false;
-        }
+        self.equalizer
+            .preset_manager
+            .delete_preset(&name)
+            .inspect_err(|e| tracing::error!("Failed to delete preset: {e}"))?;
+        self.equalizer.all_presets = self.equalizer.preset_manager.load_all();
+        self.equalizer.active_preset_name = None;
+        self.config.config.active_eq_preset_name = String::new();
+        self.equalizer.dirty = false;
+        Ok(())
     }
 
     /// Resets to Flat: all bands 0, preamp 0, no preset selected.
@@ -241,6 +248,7 @@ impl Session {
             return Effect::none();
         }
         self.equalizer.headphone_profiles_loading = true;
+        self.equalizer.headphone_profiles_error = None;
         Effect::future(async {
             EqualizerEvent::ProfilesLoaded(opra::load(crate::paths::cache_dir()).await)
         })
@@ -256,7 +264,10 @@ impl Session {
                         tracing::info!("Loaded {} headphone profiles", profiles.len());
                         self.equalizer.headphone_profiles = profiles;
                     }
-                    Err(e) => tracing::error!("Failed to load the headphone profiles: {e}"),
+                    Err(e) => {
+                        tracing::error!("Failed to load the headphone profiles: {e}");
+                        self.equalizer.headphone_profiles_error = Some(e);
+                    }
                 }
             }
         }
