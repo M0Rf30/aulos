@@ -9,7 +9,7 @@ name: Release
 # are kept as workflow artifacts.
 #
 # Targets: Linux x86_64/aarch64 (.tar.gz and a .flatpak bundle each), Windows x86_64 MSVC (.zip and
-# an installer .exe), macOS aarch64/x86_64 (a .dmg and .zip holding Aulos.app, plus a bare
+# an installer .exe), macOS x86_64 (a .dmg and .zip holding Aulos.app, plus a bare
 # .tar.gz) and Android (one universal .apk, when the signing secrets are set). Linux is glibc
 # only (a GUI app that dlopen()s wayland/GPU libraries cannot be statically linked with musl).
 # All builds are native, there is no cross-compilation.
@@ -21,9 +21,9 @@ name: Release
 # from packaging.yml. Nothing here saves one: a cache saved on a tag can only be read by that same
 # tag, so it would never be hit and would only evict main's entries.
 #
-# Publishing: the GitHub Release is created as soon as the desktop archives are built. The
-# Flatpak bundles and the APK are slower and more fragile, so a failure in them does not hold the
-# release back: the `attach` job adds whichever of them were built.
+# Publishing: the GitHub Release is created as soon as the Linux and Windows archives are built.
+# The macOS files, the Flatpak bundles and the APK are slower and more fragile, so a failure in
+# them does not hold the release back: `attach-macos` and `attach` add whichever were built.
 #
 # Signing: the macOS app is signed ad hoc (no Apple Developer ID: Gatekeeper still asks on the
 # first launch). The Windows binary and installer are Authenticode-signed only when the
@@ -69,7 +69,7 @@ concurrency:
   group: release
   cancel-in-progress: false
 
-# Least privilege by default; only `release` and `attach` widen to `contents:
+# Least privilege by default; only `release`, `attach-macos` and `attach` widen to `contents:
 # write`.
 permissions:
   contents: read
@@ -157,7 +157,6 @@ jobs:
     name: Build (${{ matrix.target }})
     needs: version
     runs-on: ${{ matrix.os }}
-    # The Intel macOS runner needs ~40 min for the fat-LTO build.
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -171,11 +170,6 @@ jobs:
             os: ubuntu-24.04-arm
           - target: x86_64-pc-windows-msvc
             os: windows-latest
-          - target: aarch64-apple-darwin
-            os: macos-latest
-          # macos-15-intel is the x86_64 macOS runner (macos-13 is retired).
-          - target: x86_64-apple-darwin
-            os: macos-15-intel
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -213,44 +207,6 @@ jobs:
           tar -C dist -czf "dist/${name}.tar.gz" "${name}"
           rm -rf "dist/${name}"
           (cd dist && sha256sum "${name}.tar.gz" > "${name}.tar.gz.sha256")
-          ls -l dist
-
-      # Aulos.app: the binary, the icon and an Info.plist that lists the audio types for Finder's
-      # "Open With" (cargo-bundle, configured in crates/aulos/Cargo.toml). Signed ad hoc: that is
-      # what lets an app of this kind start on Apple silicon; there is no Developer ID, so
-      # Gatekeeper asks once on the first launch.
-      # Prebuilt (cargo-binstall): compiling it took ~13 min on the Intel runner, and a cache
-      # saved on one tag is never seen by the next.
-      - name: Install cargo-bundle
-        if: runner.os == 'macOS'
-        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2
-        with:
-          tool: cargo-bundle@0.12.0
-
-      - name: Package (macOS)
-        if: runner.os == 'macOS'
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          set -euo pipefail
-          name="aulos-${VERSION}-${TARGET}"
-          (cd crates/aulos && cargo bundle --release)
-          app="target/release/bundle/osx/Aulos.app"
-          test -d "$app"
-          codesign --force --deep --sign - "$app"
-          codesign --verify --deep --strict --verbose=2 "$app"
-          mkdir -p dist "stage/dmg"
-          # The .zip keeps the bundle's permissions and symlinks (`ditto`, not `zip`).
-          ditto -c -k --keepParent "$app" "dist/${name}.zip"
-          cp -R "$app" stage/dmg/
-          ln -s /Applications stage/dmg/Applications
-          hdiutil create -volname "Aulos ${VERSION}" -srcfolder stage/dmg -ov -format UDZO "dist/${name}.dmg"
-          # The bare binary, for people who want to put it somewhere themselves.
-          mkdir -p "dist/${name}"
-          cp target/release/aulos LICENSE README.md "dist/${name}/"
-          tar -C dist -czf "dist/${name}.tar.gz" "${name}"
-          rm -rf "dist/${name}"
-          (cd dist && shasum -a 256 "${name}.zip" "${name}.dmg" "${name}.tar.gz" | while read -r sum file; do echo "$sum  $file" > "$file.sha256"; done)
           ls -l dist
 
       - name: Check Windows signing certificate
@@ -327,6 +283,81 @@ jobs:
           cd dist
           for f in *.zip *-setup.exe; do sha256sum "$f" > "$f.sha256"; done
           ls -l
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: aulos-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  # Not part of `build`, so the release does not wait for it: GitHub cancels a job that gets no
+  # macOS runner within ~15 min, which happens often on Apple silicon.
+  macos:
+    name: Build (${{ matrix.target }})
+    needs: version
+    runs-on: ${{ matrix.os }}
+    # The Intel runner needs up to ~80 min for the fat-LTO build.
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Disabled: GitHub often has no free Apple silicon runner and cancels the job. To enable
+          # it again, uncomment it here and `macarm` in the release notes below.
+          # - target: aarch64-apple-darwin
+          #   os: macos-latest
+          # macos-15-intel is the x86_64 macOS runner (macos-13 is retired).
+          - target: x86_64-apple-darwin
+            os: macos-15-intel
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+
+      - name: Build release
+        run: cargo build --release --locked
+
+      # Aulos.app: the binary, the icon and an Info.plist that lists the audio types for Finder's
+      # "Open With" (cargo-bundle, configured in crates/aulos/Cargo.toml). Signed ad hoc: that is
+      # what lets an app of this kind start on Apple silicon; there is no Developer ID, so
+      # Gatekeeper asks once on the first launch.
+      # Prebuilt (cargo-binstall): compiling it took ~13 min on the Intel runner, and a cache
+      # saved on one tag is never seen by the next.
+      - name: Install cargo-bundle
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2
+        with:
+          tool: cargo-bundle@0.12.0
+
+      - name: Package
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          name="aulos-${VERSION}-${TARGET}"
+          (cd crates/aulos && cargo bundle --release)
+          app="target/release/bundle/osx/Aulos.app"
+          test -d "$app"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          mkdir -p dist "stage/dmg"
+          # The .zip keeps the bundle's permissions and symlinks (`ditto`, not `zip`).
+          ditto -c -k --keepParent "$app" "dist/${name}.zip"
+          cp -R "$app" stage/dmg/
+          ln -s /Applications stage/dmg/Applications
+          hdiutil create -volname "Aulos ${VERSION}" -srcfolder stage/dmg -ov -format UDZO "dist/${name}.dmg"
+          # The bare binary, for people who want to put it somewhere themselves.
+          mkdir -p "dist/${name}"
+          cp target/release/aulos LICENSE README.md "dist/${name}/"
+          tar -C dist -czf "dist/${name}.tar.gz" "${name}"
+          rm -rf "dist/${name}"
+          (cd dist && shasum -a 256 "${name}.zip" "${name}.dmg" "${name}.tar.gz" | while read -r sum file; do echo "$sum  $file" > "$file.sha256"; done)
+          ls -l dist
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -488,8 +519,9 @@ jobs:
             dist/*.flatpak.sha256
           if-no-files-found: error
 
-  # Publishes the desktop archives. It does not wait for the Flatpak bundles or the APK: those are
-  # the slowest and most fragile jobs, and the `attach` job adds them when they are done.
+  # Publishes the Linux and Windows archives. It does not wait for the macOS files, the Flatpak
+  # bundles or the APK: those are the slowest and most fragile jobs, and the `attach-macos` and
+  # `attach` jobs add them when they are done.
   release:
     name: Create Release
     # `workflow_dispatch` has no tag to attach a Release to; tarballs stay as
@@ -527,7 +559,7 @@ jobs:
           x86="${base}-x86_64-unknown-linux-gnu"
           arm="${base}-aarch64-unknown-linux-gnu"
           win="${base}-x86_64-pc-windows-msvc"
-          macarm="${base}-aarch64-apple-darwin"
+          # macarm="${base}-aarch64-apple-darwin"
           macx86="${base}-x86_64-apple-darwin"
           {
             echo "## What's Changed"
@@ -542,7 +574,7 @@ jobs:
             echo "| Linux | x86_64 | \`${x86}.tar.gz\` |"
             echo "| Linux | aarch64 | \`${arm}.tar.gz\` |"
             echo "| Windows | x86_64 | \`${win}-setup.exe\` (installer), \`${win}.zip\` |"
-            echo "| macOS | aarch64 (Apple silicon) | \`${macarm}.dmg\`, \`${macarm}.zip\` |"
+            # echo "| macOS | aarch64 (Apple silicon) | \`${macarm}.dmg\`, \`${macarm}.zip\` |"
             echo "| macOS | x86_64 (Intel) | \`${macx86}.dmg\`, \`${macx86}.zip\` |"
             echo
             echo "A \`.sha256\` file is published next to each file."
@@ -567,7 +599,7 @@ jobs:
             echo
             echo "### macOS"
             echo
-            echo "Open \`${macarm}.dmg\` and drag Aulos to Applications. The app is signed ad hoc,"
+            echo "Open \`${macx86}.dmg\` and drag Aulos to Applications. The app is signed ad hoc,"
             echo "not notarized: on the first launch, right-click it and choose Open, or run"
             echo "\`xattr -dr com.apple.quarantine /Applications/Aulos.app\` once."
           } > release-notes.md
@@ -588,6 +620,37 @@ jobs:
             artifacts/*.exe
             artifacts/*.exe.sha256
           generate_release_notes: false
+
+  # Adds the macOS files that were built. Apart from `attach`, so the Flatpak bundles do not wait
+  # for macOS. When a macOS build got no runner, "Re-run failed jobs" builds it and runs this again.
+  attach-macos:
+    name: Attach macOS files
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/') && needs.release.result == 'success' }}
+    needs: [release, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download macOS files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: artifacts
+          pattern: aulos-*-apple-darwin
+          merge-multiple: true
+
+      - name: Upload to the release
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(artifacts/*)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::warning::no macOS files were built for this release"
+            exit 0
+          fi
+          gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
 
   # Adds the Flatpak bundles and the APK to the release once they exist, whatever happened to the
   # other of the two. Skipped jobs (the APK without a signing key) and failed ones just add nothing.

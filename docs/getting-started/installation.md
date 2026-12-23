@@ -46,7 +46,7 @@ The archive contains the `aulos` binary, the `justfile`, `resources/` (desktop e
 
 ### macOS
 
-`aulos-<version>-aarch64-apple-darwin.dmg` (Apple silicon) and `aulos-<version>-x86_64-apple-darwin.dmg` (Intel) contain `Aulos.app`: drag it to Applications. The same app is also in a `.zip`, and a bare binary in a `.tar.gz`. The app is signed ad hoc but not notarized, so on the first launch right-click it and choose Open (or run `xattr -dr com.apple.quarantine /Applications/Aulos.app` once). `Aulos.app` shows up under Finder's "Open With" for audio files.
+`aulos-<version>-x86_64-apple-darwin.dmg` (Intel) contains `Aulos.app`: drag it to Applications. There is no Apple silicon build at the moment: [build from source](#macos-1) on those Macs, or run the Intel one through Rosetta 2. The same app is also in a `.zip`, and a bare binary in a `.tar.gz`. The app is signed ad hoc but not notarized, so on the first launch right-click it and choose Open (or run `xattr -dr com.apple.quarantine /Applications/Aulos.app` once). `Aulos.app` shows up under Finder's "Open With" for audio files.
 
 Each file has a `.sha256` file next to it.
 

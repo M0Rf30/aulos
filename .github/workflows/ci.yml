@@ -81,7 +81,9 @@ jobs:
       fail-fast: false
       matrix:
         # macos-15-intel is the x86_64 macOS runner (macos-13 is retired).
-        os: [ubuntu-24.04, windows-latest, macos-latest, macos-15-intel]
+        # macos-latest (Apple silicon) is disabled: GitHub often has no free runner and cancels the job,
+        # failing the whole run. To enable it again, add macos-latest to this list.
+        os: [ubuntu-24.04, windows-latest, macos-15-intel]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -298,9 +300,10 @@ jobs:
           name: aulos-android-debug
           path: target/debug/apk/aulos.apk
 
-  # Proves the release profile builds on every target. Pull requests skip it: lint-test covers
-  # them, and release.yml builds the same thing again. It does not wait for lint-test: nothing here
-  # needs its results, and starting together takes the release build off the end of the run.
+  # Proves the release profile builds on every target but Apple silicon (disabled, see lint-test).
+  # Pull requests skip it: lint-test covers them, and release.yml builds the same thing again. It
+  # does not wait for lint-test: nothing here needs its results, and starting together takes the
+  # release build off the end of the run.
   # Not cached: see the note at the top (and fat LTO relinks everything anyway).
   build:
     name: Build (${{ matrix.target }})
@@ -318,8 +321,8 @@ jobs:
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             exe: aulos.exe
-          - target: aarch64-apple-darwin
-            os: macos-latest
+          # - target: aarch64-apple-darwin
+          #   os: macos-latest
           - target: x86_64-apple-darwin
             os: macos-15-intel
     runs-on: ${{ matrix.os }}
