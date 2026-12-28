@@ -43,6 +43,9 @@ pub(super) fn header(
         .flex_row()
         .items_center()
         .gap(dp(8.0));
+    // The popover closes on a press outside it, which must not include the button that
+    // toggles it: its click would open it again.
+    let speaker_probe = AnchorProbe::new();
     if with_volume {
         right = right
             .child(
@@ -57,14 +60,19 @@ pub(super) fn header(
             )
             .child(div().w(dp(VOLUME_W)).children(volume_slider.clone()));
     } else {
+        let button = header_button("expanded-volume-open", speaker, speaker_color)
+            .tip(aulos_core::fl!("volume"))
+            .on_click(cx.listener(|app, _, _, cx| {
+                let state = &mut app.views.expanded;
+                state.volume_open = !state.volume_open;
+                cx.notify();
+            }));
         right = right.child(
-            header_button("expanded-volume-open", speaker, speaker_color)
-                .tip(aulos_core::fl!("volume"))
-                .on_click(cx.listener(|app, _, _, cx| {
-                    let state = &mut app.views.expanded;
-                    state.volume_open = !state.volume_open;
-                    cx.notify();
-                })),
+            div()
+                .relative()
+                .flex_none()
+                .child(speaker_probe.element())
+                .child(button),
         );
     }
     if narrow {
@@ -178,7 +186,10 @@ pub(super) fn header(
                 .items_center()
                 .gap(dp(8.0))
                 .occlude()
-                .on_mouse_down_out(move |_, _, cx| {
+                .on_mouse_down_out(move |event, _, cx| {
+                    if speaker_probe.bounds().contains(&event.position) {
+                        return;
+                    }
                     this.update(cx, |app, cx| {
                         app.views.expanded.volume_open = false;
                         cx.notify();

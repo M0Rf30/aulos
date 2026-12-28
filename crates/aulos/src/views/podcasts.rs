@@ -14,8 +14,8 @@ use aulos_core::session::{EpisodePlayback, PodcastsState};
 use gpui::ColorExt as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Subscription, UniformListScrollHandle, Window, div,
-    uniform_list,
+    Role, ScrollStrategy, StatefulInteractiveElement, Styled, Subscription,
+    UniformListScrollHandle, Window, div, uniform_list,
 };
 use gpui_ce_elements::editable_text::TextChanged;
 
@@ -24,8 +24,9 @@ use crate::app::AulosApp;
 use crate::overlay::{Menu, MenuAnchor};
 use crate::theme::{dp, font_mono};
 use crate::widgets::{
-    Chip, ContextMenuExt, EmptyState, Icon, IconButton, InputField, Pill, PillKind, Seg, Segmented,
-    TextField, caps_label, cover, ellipsis, icon, page_title, progress_bar, skeleton, tag_badge,
+    Chip, ContextMenuExt, ControlExt, EmptyState, Icon, IconButton, InputField, Pill, PillKind,
+    Seg, Segmented, TextField, caps_label, cover, ellipsis, icon, page_title, progress_bar,
+    skeleton, tag_badge,
 };
 
 mod actions;

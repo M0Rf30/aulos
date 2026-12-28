@@ -206,7 +206,8 @@ pub(super) fn dispatch(app: &mut AulosApp, msg: TaggerMessage, cx: &mut Context<
         M::AddPicture => pick_image(app, cx),
         M::AddPictureUrl(url) => {
             let kind = app.session.tagger.new_picture_kind();
-            spawn(app, cx, work::fetch_image_url(url, kind));
+            let files = app.session.tagger.selection_ids();
+            spawn(app, cx, work::fetch_image_url(url, kind, files));
         }
         M::NewPictureKind(index) => {
             if let Some(&kind) = PICTURE_KINDS.get(index) {
@@ -325,11 +326,16 @@ fn apply_event(app: &mut AulosApp, event: TaggerEvent, cx: &mut Context<AulosApp
             aulos_core::fl!("tagger-ui-add-files-failed", error = error.to_string()),
         ),
         E::FolderPicked(Ok(dir)) => spawn(app, cx, work::folder_files(dir)),
-        E::ImagePicked(Ok(picture)) => {
-            app.session.tagger.add_picture(&picture);
+        E::ImagePicked {
+            files,
+            result: Ok(picture),
+        } => {
+            app.session.tagger.add_picture(&files, &picture);
             app.views.tagger.tools.set_text("t:cover-url", "");
         }
-        E::ImagePicked(Err(error)) => notice(
+        E::ImagePicked {
+            result: Err(error), ..
+        } => notice(
             app,
             true,
             aulos_core::fl!("tagger-ui-add-image-failed", error = error.to_string()),
@@ -527,6 +533,9 @@ fn start_submit(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
 }
 
 fn start_save(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
+    if app.session.tagger.is_renaming() {
+        return;
+    }
     let jobs = app.session.tagger.begin_save();
     if jobs.is_empty() {
         notice(app, false, aulos_core::fl!("tagger-ui-no-changes"));
@@ -642,12 +651,13 @@ fn pick_folder(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
 
 fn pick_image(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     let kind = app.session.tagger.new_picture_kind();
+    let files = app.session.tagger.selection_ids();
     let filter_name = aulos_core::fl!("tagger-ui-filter-images");
     let filter = Filter::new(&filter_name, ["png", "jpg", "jpeg", "webp", "bmp"]);
     app.pick_file(
         aulos_core::fl!("tagger-ui-pick-image"),
         Some(filter),
         cx,
-        move |app, path, cx| spawn(app, cx, work::read_image(path, kind)),
+        move |app, path, cx| spawn(app, cx, work::read_image(path, kind, files)),
     );
 }

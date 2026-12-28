@@ -476,7 +476,9 @@ fn rail_body(app: &AulosApp, pal: &Palette, cx: &mut Context<AulosApp>) -> AnyEl
         .justify_center()
         .size(dp(40.0))
         .when(!app.narrow(), |d| {
-            d.cursor_pointer()
+            d.control(&pal, gpui::Role::Button)
+                .aria_label(aulos_core::fl!("sidebar-expand"))
+                .cursor_pointer()
                 .tooltip(tip(aulos_core::fl!("sidebar-expand")))
                 .on_click(cx.listener(|app, _, _, cx| app.toggle_sidebar(cx)))
         })

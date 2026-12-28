@@ -43,7 +43,8 @@ pub(super) fn save_rules(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     let effect = app.session.playlists.save_smart_editor();
     app.run(effect, cx);
     if let Some((true, name, true)) = info {
-        app.views.playlists.select_new = Some((true, name, Instant::now()));
+        let known = named(app, true, &name);
+        app.views.playlists.select_new = Some((true, name, known, Instant::now()));
     }
 }
 
@@ -110,6 +111,15 @@ pub(super) fn delete(app: &mut AulosApp, sel: &Sel, cx: &mut Context<AulosApp>) 
             }
         }
         Sel::Smart(id) => {
+            // Its rules editor goes with it.
+            let playlists = &mut app.session.playlists;
+            if playlists
+                .smart_playlist_editor
+                .as_ref()
+                .is_some_and(|e| e.playlist.id == *id)
+            {
+                playlists.cancel_smart_editor();
+            }
             let effect = app
                 .session
                 .playlists

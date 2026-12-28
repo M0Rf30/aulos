@@ -15,7 +15,7 @@ use gpui::{
 };
 
 use crate::app::AulosApp;
-use crate::theme::{Quality, dp};
+use crate::theme::{Quality, dp, size};
 use crate::widgets::{
     EmptyState, Icon, IconButton, Seg, Segmented, cover, quality_badge, quality_of,
 };
@@ -78,7 +78,15 @@ pub fn render(app: &mut AulosApp, _window: &mut Window, cx: &mut Context<AulosAp
     }
     header = header.child(div().flex_1()).child(
         IconButton::new("sheet-close", Icon::X, pal.text_2, pal.hover)
-            .size(28.0, 14.0)
+            .size(
+                if cfg!(target_os = "android") || crate::widgets::gesture::touch_ui() {
+                    size::TOUCH
+                } else {
+                    28.0
+                },
+                14.0,
+            )
+            .tip(aulos_core::fl!("tagger-lookup-close"))
             .on_click(cx.listener(|app, _, _, cx| app.close_sheet(cx))),
     );
 

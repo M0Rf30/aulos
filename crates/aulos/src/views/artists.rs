@@ -10,9 +10,9 @@ use aulos_core::library::display::bio_preview;
 use aulos_core::library::{Artist, Track};
 use aulos_core::provider::ProviderType;
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Role, ScrollHandle, StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div,
-    point, px, relative, uniform_list,
+    AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ListAlignment,
+    ListState, ParentElement, Role, StatefulInteractiveElement, Styled, UniformListScrollHandle,
+    Window, div, px, relative, uniform_list,
 };
 
 use super::{PageKey, menus};
@@ -34,6 +34,9 @@ const GRID_MIN: f32 = 132.0;
 const GRID_GAP_X: f32 = 20.0;
 const GRID_GAP_Y: f32 = 26.0;
 const LIST_ROW_H: f32 = 56.0;
+/// A card of the artist page's discography, and the gap between two.
+const DISC_W: f32 = 148.0;
+const DISC_GAP: f32 = 20.0;
 
 #[derive(Default)]
 pub struct State {
@@ -53,7 +56,8 @@ pub struct State {
     top: Option<TopTracks>,
     grid_scroll: UniformListScrollHandle,
     list_scroll: UniformListScrollHandle,
-    detail_scroll: ScrollHandle,
+    /// The artist page's items: everything above the discography, then its rows of cards.
+    detail_list: Option<ListState>,
 }
 
 /// The cached header summary of the open artist. The ranked "Top tracks" themselves live in
@@ -739,12 +743,11 @@ fn play_artist(
 
 fn detail(app: &mut AulosApp, name: &str, cx: &mut Context<AulosApp>) -> AnyElement {
     let pad = app.page_pad();
-    let pal = app.pal;
     if app.views.artists.detail != name {
         let state = &mut app.views.artists;
         state.detail = name.to_owned();
         // Another artist starts at the top; going back to the last one keeps its place.
-        state.detail_scroll.set_offset(point(px(0.0), px(0.0)));
+        state.detail_list = None;
         state.bio_expanded = false;
         state.top = None;
     }
@@ -775,6 +778,42 @@ fn detail(app: &mut AulosApp, name: &str, cx: &mut Context<AulosApp>) -> AnyElem
     };
     refresh_top(app, idx, cx);
 
+    // Only the rows on screen are built: a compilation "artist" can have hundreds of albums.
+    let albums = app.session.library.artists[idx].albums.len();
+    let per_row = (((content_width(app) + DISC_GAP) / (DISC_W + DISC_GAP)).floor() as usize).max(1);
+    let rows = albums.div_ceil(per_row);
+    let list = app
+        .views
+        .artists
+        .detail_list
+        .get_or_insert_with(|| ListState::new(0, ListAlignment::Top, px(600.0)))
+        .clone();
+    // Grown or shrunk at the end, so the scroll position stays.
+    let (had, count) = (list.item_count(), 1 + rows);
+    if count > had {
+        list.splice(had..had, count - had);
+    } else if count < had {
+        list.splice(count..had, 0);
+    }
+    gpui::list(
+        list,
+        cx.processor(move |app, ix: usize, _window, cx| match ix.checked_sub(1) {
+            None => page_head(app, idx, cx),
+            Some(row) => {
+                let range = row * per_row..((row + 1) * per_row).min(albums);
+                disc_row(app, idx, range, row + 1 == rows, cx)
+            }
+        }),
+    )
+    .size_full()
+    .into_any_element()
+}
+
+/// Everything above the discography's cards: the hero, "Top tracks", the biography and the
+/// discography's heading.
+fn page_head(app: &mut AulosApp, idx: usize, cx: &mut Context<AulosApp>) -> AnyElement {
+    let pad = app.page_pad();
+    let pal = app.pal;
     let artist = app.session.library.artists[idx].clone();
     let tint = lerp_color(pal.bg, seed_colors(&artist.name).0, 0.45);
     let wide = app.width - super::sidebar::width(app) - 2.0 * pad >= 320.0 * 2.0 + 36.0;
@@ -792,35 +831,32 @@ fn detail(app: &mut AulosApp, name: &str, cx: &mut Context<AulosApp>) -> AnyElem
     } else {
         body = body.child(top).child(div().h(dp(28.0))).child(about);
     }
+    let mut bottom = 32.0;
     if !artist.albums.is_empty() {
+        bottom = 0.0;
         body = body
             .child(div().h(dp(26.0)))
-            .child(discography(app, idx, cx));
+            .child(section_title(aulos_core::fl!("albums"), pal))
+            .child(div().h(dp(12.0)));
     }
 
     div()
-        .id("artist-detail")
-        .size_full()
-        .overflow_y_scroll()
-        .track_scroll(&app.views.artists.detail_scroll)
+        .relative()
+        .w_full()
+        .flex()
+        .flex_col()
+        .child(hero_gradient(tint, pal.bg, HERO_HEIGHT))
         .child(
             div()
                 .relative()
                 .flex()
                 .flex_col()
-                .child(hero_gradient(tint, pal.bg, HERO_HEIGHT))
-                .child(
-                    div()
-                        .relative()
-                        .flex()
-                        .flex_col()
-                        .px(dp(pad))
-                        .pt(dp(4.0))
-                        .pb(dp(32.0))
-                        .child(hero(app, idx, cx))
-                        .child(div().h(dp(26.0)))
-                        .child(body),
-                ),
+                .px(dp(pad))
+                .pt(dp(4.0))
+                .pb(dp(bottom))
+                .child(hero(app, idx, cx))
+                .child(div().h(dp(26.0)))
+                .child(body),
         )
         .into_any_element()
 }
@@ -1043,6 +1079,9 @@ fn about(app: &AulosApp, name: &str, cx: &mut Context<AulosApp>) -> AnyElement {
             column = column.child(
                 div()
                     .id("bio-toggle")
+                    .control(&pal, Role::Button)
+                    .aria_label(label.clone())
+                    .aria_expanded(expanded)
                     .cursor_pointer()
                     .text_size(dp(12.5))
                     .font_weight(FontWeight::MEDIUM)
@@ -1094,20 +1133,28 @@ fn about(app: &AulosApp, name: &str, cx: &mut Context<AulosApp>) -> AnyElement {
         .into_any_element()
 }
 
-fn discography(app: &mut AulosApp, idx: usize, cx: &mut Context<AulosApp>) -> AnyElement {
-    let pal = app.pal;
-    let albums = app.session.library.artists[idx].albums.clone();
-    let mut grid = div()
+/// One row of the discography: the artist's albums in `range`.
+fn disc_row(
+    app: &mut AulosApp,
+    idx: usize,
+    range: Range<usize>,
+    last: bool,
+    cx: &mut Context<AulosApp>,
+) -> AnyElement {
+    let albums = app.session.library.artists[idx].albums[range.clone()].to_vec();
+    let mut row = div()
         .flex()
         .flex_row()
-        .flex_wrap()
-        .gap_x(dp(20.0))
-        .gap_y(dp(24.0));
-    for (i, album) in albums.iter().enumerate() {
+        .w_full()
+        .gap(dp(DISC_GAP))
+        .px(dp(app.page_pad()))
+        .pb(dp(if last { 32.0 } else { 24.0 }));
+    for (i, album) in range.zip(&albums) {
+        let pal = app.pal;
         let image = app
             .covers
             .thumb(&album.cover_key, &app.session.library.covers, cx);
-        let art = cover(image, 148.0, radius::MD, &album.cover_key, pal)
+        let art = cover(image, DISC_W, radius::MD, &album.cover_key, pal)
             .child(cover_scrim("dcard", radius::MD))
             .child(
                 play_disc(
@@ -1126,7 +1173,7 @@ fn discography(app: &mut AulosApp, idx: usize, cx: &mut Context<AulosApp>) -> An
             );
         let open = album.cover_key.clone();
         let menu_album = album.clone();
-        grid = grid.child(
+        row = row.child(
             div()
                 .id(("disc", i))
                 .control(&pal, Role::Link)
@@ -1135,7 +1182,7 @@ fn discography(app: &mut AulosApp, idx: usize, cx: &mut Context<AulosApp>) -> An
                 .flex()
                 .flex_col()
                 .flex_none()
-                .w(dp(148.0))
+                .w(dp(DISC_W))
                 .cursor_pointer()
                 .on_context_menu(cx.entity(), move |app, _| {
                     menus::album_menu(app, &menu_album)
@@ -1152,7 +1199,7 @@ fn discography(app: &mut AulosApp, idx: usize, cx: &mut Context<AulosApp>) -> An
                         .text_size(dp(13.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(pal.text)
-                        .child(album.name.clone()),
+                        .child(super::albums::album_title(&album.title())),
                 )
                 .child(
                     div()
@@ -1164,13 +1211,7 @@ fn discography(app: &mut AulosApp, idx: usize, cx: &mut Context<AulosApp>) -> An
                 ),
         );
     }
-    div()
-        .flex()
-        .flex_col()
-        .gap(dp(12.0))
-        .child(section_title(aulos_core::fl!("albums"), pal))
-        .child(grid)
-        .into_any_element()
+    row.into_any_element()
 }
 
 pub fn on_key(app: &mut AulosApp, key: PageKey, cx: &mut Context<AulosApp>) {

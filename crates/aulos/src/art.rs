@@ -329,8 +329,10 @@ impl AulosApp {
         self.art_dirty = true;
     }
 
-    /// Drops the backdrop and large cover, queueing them for the window to free.
+    /// Drops the backdrop and large cover, queueing them for the window to free. They are
+    /// decoded again when their track comes back.
     fn release_art(&mut self) {
+        self.art_done = None;
         self.art_stale.extend(self.backdrop.take());
         self.art_stale.extend(self.cover_large.take());
     }
@@ -343,7 +345,6 @@ impl AulosApp {
         }
         let Some(track) = self.session.playback.current_track.as_ref() else {
             self.now_key = None;
-            self.art_done = None;
             self.retarget_accent(None, cx);
             self.release_art();
             return;

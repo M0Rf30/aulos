@@ -48,6 +48,12 @@ impl AulosApp {
         if self.views.mini.on == on || (on && !Self::mini_supported()) {
             return;
         }
+        // A full-screen window ignores the resize, and its size is not the one to go back to:
+        // leave full screen first.
+        if on && window.is_fullscreen() {
+            window.toggle_fullscreen();
+            return;
+        }
         let rem = window.rem_size();
         if on {
             self.views.mini.saved = Some(window.bounds().size);

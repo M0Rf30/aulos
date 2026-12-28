@@ -99,6 +99,8 @@ pub(super) fn show_row(
     };
     let row = div()
         .id(("pod-show", i))
+        .control(&pal, Role::Button)
+        .aria_label(show.title.clone())
         .size_full()
         .flex()
         .flex_row()

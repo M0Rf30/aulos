@@ -14,9 +14,9 @@ use aulos_core::online::radio::{
 use aulos_core::session::RadioState;
 use gpui::ColorExt as _;
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Subscription, UniformListScrollHandle, Window, div,
-    relative, uniform_list,
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Role,
+    ScrollStrategy, StatefulInteractiveElement, Styled, Subscription, UniformListScrollHandle,
+    Window, div, relative, uniform_list,
 };
 use gpui_ce_elements::editable_text::TextChanged;
 
@@ -26,8 +26,9 @@ use crate::overlay::Menu;
 use crate::theme::dp;
 use crate::toast::ToastAction;
 use crate::widgets::{
-    Chip, ContextMenuExt, Dropdown, EmptyState, Icon, IconButton, InputField, Pill, PillKind, Seg,
-    Segmented, TextField, avatar_tile, cover, ellipsis, page_title, skeleton, tag_badge,
+    Chip, ContextMenuExt, ControlExt, Dropdown, EmptyState, Icon, IconButton, InputField, Pill,
+    PillKind, Seg, Segmented, TextField, avatar_tile, cover, ellipsis, page_title, skeleton,
+    tag_badge,
 };
 
 /// How long an empty saved list counts as "still loading".
@@ -390,6 +391,9 @@ fn search_box(app: &AulosApp, cx: &mut Context<AulosApp>) -> gpui::Div {
                 let this = this.clone();
                 div()
                     .id(("radio-mode", i))
+                    .control(&pal, Role::Button)
+                    .aria_label(label.clone())
+                    .aria_selected(selected)
                     .flex()
                     .items_center()
                     .h(dp(20.0))
@@ -884,11 +888,14 @@ fn station_row(
             row_menu(menu_target.clone(), menu_name.clone(), menu_saved_id)
         });
     if !renaming {
-        row = row.on_click(cx.listener(move |app, ev: &gpui::ClickEvent, _, cx| {
-            if !ev.is_right_click() {
-                play(app, play_target.clone(), cx);
-            }
-        }));
+        row = row
+            .control(&pal, Role::Button)
+            .aria_label(d.name.clone())
+            .on_click(cx.listener(move |app, ev: &gpui::ClickEvent, _, cx| {
+                if !ev.is_right_click() {
+                    play(app, play_target.clone(), cx);
+                }
+            }));
     }
     div()
         .w_full()
@@ -1014,6 +1021,7 @@ fn preset(app: &mut AulosApp, kind: PresetKind, cx: &mut Context<AulosApp>) {
     st.discover_started = true;
     st.last = Last::Preset(kind);
     st.tag = None;
+    st.discover_scroll.scroll_to_item(0, ScrollStrategy::Top);
     let preset = match kind {
         PresetKind::Popular => DiscoverPreset::Popular,
         PresetKind::TopVoted => DiscoverPreset::TopVoted,
@@ -1027,6 +1035,7 @@ fn search(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     let st = &mut app.views.radio;
     st.discover_started = true;
     st.last = Last::Query;
+    st.discover_scroll.scroll_to_item(0, ScrollStrategy::Top);
     let mut query = StationQuery {
         order: st.sort.unwrap_or_default(),
         limit: DISCOVER_LIMIT,

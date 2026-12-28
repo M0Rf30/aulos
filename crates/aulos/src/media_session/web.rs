@@ -270,9 +270,12 @@ fn set_metadata_of(media: &MediaSession, track: Option<&MprisSnapshot>) {
 }
 
 /// Tells the browser where the track is, so its controls can show and
-/// extrapolate the position. Needs a known length (and a position inside it).
+/// extrapolate the position. Needs a known length (and a position inside it);
+/// without one, what an earlier track left is cleared.
 fn set_position(media: &MediaSession, snapshot: &MprisSnapshot) {
     if !snapshot.can_play || snapshot.length_us <= 0 || !snapshot.can_seek {
+        // An empty state clears it.
+        let _ = media.set_position_state(&js_sys::Object::new());
         return;
     }
     let duration = snapshot.length_us as f64 / 1e6;

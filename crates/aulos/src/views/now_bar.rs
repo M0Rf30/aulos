@@ -19,7 +19,8 @@ use crate::overlay::{Menu, Sheet};
 use crate::theme::{Quality, dp, font_mono, radius, size};
 use crate::widgets::gesture::{self, PanPhase, Swipe};
 use crate::widgets::{
-    ContextMenuExt, Icon, IconButton, Marquee, RatingStars, TrackDrag, cover, icon, quality_badge,
+    AnchorProbe, ContextMenuExt, Icon, IconButton, Marquee, RatingStars, TrackDrag, cover, icon,
+    quality_badge,
 };
 
 use super::menus;
@@ -438,7 +439,16 @@ fn side_controls(app: &mut AulosApp, width: f32, cx: &mut Context<AulosApp>) -> 
     } else {
         speaker_btn.on_click(cx.listener(|app, _, _, cx| app.toggle_mute(cx)))
     };
-    row = row.child(speaker_btn);
+    // The popover closes on a press outside it, which must not include the button that
+    // toggles it: its click would open it again.
+    let speaker_probe = AnchorProbe::new();
+    row = row.child(
+        div()
+            .relative()
+            .flex_none()
+            .child(speaker_probe.element())
+            .child(speaker_btn),
+    );
     if !narrow {
         row = row.child(
             div()
@@ -468,7 +478,10 @@ fn side_controls(app: &mut AulosApp, width: f32, cx: &mut Context<AulosApp>) -> 
                 .items_center()
                 .gap(dp(8.0))
                 .occlude()
-                .on_mouse_down_out(move |_, _, cx| {
+                .on_mouse_down_out(move |event, _, cx| {
+                    if speaker_probe.bounds().contains(&event.position) {
+                        return;
+                    }
                     this.update(cx, |app, cx| {
                         app.views.chrome.volume_open = false;
                         cx.notify();

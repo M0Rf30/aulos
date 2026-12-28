@@ -16,6 +16,8 @@ pub(super) fn square_button(
     let pal = app.pal;
     div()
         .id(id)
+        .control(&pal, Role::Button)
+        .aria_label(text.clone())
         .flex()
         .flex_none()
         .items_center()
@@ -257,6 +259,9 @@ pub(super) fn list_item(
     let click_sel = sel.clone();
     let mut row = div()
         .id(id)
+        .control(&pal, Role::Link)
+        .aria_label(title.clone())
+        .aria_selected(selected)
         .flex()
         .flex_row()
         .flex_none()

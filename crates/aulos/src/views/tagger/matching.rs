@@ -12,7 +12,7 @@ use aulos_core::tagger::labels::Tone;
 use aulos_core::tagger::{FieldValue, MatchField, Remote, TaggerMessage, labels};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Role,
     StatefulInteractiveElement, Styled, div,
 };
 
@@ -20,7 +20,7 @@ use super::ui::{FieldDropdown, GAP, caps, first_line, hint, link, mono_text, ton
 use super::{act, send};
 use crate::app::AulosApp;
 use crate::theme::{dp, radius};
-use crate::widgets::{Pill, PillKind, Toggle, tip};
+use crate::widgets::{ControlExt as _, Pill, PillKind, Toggle, tip};
 
 const ROW_H: f32 = 30.0;
 const USE_W: f32 = 52.0;
@@ -116,7 +116,9 @@ fn versions(app: &AulosApp, applied: bool, cx: &mut Context<AulosApp>) -> Option
                         )
                     })
                     .when(!current && applied, |d| {
-                        d.cursor_pointer()
+                        d.control(&pal, Role::Button)
+                            .aria_label(version.name.clone())
+                            .cursor_pointer()
                             .hover_style(move |s| s.bg(pal.hover))
                             .on_click(act(cx, TaggerMessage::ChooseRelease(id)))
                     });
@@ -247,14 +249,14 @@ pub(super) fn panel(
                             .child(shown(&field.after)),
                     )
                     .child(
-                        Toggle::new(("tagger-match-use", ix), !field.keep).on_change(
-                            move |_, _, cx| {
+                        Toggle::new(("tagger-match-use", ix), !field.keep)
+                            .label(labels::field_label(&key))
+                            .on_change(move |_, _, cx| {
                                 let key = toggle_key.clone();
                                 entity.update(cx, |app, cx| {
                                     send(app, TaggerMessage::ToggleKeep(key), cx);
                                 });
-                            },
-                        ),
+                            }),
                     ),
             );
         }

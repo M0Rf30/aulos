@@ -302,6 +302,9 @@ pub(super) fn hero(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
     if !st.desc.2.is_empty() {
         let mut description = div()
             .id("pod-description")
+            .control(&pal, Role::Button)
+            .aria_label(st.desc.2.clone())
+            .aria_expanded(st.desc_open)
             .text_size(dp(13.0))
             .line_height(dp(19.0))
             .text_color(pal.text_15)
@@ -381,6 +384,11 @@ pub(super) fn episode_row(
             .filled(),
     }
     .size(36.0, 14.0)
+    .tip(if current.is_some() {
+        aulos_core::fl!("podcasts-play-pause")
+    } else {
+        aulos_core::fl!("play")
+    })
     .on_click(cx.listener(move |app, _, _, cx| play_episode(app, id, cx)));
 
     // The title line.

@@ -711,7 +711,7 @@ fn header(app: &AulosApp, facts: &Facts, cx: &mut Context<AulosApp>) -> Div {
             save_label,
             Icon::FloppyDisk,
             Look::Primary,
-            !st.is_saving() && facts.savable > 0,
+            !st.is_saving() && !st.is_renaming() && facts.savable > 0,
             None,
             &pal,
             act(cx, TaggerMessage::Save),

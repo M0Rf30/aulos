@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use aulos_core::library::Album;
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Role,
     StatefulInteractiveElement, Styled, Window, div,
 };
 
@@ -13,8 +13,8 @@ use crate::app::AulosApp;
 use crate::route::Route;
 use crate::theme::{dp, radius};
 use crate::widgets::{
-    Chip, Columns, EmptyState, Icon, RowClick, TextField, cover, current_key, phone_more,
-    row_height, track_row,
+    Chip, Columns, ControlExt, EmptyState, Icon, RowClick, TextField, cover, current_key,
+    phone_more, row_height, track_row,
 };
 
 /// Rows per group on the "All" tab; a single group shows up to [`LIMIT`].
@@ -46,7 +46,6 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
     if std::mem::take(&mut app.views.search.focus) {
         app.search.focus(window, cx);
     }
-    let pal = app.pal;
     let pad = app.page_pad();
     let scope = app.views.search.scope;
     let query = app.session.library.search_query().trim().to_owned();
@@ -99,7 +98,6 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
     } else {
         results(app, scope, &query, cx)
     };
-    let _ = pal;
     div()
         .size_full()
         .flex()
@@ -247,6 +245,8 @@ fn album_row(
     let more = album.clone();
     div()
         .id(("search-album", i))
+        .control(&pal, Role::Link)
+        .aria_label(super::albums::card_label(album))
         .flex()
         .flex_row()
         .items_center()
@@ -275,7 +275,7 @@ fn album_row(
                         .text_size(dp(16.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(pal.text)
-                        .child(super::albums::album_title(&album.name)),
+                        .child(super::albums::album_title(&album.title())),
                 )
                 .child(
                     div()

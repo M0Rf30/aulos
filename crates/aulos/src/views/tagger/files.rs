@@ -17,8 +17,8 @@ use crate::app::AulosApp;
 use crate::overlay::{Menu, MenuItem};
 use crate::theme::{Palette, dp, font_mono, radius};
 use crate::widgets::{
-    ContextMenuExt, EmptyState, Icon, IconButton, Pill, PillKind, cover, gesture, icon, skeleton,
-    tip,
+    ContextMenuExt, ControlExt as _, EmptyState, Icon, IconButton, Pill, PillKind, cover, gesture,
+    icon, skeleton, tip,
 };
 
 const HEAD_H: f32 = 36.0;
@@ -281,9 +281,19 @@ pub(super) fn sync_rows(app: &mut AulosApp, cx: &Context<AulosApp>) {
     let state = &mut app.views.tagger;
     state.unmatched = unmatched;
     state.order = order;
+    // An edit that moves or adds rows rebuilds the list; only a new filter or sort starts it
+    // from the top again.
+    let same_view = state
+        .rows_key
+        .as_ref()
+        .is_some_and(|old| old.needle == key.needle && old.sort == key.sort);
     state.rows_key = Some(key);
     if state.items != items {
+        let top = state.list.logical_scroll_top();
         state.list.reset(items.len());
+        if same_view {
+            state.list.scroll_to(top);
+        }
         state.items = items;
     }
 }
@@ -424,6 +434,8 @@ fn table_header(app: &AulosApp, lead: f32, cx: &mut Context<AulosApp>) -> Div {
         row = row.child(
             div()
                 .id(("tagger-col", ix))
+                .control(&pal, gpui::Role::Button)
+                .aria_label(col.label())
                 .flex()
                 .flex_row()
                 .items_center()

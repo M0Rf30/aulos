@@ -31,10 +31,10 @@ use crate::route::Route;
 use crate::theme::{dp, radius};
 use crate::widgets::gesture;
 use crate::widgets::{
-    BackRow, Columns, ContextMenuExt, Dropdown, EmptyState, Icon, IconButton, InputField, Pill,
-    PillKind, Seg, Segmented, TextField, Toggle, TouchReorder, TrackAt, auto_scroll, caps_label,
-    cover, cover_track_row, drop_target, icon, picked, placeholder, reorderable, row_click,
-    selection_bar, skeleton, tip,
+    BackRow, Columns, ContextMenuExt, ControlExt, Dropdown, EmptyState, Icon, IconButton,
+    InputField, Pill, PillKind, Seg, Segmented, TextField, Toggle, TouchReorder, TrackAt,
+    auto_scroll, caps_label, cover, cover_track_row, drop_target, icon, picked, placeholder,
+    reorderable, row_click, selection_bar, skeleton, tip,
 };
 
 mod actions;
@@ -138,8 +138,9 @@ pub struct State {
     smart_sig: usize,
     /// `rule_summary` of every smart playlist (localised, so cached).
     smart_meta: Vec<String>,
-    /// Select the playlist of this name once it shows up: `(smart, name, born)`.
-    select_new: Option<(bool, String, Instant)>,
+    /// Select a new playlist of this name once it shows up: `(smart, name, known, born)`.
+    /// Names are not unique, so `known` holds the ones that already had it.
+    select_new: Option<(bool, String, Vec<Sel>, Instant)>,
     /// Cover keys of the header mosaic and what they were computed for.
     mosaic: Vec<String>,
     mosaic_sig: u64,
@@ -259,6 +260,18 @@ impl Cur<'_> {
     }
 }
 
+/// The smart (or plain) playlists called `name`.
+fn named(app: &AulosApp, smart: bool, name: &str) -> Vec<Sel> {
+    let lists = &app.session.playlists;
+    if smart {
+        let named = lists.smart_playlists.iter().filter(|p| p.name == name);
+        named.map(|p| Sel::Smart(p.id)).collect()
+    } else {
+        let named = lists.playlists.iter().filter(|p| p.name == name);
+        named.map(|p| Sel::Plain(p.id.clone())).collect()
+    }
+}
+
 fn resolve<'a>(app: &'a AulosApp, sel: &Sel) -> Option<Cur<'a>> {
     match sel {
         Sel::Plain(id) => app
@@ -363,8 +376,7 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
                 .child(
                     BackRow::new("playlists-back", aulos_core::fl!("playlists")).on_click(
                         cx.listener(|app, _, _, cx| {
-                            app.views.playlists.detail = false;
-                            app.views.selection.clear();
+                            step_back(app);
                             cx.notify();
                         }),
                     ),
@@ -445,21 +457,10 @@ fn sync(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
         }
     }
 
-    if let Some((smart, name, born)) = &app.views.playlists.select_new {
-        let playlists = &app.session.playlists;
-        let found = if *smart {
-            playlists
-                .smart_playlists
-                .iter()
-                .find(|p| p.name == *name)
-                .map(|p| Sel::Smart(p.id))
-        } else {
-            playlists
-                .playlists
-                .iter()
-                .find(|p| p.name == *name)
-                .map(|p| Sel::Plain(p.id.clone()))
-        };
+    if let Some((smart, name, known, born)) = &app.views.playlists.select_new {
+        let found = named(app, *smart, name)
+            .into_iter()
+            .find(|sel| !known.contains(sel));
         let expired = born.elapsed() > Duration::from_secs(10);
         if let Some(sel) = found {
             app.views.playlists.select_new = None;

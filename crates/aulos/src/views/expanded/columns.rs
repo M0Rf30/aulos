@@ -426,6 +426,8 @@ pub(super) fn queue_row(
     let image = app.covers.thumb(&key, &app.session.library.covers, cx);
     div()
         .id(("expanded-queue-row", abs))
+        .control(&pal, gpui::Role::Button)
+        .aria_label(format!("{}, {}", track.title, track.artist))
         .flex()
         .flex_row()
         .items_center()

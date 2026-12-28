@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use aulos_core::format::format_duration_coarse;
 use aulos_core::player::queue::{QueueGroup, QueueOrigin};
+use aulos_core::session::playlist_track_id;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, ColorExt, Context, FontWeight, InteractiveElement, IntoElement, ListAlignment,
@@ -332,7 +333,7 @@ fn save(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp>) {
         .playback
         .player
         .as_ref()
-        .map(|p| p.queue().iter().map(|t| t.source_uri.clone()).collect())
+        .map(|p| p.queue().iter().map(|t| playlist_track_id(t)).collect())
         .unwrap_or_default();
     app.prompt(
         aulos_core::fl!("queue-save-title"),

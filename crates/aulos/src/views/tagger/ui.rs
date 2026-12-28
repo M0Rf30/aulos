@@ -9,7 +9,7 @@ use gpui::ColorExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity,
-    FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, RenderOnce,
+    FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, RenderOnce, Role,
     SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, ease_in_out, relative,
 };
 use gpui_ce_elements::editable_text::{actions::Enter, text_input};
@@ -17,7 +17,9 @@ use gpui_ce_elements::editable_text::{actions::Enter, text_input};
 use crate::app::AulosApp;
 use crate::overlay::{Menu, MenuAnchor, MenuItem};
 use crate::theme::{Palette, ThemeExt, dp, font, font_mono, radius};
-use crate::widgets::{AnchorProbe, Icon, InputCancel, InputField, icon, progress_bar, tip};
+use crate::widgets::{
+    AnchorProbe, ControlExt as _, Icon, InputCancel, InputField, icon, progress_bar, tip,
+};
 
 /// Gap between the columns and cards of the page.
 pub const GAP: f32 = 10.0;
@@ -66,6 +68,7 @@ pub fn tool_button(
     } else {
         pal.hover
     };
+    let label: SharedString = label.into();
     let base = div()
         .id(id)
         .flex()
@@ -82,12 +85,14 @@ pub fn tool_button(
         .text_size(dp(13.0))
         .whitespace_nowrap()
         .child(icon(glyph, 14.0, false, ink))
-        .child(label.into())
+        .child(label.clone())
         .when_some(tooltip, |d, text| d.tooltip(tip(text)));
     if !enabled {
         return base.opacity(0.4);
     }
-    base.cursor_pointer()
+    base.control(pal, Role::Button)
+        .aria_label(label)
+        .cursor_pointer()
         .hover_style(move |s| s.bg(hover))
         .on_click(on_click)
 }
@@ -112,11 +117,13 @@ pub fn tool_icon(
         .rounded(dp(radius::MD))
         .bg(pal.surface_hi)
         .child(icon(glyph, 15.0, false, pal.text))
-        .tooltip(tip(tooltip));
+        .tooltip(tip(tooltip.clone()));
     if !enabled {
         return base.opacity(0.4);
     }
-    base.cursor_pointer()
+    base.control(pal, Role::Button)
+        .aria_label(tooltip)
+        .cursor_pointer()
         .hover_style(move |s| s.bg(hover))
         .on_click(on_click)
 }
@@ -130,6 +137,7 @@ pub fn link(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let (text_color, hover) = (if enabled { pal.text_2 } else { pal.text_4 }, pal.text);
+    let text: SharedString = text.into();
     let base = div()
         .id(id)
         .flex_none()
@@ -137,11 +145,13 @@ pub fn link(
         .text_size(dp(11.5))
         .text_color(text_color)
         .whitespace_nowrap()
-        .child(text.into());
+        .child(text.clone());
     if !enabled {
         return base;
     }
-    base.cursor_pointer()
+    base.control(pal, Role::Button)
+        .aria_label(text)
+        .cursor_pointer()
         .hover_style(move |s| s.text_color(hover))
         .on_click(on_click)
 }
@@ -257,6 +267,8 @@ pub fn banner(
         row = row.child(
             div()
                 .id((id, i))
+                .control(pal, Role::Button)
+                .aria_label(label.clone())
                 .flex_none()
                 .text_size(dp(12.5))
                 .text_color(pal.text_15)
@@ -559,13 +571,15 @@ impl RenderOnce for FieldDropdown {
                     .min_w_0()
                     .truncate()
                     .whitespace_nowrap()
-                    .child(self.value),
+                    .child(self.value.clone()),
             )
             .child(icon(Icon::CaretDown, 10.0, false, pal.text_3));
         if !self.enabled {
             return base.opacity(0.4).into_any_element();
         }
-        base.cursor_pointer()
+        base.control(&pal, Role::ComboBox)
+            .aria_label(self.value)
+            .cursor_pointer()
             .hover_style(move |s| s.border_color(pal.stroke_strong))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(move |_, window, cx| {
