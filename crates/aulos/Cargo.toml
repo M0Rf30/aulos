@@ -26,7 +26,7 @@ tracing.workspace = true
 # gpui-ce comes from the M0Rf30/gpui-ce fork (branch `aulos-2026-12-zbus6`): upstream's
 # unreleased 0.4 plus wgpu 31, the Android `gpui_ce_mobile` crate, window insets and the window
 # visibility API of 0.3.0. Every gpui dependency must name the same rev.
-lactea = "0.3.8"
+lactea = "0.4"
 wgpu = { version = "31", default-features = false }
 
 # The gpui-ce build: desktop (Linux, FreeBSD, macOS, Windows) and the browser.
@@ -56,7 +56,7 @@ gpui_ce_wgpu = { git = "https://github.com/M0Rf30/gpui-ce", rev = "7315c0c01437d
 # Desktop only: the tokio runtime behind the session's effects, the log, the native dialogs, and
 # lactea's own-device helpers (read-back). The browser has none of them.
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
-lactea-host = "0.3.6"
+lactea-host = "0.4"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 gpui_platform = { package = "gpui_ce_platform", git = "https://github.com/M0Rf30/gpui-ce", rev = "7315c0c01437d345f088cd4742d9fa16e0c2a667", default-features = false, features = [
@@ -105,7 +105,7 @@ gpui = { package = "gpui-ce", git = "https://github.com/M0Rf30/gpui-ce", rev = "
 gpui_mobile = { package = "gpui_ce_mobile", git = "https://github.com/M0Rf30/gpui-ce", rev = "7315c0c01437d345f088cd4742d9fa16e0c2a667" }
 # Text input element (selection, clipboard, IME, caret) for the search box and forms.
 gpui_ce_elements = { git = "https://github.com/M0Rf30/gpui-ce", rev = "7315c0c01437d345f088cd4742d9fa16e0c2a667" }
-lactea-host = "0.3.6"
+lactea-host = "0.4"
 chrono = "0.4"
 log = "0.4"
 image.workspace = true
