@@ -665,8 +665,9 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       GH_TOKEN: ${{ github.token }}
     steps:
+      # By pattern, not by name: a pattern that matches nothing is not an error, so whatever was
+      # built is attached (the Android job succeeds without an APK when there is no signing key).
       - name: Download Flatpak bundles
-        if: needs.flatpak.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: artifacts
@@ -674,11 +675,11 @@ jobs:
           merge-multiple: true
 
       - name: Download APK
-        if: needs.android.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: artifacts
-          name: aulos-android
+          pattern: aulos-android
+          merge-multiple: true
 
       - name: Upload to the release
         shell: bash
@@ -686,6 +687,8 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           files=(artifacts/*)
+          bundles=(artifacts/*.flatpak)
+          apks=(artifacts/*.apk)
           if [ "${#files[@]}" -eq 0 ]; then
             echo "::warning::no Flatpak bundle or APK was built for this release"
             exit 0
@@ -695,23 +698,28 @@ jobs:
           {
             gh release view "$GITHUB_REF_NAME" --json body --jq .body --repo "$GITHUB_REPOSITORY"
             echo
-            if ls artifacts/*.flatpak >/dev/null 2>&1; then
+            if [ "${#bundles[@]}" -gt 0 ]; then
               echo "### Flatpak (recommended on Linux, updates through \`flatpak update\`)"
               echo
               echo '```sh'
               echo "flatpak install --user https://m0rf30.github.io/flatpak/io.github.m0rf30.aulos.flatpakref"
               echo '```'
               echo
-              echo "Offline bundles: \`${base}-x86_64.flatpak\`, \`${base}-aarch64.flatpak\`."
+              echo "Offline bundles:"
+              echo
+              for bundle in "${bundles[@]}"; do
+                echo "- \`${bundle##*/}\`"
+              done
               echo
             fi
-            if ls artifacts/*.apk >/dev/null 2>&1; then
+            if [ "${#apks[@]}" -gt 0 ]; then
               echo "### Android"
               echo
               echo "Install \`${base}-android.apk\` (Android 8.0+, arm64-v8a and x86_64). Updates through"
               echo "[Obtainium](https://github.com/ImranR98/Obtainium): add this repository"
               echo "and it picks the single APK of each release. The package id is"
-              echo "\`io.github.m0rf30.aulos\`; the signing certificate is listed in the README."
+              echo "\`io.github.m0rf30.aulos\`; the signing certificate is listed in"
+              echo "[the Android notes](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/docs/getting-started/android.md)."
             fi
           } > release-body.md
           gh release edit "$GITHUB_REF_NAME" --notes-file release-body.md --repo "$GITHUB_REPOSITORY"
