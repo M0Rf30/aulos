@@ -297,13 +297,15 @@ impl RadioState {
         self.stations.retain(|s| s.id != id);
         self.stations_generation += 1;
         let effect = Effect::future(async move {
-            let stations = crate::task::spawn_blocking(move || radio::remove_saved(id))
-                .await
-                .unwrap_or_else(|e| Err(e.to_string()))
-                .unwrap_or_else(|e| {
+            let stations = crate::task::spawn_blocking(move || {
+                radio::remove_saved(id).unwrap_or_else(|e| {
                     tracing::error!("Failed to remove radio station: {e}");
-                    Vec::new()
-                });
+                    // What is still saved, not an empty list.
+                    radio::load_saved()
+                })
+            })
+            .await
+            .unwrap_or_default();
             RadioEvent::StationsLoaded(stations)
         });
         Some((station, effect))
@@ -316,13 +318,14 @@ impl RadioState {
             return Effect::none();
         }
         Effect::future(async move {
-            let stations = crate::task::spawn_blocking(move || radio::rename_saved(id, &new_name))
-                .await
-                .unwrap_or_else(|e| Err(e.to_string()))
-                .unwrap_or_else(|e| {
+            let stations = crate::task::spawn_blocking(move || {
+                radio::rename_saved(id, &new_name).unwrap_or_else(|e| {
                     tracing::error!("Failed to rename radio station: {e}");
-                    Vec::new()
-                });
+                    radio::load_saved()
+                })
+            })
+            .await
+            .unwrap_or_default();
             RadioEvent::StationsLoaded(stations)
         })
     }

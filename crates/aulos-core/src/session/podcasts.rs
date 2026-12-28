@@ -165,6 +165,7 @@ pub struct DownloadState {
     pub received: u64,
     /// The enclosure's length, when the server announced it.
     pub total: Option<u64>,
+    podcast_id: i64,
     cancel: Arc<AtomicBool>,
 }
 
@@ -372,6 +373,11 @@ impl PodcastsState {
         }
         self.podcasts.retain(|p| p.id != id);
         self.refresh_errors.remove(&id);
+        for state in self.downloading.values() {
+            if state.podcast_id == id {
+                state.cancel.store(true, Ordering::Relaxed);
+            }
+        }
         if self.selected == Some(id) {
             self.close_show();
         }
@@ -517,6 +523,7 @@ impl PodcastsState {
             DownloadState {
                 received: 0,
                 total: None,
+                podcast_id: episode.podcast_id,
                 cancel: Arc::clone(&cancel),
             },
         );
@@ -669,7 +676,11 @@ impl PodcastsState {
             }
             PodcastEvent::Unsubscribed { result } => match result {
                 Ok(()) => PodcastUpdate::effect(self.load()),
-                Err(reason) => PodcastUpdate::notice(PodcastNotice::UnsubscribeFailed { reason }),
+                // The row was dropped ahead of the store: bring it back.
+                Err(reason) => PodcastUpdate {
+                    notice: Some(PodcastNotice::UnsubscribeFailed { reason }),
+                    ..PodcastUpdate::effect(self.load())
+                },
             },
             PodcastEvent::Downloaded { episode_id, result } => {
                 self.downloading.remove(&episode_id);

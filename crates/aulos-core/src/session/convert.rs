@@ -253,6 +253,7 @@ impl ConvertState {
             job.cancel();
         }
         self.release_idle_pause();
+        self.persist();
     }
 
     pub fn retry(&mut self, id: JobId) {

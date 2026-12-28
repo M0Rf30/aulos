@@ -561,6 +561,8 @@ impl ProvidersState {
     /// Re-registers the MPD providers from `config` (and rebuilds the MPD
     /// cards).
     fn reinit_mpd(&mut self, config: &Config, keyring: &KeyringPasswords) {
+        // Removing the active provider moves the registry off it.
+        let active = self.registry.active_id().to_owned();
         self.registry.remove_by_type(ProviderType::Mpd);
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -568,6 +570,7 @@ impl ProvidersState {
             self.mpd_generation += 1;
         }
         self.register_mpd(config, Some(keyring));
+        self.registry.set_active(&active);
         self.rebuild_list();
         self.rebuild_mpd_edit_states(config, keyring);
     }
@@ -579,6 +582,7 @@ impl ProvidersState {
         config: &Config,
         keyring: &KeyringPasswords,
     ) -> Vec<ProviderInitError> {
+        let active = self.registry.active_id().to_owned();
         self.registry.remove_by_type(ProviderType::Subsonic);
         self.subsonic_providers.clear();
         for entry in self
@@ -590,6 +594,7 @@ impl ProvidersState {
             self.provider_errors.remove(entry);
         }
         let errors = self.register_subsonic(config, Some(keyring));
+        self.registry.set_active(&active);
         self.rebuild_list();
         self.rebuild_subsonic_edit_states(config, keyring);
         errors
@@ -597,6 +602,7 @@ impl ProvidersState {
 
     /// Re-registers the local provider with the current scan directories.
     fn reinit_local(&mut self, config: &Config) {
+        let active = self.registry.active_id().to_owned();
         self.registry.remove_by_type(ProviderType::Local);
         if let Ok(db) = LibraryDb::open(&crate::paths::library_db_path()) {
             let local = LocalProvider::new(db, config.music_dirs.clone());
@@ -604,6 +610,7 @@ impl ProvidersState {
         } else {
             tracing::error!("Failed to open library database for reinit");
         }
+        self.registry.set_active(&active);
         self.rebuild_list();
     }
 
@@ -838,17 +845,25 @@ impl Session {
     pub fn plan_switch(&self, index: usize) -> Option<SourceSwitch> {
         let (id, _) = self.providers.provider_list.get(index)?;
         let to = self.providers.registry.get(id)?.provider_type();
-        let from = self
-            .providers
+        Some(self.plan_switch_between(self.active_type(), to))
+    }
+
+    /// The type of the active provider.
+    fn active_type(&self) -> ProviderType {
+        self.providers
             .registry
             .active()
-            .map_or(ProviderType::Local, MusicProvider::provider_type);
+            .map_or(ProviderType::Local, MusicProvider::provider_type)
+    }
+
+    /// [`plan_source_switch`] for the player as it is now.
+    fn plan_switch_between(&self, from: ProviderType, to: ProviderType) -> SourceSwitch {
         let playing = self
             .playback
             .player
             .as_ref()
             .is_some_and(|p| p.state() != PlaybackState::Stopped);
-        Some(plan_source_switch(from, to, playing))
+        plan_source_switch(from, to, playing)
     }
 
     /// Make provider row `index` the active one. Persists the choice and
@@ -876,21 +891,40 @@ impl Session {
         self.config.save();
         tracing::info!("Switched to provider: {id}");
 
+        self.show_active_provider(plan)
+    }
+
+    /// Drops everything shown for the previous provider and loads the active
+    /// one, replacing the player when `plan` asks for it.
+    fn show_active_provider(&mut self, plan: SourceSwitch) -> SessionUpdate {
         // Clear current library data and reload from the new provider.
         let covers_cleared = self.library.covers.clear().cleared;
         self.cover_bytes.clear();
         self.library.clear_collections();
+        self.library.genres.clear();
+        self.library.selected_genre = None;
+        self.library.genre_tracks.clear();
         // The old provider's playlists (and any load still in flight for
         // them, which `load_playlists` supersedes) must not show on the new one.
         self.playlists.playlists.clear();
         self.refresh_search();
         self.artist_info.clear();
+        let mut halt = Effect::none();
         if plan != SourceSwitch::KeepPlayer || self.playback.player.is_none() {
+            // Dropping the player leaves an MPD server playing.
+            if plan == SourceSwitch::ConfirmStop
+                && let Some(client) = self.playback.mpd_client()
+            {
+                halt = super::mpd::stop(client);
+            }
             self.recreate_player();
         }
         let mut reload = self.reload_library();
         reload.covers.cleared |= covers_cleared;
-        let mut update = SessionUpdate::from(reload).also(self.load_playlists());
+        let mut update = SessionUpdate::from(reload)
+            .also(self.load_playlists())
+            .also(self.load_genres())
+            .also(halt);
         update.changes.artist_photos_cleared = true;
         update
     }
@@ -1015,12 +1049,12 @@ impl Session {
             ProviderEvent::MpdServersChanged { servers, passwords } => {
                 self.config.config.mpd_servers = servers;
                 self.config.save();
-                self.reinit_mpd_providers(&passwords).into()
+                self.reinit_mpd_providers(&passwords)
             }
             ProviderEvent::SubsonicServersChanged { servers, passwords } => {
                 self.config.config.subsonic_servers = servers;
                 self.config.save();
-                self.reinit_subsonic_providers(&passwords).into()
+                self.reinit_subsonic_providers(&passwords)
             }
             ProviderEvent::SubsonicScanRequested(result) => SessionUpdate::notice(match result {
                 Ok(server) => super::SessionNotice::SubsonicScanStarted(server),
@@ -1053,11 +1087,13 @@ impl Session {
             .iter()
             .any(|e| e.api_key_in_keyring)
         {
+            let active = self.providers.registry.active_id().to_owned();
             self.providers
                 .registry
                 .remove_by_type(ProviderType::Soulseek);
             self.providers
                 .register_soulseek(&self.config.config, Some(passwords));
+            self.providers.registry.set_active(&active);
             self.providers.rebuild_list();
         }
         if self
@@ -1272,26 +1308,38 @@ impl Session {
     /// reloaded when the local provider is active: an MPD provider's idle
     /// subscription fires [`Self::on_mpd_connected`] once connected, which
     /// reloads.
-    fn reinit_mpd_providers(&mut self, keyring: &KeyringPasswords) -> Reload {
+    fn reinit_mpd_providers(&mut self, keyring: &KeyringPasswords) -> SessionUpdate {
+        let previous = self.providers.registry.active_id().to_owned();
+        let from = self.active_type();
         self.providers.reinit_mpd(&self.config.config, keyring);
-        if self.providers.active_is(ProviderType::Local) {
-            self.reload_library()
+        if self.providers.registry.active_id() != previous {
+            // The active server was removed.
+            let plan = self.plan_switch_between(from, self.active_type());
+            self.show_active_provider(plan)
+        } else if self.providers.active_is(ProviderType::Local) {
+            self.reload_library().into()
         } else {
-            Reload::none()
+            SessionUpdate::none()
         }
     }
 
     /// Re-register all Subsonic providers from the config. Subsonic
     /// providers connect on demand, so the library reloads immediately when
     /// one is active.
-    fn reinit_subsonic_providers(&mut self, keyring: &KeyringPasswords) -> ProviderReinit {
+    fn reinit_subsonic_providers(&mut self, keyring: &KeyringPasswords) -> SessionUpdate {
+        let previous = self.providers.registry.active_id().to_owned();
+        let from = self.active_type();
         let errors = self.providers.reinit_subsonic(&self.config.config, keyring);
-        let reload = if self.providers.active_is(ProviderType::Subsonic) {
-            self.reload_library()
-        } else {
-            Reload::none()
-        };
-        ProviderReinit { reload, errors }
+        let mut reload = Reload::none();
+        let mut fallback = SessionUpdate::none();
+        if self.providers.registry.active_id() != previous {
+            // The active server was removed, or can no longer be built.
+            let plan = self.plan_switch_between(from, self.active_type());
+            fallback = self.show_active_provider(plan);
+        } else if self.providers.active_is(ProviderType::Subsonic) {
+            reload = self.reload_library();
+        }
+        SessionUpdate::from(ProviderReinit { reload, errors }).also(fallback)
     }
 
     /// Add `path` to the music directories (a no-op if already there),

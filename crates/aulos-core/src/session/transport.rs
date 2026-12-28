@@ -48,7 +48,8 @@ const EPISODE_RESUME_WINDOW: Duration = Duration::from_secs(5);
 
 /// The seek-bar fraction an MPRIS `Seek` (`relative`, an offset from
 /// `position`) or `SetPosition` (absolute) request names; `None` when the
-/// track has no duration to seek in.
+/// track has no duration to seek in, or (as the MPRIS spec asks) an absolute
+/// position lies outside it.
 fn mpris_seek_fraction(
     position: Duration,
     duration: Duration,
@@ -56,14 +57,19 @@ fn mpris_seek_fraction(
     relative: bool,
 ) -> Option<f32> {
     let duration_us = duration.as_micros() as i64;
-    (duration_us > 0).then(|| {
-        let target_us = if relative {
-            (position.as_micros() as i64).saturating_add(offset_us)
-        } else {
-            offset_us
-        };
-        (target_us.clamp(0, duration_us) as f32) / duration_us as f32
-    })
+    if duration_us <= 0 {
+        return None;
+    }
+    let target_us = if relative {
+        (position.as_micros() as i64)
+            .saturating_add(offset_us)
+            .clamp(0, duration_us)
+    } else if (0..=duration_us).contains(&offset_us) {
+        offset_us
+    } else {
+        return None;
+    };
+    Some(target_us as f32 / duration_us as f32)
 }
 
 /// The volume a mute-shortcut press moves to. Muting remembers the current
@@ -311,6 +317,7 @@ impl Session {
         }
         if !self.config.config.shuffle {
             self.config.config.shuffle = true;
+            self.config.save();
             if let Some(player) = &mut self.playback.player {
                 player.set_shuffle(true);
             }
@@ -445,6 +452,21 @@ impl Session {
             .also(self.save_queue_if_due())
     }
 
+    /// Tells an MPD server to stop when an explicit command left the player
+    /// stopped (next past the last track, removing the playing last entry):
+    /// its backend only notes that, and the server would play on.
+    fn stop_mpd_if_stopped(&self) -> Effect<PlaybackEvent> {
+        let stopped = self
+            .playback
+            .player
+            .as_ref()
+            .is_some_and(|p| p.state() == PlayerState::Stopped);
+        match self.playback.mpd_client() {
+            Some(client) if stopped => mpd::stop(client),
+            _ => Effect::none(),
+        }
+    }
+
     /// Skips to the next track.
     pub fn next_track(&mut self) -> PlaybackUpdate {
         self.radio.supersede_play();
@@ -455,6 +477,7 @@ impl Session {
         let podcast_save = self.leave_podcast_episode(false);
         self.start_or_log(result, "Next track failed")
             .also(podcast_save)
+            .also(self.stop_mpd_if_stopped())
     }
 
     /// Goes to the previous track, or restarts the current one when it has
@@ -676,7 +699,9 @@ impl Session {
                 let podcast_save = self.leave_podcast_episode(false);
                 self.playback.current_track = None;
                 self.playback.position = Duration::ZERO;
-                PlaybackUpdate::effect(podcast_save).also(self.publish_mpris())
+                PlaybackUpdate::effect(podcast_save)
+                    .also(self.stop_mpd_if_stopped())
+                    .also(self.publish_mpris())
             }
             Ok(QueueEditOutcome::Selected(track)) => {
                 // Nothing played: the next entry is the current one, waiting.
@@ -1701,13 +1726,15 @@ mod tests {
     }
 
     #[test]
-    fn mpris_seek_is_relative_or_absolute_and_clamped() {
+    fn mpris_seek_is_clamped_when_relative_and_ignored_outside_the_track_when_absolute() {
         let (pos, dur) = (secs(30), secs(100));
         let frac = |off, rel| mpris_seek_fraction(pos, dur, off, rel).unwrap();
         assert!((frac(10_000_000, true) - 0.4).abs() < 1e-6);
         assert!((frac(10_000_000, false) - 0.1).abs() < 1e-6);
         assert_eq!(frac(-60_000_000, true), 0.0);
-        assert_eq!(frac(500_000_000, false), 1.0);
+        assert_eq!(frac(500_000_000, true), 1.0);
+        assert_eq!(mpris_seek_fraction(pos, dur, 500_000_000, false), None);
+        assert_eq!(mpris_seek_fraction(pos, dur, -1, false), None);
     }
 
     #[test]
