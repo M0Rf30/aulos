@@ -32,6 +32,7 @@ Navigation:
 | `Alt+←` / `Alt+→` | Back / forward |
 | Mouse back / forward buttons | Back / forward |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Bigger / smaller / reset interface size |
+| `Ctrl+B` | Show / hide the sidebar |
 | `Ctrl+M` | Toggle the mini player (desktop only) |
 | `Esc` | Close the open menu or dialog, close the visualizer, sheets and the expanded view (its volume control and lyrics first), clear search, then go back |
 
