@@ -381,14 +381,14 @@ pub fn current_key(app: &AulosApp) -> Option<Arc<str>> {
 }
 
 /// Gives `row` the handlers of a library row: the heart, the stars, the "…" and the right-click
-/// menu act on `track`, and `on_click` decides what a click on the row does.
+/// menu act on `track`, and `on_click` decides what a click on the row and its play button does.
 fn wire(
     row: TrackRow,
     cx: &mut Context<AulosApp>,
     track: &Arc<Track>,
     drag: TrackDrag,
     select: Option<usize>,
-    on_click: impl Fn(&mut AulosApp, &ClickEvent, &mut Window, &mut Context<AulosApp>) + 'static,
+    on_click: RowClick,
 ) -> TrackRow {
     let this = cx.entity();
     let favorite = {
@@ -423,8 +423,21 @@ fn wire(
             cx.stop_propagation();
         }
     };
+    let RowClick { click, play } = on_click;
+    let row = match play {
+        // Touch never shows the glyph: a tap on the number is a tap on the row.
+        Some(play) if !gesture::touch_ui() => {
+            row.on_play(cx.listener(move |app, event: &ClickEvent, _, cx| {
+                // The second click of a double click must not start the track again.
+                if event.click_count() <= 1 {
+                    play(app, cx);
+                }
+            }))
+        }
+        _ => row,
+    };
     row.on_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
-        on_click(app, event, window, cx);
+        click(app, event, window, cx);
     }))
     .on_favorite(favorite)
     .on_rate(rate)
@@ -463,15 +476,41 @@ fn drag_of(app: &AulosApp, track: &Arc<Track>) -> TrackDrag {
 /// How a page hands rows to the selection: the track shown at list index `i`.
 pub type TrackAt = Rc<dyn Fn(&AulosApp, usize) -> Option<Arc<Track>>>;
 
-/// The click handler of a library row at list index `index` (see [`activation`]): it selects
-/// (`Ctrl` toggles, `Shift` spans), and a double click, or a tap on a touch screen, runs `play`.
+type ClickRow = Box<dyn Fn(&mut AulosApp, &ClickEvent, &mut Window, &mut Context<AulosApp>)>;
+type PlayRow = Rc<dyn Fn(&mut AulosApp, &mut Context<AulosApp>)>;
+
+/// What clicks on a track row do.
+pub struct RowClick {
+    /// Every click on the row itself.
+    click: ClickRow,
+    /// A click on the play button that shows under the pointer; `None` leaves it to `click`.
+    play: Option<PlayRow>,
+}
+
+impl RowClick {
+    /// `click` gets every click, wherever on the row.
+    pub fn new(
+        click: impl Fn(&mut AulosApp, &ClickEvent, &mut Window, &mut Context<AulosApp>) + 'static,
+    ) -> Self {
+        Self {
+            click: Box::new(click),
+            play: None,
+        }
+    }
+}
+
+/// The clicks of a library row at list index `index` (see [`activation`]): it selects
+/// (`Ctrl` toggles, `Shift` spans), and a double click, a tap on a touch screen, or a click on
+/// the row's play button runs `play`.
 pub fn row_click(
     index: usize,
     track: Arc<Track>,
     at: TrackAt,
     play: impl Fn(&mut AulosApp, &mut Context<AulosApp>) + 'static,
-) -> impl Fn(&mut AulosApp, &ClickEvent, &mut Window, &mut Context<AulosApp>) + 'static {
-    move |app, event, _, cx| {
+) -> RowClick {
+    let play: PlayRow = Rc::new(play);
+    let on_button = play.clone();
+    let clicks = RowClick::new(move |app, event, _, cx| {
         let selecting = !app.views.selection.is_empty();
         let click = activation(
             Mode::of(&event.modifiers()),
@@ -495,6 +534,10 @@ pub fn row_click(
             Click::Select(_) => cx.notify(),
             Click::Play => play(app, cx),
         }
+    });
+    RowClick {
+        play: Some(on_button),
+        ..clicks
     }
 }
 
@@ -612,7 +655,7 @@ pub fn track_row(
     current: bool,
     selected: bool,
     select: Option<usize>,
-    on_click: impl Fn(&mut AulosApp, &ClickEvent, &mut Window, &mut Context<AulosApp>) + 'static,
+    on_click: RowClick,
 ) -> TrackRow {
     let phone = app.compact().then(|| {
         let pal = app.pal;
@@ -671,7 +714,7 @@ pub fn cover_track_row(
     current: bool,
     selected: bool,
     select: Option<usize>,
-    on_click: impl Fn(&mut AulosApp, &ClickEvent, &mut Window, &mut Context<AulosApp>) + 'static,
+    on_click: RowClick,
 ) -> TrackRow {
     let key = track.cover_key();
     let image = app.covers.thumb(&key, &app.session.library.covers, cx);

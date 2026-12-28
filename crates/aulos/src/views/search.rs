@@ -13,8 +13,8 @@ use crate::app::AulosApp;
 use crate::route::Route;
 use crate::theme::{dp, radius};
 use crate::widgets::{
-    Chip, Columns, EmptyState, Icon, TextField, cover, current_key, phone_more, row_height,
-    track_row,
+    Chip, Columns, EmptyState, Icon, RowClick, TextField, cover, current_key, phone_more,
+    row_height, track_row,
 };
 
 /// Rows per group on the "All" tab; a single group shows up to [`LIMIT`].
@@ -215,7 +215,7 @@ fn results(
                 is_current,
                 false,
                 None,
-                move |app, _, _, cx| super::songs::play_at(app, i, cx),
+                RowClick::new(move |app, _, _, cx| super::songs::play_at(app, i, cx)),
             ));
         }
     }

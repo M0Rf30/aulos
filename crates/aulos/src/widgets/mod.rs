@@ -42,7 +42,7 @@ pub use input::{
     bind_keys as bind_input_keys, search_field,
 };
 pub use libkit::{
-    TrackAt, avatar, brand_mark, cover_scrim, cover_track_row, current_key, diagonal,
+    RowClick, TrackAt, avatar, brand_mark, cover_scrim, cover_track_row, current_key, diagonal,
     hero_gradient, more_trigger, phone_more, picked, play_disc, quality_of, row_click,
     scanning_banner, section_title, selection_bar, title_count, track_row,
 };
