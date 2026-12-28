@@ -174,7 +174,7 @@ fn extensions(filter: Option<&Filter>) -> &[String] {
 }
 
 /// Files (one or several); `None` when cancelled. A file without a readable path comes as a copy
-/// in the cache directory.
+/// in the app's files directory.
 pub async fn pick_files(
     filter: Option<&Filter>,
     multiple: bool,

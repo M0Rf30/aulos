@@ -198,5 +198,5 @@ icon = "@mipmap/icon"
 theme = "@android:style/Theme.DeviceDefault.NoActionBar"
 
 [package.metadata.android.application.activity]
-config_changes = "orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize|uiMode|density|locale|layoutDirection|fontScale"
+config_changes = "orientation|keyboard|keyboardHidden|navigation|screenSize|screenLayout|smallestScreenSize|uiMode|density|locale|layoutDirection|fontScale"
 launch_mode = "singleTask"

@@ -27,7 +27,8 @@ import android.os.Looper;
  * {@link #PAUSE}, and focus is kept so that {@link #PLAY} follows when it comes back. A pause
  * the user makes in between cancels the resume;</li>
  * <li>the headphones or the Bluetooth link go away ({@code ACTION_AUDIO_BECOMING_NOISY}) while
- * music plays: {@link #PAUSE}, so the speaker does not suddenly play it out loud.</li>
+ * music plays or waits out a short loss: {@link #PAUSE} and no resume, so the speaker does
+ * not suddenly play it out loud.</li>
  * </ul>
  * Callbacks come on the main thread. Compiled by crates/aulos/android/package.sh (javac + d8)
  * into the APK's classes2.dex.
@@ -90,7 +91,13 @@ public final class AudioFocus {
         public void onReceive(Context context, Intent intent) {
             if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
                 synchronized (LOCK) {
-                    pausedByFocus = false;
+                    if (pausedByFocus) {
+                        // Unplugged during a call: give focus up, or its end would resume
+                        // playback on the speaker.
+                        pausedByFocus = false;
+                        unregister(context.getApplicationContext());
+                        abandon(context.getApplicationContext());
+                    }
                 }
                 nativeEvent(PAUSE);
             }
@@ -117,11 +124,10 @@ public final class AudioFocus {
                 if (!refused && !noisyRegistered) {
                     register(app);
                 }
-            } else {
+            } else if (!pausedByFocus) {
+                // A transient loss keeps both focus and the receiver.
                 unregister(app);
-                if (!pausedByFocus) {
-                    abandon(app);
-                }
+                abandon(app);
             }
         }
         if (refused) {
