@@ -23,6 +23,7 @@ use gpui::{
     UniformListScrollHandle, Window, div, point, px, relative, uniform_list,
 };
 
+use super::now_bar::page_link;
 use super::{PageKey, menus, sources};
 use crate::app::AulosApp;
 use crate::overlay::Menu;
@@ -153,7 +154,7 @@ fn home_page(
 ) -> AnyElement {
     let mut page = div().flex().flex_col().gap(dp(SECTION_GAP));
     let resume = data.and_then(|d| d.resume.as_ref());
-    page = page.child(greeting(app, library_albums, resume));
+    page = page.child(greeting(app, library_albums, resume, cx));
     let Some(data) = data else {
         return page_scroll(app, page.child(loading_shelves(app, cx)));
     };
@@ -283,7 +284,12 @@ fn home_page(
     page_scroll(app, page)
 }
 
-fn greeting(app: &AulosApp, library_albums: usize, resume: Option<&ResumePoint>) -> AnyElement {
+fn greeting(
+    app: &AulosApp,
+    library_albums: usize,
+    resume: Option<&ResumePoint>,
+    cx: &mut Context<AulosApp>,
+) -> AnyElement {
     let pal = app.pal;
     let text = Greeting::for_hour(chrono::Local::now().hour())
         .text_for(&app.session.config.config.user_name);
@@ -303,19 +309,29 @@ fn greeting(app: &AulosApp, library_albums: usize, resume: Option<&ResumePoint>)
         .text_size(dp(14.0));
     let sub = match &app.session.playback.current_track {
         Some(track) if !track.is_live_stream() => {
-            let artist = if track.artist.is_empty() {
-                String::new()
-            } else {
-                format!(" · {}", track.artist)
-            };
+            let title = page_link(track.title.clone(), app.album_route(track), cx);
+            let artist = (!track.artist.is_empty())
+                .then(|| page_link(track.artist.clone(), app.artist_route(track), cx));
             sub.child(
                 div()
                     .flex_none()
                     .mr(dp(5.0))
                     .child(regular(aulos_core::fl!("queue-now-playing-label"))),
             )
-            .child(strong(track.title.clone()))
-            .child(regular(artist))
+            .child(
+                title
+                    .element("home-now-title", pal.text)
+                    .flex_none()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(pal.text),
+            )
+            .children(artist.is_some().then(|| regular(" · ".to_owned())))
+            .children(artist.map(|artist| {
+                artist
+                    .element("home-now-artist", pal.text)
+                    .flex_none()
+                    .text_color(pal.text_2)
+            }))
         }
         _ => match resume {
             Some(resume) => {
