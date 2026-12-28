@@ -142,7 +142,10 @@ pub async fn read_file(path: &Path) -> Result<Vec<u8>, String> {
 
 /// Size in bytes and last-modified unix seconds of a virtual-path file.
 pub async fn file_info(path: &Path) -> Result<(u64, i64), String> {
-    open_file(path).await.map(|file| info_of(&file))
+    open_file(path).await.map(|file| {
+        let (size, millis) = info_of(&file);
+        (size, millis / 1000)
+    })
 }
 
 /// Keeps long loops (probing a library, decoding covers) from starving the

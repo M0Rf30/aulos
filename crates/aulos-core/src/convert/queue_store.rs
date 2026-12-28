@@ -72,6 +72,9 @@ pub(crate) fn snapshot(next_id: u64, jobs: &[ConvertJob]) -> String {
                 detail: job.error_detail.clone(),
             }
         })
+        // JSON holds only UTF-8 paths: a job with another is left out, rather
+        // than the whole queue failing to serialize.
+        .filter(|job| serde_json::to_value(job).is_ok())
         .collect();
     let stored = Stored {
         version: VERSION,
@@ -165,6 +168,20 @@ mod tests {
             "a run cut short starts over"
         );
         assert!(jobs[2].settings.is_none() && !jobs[2].scheduled);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_json_cannot_hold_does_not_empty_the_queue() {
+        use std::os::unix::ffi::OsStrExt;
+        let latin1 = PathBuf::from(std::ffi::OsStr::from_bytes(b"/m/caf\xe9.flac"));
+        let jobs = [
+            ConvertJob::new(1, latin1, JobKind::Convert),
+            ConvertJob::new(2, "/m/b.flac".into(), JobKind::Convert),
+        ];
+        let (next_id, restored) = restore(&snapshot(3, &jobs)).expect("round trip");
+        assert_eq!(next_id, 3);
+        assert_eq!(restored.iter().map(|j| j.id).collect::<Vec<_>>(), [2]);
     }
 
     #[test]

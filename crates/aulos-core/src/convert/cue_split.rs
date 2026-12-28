@@ -215,7 +215,9 @@ pub(super) fn run(ctx: &Ctx<'_>) -> Result<(), ConvertError> {
         .flatten()
         .collect();
 
-    if options.gain == GainMode::Scan {
+    // An album gain measured from only some of its tracks (the rest were
+    // skipped) would be wrong.
+    if options.gain == GainMode::Scan && done.len() == total {
         album_loudness(&mut done, ctx.settings.format);
     }
     for done in done {

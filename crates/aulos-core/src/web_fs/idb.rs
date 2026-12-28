@@ -226,9 +226,11 @@ async fn put_with(key: &str, value: impl FnOnce() -> JsValue) -> Result<(), Stri
     let db = open().await?;
     let tx = store_tx(&db, IdbTransactionMode::Readwrite)?;
     let (done, _handlers) = transaction_promise(&tx);
+    // Made before the value: nothing may run between a view of wasm memory and `put`.
+    let key = JsValue::from_str(key);
     if let Err(e) = tx
         .object_store(STORE)
-        .and_then(|store| store.put_with_key(&value(), &JsValue::from_str(key)))
+        .and_then(|store| store.put_with_key(&value(), &key))
     {
         // The handlers drop with this frame; the transaction may still fire.
         tx.set_oncomplete(None);

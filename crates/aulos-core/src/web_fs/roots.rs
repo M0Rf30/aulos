@@ -377,6 +377,7 @@ async fn choose_files(accept: Option<&str>) -> Result<Option<Vec<File>>, String>
     let body = document.body().ok_or("no document body")?;
     body.append_child(&input).map_err(|e| describe(&e))?;
 
+    let mut on_focus: Option<Closure<dyn FnMut()>> = None;
     let answer = js_sys::Promise::new(&mut |resolve, _| {
         // Resolves with whatever the input holds: empty means nothing was picked.
         let picked = {
@@ -404,7 +405,7 @@ async fn choose_files(accept: Option<&str>) -> Result<Option<Vec<File>>, String>
             };
             let _ =
                 window.add_event_listener_with_callback("focus", settle.as_ref().unchecked_ref());
-            settle.forget();
+            on_focus = Some(settle);
         }
         let picked = picked.into_js_value();
         let cancelled = Closure::once_into_js(move || {
@@ -416,6 +417,12 @@ async fn choose_files(accept: Option<&str>) -> Result<Option<Vec<File>>, String>
     input.click();
     let result = JsFuture::from(answer).await.map_err(|e| describe(&e));
     input.remove();
+    // Left in place it would keep this dialog's input and files alive, and start a timer on
+    // every later focus of the window.
+    if let Some((window, on_focus)) = web_sys::window().zip(on_focus) {
+        let _ =
+            window.remove_event_listener_with_callback("focus", on_focus.as_ref().unchecked_ref());
+    }
     let picked = result?;
     if picked.is_null() {
         return Ok(None);
