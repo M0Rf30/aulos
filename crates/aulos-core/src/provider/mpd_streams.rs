@@ -7,8 +7,10 @@
 //! Both are boxed streams of the core event types of [`super::mpd_events`]. A
 //! UI does not start them by hand: `Session::background_streams` hands them
 //! out under a stable `BackgroundKey` that identifies the logical stream, so a
-//! UI that dedupes subscriptions by key keeps one running stream per provider
-//! and never restarts it when a client handle is replaced.
+//! UI that dedupes subscriptions by key keeps one running stream per provider.
+//! The status poll holds one client handle: its key changes with every
+//! (re)connect, which restarts it on the current one. Nothing may wake the old
+//! poll then, or its dead client would ask for yet another reconnect.
 
 use super::MusicProvider;
 use super::mpd::{GetVolume, MpdProvider, link_is_gone, reconnect_signal, song_to_track};
@@ -281,7 +283,6 @@ pub fn idle_stream(provider: Arc<MpdProvider>) -> BoxStream<'static, MpdEvent> {
             _ = reconnect.notified().now_or_never();
             let connected_at = Instant::now();
             _ = emitter.send(MpdEvent::Connected(pid.clone())).await;
-            status_waker(&pid).wake.notify_one();
 
             // Loop on idle events until a connection drops or closes.
             // Each event carries which MPD subsystem changed; only

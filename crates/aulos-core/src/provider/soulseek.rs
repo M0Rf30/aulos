@@ -220,8 +220,7 @@ impl SoulseekProvider {
     }
 
     fn track(&self, user: &str, file: &SharedFile, artist: &str, album: &str, year: u32) -> Track {
-        let (folder, name) = split_path(&file.path);
-        let _ = folder;
+        let (_, name) = split_path(&file.path);
         let (track_number, title) = title_of(name);
         let suffix = suffix_of(name);
         let lossless = super::lossless_from_suffix(&suffix) == Some(true);
@@ -286,7 +285,7 @@ impl SoulseekProvider {
         self.client
             .browse(user)
             .await
-            .map_err(|e| ProviderError::Io(format!("Soulseek browse of {user}: {e}")))
+            .map_err(|e| unauthorized(&e, &format!("browse of {user}")))
     }
 }
 
@@ -315,11 +314,27 @@ impl MusicProvider for SoulseekProvider {
 
     async fn browse_albums(&self) -> Result<Vec<Album>, ProviderError> {
         let mut albums = Vec::new();
+        let mut answered = false;
+        let mut failure = None;
+        // Peers come and go: one that cannot be browsed is left out, and only
+        // all of them failing (or the daemon refusing the key) is an error.
         for user in &self.users {
-            let listing = self.browse_user(user).await?;
-            albums.extend(self.albums_of(user, &listing.files));
+            match self.browse_user(user).await {
+                Ok(listing) => {
+                    answered = true;
+                    albums.extend(self.albums_of(user, &listing.files));
+                }
+                Err(e @ ProviderError::Unauthorized(_)) => return Err(e),
+                Err(e) => {
+                    tracing::warn!("{e}");
+                    failure = Some(e);
+                }
+            }
         }
-        Ok(albums)
+        match failure {
+            Some(e) if !answered => Err(e),
+            _ => Ok(albums),
+        }
     }
 
     async fn browse_artists(&self) -> Result<Vec<Artist>, ProviderError> {

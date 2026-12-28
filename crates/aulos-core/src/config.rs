@@ -850,7 +850,8 @@ impl Config {
                             dropped.join(", ")
                         ),
                     );
-                    if let Err(e) = std::fs::write(path, &text) {
+                    // It may hold passwords: owner-only, like every save.
+                    if let Err(e) = tagcore::fsutil::atomic_write(path, text.as_bytes(), true) {
                         tracing::warn!("Settings {} not restored: {e}", path.display());
                     }
                 }

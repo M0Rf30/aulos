@@ -161,10 +161,13 @@ pub(crate) fn net_error(e: crate::http::Error) -> ScrobbleError {
 /// is retried at this pace so a bad header cannot silence scrobbling.
 pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(3600);
 
-/// The wait a response asks for: `Retry-After` or the rate-limit reset
-/// header (`X-RateLimit-Reset-In`, ListenBrainz), in seconds. HTTP dates are
-/// not understood and count as no request.
-pub(crate) fn requested_wait(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+/// The wait a response asks for: `Retry-After`, or for a 429 the rate-limit
+/// reset header (`X-RateLimit-Reset-In`, ListenBrainz), in seconds. HTTP
+/// dates are not understood and count as no request.
+pub(crate) fn requested_wait(
+    status: u16,
+    headers: &reqwest::header::HeaderMap,
+) -> Option<Duration> {
     let seconds = |name: &str| {
         headers
             .get(name)?
@@ -175,9 +178,15 @@ pub(crate) fn requested_wait(headers: &reqwest::header::HeaderMap) -> Option<Dur
             .ok()
             .map(Duration::from_secs)
     };
+    // ListenBrainz sends the reset header with every answer, server errors
+    // included: only on a 429 is it a request to wait.
     seconds("retry-after")
-        .or_else(|| seconds("x-ratelimit-reset-in"))
-        .map(|wait| wait.min(MAX_RETRY_AFTER))
+        .or_else(|| {
+            (status == 429)
+                .then(|| seconds("x-ratelimit-reset-in"))
+                .flatten()
+        })
+        .map(|wait| wait.clamp(Duration::from_secs(1), MAX_RETRY_AFTER))
 }
 
 /// `error` as the service's own request to wait when the response asked for
@@ -392,19 +401,21 @@ mod tests {
     fn a_requested_wait_turns_a_transient_failure_into_a_throttle() {
         use reqwest::header::{HeaderMap, HeaderValue};
         let mut h = HeaderMap::new();
-        assert_eq!(requested_wait(&h), None);
+        assert_eq!(requested_wait(429, &h), None);
         h.insert("x-ratelimit-reset-in", HeaderValue::from_static("12"));
-        assert_eq!(requested_wait(&h), Some(S(12)));
+        assert_eq!(requested_wait(429, &h), Some(S(12)));
+        // The reset header of a server error is not a request to wait.
+        assert_eq!(requested_wait(503, &h), None);
         h.insert("retry-after", HeaderValue::from_static(" 90 "));
-        assert_eq!(requested_wait(&h), Some(S(90)));
+        assert_eq!(requested_wait(503, &h), Some(S(90)));
         h.insert("retry-after", HeaderValue::from_static("999999"));
-        assert_eq!(requested_wait(&h), Some(MAX_RETRY_AFTER));
+        assert_eq!(requested_wait(429, &h), Some(MAX_RETRY_AFTER));
         // An HTTP date is not understood: fall back to the other header.
         h.insert(
             "retry-after",
             HeaderValue::from_static("Wed, 21 Oct 2026 07:28:00 GMT"),
         );
-        assert_eq!(requested_wait(&h), Some(S(12)));
+        assert_eq!(requested_wait(429, &h), Some(S(12)));
 
         assert_eq!(
             with_requested_wait(ScrobbleError::Transient("slow down".into()), Some(S(5))),

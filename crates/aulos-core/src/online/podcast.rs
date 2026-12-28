@@ -114,8 +114,7 @@ pub async fn fetch_feed_conditional(
         last_modified: header(reqwest::header::LAST_MODIFIED),
     };
     let bytes = super::read_capped_response(response, MAX_FEED_RESPONSE_BYTES).await?;
-    let feed =
-        feed_rs::parser::parse(&bytes[..]).map_err(|e| format!("Failed to parse feed: {e}"))?;
+    let feed = parse_feed(&bytes)?;
 
     let meta = feed_to_podcast_meta(&feed);
     let episodes = feed
@@ -133,6 +132,21 @@ pub async fn fetch_feed_conditional(
     })))
 }
 
+/// Parses a feed. An item with neither a `<guid>` nor a link is left without
+/// an id: feed-rs would make up a random one on every parse, so each refresh
+/// would list the episode again. [`resolve_guid`] keys it by its enclosure.
+fn parse_feed(xml: &[u8]) -> Result<Feed, String> {
+    feed_rs::parser::Builder::new()
+        .id_generator(|links, title, _| {
+            links.first().map_or_else(String::new, |link| {
+                feed_rs::parser::generate_id_from_link_and_title(link, title)
+            })
+        })
+        .build()
+        .parse(xml)
+        .map_err(|e| format!("Failed to parse feed: {e}"))
+}
+
 /// The `<itunes:new-feed-url>` a show uses to announce its move, if it names
 /// an http(s) address. Only the head of the document is searched: the tag
 /// belongs to the channel header.
@@ -144,12 +158,12 @@ fn announced_feed_url(xml: &[u8]) -> Option<String> {
     let rest = head.get(start..)?.trim_start();
     // Feeds often wrap the address in CDATA.
     let url = match rest.strip_prefix("<![CDATA[") {
-        Some(cdata) => &cdata[..cdata.find("]]>")?],
-        None => &rest[..rest.find('<')?],
-    }
-    .trim();
-    super::validate_http_url(url).ok()?;
-    Some(url.to_owned())
+        Some(cdata) => cdata[..cdata.find("]]>")?].trim().to_owned(),
+        // Outside CDATA the `&` between query parameters is escaped.
+        None => rest[..rest.find('<')?].trim().replace("&amp;", "&"),
+    };
+    super::validate_http_url(&url).ok()?;
+    Some(url)
 }
 
 /// Map a parsed [`Feed`] to podcast-level metadata.
@@ -245,10 +259,8 @@ fn has_audio_extension(url: &str) -> bool {
     url_extension(url).is_some_and(|e| EPISODE_EXTENSIONS.contains(&e.as_str()))
 }
 
-/// `entry.id` when present, otherwise the enclosure URL. Defensive only:
-/// feed-rs itself always synthesizes a non-empty entry id (a hash of the
-/// first link/title, or a UUID) even when the source feed has no explicit
-/// `<guid>`, so this fallback should never actually trigger in practice.
+/// `entry.id` when present (the `<guid>`, or a hash of the item's link and
+/// title), otherwise the enclosure URL (see [`parse_feed`]).
 fn resolve_guid(entry_id: &str, enclosure_url: &str) -> String {
     if entry_id.is_empty() {
         enclosure_url.to_string()
@@ -542,7 +554,14 @@ fn download_to_part(
         let resumed = status == reqwest::StatusCode::PARTIAL_CONTENT
             && content_range_start(&response) == Some(have);
         if have > 0 && !resumed {
-            // The server ignored or misapplied the range: start over.
+            if status == reqwest::StatusCode::PARTIAL_CONTENT {
+                // Some other range is only a piece of the file: ask again
+                // for all of it.
+                let _ = std::fs::remove_file(part);
+                have = 0;
+                continue;
+            }
+            // The server ignored the range: start over.
             have = 0;
         }
         break response;
@@ -958,6 +977,12 @@ mod tests {
             announced_feed_url(b"<itunes:new-feed-url>file:///etc/passwd</itunes:new-feed-url>"),
             None
         );
+        assert_eq!(
+            announced_feed_url(
+                b"<itunes:new-feed-url>http://a.example/f?a=1&amp;b=2</itunes:new-feed-url>"
+            ),
+            Some("http://a.example/f?a=1&b=2".to_owned())
+        );
         assert_eq!(announced_feed_url(b"<rss></rss>"), None);
     }
 
@@ -1006,6 +1031,43 @@ mod tests {
         .unwrap();
         assert_eq!(std::fs::read(&part).unwrap(), body);
         assert_eq!(last, (5000, Some(5000)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_partial_answer_for_another_range_is_not_taken_for_the_whole_file() {
+        let body: Vec<u8> = (0..=255u8).cycle().take(5000).collect();
+        let served = body.clone();
+        let port = serve(move |head| {
+            let (status, sent) = if head.to_ascii_lowercase().contains("range: bytes=") {
+                (
+                    "206 Partial Content\r\nContent-Range: bytes 0-9/5000",
+                    &served[..10],
+                )
+            } else {
+                ("200 OK", &served[..])
+            };
+            let mut out = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                sent.len()
+            )
+            .into_bytes();
+            out.extend_from_slice(sent);
+            out
+        });
+        let dir = std::env::temp_dir().join(format!("aulos-misrange-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let part = dir.join("1.mp3.part");
+        std::fs::write(&part, &body[..2000]).unwrap();
+        let cancel = AtomicBool::new(false);
+        download_to_part(
+            &format!("http://127.0.0.1:{port}/e.mp3"),
+            &part,
+            &cancel,
+            &mut |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&part).unwrap(), body);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1231,12 +1293,11 @@ mod tests {
     }
 
     #[test]
-    fn entry_without_explicit_guid_still_gets_a_nonempty_id() {
-        // feed-rs synthesizes an id when `<guid>` is absent (see
-        // `resolve_guid`'s doc comment) — assert that behavior end to end.
-        let feed = feed_rs::parser::parse(FEED_XML.as_bytes()).unwrap();
+    fn an_item_without_guid_or_link_is_keyed_by_its_enclosure() {
+        // The same key on every refresh, so the episode is listed once.
+        let feed = parse_feed(FEED_XML.as_bytes()).unwrap();
         let ep = entry_to_episode_meta(&feed.entries[1]).expect("enclosure present");
-        assert!(!ep.guid.is_empty());
+        assert_eq!(ep.guid, "https://example.com/ep2.mp3");
         assert_eq!(ep.duration_secs, 0);
     }
 

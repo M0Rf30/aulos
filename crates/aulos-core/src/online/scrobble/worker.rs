@@ -156,6 +156,7 @@ fn run(engine: &mut Engine, rx: mpsc::Receiver<Cmd>) {
             .unwrap_or(Duration::from_secs(3600));
         match rx.recv_timeout(wait) {
             Ok(Cmd::Configure(new)) => {
+                engine.reset_retries();
                 apply_settings(engine, &new);
                 engine.flush_all(Instant::now(), true);
                 settings = Some(new);
@@ -294,12 +295,21 @@ impl Engine {
         engine
     }
 
+    /// Swap in new backends. Services waiting out a failure keep waiting;
+    /// see [`Self::reset_retries`].
     pub fn set_backends(&mut self, backends: Vec<Box<dyn Scrobbler>>) {
         self.backends = backends;
-        self.unavailable.clear();
+        for service in std::mem::take(&mut self.unavailable) {
+            self.set_error(service, None);
+        }
+        self.publish();
+    }
+
+    /// Forget every wait and error: the settings changed.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn reset_retries(&mut self) {
         self.backoff.clear();
         self.shared.lock().errors.clear();
-        self.publish();
     }
 
     /// Record enabled services that have no backend (call after
@@ -457,7 +467,9 @@ impl Engine {
             let (done, error) = submit_batch(self.backends[idx].as_ref(), &batch);
             if done > 0 {
                 self.queue.remove_front(service, done);
-                changed = true;
+                // Saved per batch: quitting in the middle of a long backlog
+                // must not send the settled listens again.
+                self.save();
             }
             if error.is_some() {
                 failure = error;
@@ -694,6 +706,22 @@ mod tests {
         r.engine.scrobble(tr("one"), Instant::now());
         assert_eq!(*r.accepted.lock(), vec!["one"]);
         assert_eq!(queued(&r), 0);
+    }
+
+    #[test]
+    fn swapping_backends_keeps_a_waiting_service_waiting() {
+        let mut r = rig(
+            vec![Err(ScrobbleError::Transient("down".into()))],
+            vec![],
+            50,
+        );
+        let now = Instant::now();
+        r.engine.scrobble(tr("one"), now);
+        let backends = std::mem::take(&mut r.engine.backends);
+        r.engine.set_backends(backends);
+        r.engine.flush_all(now, false);
+        assert_eq!(r.calls.load(Ordering::SeqCst), 1);
+        assert!(r.shared.lock().errors.contains_key(&Service::LastFm));
     }
 
     #[test]

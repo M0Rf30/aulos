@@ -53,6 +53,7 @@ pub fn plan_sync(tracks: &[Arc<Track>], loved: &[(String, String)]) -> LovedSync
         } else if t.is_favorite
             && plan.to_love.len() < MAX_BULK_LOVES
             && !t.artist.trim().is_empty()
+            && !super::is_placeholder(t.artist.trim())
             && seen.insert(key)
         {
             plan.to_love.push((t.artist.clone(), t.title.clone()));

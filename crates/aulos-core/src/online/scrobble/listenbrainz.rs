@@ -40,7 +40,7 @@ impl ListenBrainz {
             .send()
             .map_err(net_error)?;
         let status = resp.status().as_u16();
-        let wait = requested_wait(resp.headers());
+        let wait = requested_wait(status, resp.headers());
         let text =
             crate::online::read_capped_text(resp, crate::online::API_MAX_BYTES).unwrap_or_default();
         shared::classify_response(status, &text).map_err(|e| with_requested_wait(e.into(), wait))
@@ -55,7 +55,7 @@ pub fn validate_token(base_url: &str, token: &str) -> Result<String, ScrobbleErr
         .send()
         .map_err(net_error)?;
     let status = resp.status().as_u16();
-    let wait = requested_wait(resp.headers());
+    let wait = requested_wait(status, resp.headers());
     let body = crate::online::read_capped_text(resp, crate::online::API_MAX_BYTES)
         .map_err(ScrobbleError::Transient)?;
     shared::parse_validate_response(status, &body).map_err(|e| with_requested_wait(e.into(), wait))

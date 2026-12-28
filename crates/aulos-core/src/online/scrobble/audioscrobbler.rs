@@ -122,7 +122,7 @@ fn post(
         .send()
         .map_err(net_error)?;
     let status = resp.status().as_u16();
-    let wait = requested_wait(resp.headers());
+    let wait = requested_wait(status, resp.headers());
     let body = crate::online::read_capped_text(resp, crate::online::API_MAX_BYTES)
         .map_err(ScrobbleError::Transient)?;
     shared::parse_response(status, &body).map_err(|e| with_requested_wait(e.into(), wait))

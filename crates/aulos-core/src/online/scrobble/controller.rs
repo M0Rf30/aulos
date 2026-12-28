@@ -462,6 +462,9 @@ impl ScrobbleController {
                     Ok(()) => {
                         self.lastfm_secret_input.clear();
                         self.status.remove(&Service::LastFm);
+                        // The worker was last configured before the keyring
+                        // held the new secret.
+                        self.reconfigure(config);
                     }
                     Err(e) => {
                         self.status
