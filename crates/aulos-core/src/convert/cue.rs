@@ -169,11 +169,6 @@ impl CueSheet {
                     }
                 }
                 "INDEX" => {
-                    let Some(track) = sheet.files.last_mut().and_then(|f| f.tracks.last_mut())
-                    else {
-                        continue;
-                    };
-                    let seen = indexed.last_mut().and_then(|f| f.last_mut());
                     let mut parts = rest.split_whitespace();
                     let number: Option<u32> = parts.next().and_then(|s| s.parse().ok());
                     let Some(timestamp) = parts.next() else {
@@ -182,6 +177,29 @@ impl CueSheet {
                     if !matches!(number, Some(0 | 1)) {
                         continue;
                     }
+                    // EAC's "gaps appended" multi-file sheets end a file with
+                    // the next track's INDEX 00 and give its INDEX 01 after the
+                    // next FILE line: the track is in the later file, and the
+                    // gap stays at the end of the earlier one.
+                    if number == Some(1)
+                        && let [.., previous, current] = &mut sheet.files[..]
+                        && current.tracks.is_empty()
+                        && let [.., before, now] = &mut indexed[..]
+                        && before.last() == Some(&false)
+                        && let Some(track) = previous.tracks.pop()
+                    {
+                        before.pop();
+                        current.tracks.push(CueTrack {
+                            index00: None,
+                            ..track
+                        });
+                        now.push(false);
+                    }
+                    let Some(track) = sheet.files.last_mut().and_then(|f| f.tracks.last_mut())
+                    else {
+                        continue;
+                    };
+                    let seen = indexed.last_mut().and_then(|f| f.last_mut());
                     let frames =
                         parse_timestamp(timestamp).ok_or_else(|| CueError::BadTimestamp {
                             line: lineno + 1,
@@ -569,6 +587,19 @@ FILE "animals.flac" WAVE
         assert_eq!(
             prepend[1].start, 0,
             "a later file keeps its lead-in when prepending"
+        );
+    }
+
+    #[test]
+    fn a_gap_ending_the_previous_file_does_not_strand_its_track() {
+        let sheet = "FILE \"01.wav\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n\
+                     TRACK 02 AUDIO\nTITLE \"Two\"\nINDEX 00 03:00:00\n\
+                     FILE \"02.wav\" WAVE\nINDEX 01 00:00:00\n";
+        let parsed = CueSheet::parse(sheet).unwrap();
+        assert_eq!(parsed.files[1].tracks[0].title, "Two");
+        assert_eq!(
+            segments(sheet, PregapMode::Append),
+            [(Some(1), 0, None), (Some(2), 0, None)]
         );
     }
 

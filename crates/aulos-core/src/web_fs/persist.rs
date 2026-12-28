@@ -107,9 +107,10 @@ pub async fn flush() {
     if SAVING.swap(true, Ordering::Relaxed) {
         return;
     }
-    // A change made during a save sets DIRTY again: save once more, so a page that is
-    // closing does not lose it.
-    while DIRTY.swap(false, Ordering::Relaxed) {
+    // One snapshot: a change made while it is written sets DIRTY again and waits its turn.
+    // Saving that one at once would copy the whole file back to back for as long as a scan
+    // runs; a page that is closing meanwhile has `flush_now`.
+    if DIRTY.swap(false, Ordering::Relaxed) {
         let saved = match memvfs().export_db(&db_name()) {
             Ok(bytes) => idb::put_bytes(KEY, &bytes).await,
             Err(error) => Err(error.to_string()),
@@ -117,7 +118,6 @@ pub async fn flush() {
         if let Err(error) = saved {
             tracing::warn!("The library could not be saved: {error}");
             mark_dirty();
-            break;
         }
     }
     SAVING.store(false, Ordering::Relaxed);

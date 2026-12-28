@@ -75,6 +75,8 @@ pub struct Pending {
 /// What [`Pending::commit`] did.
 pub enum Committed {
     Written(PathBuf),
+    /// Written in place of a file that was there.
+    Replaced(PathBuf),
     /// Another file appeared under the name since planning, and the policy
     /// is to skip.
     Skipped,
@@ -83,7 +85,8 @@ pub enum Committed {
 /// Plans the output for a file with `fields`: the job's pattern expanded
 /// under the output folder (its folders created), with the format's
 /// extension. `seq` tells the job's outputs apart; `sources` are the files
-/// the job reads, which it must never replace.
+/// the job reads, which it must never replace, and `written` the outputs it
+/// has already made.
 ///
 /// # Errors
 /// The output folder cannot be created, or overwriting would replace one of
@@ -95,6 +98,7 @@ pub fn plan(
     job: JobId,
     seq: u32,
     dirs: &CreatedDirs,
+    written: &[PathBuf],
 ) -> Result<Planned, ConvertError> {
     let mut segments = naming::expand(&settings.name_pattern, fields);
     let stem = segments
@@ -107,7 +111,10 @@ pub fn plan(
     let policy = settings.options.existing;
 
     let wanted = dir.join(format!("{stem}.{ext}"));
-    if policy == ExistingPolicy::Skip && fs::exists(&wanted) {
+    if policy == ExistingPolicy::Skip
+        && fs::exists(&wanted)
+        && !written.iter().any(|w| fs::same_file(w, &wanted))
+    {
         return Ok(Planned::Skip(wanted));
     }
     if policy == ExistingPolicy::Overwrite && sources.iter().any(|s| fs::same_file(s, &wanted)) {
@@ -137,11 +144,13 @@ impl Pending {
         fs::len(&self.part).unwrap_or(0)
     }
 
-    /// Moves the finished, tagged file to its name.
+    /// Moves the finished, tagged file to its name. The job's own outputs
+    /// (`written`) are neither replaced nor a reason to skip: a second one of
+    /// the same name is numbered, whatever the policy.
     ///
     /// # Errors
     /// The move failed, or no free name was found.
-    pub fn commit(mut self) -> Result<Committed, ConvertError> {
+    pub fn commit(mut self, written: &[PathBuf]) -> Result<Committed, ConvertError> {
         let name = |n: u32| {
             if n == 0 {
                 self.dir.join(format!("{}.{}", self.stem, self.ext))
@@ -149,19 +158,28 @@ impl Pending {
                 self.dir.join(format!("{} ({n}).{}", self.stem, self.ext))
             }
         };
-        let result = match self.policy {
+        let first = name(0);
+        let policy = if written.iter().any(|w| fs::same_file(w, &first)) {
+            ExistingPolicy::Rename
+        } else {
+            self.policy
+        };
+        let result = match policy {
             ExistingPolicy::Overwrite => {
-                let target = name(0);
-                fs::rename(&self.part, &target).map(|()| Committed::Written(target))
+                let replaced = fs::exists(&first);
+                fs::rename(&self.part, &first).map(|()| {
+                    if replaced {
+                        Committed::Replaced(first)
+                    } else {
+                        Committed::Written(first)
+                    }
+                })
             }
-            ExistingPolicy::Skip => {
-                let target = name(0);
-                match fs::move_no_replace(&self.part, &target) {
-                    Ok(()) => Ok(Committed::Written(target)),
-                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(Committed::Skipped),
-                    Err(e) => Err(e),
-                }
-            }
+            ExistingPolicy::Skip => match fs::move_no_replace(&self.part, &first) {
+                Ok(()) => Ok(Committed::Written(first)),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(Committed::Skipped),
+                Err(e) => Err(e),
+            },
             ExistingPolicy::Rename => {
                 let mut outcome = None;
                 for n in 0..MAX_RENAMES {
@@ -188,7 +206,7 @@ impl Pending {
         };
         match result {
             Ok(committed) => {
-                self.committed = matches!(committed, Committed::Written(_));
+                self.committed = !matches!(committed, Committed::Skipped);
                 Ok(committed)
             }
             Err(e) => Err(e.into()),
@@ -234,7 +252,7 @@ mod tests {
     }
 
     fn plan_write(settings: &JobSettings, job: JobId, dirs: &CreatedDirs) -> Pending {
-        match plan(settings, &fields(), &[], job, 0, dirs).unwrap() {
+        match plan(settings, &fields(), &[], job, 0, dirs, &[]).unwrap() {
             Planned::Write(p) => p,
             Planned::Skip(_) => panic!("unexpected skip"),
         }
@@ -248,7 +266,7 @@ mod tests {
         let pending = plan_write(&s, 1, &dirs);
         write_part(&pending, b"half");
         assert!(!dir.join("song.flac").exists());
-        let Committed::Written(path) = pending.commit().unwrap() else {
+        let Committed::Written(path) = pending.commit(&[]).unwrap() else {
             panic!("expected a written file");
         };
         assert_eq!(path, dir.join("song.flac"));
@@ -270,9 +288,9 @@ mod tests {
         }
         let paths: Vec<PathBuf> = [b, a, c]
             .into_iter()
-            .map(|p| match p.commit().unwrap() {
+            .map(|p| match p.commit(&[]).unwrap() {
                 Committed::Written(path) => path,
-                Committed::Skipped => panic!(),
+                Committed::Replaced(_) | Committed::Skipped => panic!(),
             })
             .collect();
         assert_eq!(
@@ -292,7 +310,7 @@ mod tests {
         let dir = scratch("skip");
         std::fs::write(dir.join("song.flac"), b"mine").unwrap();
         let s = settings(&dir, ExistingPolicy::Skip);
-        let planned = plan(&s, &fields(), &[], 1, 0, &CreatedDirs::default()).unwrap();
+        let planned = plan(&s, &fields(), &[], 1, 0, &CreatedDirs::default(), &[]).unwrap();
         assert!(matches!(planned, Planned::Skip(p) if p == dir.join("song.flac")));
         assert_eq!(std::fs::read(dir.join("song.flac")).unwrap(), b"mine");
         std::fs::remove_dir_all(&dir).unwrap();
@@ -305,7 +323,7 @@ mod tests {
         let pending = plan_write(&s, 1, &CreatedDirs::default());
         write_part(&pending, b"new");
         std::fs::write(dir.join("song.flac"), b"theirs").unwrap();
-        assert!(matches!(pending.commit().unwrap(), Committed::Skipped));
+        assert!(matches!(pending.commit(&[]).unwrap(), Committed::Skipped));
         assert_eq!(std::fs::read(dir.join("song.flac")).unwrap(), b"theirs");
         assert!(!dir.join(".aulos-1-0.part").exists());
         std::fs::remove_dir_all(&dir).unwrap();
@@ -325,8 +343,29 @@ mod tests {
 
         let ok = plan_write(&s, 2, &dirs);
         write_part(&ok, b"new");
-        ok.commit().unwrap();
+        assert!(matches!(ok.commit(&[]).unwrap(), Committed::Replaced(_)));
         assert_eq!(std::fs::read(dir.join("song.flac")).unwrap(), b"new");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_job_never_replaces_its_own_output() {
+        let dir = scratch("own");
+        std::fs::write(dir.join("song.flac"), b"old").unwrap();
+        let s = settings(&dir, ExistingPolicy::Overwrite);
+        let dirs = CreatedDirs::default();
+        let a = plan_write(&s, 1, &dirs);
+        write_part(&a, b"a");
+        let Committed::Replaced(first) = a.commit(&[]).unwrap() else {
+            panic!("expected a replaced file");
+        };
+        let b = plan_write(&s, 1, &dirs);
+        write_part(&b, b"b");
+        let Committed::Written(second) = b.commit(std::slice::from_ref(&first)).unwrap() else {
+            panic!("expected a new file");
+        };
+        assert_eq!(second, dir.join("song (1).flac"));
+        assert_eq!(std::fs::read(&first).unwrap(), b"a");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -343,6 +382,7 @@ mod tests {
             1,
             0,
             &CreatedDirs::default(),
+            &[],
         );
         assert!(matches!(planned, Err(ConvertError::ReplacesSource)));
         assert_eq!(std::fs::read(&source).unwrap(), b"original");
@@ -359,7 +399,7 @@ mod tests {
         f.album = "Album".into();
         f.title = "Song".into();
         let dirs = CreatedDirs::default();
-        let Planned::Write(pending) = plan(&s, &f, &[], 1, 0, &dirs).unwrap() else {
+        let Planned::Write(pending) = plan(&s, &f, &[], 1, 0, &dirs, &[]).unwrap() else {
             panic!()
         };
         assert!(dir.join("Artist/Album").is_dir());
@@ -379,11 +419,11 @@ mod tests {
         f.album = "Album".into();
         f.title = "Song".into();
         let dirs = CreatedDirs::default();
-        let Planned::Write(pending) = plan(&s, &f, &[], 1, 0, &dirs).unwrap() else {
+        let Planned::Write(pending) = plan(&s, &f, &[], 1, 0, &dirs, &[]).unwrap() else {
             panic!()
         };
         write_part(&pending, b"x");
-        pending.commit().unwrap();
+        pending.commit(&[]).unwrap();
         dirs.remove_empty();
         assert!(dir.join("Album/Song.flac").exists());
         std::fs::remove_dir_all(&dir).unwrap();

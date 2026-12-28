@@ -209,7 +209,16 @@ fn is_source_file(path: &Path) -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub fn collect_sources(paths: Vec<PathBuf>) -> Vec<PathBuf> {
-    fn visit(dir: &Path, out: &mut Vec<PathBuf>) {
+    use std::collections::HashSet;
+
+    fn visit(dir: &Path, seen: &mut HashSet<PathBuf>, out: &mut Vec<PathBuf>) {
+        // A folder reached again through a link (to an ancestor, say) is
+        // walked once, not until the path gets too long.
+        if let Ok(real) = std::fs::canonicalize(dir)
+            && !seen.insert(real)
+        {
+            return;
+        }
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
         };
@@ -229,13 +238,14 @@ pub fn collect_sources(paths: Vec<PathBuf>) -> Vec<PathBuf> {
             .collect();
         out.extend(files.into_iter().filter(|p| !covered.contains(p)));
         for sub in dirs {
-            visit(&sub, out);
+            visit(&sub, seen, out);
         }
     }
     let mut out = Vec::new();
+    let mut seen = HashSet::new();
     for path in paths {
         if path.is_dir() {
-            visit(&path, &mut out);
+            visit(&path, &mut seen, &mut out);
         } else {
             out.push(path);
         }

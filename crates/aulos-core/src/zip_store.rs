@@ -9,10 +9,11 @@
 //! compressed, so storing costs nothing. Plain ZIP (no ZIP64): the archive and every file in it
 //! stay below 4 GiB, which a wasm32 page's memory cannot exceed anyway.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 /// Bytes of the ZIP archive holding `files` (a relative path and its contents each), stored
-/// as-is, in order.
+/// as-is, in order. A name used twice is numbered.
 ///
 /// # Errors
 /// A message when a path is not UTF-8, or the archive would pass 4 GiB or 65535 files.
@@ -27,8 +28,9 @@ pub fn store(files: &[(&Path, &[u8])]) -> Result<Vec<u8>, String> {
             + 22,
     );
     let mut central: Vec<u8> = Vec::new();
+    let mut taken = HashSet::new();
     for (path, bytes) in files {
-        let name = entry_name(path)?;
+        let name = unique_name(entry_name(path)?, &mut taken);
         let name_len = u16::try_from(name.len()).map_err(|_| too_big())?;
         let size = u32::try_from(bytes.len()).map_err(|_| too_big())?;
         let offset = u32::try_from(out.len()).map_err(|_| too_big())?;
@@ -97,6 +99,28 @@ fn entry_name(path: &Path) -> Result<String, String> {
         return Err("output without a file name".to_owned());
     }
     Ok(parts.join("/"))
+}
+
+/// `name`, or `stem (N).ext` when an earlier entry has it (in any case: some file systems ignore
+/// it), so that extracting never overwrites one output with another.
+fn unique_name(name: String, taken: &mut HashSet<String>) -> String {
+    if taken.insert(name.to_lowercase()) {
+        return name;
+    }
+    let file = name.rfind('/').map_or(0, |slash| slash + 1);
+    let dot = name[file..]
+        .rfind('.')
+        .filter(|&dot| dot > 0)
+        .map_or(name.len(), |dot| file + dot);
+    let (stem, ext) = name.split_at(dot);
+    let mut n = 1_u32;
+    loop {
+        let candidate = format!("{stem} ({n}){ext}");
+        if taken.insert(candidate.to_lowercase()) {
+            return candidate;
+        }
+        n += 1;
+    }
 }
 
 /// CRC-32 (IEEE), the checksum ZIP stores per file.
@@ -182,6 +206,23 @@ mod tests {
             [
                 ("Album/01 One.flac".to_owned(), first.to_vec()),
                 ("Album/02 Two.flac".to_owned(), second.to_vec()),
+            ]
+        );
+    }
+
+    #[test]
+    fn same_named_files_get_entries_of_their_own() {
+        let mut taken = HashSet::new();
+        let names = ["a/x.flac", "a/X.flac", "a/x.flac", "a.b/x", "a.b/x"]
+            .map(|name| unique_name(name.to_owned(), &mut taken));
+        assert_eq!(
+            names,
+            [
+                "a/x.flac",
+                "a/X (1).flac",
+                "a/x (2).flac",
+                "a.b/x",
+                "a.b/x (1)"
             ]
         );
     }

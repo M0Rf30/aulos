@@ -48,6 +48,9 @@ pub(super) struct Ctx<'a> {
     bytes: AtomicU64,
     skipped: AtomicU32,
     outputs: Mutex<Vec<PathBuf>>,
+    /// The `outputs` that took the place of an existing file: removing them
+    /// after a failure would lose both.
+    replaced: Mutex<Vec<PathBuf>>,
     warnings: Mutex<Vec<JobWarning>>,
 }
 
@@ -68,6 +71,7 @@ impl<'a> Ctx<'a> {
             bytes: AtomicU64::new(0),
             skipped: AtomicU32::new(0),
             outputs: Mutex::new(Vec::new()),
+            replaced: Mutex::new(Vec::new()),
             warnings: Mutex::new(Vec::new()),
         }
     }
@@ -98,10 +102,14 @@ impl<'a> Ctx<'a> {
             .store(permille.min(1000), Ordering::Relaxed);
     }
 
-    /// Deletes what the job has written so far (a failed all-or-nothing job).
+    /// Deletes what the job has added so far (a failed all-or-nothing job).
+    /// Files it wrote over existing ones stay.
     pub fn remove_outputs(&self) {
+        let replaced = locked(&self.replaced);
         for path in locked(&self.outputs).drain(..) {
-            let _ = fs::remove_file(&path);
+            if !replaced.contains(&path) {
+                let _ = fs::remove_file(&path);
+            }
         }
     }
 
@@ -123,9 +131,10 @@ impl<'a> Ctx<'a> {
 ///
 /// Every output is encoded into a hidden file beside its final place and tagged
 /// there; it only gets its real name once complete, so nothing partial or
-/// untagged is ever visible. On cancellation or an error nothing is left
+/// untagged is ever visible. On cancellation or an error nothing new is left
 /// behind: not the partial files, not the finished tracks of a CUE sheet
-/// (which is written all or nothing), not the folders made for them.
+/// (which is written all or nothing), not the folders made for them. Only
+/// files already written over existing ones stay.
 ///
 /// # Errors
 /// [`ConvertError::Cancelled`], or what made the job fail.
@@ -265,6 +274,7 @@ pub(super) fn encode(
         ctx.job.id,
         unit.seq,
         &ctx.dirs,
+        &locked(&ctx.outputs),
     )?;
     let pending = match planned {
         Planned::Write(pending) => pending,
@@ -376,15 +386,21 @@ pub(super) fn finalize(ctx: &Ctx<'_>, done: Done) -> Result<(), ConvertError> {
         ctx.warn(done.track, WarningKind::TagsNotWritten { reason });
     }
     let bytes = done.pending.len();
-    match done.pending.commit()? {
-        Committed::Skipped => ctx.skipped(),
-        Committed::Written(path) => {
-            ctx.bytes.fetch_add(bytes, Ordering::Relaxed);
-            locked(&ctx.outputs).push(path.clone());
-            deliver(ctx, &path)?;
+    let committed = done.pending.commit(&locked(&ctx.outputs))?;
+    let path = match committed {
+        Committed::Skipped => {
+            ctx.skipped();
+            return Ok(());
         }
-    }
-    Ok(())
+        Committed::Written(path) => path,
+        Committed::Replaced(path) => {
+            locked(&ctx.replaced).push(path.clone());
+            path
+        }
+    };
+    ctx.bytes.fetch_add(bytes, Ordering::Relaxed);
+    locked(&ctx.outputs).push(path.clone());
+    deliver(ctx, &path)
 }
 
 /// Hands the finished `path` to the platform's output staging (see

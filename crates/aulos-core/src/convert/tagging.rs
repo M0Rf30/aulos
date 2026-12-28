@@ -75,7 +75,6 @@ const TRACK_LEVEL_KEYS: &[&str] = &[
     keys::ARTISTS,
     keys::TRACKNUMBER,
     keys::TOTALTRACKS,
-    keys::DISCNUMBER,
     keys::TITLESORT,
     keys::ARTISTSORT,
     keys::LYRICS,
