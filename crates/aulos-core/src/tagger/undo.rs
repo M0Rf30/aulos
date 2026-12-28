@@ -47,15 +47,12 @@ pub struct UndoStack {
 }
 
 impl UndoStack {
-    /// Records an edit. `changes` lists only files whose tags actually
-    /// differ. With a `merge` key, an edit of the same files under the same
-    /// key folds into the previous entry while that is still open. Recording
-    /// clears the redo history.
+    /// Records an edit. With a `merge` key, an edit of the same files under
+    /// the same key folds into the previous entry while that is still open;
+    /// its `changes` list every file typed into, so they may include files
+    /// this edit left as they were. An edit that changes nothing is not
+    /// recorded; recording clears the redo history.
     pub fn push(&mut self, changes: Vec<FileChange>, merge: Option<&str>) {
-        if changes.is_empty() {
-            return;
-        }
-        self.redo.clear();
         if let Some(key) = merge
             && let Some(top) = self.undo.last_mut()
             && top.open
@@ -71,6 +68,10 @@ impl UndoStack {
             }
             return;
         }
+        if changes.iter().all(|c| c.before == c.after) {
+            return;
+        }
+        self.redo.clear();
         if let Some(top) = self.undo.last_mut() {
             top.open = false;
         }
@@ -131,7 +132,7 @@ impl UndoStack {
             for entry in stack.iter_mut() {
                 entry.changes.retain(|c| !files.contains(&c.file));
             }
-            stack.retain(|entry| !entry.changes.is_empty());
+            stack.retain(|entry| entry.changes.iter().any(|c| c.before != c.after));
         }
     }
 

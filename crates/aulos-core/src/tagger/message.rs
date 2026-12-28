@@ -200,8 +200,12 @@ pub enum TaggerEvent {
     FilesPicked(Result<Vec<PathBuf>, String>),
     /// The "Add folder" picker finished.
     FolderPicked(Result<PathBuf, String>),
-    /// The image picked for "Add image…", read and checked.
-    ImagePicked(Result<CoverImage, String>),
+    /// The image picked for "Add image…", read and checked. `files` were
+    /// selected when it was asked for.
+    ImagePicked {
+        files: Vec<FileId>,
+        result: Result<CoverImage, String>,
+    },
     /// A batch of files was read. `generation` is the load it belongs to.
     FilesLoaded {
         generation: u64,

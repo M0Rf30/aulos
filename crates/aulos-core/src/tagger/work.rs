@@ -92,8 +92,8 @@ fn unreadable(path: &std::path::Path, error: &std::io::Error) -> String {
     )
 }
 
-/// Reads a picked image file as a picture of type `kind`.
-pub async fn read_image(path: PathBuf, kind: ImageType) -> TaggerEvent {
+/// Reads a picked image file as a picture of type `kind` for `files`.
+pub async fn read_image(path: PathBuf, kind: ImageType, files: Vec<FileId>) -> TaggerEvent {
     let result = blocking(move || {
         let len = std::fs::metadata(&path)
             .map_err(|e| unreadable(&path, &e))?
@@ -110,7 +110,7 @@ pub async fn read_image(path: PathBuf, kind: ImageType) -> TaggerEvent {
         edit::picture_from_bytes(data, kind)
     })
     .await;
-    TaggerEvent::ImagePicked(result)
+    TaggerEvent::ImagePicked { files, result }
 }
 
 /// Decodes the thumbnail of the picture with `hash`.
@@ -281,8 +281,8 @@ pub async fn open_seed(files: Vec<SeedFile>) -> TaggerEvent {
     TaggerEvent::SeedOpened(result)
 }
 
-/// Downloads the image at `url` as a picture of type `kind`.
-pub async fn fetch_image_url(url: String, kind: ImageType) -> TaggerEvent {
+/// Downloads the image at `url` as a picture of type `kind` for `files`.
+pub async fn fetch_image_url(url: String, kind: ImageType, files: Vec<FileId>) -> TaggerEvent {
     let result = blocking(move || {
         let url = url.trim().to_owned();
         if !(url.starts_with("http://") || url.starts_with("https://")) {
@@ -290,17 +290,15 @@ pub async fn fetch_image_url(url: String, kind: ImageType) -> TaggerEvent {
         }
         let (data, _) = tagcore::http::get_bytes(&url, &[]).map_err(|e| e.to_string())?;
         if data.len() as u64 > MAX_IMAGE_BYTES {
-            return Err(format!(
-                "{url} is too large to use as a picture (over {} MiB)",
-                MAX_IMAGE_BYTES / (1024 * 1024)
-            ));
+            let mib: u64 = MAX_IMAGE_BYTES / (1024 * 1024);
+            return Err(fl!("tagger-image-too-large", path = url, mib = mib));
         }
         let mut picture = edit::picture_from_bytes(data, kind)?;
         picture.source = format!("URL: {url}");
         Ok(picture)
     })
     .await;
-    TaggerEvent::ImagePicked(result)
+    TaggerEvent::ImagePicked { files, result }
 }
 
 // --- Saving ---------------------------------------------------------------------
@@ -708,8 +706,10 @@ mod tests {
     async fn a_picture_that_cannot_be_read_names_its_file() {
         let dir = Scratch::new("image");
         let missing = dir.0.join("missing.png");
-        match read_image(missing.clone(), ImageType::Front).await {
-            TaggerEvent::ImagePicked(Err(error)) => {
+        match read_image(missing.clone(), ImageType::Front, Vec::new()).await {
+            TaggerEvent::ImagePicked {
+                result: Err(error), ..
+            } => {
                 assert!(error.contains("missing.png"), "{error}");
             }
             other => panic!("expected an error, got {other:?}"),
@@ -719,8 +719,10 @@ mod tests {
         let huge = dir.0.join("huge.png");
         let file = std::fs::File::create(&huge).unwrap();
         file.set_len(MAX_IMAGE_BYTES + 1).unwrap();
-        match read_image(huge, ImageType::Front).await {
-            TaggerEvent::ImagePicked(Err(error)) => {
+        match read_image(huge, ImageType::Front, Vec::new()).await {
+            TaggerEvent::ImagePicked {
+                result: Err(error), ..
+            } => {
                 assert!(error.contains("huge.png"), "{error}");
             }
             other => panic!("expected an error, got {other:?}"),
@@ -730,8 +732,10 @@ mod tests {
     #[tokio::test]
     async fn only_web_addresses_are_downloaded_as_pictures() {
         for url in ["", "ftp://host/a.png", "/home/me/a.png", "file:///a.png"] {
-            match fetch_image_url(url.to_owned(), ImageType::Front).await {
-                TaggerEvent::ImagePicked(Err(error)) => {
+            match fetch_image_url(url.to_owned(), ImageType::Front, Vec::new()).await {
+                TaggerEvent::ImagePicked {
+                    result: Err(error), ..
+                } => {
                     assert_eq!(error, fl!("tagger-ui-image-url-invalid"), "{url:?}");
                 }
                 other => panic!("expected an error for {url:?}, got {other:?}"),

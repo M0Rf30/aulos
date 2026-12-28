@@ -150,6 +150,11 @@ impl TaggerState {
     /// Takes back the newest edit. `false` when there is nothing to undo
     /// (or the files it touched are gone or being saved).
     pub fn undo(&mut self) -> bool {
+        // Files being written can't take their tags back, and the history
+        // entry would be used up all the same.
+        if self.save.is_some() {
+            return false;
+        }
         while let Some(entry) = self.undo.undo() {
             if self.apply_history(entry, true) {
                 return true;
@@ -160,6 +165,9 @@ impl TaggerState {
 
     /// Does the newest undone edit again.
     pub fn redo(&mut self) -> bool {
+        if self.save.is_some() {
+            return false;
+        }
         while let Some(entry) = self.undo.redo() {
             if self.apply_history(entry, false) {
                 return true;
@@ -177,11 +185,7 @@ impl TaggerState {
         let mut applied: Vec<FileId> = Vec::new();
         for change in entry.changes {
             let tags = if back { change.before } else { change.after };
-            if let Some(file) = self
-                .files
-                .iter_mut()
-                .find(|f| f.id == change.file && f.status != FileStatus::Saving)
-            {
+            if let Some(file) = self.files.iter_mut().find(|f| f.id == change.file) {
                 file.edited = tags;
                 file.refresh_status();
                 applied.push(file.id);
@@ -191,11 +195,12 @@ impl TaggerState {
             return false;
         }
         self.edit_buffer = None;
-        // An applied release is gone with the edits it made.
-        if let Some(lookup) = &mut self.lookup
-            && applied.iter().any(|id| lookup.targets.contains(id))
+        if self
+            .lookup
+            .as_ref()
+            .is_some_and(|l| applied.iter().any(|id| l.targets.contains(id)))
         {
-            lookup.baseline.clear();
+            self.lookup_reverted();
         }
         self.refresh_rows();
         self.refresh_pictures();
@@ -473,6 +478,7 @@ impl TaggerState {
                 }
             }
         }
+        self.reindex();
         self.refresh_all();
         summary
     }
@@ -637,6 +643,31 @@ mod tests {
     }
 
     #[test]
+    fn typing_through_one_files_value_is_still_one_undo_step() {
+        let mut state = state(&[
+            ("/m/a.flac", &[("title", "A")]),
+            ("/m/b.flac", &[("title", "B")]),
+        ]);
+        state.select_all();
+        for text in ["A", "Ab"] {
+            state.set_field_text("title", text.into());
+        }
+        assert!(state.cancel_typing());
+        assert_eq!(title(&state, 0).as_deref(), Some("A"));
+        assert_eq!(title(&state, 1).as_deref(), Some("B"));
+    }
+
+    #[test]
+    fn retyping_one_of_several_values_keeps_them_apart() {
+        let mut state = state(&[("/m/a.flac", &[("artist", "A"), ("artist", "B")])]);
+        state.select_all();
+        for text in ["A; ", "A; C"] {
+            state.set_field_text("artist", text.into());
+        }
+        assert_eq!(state.files()[0].edited.get_all("artist"), ["A", "C"]);
+    }
+
+    #[test]
     fn undo_and_redo_restore_the_tags_and_the_status() {
         let mut state = state(&[("/m/a.flac", &[("title", "A")])]);
         state.set_field_text("title", "B".into());
@@ -782,6 +813,8 @@ mod tests {
         assert!(summary.first_error.unwrap().contains("denied"));
         assert_eq!(state.files()[0].path, Path::new("/m/One.flac"));
         assert_eq!(state.files()[1].path, Path::new("/m/b.flac"));
+        assert!(state.file_at(Path::new("/m/One.flac")).is_some());
+        assert!(state.file_at(Path::new("/m/a.flac")).is_none());
         assert!(!state.is_renaming());
     }
 }

@@ -90,6 +90,9 @@ pub struct SavedFile {
 /// stored in the file.
 #[must_use]
 pub fn read_file(path: PathBuf) -> LoadedFile {
+    // Before reading: a change made while the file is read must show up as
+    // "changed on disk" when saving, not be taken for what was read.
+    let stamp = DiskStamp::of(&path).ok();
     let loaded = tagcore::file::sniff(&path)
         .and_then(|container| tagcore::file::load(&path).map(|file| (container, file)));
     match loaded {
@@ -107,7 +110,7 @@ pub fn read_file(path: PathBuf) -> LoadedFile {
                 None
             };
             LoadedFile {
-                stamp: DiskStamp::of(&path).ok(),
+                stamp,
                 path,
                 read: Ok((container, tags)),
                 duration_secs,
