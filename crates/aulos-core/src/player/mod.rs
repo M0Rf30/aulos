@@ -177,6 +177,18 @@ pub enum PreviousResult {
     Track(Track),
 }
 
+/// What the pre-queued track was resolved from. A queue edit that leaves it
+/// unchanged leaves the backend's look-ahead alone: the backend may already
+/// have taken the track and be playing it in a crossfade.
+#[derive(PartialEq)]
+struct LookAhead {
+    provider_id: Arc<str>,
+    id: i64,
+    source_uri: String,
+    path: std::path::PathBuf,
+    replay_gain_db: Option<f32>,
+}
+
 /// Core audio player that manages playback through concrete backends.
 ///
 /// Instead of dynamic dispatch via `Box<dyn PlaybackBackend>`, we hold
@@ -189,10 +201,10 @@ pub struct Player {
     /// "what plays next". See `queue::PlayQueue` for the actual logic.
     queue: PlayQueue,
     /// The token the next track was pre-queued with for gapless playback
-    /// (see [`backend::PlaybackBackend::queue_next`]); `None` when nothing
-    /// is queued in the backend. A gapless boundary is only taken for the
-    /// queued track when the backend names this token.
-    pre_queued: Option<u64>,
+    /// (see [`backend::PlaybackBackend::queue_next`]) and what was queued;
+    /// `None` when nothing is queued in the backend. A gapless boundary is
+    /// only taken for the queued track when the backend names this token.
+    pre_queued: Option<(u64, LookAhead)>,
     /// Source of the tokens handed to the backend with a pre-queued track.
     next_token: u64,
     /// Replay gain mode for volume normalization.
@@ -307,6 +319,8 @@ impl Player {
             }
         }
 
+        // Starting a track empties the engine's look-ahead slot.
+        self.pre_queued = None;
         if let Err(e) = self.active_mut().play(source) {
             self.active_backend = previous;
             self.parked = parked;
@@ -448,10 +462,14 @@ impl Player {
     }
 
     /// Re-evaluate and (re-)install the gapless look-ahead slot for
-    /// whatever `peek_next_auto()` now predicts. Cheap no-op when nothing
+    /// whatever `peek_next_auto()` now predicts. A no-op when nothing
     /// changed; called after every queue mutation so edits made mid-track
     /// don't leave a stale pre-queued track sitting in the engine.
     fn refresh_pre_queue(&mut self) {
+        let wanted = self.look_ahead().map(|(_, wanted)| wanted);
+        if wanted.is_some() && wanted.as_ref() == self.pre_queued.as_ref().map(|(_, q)| q) {
+            return;
+        }
         self.invalidate_pre_queue();
         self.pre_queue_next();
     }
@@ -587,13 +605,11 @@ impl Player {
         let Some(outcome) = self.queue.remove(play_idx) else {
             return Ok(QueueEditOutcome::Unchanged);
         };
-        self.invalidate_pre_queue();
         if !outcome.was_current {
-            if !self.queue.is_empty() {
-                self.pre_queue_next();
-            }
+            self.refresh_pre_queue_if_playing();
             return Ok(QueueEditOutcome::Unchanged);
         }
+        self.invalidate_pre_queue();
         match outcome.new_current {
             // Removing the current entry of a stopped (or parked) queue only
             // moves the current track; playing is the user's call.
@@ -610,6 +626,8 @@ impl Player {
                 Ok(QueueEditOutcome::NowPlaying(track))
             }
             None => {
+                // The parked position belonged to the removed entry.
+                self.parked = None;
                 self.active_mut().stop().map_err(|e| e.to_string())?;
                 Ok(QueueEditOutcome::Stopped)
             }
@@ -699,12 +717,9 @@ impl Player {
     /// Replaces queued tracks by the fresh copy `lookup` finds for them
     /// (`None`: keep); see [`queue::PlayQueue::refresh_tracks`].
     pub fn refresh_queue(&mut self, lookup: impl FnMut(&Track) -> Option<Arc<Track>>) {
-        let next = self.queue.peek_next_auto().map(|t| t.path.clone());
         self.queue.refresh_tracks(lookup);
         // A renamed next track: the look-ahead still names the old file.
-        if self.queue.peek_next_auto().map(|t| &t.path) != next.as_ref() {
-            self.refresh_pre_queue_if_playing();
-        }
+        self.refresh_pre_queue_if_playing();
     }
 
     /// Current position in PLAY order.
@@ -793,7 +808,12 @@ impl Player {
         // playing). A boundary with another token belongs to a prediction
         // that was replaced since: the backend is playing a track the queue
         // no longer expects, so it is started again properly below.
-        if auto && boundary.is_some() && boundary == self.pre_queued {
+        if auto
+            && self
+                .pre_queued
+                .as_ref()
+                .is_some_and(|(token, _)| boundary == Some(*token))
+        {
             self.pre_queued = None;
             if let Some(next) = self.queue.advance(true) {
                 self.pre_queue_next();
@@ -872,33 +892,45 @@ impl Player {
     /// pre-queue support, and a queue entry resolving to an MPD source
     /// can't be gapless-preloaded through the local engine either.
     pub fn pre_queue_next(&mut self) {
-        if self.active_backend != ActiveBackend::Local {
-            return;
-        }
-        if self.stop_after_current || !(self.gapless || self.crossfade_secs > 0.0) {
-            return;
-        }
-        let Some(next_track) = self.queue.peek_next_auto().cloned() else {
+        let Some((next_track, wanted)) = self.look_ahead() else {
             return;
         };
-        let source = resolve_track_source(&next_track);
+        let source = resolve_track_source(next_track);
         if matches!(source, TrackSource::MpdFile(_)) {
             return;
         }
         // The backend hands its replay gain to the engine with the queued
         // track, so it must be the *next* track's, not the current one's.
         // `play_track` sets it again for whatever plays next explicitly.
-        let gain = self.compute_replay_gain(&next_track);
-        self.local_backend.set_replay_gain_db(gain);
+        self.local_backend.set_replay_gain_db(wanted.replay_gain_db);
         self.next_token += 1;
         let token = self.next_token;
         match self.local_backend.queue_next(source, token) {
-            Ok(()) => self.pre_queued = Some(token),
+            Ok(()) => self.pre_queued = Some((token, wanted)),
             Err(e) => {
                 tracing::warn!("Failed to pre-queue next track: {e}");
                 self.pre_queued = None;
             }
         }
+    }
+
+    /// The track the look-ahead slot should hold now, `None` for none.
+    fn look_ahead(&self) -> Option<(&Track, LookAhead)> {
+        if self.active_backend != ActiveBackend::Local {
+            return None;
+        }
+        if self.stop_after_current || !(self.gapless || self.crossfade_secs > 0.0) {
+            return None;
+        }
+        let next = self.queue.peek_next_auto()?;
+        let wanted = LookAhead {
+            provider_id: Arc::clone(&next.provider_id),
+            id: next.id,
+            source_uri: next.source_uri.clone(),
+            path: next.path.clone(),
+            replay_gain_db: self.compute_replay_gain(next),
+        };
+        Some((next, wanted))
     }
 
     /// Which backend type is currently active.
@@ -1192,6 +1224,17 @@ mod stop_after_tests {
         assert_eq!(p.state(), PlaybackState::Stopped);
         assert_eq!(p.position(), Duration::ZERO, "the old position is moot");
         assert!(p.is_parked(), "still waiting, now on the next track");
+    }
+
+    #[test]
+    fn removing_the_last_entry_of_a_parked_queue_forgets_its_position() {
+        let mut p = Player::new(None).expect("player");
+        p.queue.set(vec![track(1), track(2)], 1);
+        p.parked = Some(Duration::from_secs(40));
+        let outcome = p.queue_remove(1).expect("remove");
+        assert!(matches!(outcome, QueueEditOutcome::Stopped));
+        assert!(!p.is_parked(), "nothing left to resume at that position");
+        assert_eq!(p.position(), Duration::ZERO);
     }
 
     #[test]

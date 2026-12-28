@@ -80,14 +80,16 @@ fn stereo_rows(src: usize) -> Vec<f32> {
     let mut right = vec![0.0f32; src];
     match src {
         // L R C … : centre into both sides, surrounds on their own side.
-        5 | 6 => {
+        3 | 5 | 6 => {
             left[0] = 1.0;
             right[1] = 1.0;
             left[2] = C;
             right[2] = C;
-            let surround = if src == 5 { 3 } else { 4 };
-            left[surround] = C;
-            right[surround + 1] = C;
+            if src > 3 {
+                let surround = if src == 5 { 3 } else { 4 };
+                left[surround] = C;
+                right[surround + 1] = C;
+            }
         }
         // 6.1 (L R C LFE Ls Rs Cs) and 7.1 (… Ls Rs Lb Rb): side/back pairs
         // share the surround weight.
@@ -172,6 +174,12 @@ mod tests {
         let stereo = mix(6, 2, &[1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
         let mono = mix(6, 1, &[1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
         assert!((mono[0] - 0.5 * (stereo[0] + stereo[1])).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_three_channel_centre_reaches_both_sides() {
+        let out = mix(3, 2, &[0.0, 0.0, 1.0]);
+        assert!(out[0] > 0.0 && out[0] == out[1], "{out:?}");
     }
 
     #[test]

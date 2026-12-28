@@ -165,6 +165,11 @@ impl PcmSink {
     ) {
         let decoded = units_to_nanos(total_samples, samples_per_second);
         let delay = self.output.delay().as_nanos().min(u64::MAX as u128) as u64;
+        // A stopped thread returns from its last write after the status was
+        // reset for whatever follows: it has no position left to report.
+        if ctx.stop_flag.load(Ordering::Acquire) {
+            return;
+        }
         ctx.status
             .position_nanos
             .store(decoded.saturating_sub(delay), Ordering::Release);
@@ -519,7 +524,7 @@ pub(super) fn run_pcm(
         }
 
         let generation = decoder.format_generation();
-        let samples_read = match decoder.read(&mut buffer) {
+        let mut samples_read = match decoder.read(&mut buffer) {
             Ok(n) => n,
             Err(e) => {
                 tracing::error!("decode error: {e}");
@@ -709,6 +714,15 @@ pub(super) fn run_pcm(
                 / u128::from(samples_per_second)) as u64;
             samples_per_second = new_per_second;
             format = new_format;
+            // The buffer was sized for the old channel count, so the chunk
+            // may end mid-frame: read the rest of that frame.
+            let channels = usize::from(format.channels.max(1));
+            let partial = samples_read % channels;
+            if partial != 0 {
+                let end = samples_read - partial + channels;
+                buffer.resize(end.max(buffer.len()), 0.0);
+                samples_read += decoder.read(&mut buffer[samples_read..end]).unwrap_or(0);
+            }
         }
 
         let chunk = &mut buffer[..samples_read];
@@ -723,7 +737,7 @@ pub(super) fn run_pcm(
             return PcmOutcome::Done;
         }
         // The buffer keeps whole frames of the (possibly new) format.
-        buffer.truncate(chunk_len(usize::from(format.channels)));
+        buffer.resize(chunk_len(usize::from(format.channels)), 0.0);
 
         total_samples += samples_read as u64;
         sink.publish_position(total_samples, samples_per_second, ctx);
