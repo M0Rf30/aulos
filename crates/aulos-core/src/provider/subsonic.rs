@@ -83,9 +83,8 @@ fn describe_error(url: &str, op: &str, error: &opensubsonic::Error) -> String {
     }
 }
 
-/// Most `getAlbumList2` pages [`MusicProvider::browse_albums`] and
-/// `browse_tracks` read (500 albums each): a server that ignores `offset`
-/// and answers every page in full would otherwise never end the listing.
+/// Most pages a paged listing reads (500 entries each): a server that ignores
+/// `offset` and answers every page in full would otherwise never end it.
 const MAX_LIST_PAGES: usize = 400;
 
 /// Largest cover or artist image read from a server: a hostile or broken
@@ -765,15 +764,18 @@ impl MusicProvider for SubsonicProvider {
         playlist_id: &str,
         track_ids: &[String],
     ) -> Result<(), ProviderError> {
-        let pid = playlist_id.to_string();
-        let ids: Vec<String> = track_ids.to_vec();
-        self.client
-            .update_playlist(
-                &pid,
-                &opensubsonic::UpdatePlaylistOptions::new().add_songs(ids.iter().cloned()),
-            )
-            .await
-            .map_err(self.err("updatePlaylist"))
+        // The ids travel in the URL, and proxies in front of a server refuse
+        // request lines over 8 KiB.
+        for chunk in track_ids.chunks(100) {
+            self.client
+                .update_playlist(
+                    playlist_id,
+                    &opensubsonic::UpdatePlaylistOptions::new().add_songs(chunk.iter().cloned()),
+                )
+                .await
+                .map_err(self.err("updatePlaylist"))?;
+        }
+        Ok(())
     }
 
     #[tracing::instrument(skip(self), level = "debug")]
@@ -887,17 +889,28 @@ impl MusicProvider for SubsonicProvider {
 
     #[tracing::instrument(skip(self), level = "debug")]
     async fn get_tracks_by_genre(&self, genre: &str) -> Result<Vec<Track>, ProviderError> {
+        /// The most songs `getSongsByGenre` returns per request.
+        const PAGE: i32 = 500;
         let genre_owned = genre.to_string();
-        let songs = self
-            .client
-            .get_songs_by_genre(
-                &genre_owned,
-                &opensubsonic::SongsByGenreOptions::new().count(500),
-            )
-            .await
-            .map_err(self.err("getSongsByGenre"))?;
-
-        let tracks: Vec<Track> = songs.iter().map(|s| self.child_to_track(s)).collect();
+        let mut tracks = Vec::new();
+        let mut offset = 0;
+        for _ in 0..MAX_LIST_PAGES {
+            let songs = self
+                .client
+                .get_songs_by_genre(
+                    &genre_owned,
+                    &opensubsonic::SongsByGenreOptions::new()
+                        .count(PAGE)
+                        .offset(offset),
+                )
+                .await
+                .map_err(self.err("getSongsByGenre"))?;
+            tracks.extend(songs.iter().map(|s| self.child_to_track(s)));
+            if songs.len() < PAGE as usize {
+                break;
+            }
+            offset += PAGE;
+        }
         Ok(tracks)
     }
 

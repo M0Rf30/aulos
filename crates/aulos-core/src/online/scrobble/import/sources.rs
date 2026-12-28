@@ -16,7 +16,7 @@ use tagcore::scrobble::listenbrainz as lb;
 /// A paged, newest-first stream of listens.
 pub trait ListenSource {
     /// Total number of listens, if the service can tell cheaply.
-    fn total(&mut self) -> Option<u64> {
+    fn total(&mut self, _cancel: &AtomicBool) -> Option<u64> {
         None
     }
 
@@ -67,6 +67,8 @@ pub struct ListenBrainzSource {
     /// `listened_at` upper bound (exclusive) of the next page.
     max_ts: Option<i64>,
     done: bool,
+    /// The listen count, once asked for.
+    total: Option<Option<u64>>,
 }
 
 impl ListenBrainzSource {
@@ -77,6 +79,7 @@ impl ListenBrainzSource {
             token: token.filter(|t| !t.is_empty()),
             max_ts: None,
             done: false,
+            total: None,
         }
     }
 
@@ -107,7 +110,7 @@ impl ListenBrainzSource {
                 header_num(&resp, "X-RateLimit-Reset-In"),
             );
             let reset_in: Option<u64> = header_num(&resp, "X-RateLimit-Reset-In");
-            let body = crate::online::read_capped_text(resp, crate::online::API_MAX_BYTES)?;
+            let body = crate::online::read_capped_text(resp, LB_MAX_BYTES)?;
             match status {
                 200 => {
                     let v = serde_json::from_str(&body)
@@ -140,11 +143,19 @@ impl ListenBrainzSource {
 }
 
 impl ListenSource for ListenBrainzSource {
-    fn total(&mut self) -> Option<u64> {
-        let cancel = AtomicBool::new(false);
+    fn total(&mut self, cancel: &AtomicBool) -> Option<u64> {
+        if let Some(total) = self.total {
+            return total;
+        }
         let url = lb::user_url(&self.base_url, &self.user, "listen-count");
-        let v = self.get(&url, &cancel).ok()?;
-        lb::parse_listen_count(&v)
+        let total = self
+            .get(&url, cancel)
+            .ok()
+            .and_then(|v| lb::parse_listen_count(&v));
+        // Asked once: a server without this endpoint would cost the retries
+        // again after every page.
+        self.total = Some(total);
+        total
     }
 
     fn next_page(&mut self, cancel: &AtomicBool) -> Result<Option<Vec<Listen>>, String> {
@@ -238,7 +249,7 @@ impl AudioscrobblerSource {
 }
 
 impl ListenSource for AudioscrobblerSource {
-    fn total(&mut self) -> Option<u64> {
+    fn total(&mut self, _cancel: &AtomicBool) -> Option<u64> {
         // Learned from the first page; the driver asks again afterwards.
         self.total
     }

@@ -143,7 +143,8 @@ pub(super) fn shared() -> Arc<Mutex<PendingListens>> {
 }
 
 /// Whether sending the same listen again later may work: the server could
-/// not be reached or is failing, or turned the credentials down (they may be
+/// not be reached or is failing, something else answered in its place (a
+/// captive portal's page), or it turned the credentials down (they may be
 /// fixed). Any other verdict (an unknown song, say) is final.
 fn is_retryable(error: &opensubsonic::Error) -> bool {
     use opensubsonic::Error;
@@ -152,6 +153,7 @@ fn is_retryable(error: &opensubsonic::Error) -> bool {
             .status()
             .is_none_or(|s| s.is_server_error() || matches!(s.as_u16(), 401 | 403 | 408 | 429)),
         Error::Api(api) => (40..=44).contains(&api.code),
+        Error::Parse(_) => true,
         _ => false,
     }
 }

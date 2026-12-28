@@ -41,6 +41,9 @@ const LASTFM_PACE: Duration = Duration::from_millis(250);
 const MAX_ATTEMPTS: u32 = 4;
 /// Longest single wait we accept from a rate-limit header.
 const MAX_RATE_WAIT: Duration = Duration::from_secs(60);
+/// Largest ListenBrainz answer read: a full page of listens with rich
+/// metadata outgrows the usual API cap.
+const LB_MAX_BYTES: u64 = 16 * 1024 * 1024;
 
 mod matching;
 mod sources;
@@ -111,7 +114,7 @@ pub fn run_import(
     let index = TrackIndex::new(&db.import_tracks(LOCAL_PROVIDER)?);
     let snapshot = db.max_play_id()?;
     let mut progress = ImportProgress {
-        total: source.total(),
+        total: source.total(cancel),
         ..ImportProgress::default()
     };
     report(progress);
@@ -139,7 +142,7 @@ pub fn run_import(
             }
         };
         if progress.total.is_none() {
-            progress.total = source.total();
+            progress.total = source.total(cancel);
         }
         let mut plays = Vec::with_capacity(page.len());
         for listen in &page {
@@ -321,7 +324,7 @@ mod tests {
     struct Pages(Vec<Vec<Listen>>);
 
     impl ListenSource for Pages {
-        fn total(&mut self) -> Option<u64> {
+        fn total(&mut self, _: &AtomicBool) -> Option<u64> {
             Some(self.0.iter().map(|p| p.len() as u64).sum())
         }
 

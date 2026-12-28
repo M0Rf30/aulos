@@ -53,8 +53,8 @@ const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
 #[cfg(any(target_os = "linux", target_os = "android"))]
 const USER_TIMEOUT: Duration = Duration::from_secs(45);
 
-/// Songs per `find` when resolving favorites: keeps each filter expression
-/// well below MPD's command-length limit.
+/// `find` commands per command list when resolving favorites: keeps each list
+/// well below MPD's size limit.
 const FAVORITES_CHUNK: usize = 50;
 
 /// Album name of songs that carry no Album tag.
@@ -128,12 +128,6 @@ mod filter_expr {
     /// `(Tag contains "value")`
     pub(super) fn contains(tag: &str, value: &str) -> String {
         format!("({tag} contains \"{}\")", escape_value(value))
-    }
-
-    /// `((a) OR (b) OR ...)`. `parts` are expected to already be
-    /// parenthesized (e.g. produced by [`eq`] or [`contains`]).
-    pub(super) fn or(parts: &[String]) -> String {
-        format!("({})", parts.join(" OR "))
     }
 }
 
@@ -462,7 +456,17 @@ impl MpdProvider {
         limit: Duration,
         cmd: C,
     ) -> Result<C::Response, mpd_client::client::CommandError> {
-        match crate::task::timeout(limit, client.command(cmd)).await {
+        self.watch_link(limit, client.command(cmd)).await
+    }
+
+    /// The limit and dead-link handling of [`run`](Self::run), for any
+    /// request on the command connection (a command list, say).
+    async fn watch_link<T>(
+        &self,
+        limit: Duration,
+        request: impl Future<Output = Result<T, mpd_client::client::CommandError>>,
+    ) -> Result<T, mpd_client::client::CommandError> {
+        match crate::task::timeout(limit, request).await {
             Ok(Ok(response)) => Ok(response),
             Ok(Err(e)) => {
                 if link_is_gone(&e) {
@@ -1237,17 +1241,20 @@ impl MusicProvider for MpdProvider {
         let mut uris: Vec<&String> = results.value.keys().collect();
         uris.sort();
         let mut tracks = Vec::with_capacity(uris.len());
-        // One `find` per chunk of files (an OR of exact matches) instead of
-        // one per favorite; a failure is an error, not a silently shorter list.
+        let client = self.get_client()?;
+        // MPD filters have no OR, so each file takes its own `find`; a command
+        // list per chunk saves the round trips. A failure is an error, not a
+        // silently shorter list.
         for chunk in uris.chunks(FAVORITES_CHUNK) {
-            let terms: Vec<String> = chunk
+            let finds: Vec<FilterQuery> = chunk
                 .iter()
-                .map(|uri| filter_expr::eq("file", uri))
+                .map(|uri| FilterQuery::find(filter_expr::eq("file", uri)))
                 .collect();
-            let songs = self
-                .exec("find favorites", FilterQuery::find(filter_expr::or(&terms)))
-                .await?;
-            for song in &songs {
+            let found = self
+                .watch_link(COMMAND_TIMEOUT, client.command_list(finds))
+                .await
+                .map_err(mpd_err("find favorites"))?;
+            for song in found.iter().flatten() {
                 let mut track = song_to_track(&self.provider_id, song);
                 track.is_favorite = true;
                 tracks.push(track);
@@ -1450,18 +1457,6 @@ mod tests {
         assert_eq!(
             filter_expr::contains("any", "foo bar"),
             "(any contains \"foo bar\")"
-        );
-    }
-
-    #[test]
-    fn filter_expr_or_renders_expected_text() {
-        let expr = filter_expr::or(&[
-            filter_expr::eq("file", "a.flac"),
-            filter_expr::eq("file", "b \"x\".flac"),
-        ]);
-        assert_eq!(
-            expr,
-            "((file == \"a.flac\") OR (file == \"b \\\"x\\\".flac\"))"
         );
     }
 

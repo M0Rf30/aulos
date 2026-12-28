@@ -113,13 +113,16 @@ mod backend {
     async fn acquire_portal(reason: &str) -> Result<ashpd::desktop::Request<()>, ashpd::Error> {
         use ashpd::desktop::inhibit::{InhibitFlags, InhibitOptions, InhibitProxy};
         let proxy = InhibitProxy::new().await?;
-        proxy
+        let request = proxy
             .inhibit(
                 None,
                 InhibitFlags::SUSPEND | InhibitFlags::IDLE,
                 InhibitOptions::default().set_reason(reason),
             )
-            .await
+            .await?;
+        // A refused request still arrives as `Ok`: the verdict is in its response.
+        request.response()?;
+        Ok(request)
     }
 
     async fn acquire_logind(reason: &str) -> zbus::Result<zbus::OwnedFd> {
