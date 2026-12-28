@@ -333,6 +333,10 @@ fn fetch_deezer_image_url(
         return Err(());
     }
     let body = resp.text().map_err(drop)?;
+    // Deezer reports an exhausted quota as `200 {"error": …}`.
+    if serde_json::from_str::<serde_json::Value>(&body).is_ok_and(|v| v.get("error").is_some()) {
+        return Err(());
+    }
     Ok(parse_deezer_image_url(&body, artist_name))
 }
 
@@ -466,19 +470,17 @@ pub fn resolve_via_agents(
         )
     });
 
-    if wanted == ArtistInfoWanted::ALL {
-        let negative = bio.is_none() && image.is_none();
-        if !(negative && failed) {
-            store.put(
-                &key,
-                ArtistInfoEntry {
-                    bio: bio.clone(),
-                    image_cached: image.is_some(),
-                    fetched_at: now,
-                    negative,
-                },
-            );
-        }
+    // With a part that could not be fetched, the next lookup tries again.
+    if wanted == ArtistInfoWanted::ALL && !failed {
+        store.put(
+            &key,
+            ArtistInfoEntry {
+                bio: bio.clone(),
+                image_cached: image.is_some(),
+                fetched_at: now,
+                negative: bio.is_none() && image.is_none(),
+            },
+        );
     }
 
     ArtistInfoOutcome {

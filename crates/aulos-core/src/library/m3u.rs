@@ -226,9 +226,13 @@ pub fn write_m3u(tracks: &[Track], base_dir: Option<&Path>) -> String {
             (true, true) => String::new(),
         };
         out.push_str(&format!("#EXTINF:{secs},{}\n", one_line(&display)));
-        let location = base_dir
+        let mut location = base_dir
             .and_then(|b| relative_path(&t.path, b))
             .unwrap_or_else(|| t.path.clone());
+        // A line starting with `#` is a comment to every M3U reader.
+        if location.to_string_lossy().starts_with('#') {
+            location = Path::new(".").join(&location);
+        }
         out.push_str(&location.to_string_lossy());
         out.push('\n');
     }
@@ -475,6 +479,14 @@ mod tests {
         let r = match_entries(&entries, &abs("/m/pl"), &lib);
         assert_eq!(r.matched, vec![1, 2]);
         assert_eq!(r.unmatched, 0);
+    }
+
+    #[test]
+    fn a_relative_path_starting_with_a_hash_is_not_a_comment() {
+        let lib = vec![track(1, "/m/pl/#1 Hits/a.mp3", "Art", "Song", 1)];
+        let text = write_m3u(&lib, Some(&abs("/m/pl")));
+        let r = match_entries(&parse_m3u(&text), &abs("/m/pl"), &lib);
+        assert_eq!(r.matched, vec![1]);
     }
 
     #[test]

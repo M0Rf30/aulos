@@ -374,6 +374,7 @@ impl LibraryState {
         self.tracks = tracks;
         self.albums = albums;
         sort_albums(&mut self.albums, config.albums_sort);
+        self.sort_tracks_by(self.tracks_sort);
         self.rebuild_artists(config);
     }
 
@@ -594,8 +595,7 @@ impl LibraryState {
             false
         };
 
-        self.tracks.sort_by_cached_key(|t| sort_key(&t.title));
-        self.tracks_sort = SortField::Title;
+        self.sort_tracks_by(self.tracks_sort);
         self.sort_browse(config);
         self.generation += 1;
         swapped
@@ -1111,6 +1111,23 @@ mod tests {
         assert!(lib.tracks.iter().any(|t| t.title == "a2"));
         let x = lib.albums.iter().find(|a| a.name == "X").unwrap();
         assert_eq!(x.tracks.len(), 1);
+    }
+
+    #[test]
+    fn a_reload_keeps_the_chosen_track_order() {
+        let mut lib = lib_with(vec![local_track(1, "b", "X"), local_track(2, "a", "Y")]);
+        let titles = |lib: &LibraryState| {
+            lib.tracks
+                .iter()
+                .map(|t| t.title.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(titles(&lib), ["a", "b"]);
+        lib.sort_tracks(SortField::Album);
+        lib.complete_reload(0, &Config::default());
+        assert_eq!(titles(&lib), ["b", "a"]);
+        lib.replace_loaded(lib.tracks.clone(), lib.albums.clone(), &Config::default());
+        assert_eq!(titles(&lib), ["b", "a"]);
     }
 
     #[test]

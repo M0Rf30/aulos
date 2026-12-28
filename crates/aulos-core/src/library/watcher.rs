@@ -55,10 +55,21 @@ mod native {
             let _watcher = {
                 let pending = Arc::clone(&pending);
                 let wake = Arc::clone(&wake);
+                let roots = music_dirs.clone();
                 let mut watcher = match notify::RecommendedWatcher::new(
                     move |result: Result<notify::Event, notify::Error>| {
                         if let Ok(event) = result {
                             use notify::EventKind;
+                            // The OS dropped events: look through the folders
+                            // again. Not one that is gone, which would read
+                            // as all of its files having been deleted.
+                            if event.need_rescan() {
+                                pending
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .extend(roots.iter().filter(|r| r.is_dir()).cloned());
+                                wake.notify_one();
+                            }
                             match event.kind {
                                 EventKind::Create(_)
                                 | EventKind::Modify(_)

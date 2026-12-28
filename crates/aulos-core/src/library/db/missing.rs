@@ -448,8 +448,24 @@ impl LibraryDb {
     /// one of `keep`: a folder can be removed while another configured
     /// folder lies inside it. Returns how many were marked.
     pub fn mark_missing_under(&self, dir: &Path, keep: &[PathBuf]) -> Result<usize, String> {
-        let ids: Vec<i64> = self
-            .live_local_paths()?
+        // Only the paths that can lie beneath `dir` are read (`]` follows both
+        // separators): the watcher asks this for every path that went away.
+        let prefix = dir.to_string_lossy();
+        let prefix = prefix.trim_end_matches(['/', '\\']);
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "SELECT id, path FROM tracks
+                 WHERE provider = 'local' AND path >= ?1 AND path < ?2 AND missing_since = 0",
+            )
+            .map_err(|e| format!("Query error: {e}"))?;
+        let rows: Vec<(i64, String)> = stmt
+            .query_map(params![format!("{prefix}/"), format!("{prefix}]")], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .and_then(Iterator::collect)
+            .map_err(|e| format!("Query row error: {e}"))?;
+        let ids: Vec<i64> = rows
             .into_iter()
             .filter(|(_, path)| {
                 is_beneath(path, dir) && !keep.iter().any(|kept| is_beneath(path, kept))
