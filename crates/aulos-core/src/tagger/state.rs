@@ -4342,8 +4342,8 @@ mod tests {
         let png = vec![0x89, b'P', b'N', b'G', 1];
         let picture = CoverImage::new(png, "image/png", ImageType::Front, "");
         state.add_picture(&asked, &picture);
-        assert!(!state.file(ids[0]).unwrap().edited.pictures.is_empty());
-        assert!(state.file(ids[1]).unwrap().edited.pictures.is_empty());
+        assert!(!state.file(ids[0]).unwrap().edited.images.is_empty());
+        assert!(state.file(ids[1]).unwrap().edited.images.is_empty());
     }
 
     #[test]
