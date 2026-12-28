@@ -43,8 +43,8 @@ import java.util.Set;
  * <li>Files and folders come back as filesystem paths. A document id of the external storage
  * provider maps to a path ({@code primary:Music/a.flac} is {@code /storage/emulated/0/Music/a.flac},
  * {@code 1234-ABCD:x} is {@code /storage/1234-ABCD/x}), as does the Downloads provider's
- * {@code raw:} id. A file that has no path, or whose path this app cannot open, is copied to the
- * cache directory and that copy's path is returned. A folder without a path is an error.</li>
+ * {@code raw:} id. A file that has no path, or whose path this app cannot open, is copied into the
+ * app's files directory and that copy's path is returned. A folder without a path is an error.</li>
  * <li>A file to write comes back as a staging path in the cache directory: the caller writes
  * there and calls {@link #commitSave}, which copies the result into the document.</li>
  * </ul>
@@ -279,7 +279,7 @@ public final class Storage {
         return paths.toString();
     }
 
-    /** The file's own path when this app can open it, else a copy in the cache directory. */
+    /** The file's own path when this app can open it, else a copy in the files directory. */
     private static String openablePath(Context context, Uri uri) throws IOException {
         String path = documentPath(context, uri);
         if (path != null && canOpen(new File(path))) {

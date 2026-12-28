@@ -374,7 +374,9 @@ public class GpuiInputActivity extends NativeActivity {
         @Override
         public CharSequence getTextAfterCursor(int n, int flags) {
             int start = Math.max(0, Math.min(owner.snapshotSelEnd, owner.snapshotText.length()));
-            return owner.snapshotText.substring(start, Math.min(owner.snapshotText.length(), start + n));
+            // An IME may ask for Integer.MAX_VALUE: `start + n` would overflow.
+            return owner.snapshotText.substring(start,
+                    start + Math.min(n, owner.snapshotText.length() - start));
         }
 
         @Override
