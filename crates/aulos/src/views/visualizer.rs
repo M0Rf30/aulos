@@ -11,7 +11,7 @@ use aulos_core::visualizer::browser::{Row, build_rows, current_row};
 use aulos_core::visualizer::presets::PresetEntry;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, FontWeight,
-    InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, ParentElement, Render,
+    InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, ParentElement, Render, Role,
     ScrollStrategy, SharedString, StatefulInteractiveElement, Styled, UniformListScrollHandle,
     Window, context::AppContextEntity as _, div, rgba,
 };
@@ -21,7 +21,8 @@ use crate::app::AulosApp;
 use crate::theme::{Palette, ThemeExt, dp};
 use crate::viz::{Command, Settings, Viz};
 use crate::widgets::{
-    Icon, IconButton, InputField, Slider, SliderEvent, TextField, cover, tip, uniform_rows,
+    ControlExt as _, Icon, IconButton, InputField, Slider, SliderEvent, TextField, cover, tip,
+    uniform_rows,
 };
 
 /// The HUD stays this long after the last input, then fades out.
@@ -123,7 +124,10 @@ impl VisualizerView {
         })
         .detach();
         let white = rgba(0xFFFFFFFF);
-        let sensitivity = cx.new(|_| Slider::new("viz-beat", 4.0, white, rgba(0xFFFFFF40)));
+        let sensitivity = cx.new(|_| {
+            Slider::new("viz-beat", 4.0, white, rgba(0xFFFFFF40))
+                .label(aulos_core::fl!("viz-beat-sensitivity"))
+        });
         cx.subscribe(&sensitivity, |this, _, event: &SliderEvent, cx| {
             if let SliderEvent::Change(value) = *event {
                 this.viz.set_sensitivity(value * 2.0);
@@ -454,7 +458,10 @@ impl VisualizerView {
                 false,
                 cx,
             )
-            .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(VisualizerEvent::Close))),
+            .on_click(cx.listener(|_, _: &ClickEvent, window, cx| {
+                leave_fullscreen(window);
+                cx.emit(VisualizerEvent::Close);
+            })),
         );
         let controls = div().flex().items_center().gap(dp(8.0));
         let controls = if self.compact {
@@ -577,6 +584,8 @@ impl VisualizerView {
                                 let is_current = current == Some(i);
                                 let line = div()
                                     .id(("viz-preset", i))
+                                    .control(&pal, Role::Button)
+                                    .aria_label(entry.name.clone())
                                     .h(dp(BROWSER_ROW_H))
                                     .w_full()
                                     .flex()
@@ -617,6 +626,8 @@ impl VisualizerView {
         let action = |id: &'static str, label: String| {
             div()
                 .id(id)
+                .control(&pal, Role::Button)
+                .aria_label(label.clone())
                 .h(dp(BROWSER_ROW_H))
                 .w_full()
                 .flex()
@@ -633,8 +644,12 @@ impl VisualizerView {
         // right here.
         #[cfg(not(target_arch = "wasm32"))]
         let more = [
-            action("viz-more-presets", aulos_core::fl!("viz-get-presets"))
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(VisualizerEvent::Packs))),
+            action("viz-more-presets", aulos_core::fl!("viz-get-presets")).on_click(cx.listener(
+                |_, _, window, cx| {
+                    leave_fullscreen(window);
+                    cx.emit(VisualizerEvent::Packs);
+                },
+            )),
         ];
         #[cfg(target_arch = "wasm32")]
         let more = {
@@ -691,6 +706,13 @@ impl VisualizerView {
     }
 }
 
+/// The rest of the app has no way out of full screen, so leaving the view ends it.
+fn leave_fullscreen(window: &mut Window) {
+    if window.is_fullscreen() {
+        window.toggle_fullscreen();
+    }
+}
+
 impl Render for VisualizerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Redraw every frame: the picture moves with the music.
@@ -718,7 +740,8 @@ impl Render for VisualizerView {
         }
 
         let idle = self.last_input.elapsed();
-        let hud = if self.browser || idle < HUD_HOLD {
+        // A held slider keeps the HUD: fading would take it away mid-drag.
+        let hud = if self.browser || idle < HUD_HOLD || self.sensitivity.read(cx).dragging() {
             1.0
         } else {
             1.0 - ((idle - HUD_HOLD).as_secs_f32() / HUD_FADE.as_secs_f32()).min(1.0)

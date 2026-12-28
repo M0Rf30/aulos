@@ -6,7 +6,7 @@ use aulos_core::tagger::{FieldRow, FieldValue, TaggerMessage, edit::join_values,
 use gpui::ColorExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Role,
     SharedString, StatefulInteractiveElement, Styled, Window, div, uniform_list,
 };
 
@@ -15,7 +15,7 @@ use super::ui::{FieldDropdown, GAP, TagInput, caps, first_line, hint};
 use super::{act, input, send};
 use crate::app::AulosApp;
 use crate::theme::{dp, radius};
-use crate::widgets::{EmptyState, Icon, IconButton, Pill, PillKind, icon, tip};
+use crate::widgets::{ControlExt as _, EmptyState, Icon, IconButton, Pill, PillKind, icon, tip};
 
 const FIELD_ROW_H: f32 = 34.0;
 const TOP_BAR_H: f32 = 38.0;
@@ -371,6 +371,8 @@ fn new_cell(
     if editable {
         let group: SharedString = format!("tagrow-{}", row.key).into();
         let revert_key = key.clone();
+        // The delete button shows on hover, which a touch screen does not have.
+        let always_shown = app.compact() || crate::widgets::gesture::touch_ui();
         cell = cell.child(
             div()
                 .absolute()
@@ -392,8 +394,9 @@ fn new_cell(
                 })
                 .child(
                     div()
-                        .opacity(0.0)
-                        .group_hover_style(group, |s| s.opacity(1.0))
+                        .when(!always_shown, |d| {
+                            d.opacity(0.0).group_hover_style(group, |s| s.opacity(1.0))
+                        })
                         .child(
                             IconButton::ghost(
                                 SharedString::from(format!("tag-delete-{key}")),
@@ -420,6 +423,9 @@ fn add_footer(
     let open = app.views.tagger.add_open;
     let toggle = div()
         .id("tag-add-toggle")
+        .control(&pal, Role::Button)
+        .aria_label(aulos_core::fl!("tagger-ui-add-field-toggle"))
+        .aria_expanded(open)
         .flex()
         .flex_row()
         .items_center()

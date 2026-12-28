@@ -4,19 +4,30 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     Bounds, Context, DispatchPhase, ElementId, EventEmitter, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, Orientation, ParentElement, Pixels, Render, Rgba, Role,
-    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, relative,
+    MouseButton, MouseDownEvent, Orientation, ParentElement, Pixels, Point, Render, Rgba, Role,
+    SharedString, StatefulInteractiveElement, Styled, TouchPhase, Window, canvas, div, relative,
 };
+use web_time::Instant;
 
 use super::a11y::ControlExt;
+use super::gesture;
 use super::slider::{StepDown, StepUp, ToEnd, ToStart};
 use crate::theme::{ThemeExt, dp};
 
 /// One arrow press, as a fraction of the axis.
 const STEP: f32 = 0.05;
+/// Height of the horizontal rail's hit area, and how far (dp) the touch target reaches above and
+/// below it.
+const HIT_HEIGHT: f32 = 18.0;
+const TOUCH_REACH: f32 = 8.0;
+/// A second tap this soon after the first resets, as a double click does.
+const DOUBLE_TAP: Duration = Duration::from_millis(300);
+/// How far (px) a finger may wander and still count as a tap.
+const TAP_SLOP: f64 = 8.0;
 
 /// What the slider tells its owner.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -36,6 +47,9 @@ pub struct AxisSlider {
     /// a bipolar band).
     origin: f32,
     dragging: bool,
+    /// Where the finger that drags landed, and when the last tap ended.
+    pressed: Point<Pixels>,
+    tapped: Option<Instant>,
     fill: Rgba,
     thumb: Rgba,
     track: Rgba,
@@ -74,6 +88,8 @@ impl AxisSlider {
             value: origin,
             origin,
             dragging: false,
+            pressed: Point::default(),
+            tapped: None,
             fill,
             thumb,
             track,
@@ -120,7 +136,7 @@ impl AxisSlider {
         }
     }
 
-    fn follow(&mut self, position: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+    fn follow(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         let bounds = self.bounds.get();
         let (length, offset) = if self.vertical {
             (bounds.size.height, position.y - bounds.origin.y)
@@ -136,6 +152,35 @@ impl AxisSlider {
         cx.emit(AxisEvent::Moved(value));
         cx.notify();
     }
+
+    /// A finger on the slider drags it like the pointer (a touch pan sends no mouse events).
+    fn touch(&mut self, update: &gesture::TouchDragUpdate, cx: &mut Context<Self>) {
+        match update.phase {
+            TouchPhase::Started => {
+                if self
+                    .tapped
+                    .take()
+                    .is_some_and(|at| at.elapsed() < DOUBLE_TAP)
+                {
+                    cx.emit(AxisEvent::Reset);
+                    return;
+                }
+                self.dragging = true;
+                self.pressed = update.position;
+                self.follow(update.position, cx);
+            }
+            TouchPhase::Moved if self.dragging => self.follow(update.position, cx),
+            TouchPhase::Ended if self.dragging => {
+                self.follow(update.position, cx);
+                self.dragging = false;
+                if (update.position - self.pressed).magnitude() <= TAP_SLOP {
+                    self.tapped = Some(Instant::now());
+                }
+            }
+            TouchPhase::Cancelled => self.dragging = false,
+            _ => {}
+        }
+    }
 }
 
 impl Render for AxisSlider {
@@ -143,7 +188,7 @@ impl Render for AxisSlider {
         let pal = cx.pal();
         let bounds = Rc::clone(&self.bounds);
         let this = cx.entity();
-        let (moved, released) = (this.clone(), this);
+        let (moved, released, touched) = (this.clone(), this.clone(), this);
         let (lo, hi) = (self.origin.min(self.value), self.origin.max(self.value));
 
         let mut rail = div().relative().bg(self.track).rounded(dp(2.0)).child(
@@ -189,7 +234,15 @@ impl Render for AxisSlider {
                 .top(dp(-5.0))
                 .size(dp(14.0))
                 .rounded(dp(7.0));
-            root.w_full().h(dp(18.0)).items_center().px(dp(7.0))
+            root.w_full().h(dp(HIT_HEIGHT)).items_center().px(dp(7.0))
+        };
+        let touch_zone = div().absolute().left_0().w_full();
+        let touch_zone = if self.vertical {
+            touch_zone.top_0().h_full()
+        } else {
+            touch_zone
+                .top(dp(-TOUCH_REACH))
+                .h(dp(HIT_HEIGHT + 2.0 * TOUCH_REACH))
         };
         // "Up" raises a vertical band, whose fraction counts from the top.
         let (up, down) = if self.vertical {
@@ -203,6 +256,10 @@ impl Render for AxisSlider {
             self.value
         };
         root.child(rail.child(filled).child(knob))
+            .child(touch_zone.child(gesture::touch_drag_zone(
+                "axis-touch",
+                move |update, _, cx| touched.update(cx, |this, cx| this.touch(update, cx)),
+            )))
             .control(&pal, Role::Slider)
             .key_context("Control Slider")
             .aria_label(self.label.clone())

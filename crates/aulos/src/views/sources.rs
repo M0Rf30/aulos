@@ -6,14 +6,14 @@ use aulos_core::provider::ProviderType;
 use aulos_core::session::{Session, SourceHealth, SourceInfo, SourceSwitch};
 use gpui::{
     AnyElement, Bounds, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Rgba,
-    StatefulInteractiveElement, Styled, Window, div,
+    Role, StatefulInteractiveElement, Styled, Window, div,
 };
 
 use crate::app::AulosApp;
 use crate::overlay::{Menu, MenuAnchor, MenuItem};
 use crate::route::Route;
 use crate::theme::{Palette, ThemeExt, dp, radius};
-use crate::widgets::{AnchorProbe, EmptyState, Icon, Pill, PillKind, icon, tip};
+use crate::widgets::{AnchorProbe, ControlExt, EmptyState, Icon, Pill, PillKind, icon, tip};
 
 /// The glyph of a source kind: a disk for the local library, a cloud for a Subsonic-like server,
 /// a speaker for MPD (which plays on its own server).
@@ -142,6 +142,8 @@ pub fn chip(app: &AulosApp, cx: &mut Context<AulosApp>) -> Option<AnyElement> {
     let compact = app.compact();
     let body = div()
         .id("source-chip")
+        .control(&pal, Role::Button)
+        .aria_label(tooltip(&active))
         .relative()
         .flex()
         .flex_none()

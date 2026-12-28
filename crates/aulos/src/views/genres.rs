@@ -13,7 +13,7 @@ use gpui::ColorExt as _;
 use gpui::context::AppContextTask as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ListAlignment, ListState,
-    ObjectFit, ParentElement, RenderImage, StatefulInteractiveElement, Styled, StyledImage,
+    ObjectFit, ParentElement, RenderImage, Role, StatefulInteractiveElement, Styled, StyledImage,
     UniformListScrollHandle, Window, div, img, list, px, relative, uniform_list,
 };
 
@@ -22,9 +22,9 @@ use crate::app::{AppEvent, AulosApp, Incoming};
 use crate::route::Route;
 use crate::theme::{dp, font_mono, lerp_color, radius};
 use crate::widgets::{
-    Columns, ContextMenuExt, EmptyState, Icon, Pill, PillKind, TrackAt, avatar, cover_track_row,
-    current_key, diagonal, hero_gradient, icon, more_trigger, picked, row_click, scanning_banner,
-    selection_bar, skeleton, title_count,
+    Columns, ContextMenuExt, ControlExt, EmptyState, Icon, Pill, PillKind, TrackAt, avatar,
+    cover_track_row, current_key, diagonal, hero_gradient, icon, more_trigger, picked, row_click,
+    scanning_banner, selection_bar, skeleton, title_count,
 };
 
 /// How long an in-flight load shows the loading state before the page concludes there is
@@ -425,6 +425,8 @@ fn genre_card(
     let white = gpui::rgb(0xFFFFFF);
     let mut card = div()
         .id(("genre", i))
+        .control(&app.pal, Role::Link)
+        .aria_label(name.to_owned())
         .group("gcard")
         .relative()
         .flex_none()
@@ -529,6 +531,8 @@ fn genre_row(app: &AulosApp, cx: &mut Context<AulosApp>, i: usize, name: &str) -
     let menu_name = name.to_owned();
     div()
         .id(("genre-row", i))
+        .control(&pal, Role::Link)
+        .aria_label(name.to_owned())
         .flex()
         .flex_row()
         .items_center()
@@ -918,6 +922,8 @@ fn top_artists(app: &AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
         row = row.child(
             div()
                 .id(("top-artist", i))
+                .control(&pal, Role::Link)
+                .aria_label(artist.clone())
                 .flex()
                 .flex_row()
                 .items_center()

@@ -248,7 +248,7 @@ pub fn album_card(
 
 /// What a screen reader says for an album card: "Album, Artist".
 pub fn card_label(album: &Album) -> String {
-    let name = album_title(&album.name);
+    let name = album_title(&album.title());
     if album.artist.is_empty() {
         name
     } else {
@@ -517,6 +517,9 @@ fn open_genre_picker(
                       cx: &mut Context<AulosApp>| {
             div()
                 .id(id)
+                .control(&pal, Role::Button)
+                .aria_label(label.clone())
+                .aria_selected(on)
                 .flex()
                 .flex_row()
                 .items_center()
@@ -604,6 +607,8 @@ fn search_banner(
     let link = |id: &'static str, text: String, route: Route, cx: &mut Context<AulosApp>| {
         div()
             .id(id)
+            .control(&pal, Role::Link)
+            .aria_label(text.clone())
             .cursor_pointer()
             .text_size(dp(13.0))
             .text_color(pal.text_1)
@@ -1270,6 +1275,8 @@ fn hero(
     let artist_go = album.artist.clone();
     let artist = div()
         .id("album-hero-artist")
+        .control(&pal, Role::Link)
+        .aria_label(artist_text.clone())
         .max_w_full()
         .truncate()
         .text_size(dp(if compact { 14.0 } else { 15.0 }))

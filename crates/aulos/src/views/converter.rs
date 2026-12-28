@@ -29,8 +29,8 @@ use aulos_core::convert::{
 use aulos_core::session::ConvertState;
 use gpui::{
     AnyElement, App, ClickEvent, ColorExt as _, Context, Div, Entity, ExternalPaths, FontWeight,
-    InteractiveElement, IntoElement, ParentElement, Rgba, StatefulInteractiveElement, Styled, Task,
-    UniformListScrollHandle, Window, div, prelude::FluentBuilder as _,
+    InteractiveElement, IntoElement, ParentElement, Rgba, Role, StatefulInteractiveElement, Styled,
+    Task, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _,
 };
 
 use super::PageKey;
@@ -41,8 +41,8 @@ use crate::overlay::{Menu, MenuAnchor, MenuItem};
 use crate::route::Route;
 use crate::theme::{Palette, dp, font_mono, lerp_color, radius};
 use crate::widgets::{
-    AnchorProbe, ContextMenuExt, EmptyState, Icon, IconButton, InputField, Pill, PillKind, Seg,
-    Segmented, TextField, Toggle, icon, page_title, progress_bar, tag_badge,
+    AnchorProbe, ContextMenuExt, ControlExt as _, EmptyState, Icon, IconButton, InputField, Pill,
+    PillKind, Seg, Segmented, TextField, Toggle, icon, page_title, progress_bar, tag_badge,
 };
 
 /// Height of one job row (10 dp padding, two text lines, 1 dp border) and the gap under it.
@@ -224,6 +224,47 @@ pub fn enqueue_tracks(
     app.navigate(Route::Converter, cx);
 }
 
+/// Queues the audio files at and under `paths`. The walk reads folders and CUE sheets, so it
+/// runs off the UI thread.
+fn enqueue_paths(paths: Vec<PathBuf>, cx: &mut Context<AulosApp>) {
+    let walk = cx.background_executor().spawn(async move {
+        convert::source::collect_sources(
+            paths
+                .into_iter()
+                .filter(|p| p.is_file() || p.is_dir())
+                .collect(),
+        )
+    });
+    cx.spawn(async move |this, cx| {
+        let files = walk.await;
+        this.update(cx, |app, cx| {
+            if !files.is_empty() {
+                let probes = app.session.convert.enqueue(files);
+                app.run(probes, cx);
+            }
+        })
+        .ok();
+    })
+    .detach();
+}
+
+/// Saves what the pattern and ffmpeg fields hold. A click on a button leaves the keyboard focus
+/// in a field, so its commit on blur has not run when the button acts.
+fn commit_drafts(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
+    if app.views.converter.pattern_focused {
+        let draft = pattern_field(app, cx).text(cx);
+        if draft != app.session.config.config.convert_name_pattern {
+            apply(app, Intent::Pattern(draft), cx);
+        }
+    }
+    if app.views.converter.ffmpeg_focused {
+        let draft = ffmpeg_field(app, cx).text(cx);
+        if draft.trim() != ffmpeg_path_text(&app.session.config.config) {
+            apply(app, Intent::FfmpegPath(draft), cx);
+        }
+    }
+}
+
 fn pattern_field(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> InputField {
     if let Some(field) = &app.views.converter.pattern {
         return field.clone();
@@ -311,14 +352,14 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
     // The ffmpeg path field works the same way.
     let ffmpeg = ffmpeg_field(app, cx);
     let focused = ffmpeg.is_focused(window, cx);
-    let saved = ffmpeg_path_text(&app.session.config.config);
     if app.views.converter.ffmpeg_focused && !focused {
         let draft = ffmpeg.text(cx);
-        if draft.trim() != saved {
+        if draft.trim() != ffmpeg_path_text(&app.session.config.config) {
             apply(app, Intent::FfmpegPath(draft), cx);
         }
     }
     app.views.converter.ffmpeg_focused = focused;
+    let saved = ffmpeg_path_text(&app.session.config.config);
     if !focused && ffmpeg.text(cx) != saved {
         ffmpeg.set_text(&saved, cx);
     }
@@ -346,19 +387,8 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
         .px(dp(pad))
         .pt(dp(4.0))
         .pb(dp(16.0))
-        .on_drop(cx.listener(|app, paths: &ExternalPaths, _, cx| {
-            let files = convert::source::collect_sources(
-                paths
-                    .paths()
-                    .iter()
-                    .filter(|p| p.is_file() || p.is_dir())
-                    .cloned()
-                    .collect(),
-            );
-            if !files.is_empty() {
-                let probes = app.session.convert.enqueue(files);
-                app.run(probes, cx);
-            }
+        .on_drop(cx.listener(|_, paths: &ExternalPaths, _, cx| {
+            enqueue_paths(paths.paths().to_vec(), cx);
         }))
         .child(header(&env, config, app.compact()));
 
@@ -514,6 +544,8 @@ fn banner(
         bar = bar.child(
             div()
                 .id("converter-banner-action")
+                .control(&pal, Role::Button)
+                .aria_label(label.clone())
                 .flex_none()
                 .text_size(dp(13.0))
                 .text_color(pal.text_1)
@@ -1170,23 +1202,29 @@ fn queue(app: &AulosApp, env: &Env) -> Div {
         ));
     }
 
-    let config = app.session.config.config.clone();
     let detail = app.views.converter.detail;
-    let rows: Rc<Vec<RowModel>> = Rc::new(
-        jobs.iter()
-            .map(|job| row_model(&pal, &config, job, detail == Some(job.id)))
-            .collect(),
-    );
     let panel = detail
         .and_then(|id| jobs.iter().find(|j| j.id == id))
         .map(|job| detail_panel(env, job));
     let env_start = env;
     let env = env.clone();
+    // Only the rows in view are formatted: the page repaints ten times a second while the
+    // queue runs.
     let list = crate::widgets::uniform_rows(
         "converter-queue",
-        rows.len(),
+        jobs.len(),
         &app.views.converter.scroll,
-        move |range, _, _| range.map(|i| job_row(&env, &rows[i])).collect::<Vec<_>>(),
+        move |range, _, cx| {
+            let app = env.app.read(cx);
+            let config = &app.session.config.config;
+            range
+                .filter_map(|i| app.session.convert.jobs.get(i))
+                .map(|job| {
+                    let row = row_model(&env.pal, config, job, detail == Some(job.id));
+                    job_row(&env, &row)
+                })
+                .collect::<Vec<_>>()
+        },
     );
     // A phone shows the Output pane, and its Convert button, apart from the queue.
     let start = (app.compact() && counts.queued > 0).then(|| {
@@ -1743,6 +1781,7 @@ fn dropdown(
     let app = env.app.clone();
     let opacity = if enabled { 1.0 } else { 0.38 };
     let has_menu = enabled && !choices.is_empty();
+    let name = value.clone();
     let field = div()
         .id(id)
         .relative()
@@ -1767,6 +1806,8 @@ fn dropdown(
         return field;
     }
     field
+        .control(&pal, Role::ComboBox)
+        .aria_label(name)
         .cursor_pointer()
         .hover_style(move |s| s.border_color(pal.stroke_strong))
         .on_click(move |_, window, cx| {
@@ -1879,6 +1920,9 @@ fn format_section(env: &Env, current: OutputFormat) -> Div {
         let selected = *format == current;
         let cell = div()
             .id(("converter-format", i))
+            .control(&pal, Role::RadioButton)
+            .aria_label(*label)
+            .aria_selected(selected)
             .flex_1()
             .min_w_0()
             .flex()
@@ -2580,11 +2624,7 @@ fn apply(app: &mut AulosApp, intent: Intent, cx: &mut Context<AulosApp>) {
             app.pick_folder(
                 aulos_core::fl!("converter-pick-source-folder-title"),
                 cx,
-                |app, dir, cx| {
-                    let files = convert::source::collect_sources(vec![dir]);
-                    let probes = app.session.convert.enqueue(files);
-                    app.run(probes, cx);
-                },
+                |_, dir, cx| enqueue_paths(vec![dir], cx),
             );
         }
         #[cfg(target_arch = "wasm32")]
@@ -2634,6 +2674,7 @@ fn apply(app: &mut AulosApp, intent: Intent, cx: &mut Context<AulosApp>) {
         }),
         Intent::VorbisQuality(q) => set_config(app, cx, |c| c.lossy_options.vorbis_quality = q),
         Intent::Start => {
+            commit_drafts(app, cx);
             let effect = app.session.convert.start_queue(&app.session.config.config);
             app.run(effect, cx);
         }
@@ -2659,6 +2700,7 @@ fn apply(app: &mut AulosApp, intent: Intent, cx: &mut Context<AulosApp>) {
         }
         Intent::Preset(pick) => apply_preset(app, pick, cx),
         Intent::SavePreset => {
+            commit_drafts(app, cx);
             let name = preset_field(app, cx).text(cx);
             let preset = ConvertPreset::capture(name, &app.session.config.config);
             let saved_as = preset.name.trim().to_owned();
@@ -2723,12 +2765,19 @@ fn apply(app: &mut AulosApp, intent: Intent, cx: &mut Context<AulosApp>) {
                 cx,
                 |app, files, cx| {
                     if let Some(path) = files.into_iter().next() {
-                        apply(app, Intent::FfmpegPath(path.display().to_string()), cx);
+                        // The focus may still be in the field: left with its old text, it
+                        // would save that over the pick when it loses the focus.
+                        let text = path.display().to_string();
+                        ffmpeg_field(app, cx).set_text(&text, cx);
+                        apply(app, Intent::FfmpegPath(text), cx);
                     }
                 },
             );
         }
-        Intent::RecheckFfmpeg => probe_ffmpeg(app, true, cx),
+        Intent::RecheckFfmpeg => {
+            commit_drafts(app, cx);
+            probe_ffmpeg(app, true, cx);
+        }
         Intent::Advanced => {
             app.views.converter.advanced = !app.views.converter.advanced;
             cx.notify();

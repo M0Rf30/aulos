@@ -4,6 +4,8 @@
 //! settings or the files change) and an apply button.
 
 use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
 use aulos_core::tagger::batch::{
@@ -552,10 +554,14 @@ fn refresh(app: &mut AulosApp, tab: Center) {
             format!("{:?}|{texts:?}", tools.batch)
         }
     };
+    // The files' order is part of the key: numbering and renaming follow the table's sort,
+    // which the editor's revision does not see.
+    let mut order = DefaultHasher::new();
+    ids.hash(&mut order);
     let key = format!(
         "{tab:?}|{}|{}|{settings}",
         app.session.tagger.revision(),
-        ids.len()
+        order.finish()
     );
     if tools.cache.as_ref().is_some_and(|c| c.key == key) {
         return;

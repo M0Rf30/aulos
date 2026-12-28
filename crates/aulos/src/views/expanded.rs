@@ -674,6 +674,8 @@ pub fn render(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp
         state.lyric_cur = None;
         state.online_asked = false;
         state.scroll_target = None;
+        // The new track's lyrics start at the top, not where the old ones were left.
+        state.lyrics_scroll.set_offset(point(px(0.0), px(0.0)));
         if app.session.playback.lyrics.is_none() {
             let effect = app.session.load_lyrics();
             app.run(effect, cx);

@@ -171,11 +171,13 @@ fn service_card(
         .items_center()
         .gap(dp(8.0));
     if connected {
-        controls = controls.child(Toggle::new(("svc-enabled", n), enabled).on_change(env.act(
-            move |app, on, _, cx| {
-                scrobble_update(app, ScrobbleMessage::SetEnabled(service, on), cx)
-            },
-        )));
+        controls = controls.child(
+            Toggle::new(("svc-enabled", n), enabled)
+                .label(service.display_name())
+                .on_change(env.act(move |app, on, _, cx| {
+                    scrobble_update(app, ScrobbleMessage::SetEnabled(service, on), cx)
+                })),
+        );
         controls = controls.child(if importing {
             Pill::new(
                 ("svc-import-cancel", n),

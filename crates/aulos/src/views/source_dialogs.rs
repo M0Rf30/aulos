@@ -108,6 +108,12 @@ pub fn on_connect_failed(
     if !mine {
         clear(app);
     }
+    if blocked {
+        // Another dialog is waiting for an answer: do not replace it.
+        let heading = aulos_core::fl!("overlays-connect-title", provider = provider.to_owned());
+        app.toast_error(format!("{heading}: {reason}"), cx);
+        return;
+    }
     let state = &mut app.views.overlays.sources;
 
     if let Some(index) = subsonic.filter(|_| unauthorized) {
@@ -144,13 +150,6 @@ pub fn on_connect_failed(
             cx.notify();
         }
         _ => {
-            if blocked {
-                // Another dialog is waiting for an answer: do not replace it.
-                let heading =
-                    aulos_core::fl!("overlays-connect-title", provider = provider.to_owned());
-                app.toast_error(format!("{heading}: {reason}"), cx);
-                return;
-            }
             state.auth = None;
             state.connect = Some(ConnectFailure {
                 provider: provider.to_owned(),

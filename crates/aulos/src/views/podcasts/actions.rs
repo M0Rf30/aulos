@@ -15,6 +15,9 @@ pub(super) fn select(app: &mut AulosApp, id: i64, cx: &mut Context<AulosApp>) {
     app.views.podcasts.tab = TAB_SUBSCRIPTIONS;
     reset_show_ui(app, cx);
     app.views.podcasts.selected_at = Some(Instant::now());
+    // The list's offset belongs to the show opened before.
+    let episodes = &app.views.podcasts.episodes_scroll;
+    episodes.scroll_to_item(0, ScrollStrategy::Top);
     let effect = app.session.podcasts.select(id);
     app.run(effect, cx);
 }
@@ -57,6 +60,8 @@ pub(super) fn submit_search(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
         return;
     }
     app.views.podcasts.searched = true;
+    let results = &app.views.podcasts.results_scroll;
+    results.scroll_to_item(0, ScrollStrategy::Top);
     let effect = app.session.podcasts.search(query);
     app.run(effect, cx);
 }

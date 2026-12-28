@@ -9,7 +9,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use aulos_core::library::album_sort::AlbumSort;
-use aulos_core::library::history::{AlbumRef, DecadeCount, HomeData};
+use aulos_core::library::history::{AlbumRef, DecadeCount, HomeData, ResumePoint};
 use aulos_core::library::home::artist_tracks;
 use aulos_core::library::home_state::{Greeting, decade_label};
 use aulos_core::library::{CoverArt, Track};
@@ -152,7 +152,8 @@ fn home_page(
     asks: &mut Vec<(String, bool)>,
 ) -> AnyElement {
     let mut page = div().flex().flex_col().gap(dp(SECTION_GAP));
-    page = page.child(greeting(app, library_albums));
+    let resume = data.and_then(|d| d.resume.as_ref());
+    page = page.child(greeting(app, library_albums, resume));
     let Some(data) = data else {
         return page_scroll(app, page.child(loading_shelves(app, cx)));
     };
@@ -282,16 +283,10 @@ fn home_page(
     page_scroll(app, page)
 }
 
-fn greeting(app: &AulosApp, library_albums: usize) -> AnyElement {
+fn greeting(app: &AulosApp, library_albums: usize, resume: Option<&ResumePoint>) -> AnyElement {
     let pal = app.pal;
     let text = Greeting::for_hour(chrono::Local::now().hour())
         .text_for(&app.session.config.config.user_name);
-    let resume = app
-        .session
-        .home
-        .data
-        .as_ref()
-        .and_then(|data| data.resume.as_ref());
     let regular = |s: String| div().flex_none().text_color(pal.text_2).child(s);
     let strong = |s: String| {
         div()
@@ -605,6 +600,8 @@ fn link(
     let pal = app.pal;
     div()
         .id(id)
+        .control(&pal, gpui::Role::Link)
+        .aria_label(text.clone())
         .flex_none()
         .cursor_pointer()
         .text_size(dp(13.0))
@@ -697,17 +694,22 @@ fn shelf(
                 .child(
                     IconButton::new("home-left", Icon::CaretLeft, pal.text_2, pal.hover)
                         .size(26.0, 14.0)
+                        .tip(aulos_core::fl!("previous"))
                         .on_click(scroll(-1.0, handle.clone())),
                 )
                 .child(
                     IconButton::new("home-right", Icon::CaretRight, pal.text_2, pal.hover)
                         .size(26.0, 14.0)
+                        .tip(aulos_core::fl!("next"))
                         .on_click(scroll(1.0, handle.clone())),
                 )
         }));
     let id: SharedString = format!("shelf-{}", head.id).into();
+    // Every shelf has the same "See all" and arrow ids: scope them to the shelf.
+    let scope: SharedString = format!("shelf-box-{}", head.id).into();
     let wheel_scrolls = app.session.config.config.wheel_scrolls_home_rows;
     div()
+        .id(scope)
         .flex()
         .flex_col()
         .gap(dp(8.0))
@@ -1063,6 +1065,8 @@ fn favourites_list(
         grid = grid.child(
             div()
                 .id(eid("favourite", 0, i))
+                .control(&pal, gpui::Role::Button)
+                .aria_label(track.title.clone())
                 .flex()
                 .flex_row()
                 .items_center()
@@ -1148,6 +1152,8 @@ fn decade_tiles(
             line = line.child(
                 div()
                     .id(eid("decade", r, c))
+                    .control(&pal, gpui::Role::Button)
+                    .aria_label(label.clone())
                     .relative()
                     .flex_none()
                     .w(dp(tile_w))

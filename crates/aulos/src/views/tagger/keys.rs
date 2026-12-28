@@ -4,7 +4,8 @@
 //! The page root carries the key context `TaggerPage` and a focus handle (pages are otherwise
 //! not on the focus path), so these bindings work whether a field or nothing is focused. The
 //! ones that would steal editing keys (undo, select all, Tab) are off while a text field
-//! is focused: the field's own undo and selection apply there.
+//! is focused: the field's own undo and selection apply there. Tab also leaves a focused button
+//! to the app's own focus order.
 
 use aulos_core::tagger::TaggerMessage;
 use gpui::{App, Context, Div, InteractiveElement, KeyBinding, Stateful, Window, actions};
@@ -41,8 +42,12 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("secondary-shift-z", TaggerRedo, typing),
         KeyBinding::new("secondary-y", TaggerRedo, typing),
         KeyBinding::new("secondary-a", TaggerSelectAll, typing),
-        KeyBinding::new("tab", TaggerNextField, typing),
-        KeyBinding::new("shift-tab", TaggerPrevField, page),
+        KeyBinding::new(
+            "tab",
+            TaggerNextField,
+            Some("TaggerPage && !EditableText && !Control"),
+        ),
+        KeyBinding::new("shift-tab", TaggerPrevField, Some("TaggerPage && !Control")),
     ]);
 }
 
@@ -105,7 +110,8 @@ fn focused_row(app: &AulosApp, window: &Window, cx: &App) -> Option<String> {
 }
 
 /// Focuses the field row `delta` rows from the focused one (the first or last when none is).
-/// Past either end it wraps when `wrap`, else the focus leaves the fields.
+/// Past either end it wraps when `wrap`, else the focus leaves the fields. With no field to go
+/// to, the key is left to whoever else takes it.
 pub(super) fn move_field(
     app: &mut AulosApp,
     window: &mut Window,
@@ -115,6 +121,7 @@ pub(super) fn move_field(
 ) {
     let st = &app.session.tagger;
     if !st.selection_editable() {
+        cx.propagate();
         return;
     }
     let keys: Vec<&str> = st
@@ -124,6 +131,7 @@ pub(super) fn move_field(
         .map(|r| r.key.as_str())
         .collect();
     if keys.is_empty() {
+        cx.propagate();
         return;
     }
     let last = keys.len() as isize - 1;

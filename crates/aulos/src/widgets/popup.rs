@@ -5,9 +5,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Bounds, Context, Edges, Entity, FontWeight, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Pixels, Point, Role, ScrollHandle, StatefulInteractiveElement,
-    Styled, Window, anchored, canvas, deferred, div, point, px, relative,
+    Anchor, AnyElement, Bounds, Context, Edges, Entity, FontWeight, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, Pixels, Point, Role, ScrollHandle,
+    StatefulInteractiveElement, Styled, Window, anchored, canvas, deferred, div, point, px,
+    relative,
 };
 
 use super::gesture;
@@ -25,7 +26,7 @@ const SUB_WIDTH: f32 = 200.0;
 /// Widest panel; longer entries are cut.
 const MAX_PANEL_W: f32 = 340.0;
 const SUB_GAP: f32 = 6.0;
-/// Tallest a submenu-free menu grows before it scrolls.
+/// Tallest a submenu, or a menu without one, grows before it scrolls.
 const MAX_PANEL_H: f32 = 340.0;
 
 /// Measures where an element ended up: draw [`AnchorProbe::element`] as a child of the trigger
@@ -150,8 +151,12 @@ pub fn render(
         })
         .map(|entries| panel_width(entries, SUB_WIDTH))
         .fold(SUB_WIDTH, f32::max);
-    let flip_sub = position.x + (dp(width + sub_width + SUB_GAP)).to_pixels(rem)
-        > window.viewport_size().width;
+    let submenu = Submenu {
+        flip: position.x + (dp(width + sub_width + SUB_GAP)).to_pixels(rem)
+            > window.viewport_size().width,
+        margin,
+        scroll: open.sub_scroll.clone(),
+    };
     let panel = panel(
         &open.menu.entries,
         width,
@@ -162,7 +167,7 @@ pub fn render(
             sub_row: open.sub_cursor,
         },
         Some(&open.scroll),
-        flip_sub,
+        &submenu,
         cx,
     );
     Some(
@@ -185,14 +190,7 @@ pub fn render(
                     anchored()
                         .position(position)
                         .snap_to_window_with_margin(margin)
-                        .child(
-                            div()
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                                .font_family(font())
-                                .text_color(pal.text)
-                                .child(panel),
-                        ),
+                        .child(div().font_family(font()).text_color(pal.text).child(panel)),
                 ),
         )
         .priority(10)
@@ -207,6 +205,14 @@ struct Cursors {
     row: Option<usize>,
     sub: Option<usize>,
     sub_row: Option<usize>,
+}
+
+/// How a submenu is put beside its row: on which side, how far from the window's edges, and
+/// the scroll position of a long one.
+struct Submenu {
+    flip: bool,
+    margin: Edges<Pixels>,
+    scroll: ScrollHandle,
 }
 
 /// The width in dp a panel needs for its longest entry (estimated from its text), at least
@@ -243,7 +249,7 @@ fn panel(
     path: &[usize],
     cursors: Cursors,
     scroll: Option<&ScrollHandle>,
-    flip: bool,
+    submenu: &Submenu,
     cx: &mut Context<AulosApp>,
 ) -> AnyElement {
     let pal = cx.pal();
@@ -260,7 +266,12 @@ fn panel(
         .bg(pal.surface_3)
         .border_1()
         .border_color(pal.stroke_strong)
-        .shadow_lg();
+        .shadow_lg()
+        .flex_none()
+        // A press on a panel is not one outside the menu. Each panel says so itself: a submenu
+        // lies outside the bounds of the panel it hangs from.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
     let mut top = PAD;
     for (ix, entry) in entries.iter().enumerate() {
         let height = entry_height(entry);
@@ -278,14 +289,25 @@ fn panel(
                         sub_row: None,
                     };
                     let width = panel_width(entries, SUB_WIDTH);
-                    let child = panel(entries, width, &row_path, inner, None, flip, cx);
+                    let child = panel(
+                        entries,
+                        width,
+                        &row_path,
+                        inner,
+                        Some(&submenu.scroll),
+                        submenu,
+                        cx,
+                    );
                     let mut holder = div().absolute().top(dp(top - PAD - 1.0));
-                    holder = if flip {
-                        holder.right(relative(1.0)).mr(dp(SUB_GAP))
+                    // Near the bottom of the window the submenu moves up to stay inside.
+                    let mut fit = anchored().snap_to_window_with_margin(submenu.margin);
+                    if submenu.flip {
+                        holder = holder.right(relative(1.0)).mr(dp(SUB_GAP));
+                        fit = fit.anchor(Anchor::TopRight);
                     } else {
-                        holder.left(relative(1.0)).ml(dp(SUB_GAP))
-                    };
-                    column = column.child(holder.child(child));
+                        holder = holder.left(relative(1.0)).ml(dp(SUB_GAP));
+                    }
+                    column = column.child(holder.child(fit.child(child)));
                 }
             }
             MenuEntry::Separator => {
@@ -311,7 +333,7 @@ fn panel(
     let plain = entries
         .iter()
         .all(|e| !matches!(e, MenuEntry::Item(i) if i.has_submenu()));
-    if path.is_empty() && plain && top > MAX_PANEL_H {
+    if plain && top > MAX_PANEL_H {
         let column = column.max_h(dp(MAX_PANEL_H)).overflow_y_scroll();
         return match scroll {
             Some(handle) => column.track_scroll(handle),

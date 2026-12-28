@@ -13,7 +13,7 @@ use aulos_core::session::QueuePlacement;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    ScrollStrategy, StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div,
+    Role, ScrollStrategy, StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div,
     relative, uniform_list,
 };
 
@@ -21,8 +21,9 @@ use super::PageKey;
 use crate::app::AulosApp;
 use crate::theme::{FiguresExt, dp, font_mono, radius};
 use crate::widgets::{
-    Columns, EmptyState, HEADER_HEIGHT, Icon, Phone, Pill, PillKind, TrackAt, TrackHeader,
-    current_key, icon, picked, row_click, row_height, selection_bar, skeleton, track_row,
+    Columns, ControlExt, EmptyState, HEADER_HEIGHT, Icon, Phone, Pill, PillKind, TrackAt,
+    TrackHeader, current_key, icon, picked, row_click, row_height, selection_bar, skeleton,
+    track_row,
 };
 
 const TREE_ROW_H: f32 = 28.0;
@@ -344,10 +345,13 @@ fn breadcrumbs(
         let open = dir.clone();
         let mut c = crumb(app, ("crumb", i), label.clone(), glyph, i == last);
         if i != last {
-            c = c.on_click(cx.listener(move |app, _, _, cx| {
-                open_dir(app, open.clone());
-                cx.notify();
-            }));
+            c = c
+                .control(&app.pal, Role::Link)
+                .aria_label(label.clone())
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    open_dir(app, open.clone());
+                    cx.notify();
+                }));
         }
         row = row.child(c);
     }
@@ -421,6 +425,9 @@ fn tree_row(
             .child(icon(glyph, 11.0, false, pal.text_4));
         if row.depth > 0 {
             c = c
+                .control(&pal, Role::Button)
+                .aria_label(dir_label(&row.dir))
+                .aria_expanded(row.open)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |app, _, _, cx| {
                     let s = &mut app.views.folders;
@@ -444,6 +451,9 @@ fn tree_row(
     };
     div()
         .id(("tree-row", i))
+        .control(&pal, Role::TreeItem)
+        .aria_label(dir_label(&row.dir))
+        .aria_selected(selected)
         .flex()
         .flex_row()
         .items_center()
@@ -582,6 +592,8 @@ fn dir_row(
     let open = dir.to_path_buf();
     div()
         .id(("folder-dir", i))
+        .control(&pal, Role::Button)
+        .aria_label(dir_label(dir))
         .flex()
         .flex_row()
         .items_center()
@@ -702,6 +714,8 @@ fn open_dir(app: &mut AulosApp, dir: PathBuf) {
     }
     s.expand_version += 1;
     s.folder.open(dir);
+    // The list's offset belongs to the folder just left.
+    s.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
 }
 
 /// Whether a folder below the one browsing starts in is open.

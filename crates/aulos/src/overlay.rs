@@ -216,6 +216,8 @@ pub struct OpenMenu {
     pub sub_cursor: Option<usize>,
     /// Scrolls a long plain list to the cursor.
     pub scroll: ScrollHandle,
+    /// The same for a long submenu.
+    pub sub_scroll: ScrollHandle,
 }
 
 /// The enabled row next to `from` in `entries` (wrapping round), or the first (`forward`) or
@@ -260,6 +262,9 @@ impl OpenMenu {
                     let sub = self.sub.and_then(|row| self.sub_entries(row));
                     self.sub_cursor =
                         sub.and_then(|entries| step_item(entries, self.sub_cursor, forward));
+                    if let Some(row) = self.sub_cursor {
+                        self.sub_scroll.scroll_to_item(row);
+                    }
                 } else {
                     self.cursor = step_item(&self.menu.entries, self.cursor, forward);
                     if self.sub != self.cursor {
@@ -293,6 +298,9 @@ impl OpenMenu {
             return false;
         };
         self.sub_cursor = step_item(entries, None, true);
+        if let Some(first) = self.sub_cursor {
+            self.sub_scroll.scroll_to_item(first);
+        }
         self.sub = Some(row);
         true
     }
@@ -409,6 +417,7 @@ impl AulosApp {
             cursor: None,
             sub_cursor: None,
             scroll: ScrollHandle::new(),
+            sub_scroll: ScrollHandle::new(),
         });
         cx.notify();
     }
@@ -747,6 +756,7 @@ mod tests {
             cursor: None,
             sub_cursor: None,
             scroll: ScrollHandle::new(),
+            sub_scroll: ScrollHandle::new(),
         }
     }
 

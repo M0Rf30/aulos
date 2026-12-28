@@ -109,9 +109,10 @@ pub(super) fn submit_create(app: &mut AulosApp, _window: &mut Window, cx: &mut C
         }
         cx.notify();
     } else {
+        let known = named(app, false, &name);
         let effect = app.session.create_playlist(name.clone());
         app.run(effect, cx);
-        app.views.playlists.select_new = Some((false, name, Instant::now()));
+        app.views.playlists.select_new = Some((false, name, known, Instant::now()));
     }
 }
 

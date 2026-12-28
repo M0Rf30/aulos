@@ -9,15 +9,17 @@ use aulos_core::player::response::Response;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Bounds, ColorExt as _, Context, Div, FontWeight, Image, ImageFormat, InteractiveElement,
-    IntoElement, PaintQuad, ParentElement, PathBuilder, Rgba, StatefulInteractiveElement, Styled,
-    canvas, div, img, point, px, size,
+    IntoElement, PaintQuad, ParentElement, PathBuilder, Rgba, Role, StatefulInteractiveElement,
+    Styled, canvas, div, img, point, px, size,
 };
 
 use super::controls::{Env, heading, note, section, seg_row, select_row, slider_row, toggle_row};
 use crate::app::AulosApp;
 use crate::overlay::{Menu, MenuAnchor, MenuItem};
 use crate::theme::{dp, font_mono, radius};
-use crate::widgets::{AnchorProbe, Icon, InputField, Pill, PillKind, TextField, icon};
+use crate::widgets::{
+    AnchorProbe, ControlExt as _, Icon, InputField, Pill, PillKind, TextField, icon,
+};
 
 /// Most genre suggestions listed by the party-mode "+ Genre" menu.
 const MAX_GENRE_SUGGESTIONS: usize = 60;
@@ -243,6 +245,8 @@ fn party_genres(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Di
         chips = chips.child(
             div()
                 .id(("party-genre", i))
+                .control(&pal, Role::Button)
+                .aria_label(format!("{}: {genre}", aulos_core::fl!("remove")))
                 .flex()
                 .flex_row()
                 .items_center()
@@ -269,6 +273,8 @@ fn party_genres(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -> Di
     let probe_for_click = probe.clone();
     let add = div()
         .id("party-genre-add")
+        .control(&pal, Role::Button)
+        .aria_label(aulos_core::fl!("genre-label"))
         .relative()
         .flex()
         .flex_row()
@@ -1036,6 +1042,8 @@ fn headphone_picker(app: &mut AulosApp, env: &Env, cx: &mut Context<AulosApp>) -
     sec.child(
         div()
             .id("headphones-opra")
+            .control(&pal, Role::Link)
+            .aria_label(aulos_core::fl!("settings-headphones-opra"))
             .flex()
             .flex_row()
             .items_center()

@@ -9,7 +9,7 @@ use aulos_core::tagger::{
 use gpui::ColorExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Role,
     SharedString, StatefulInteractiveElement, Styled, Window, div,
 };
 
@@ -17,7 +17,9 @@ use super::ui::{FieldDropdown, TagInput, busy_line, caps, card, hint, mono_text,
 use super::{act, input, send};
 use crate::app::AulosApp;
 use crate::theme::{dp, font_mono, radius};
-use crate::widgets::{Icon, IconButton, Pill, PillKind, Seg, Segmented, cover, icon};
+use crate::widgets::{
+    ControlExt as _, Icon, IconButton, Pill, PillKind, Seg, Segmented, cover, icon,
+};
 
 const CANDIDATE_H: f32 = 44.0;
 const CANDIDATE_STEP: f32 = CANDIDATE_H + 4.0;
@@ -544,6 +546,9 @@ fn candidates_body(
                 list = list.child(
                     div()
                         .id(("tag-candidate", ix))
+                        .control(&pal, Role::Button)
+                        .aria_label(title.clone())
+                        .aria_selected(chosen)
                         .flex()
                         .flex_row()
                         .items_center()
