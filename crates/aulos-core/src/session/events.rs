@@ -915,7 +915,10 @@ mod tests {
     #[test]
     fn domain_events_convert_into_their_variant() {
         assert!(matches!(
-            SessionEvent::from(LibraryEvent::GenresLoaded(Vec::new())),
+            SessionEvent::from(LibraryEvent::GenresLoaded {
+                provider_id: String::new(),
+                genres: Vec::new(),
+            }),
             SessionEvent::Library(_)
         ));
         assert!(matches!(
@@ -931,8 +934,13 @@ mod tests {
     #[test]
     fn library_events_route_to_the_library_workflow() {
         let mut session = test_session();
+        let provider_id = session.providers.registry.active_id().to_owned();
         let update = session.apply_session_event(
-            LibraryEvent::GenresLoaded(vec!["Rock".into(), "Jazz".into()]).into(),
+            LibraryEvent::GenresLoaded {
+                provider_id,
+                genres: vec!["Rock".into(), "Jazz".into()],
+            }
+            .into(),
         );
         // Loading sorts the genres.
         assert_eq!(session.library.genres, ["Jazz", "Rock"]);

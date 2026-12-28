@@ -120,12 +120,13 @@ pub enum LibraryEvent {
     },
     /// The play-count ranking of an artist's tracks (see
     /// [`Session::load_artist_top`]).
-    TopTracksLoaded {
-        artist: String,
-        tracks: Vec<Track>,
+    TopTracksLoaded { artist: String, tracks: Vec<Track> },
+    GenresLoaded {
+        provider_id: String,
+        genres: Vec<String>,
     },
-    GenresLoaded(Vec<String>),
     GenreTracksLoaded {
+        provider_id: String,
         idx: usize,
         tracks: Vec<Track>,
     },
@@ -765,6 +766,7 @@ impl Session {
                 // Full-size bytes are loaded lazily; drop any stale ones.
                 self.cover_bytes.clear();
                 self.refresh_search();
+                self.refresh_queue_from_library();
                 LibraryApplied::Loaded { covers }
             }
             LibraryEvent::CoversResolved {
@@ -926,7 +928,14 @@ impl Session {
                 self.library.artist_top = Some(ArtistTop { artist, tracks });
                 LibraryApplied::Done
             }
-            LibraryEvent::GenresLoaded(genres) => {
+            LibraryEvent::GenresLoaded {
+                provider_id,
+                genres,
+            } => {
+                // The source may have been switched since the request.
+                if provider_id != self.providers.registry.active_id() {
+                    return LibraryApplied::Stale;
+                }
                 self.library.genres = genres;
                 self.library.sort_browse(&self.config.config);
                 self.refresh_search();
@@ -938,7 +947,14 @@ impl Session {
                 }
                 LibraryApplied::Done
             }
-            LibraryEvent::GenreTracksLoaded { idx, tracks } => {
+            LibraryEvent::GenreTracksLoaded {
+                provider_id,
+                idx,
+                tracks,
+            } => {
+                if provider_id != self.providers.registry.active_id() {
+                    return LibraryApplied::Stale;
+                }
                 if self.library.selected_genre == Some(idx) {
                     self.library.genre_tracks = tracks;
                 }
@@ -984,12 +1000,16 @@ impl Session {
         let Some(provider) = self.providers.registry.active_shared() else {
             return Effect::none();
         };
+        let provider_id = provider.id().to_string();
         Effect::future(async move {
             let genres = provider.list_genres().await.unwrap_or_else(|e| {
                 tracing::debug!("list_genres: {e}");
                 Vec::new()
             });
-            LibraryEvent::GenresLoaded(genres)
+            LibraryEvent::GenresLoaded {
+                provider_id,
+                genres,
+            }
         })
     }
 
@@ -1005,12 +1025,17 @@ impl Session {
             self.library.genre_tracks = self.library.tracks_in_genre(&genre);
             return Effect::none();
         };
+        let provider_id = provider.id().to_string();
         Effect::future(async move {
             let tracks = provider
                 .get_tracks_by_genre(&genre)
                 .await
                 .unwrap_or_default();
-            LibraryEvent::GenreTracksLoaded { idx, tracks }
+            LibraryEvent::GenreTracksLoaded {
+                provider_id,
+                idx,
+                tracks,
+            }
         })
     }
 

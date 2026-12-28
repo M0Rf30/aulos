@@ -438,10 +438,11 @@ fn playlists_and_genres_follow_the_query() {
     assert_eq!(lib.playlist_index(0), 0);
     assert!(lib.visible_genres().is_empty());
 
-    session.apply_library_event(LibraryEvent::GenresLoaded(vec![
-        "Rock".into(),
-        "Roadhouse".into(),
-    ]));
+    let provider_id = session.providers.registry.active_id().to_owned();
+    session.apply_library_event(LibraryEvent::GenresLoaded {
+        provider_id,
+        genres: vec!["Rock".into(), "Roadhouse".into()],
+    });
     assert_eq!(session.library.visible_genres(), ["Roadhouse"]);
     // Loading sorts the genres: "Roadhouse" now precedes "Rock".
     assert_eq!(session.library.genre_index(0), 0);
