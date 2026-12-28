@@ -10,6 +10,7 @@
 
 use super::edit;
 use regex::{NoExpand, Regex, RegexBuilder};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use tagcore::Metadata;
@@ -114,7 +115,8 @@ pub enum BatchOp {
     },
     /// Re-case letters.
     Case { target: Target, mode: CaseMode },
-    /// Trim values and collapse runs of whitespace into one space.
+    /// Trim values and collapse runs of whitespace into one space, keeping
+    /// line breaks.
     CleanSpaces { target: Target },
     /// Put text before and/or after every non-empty value.
     Affix {
@@ -272,11 +274,12 @@ fn copy_field(
             }])
         }
     };
+    // Nothing copied, nothing cleared: a move never just drops the source.
     if let Some(values) = result {
         tags.set_all(to, values);
-    }
-    if clear_source {
-        tags.remove(from);
+        if clear_source {
+            tags.remove(from);
+        }
     }
 }
 
@@ -376,7 +379,11 @@ impl BatchOp {
                         } else {
                             re.replace_all(v, NoExpand(with.as_str()))
                         };
-                        Some(replaced.trim().to_owned())
+                        // Values without a match stay untouched.
+                        match replaced {
+                            Cow::Borrowed(_) => None,
+                            Cow::Owned(replaced) => Some(replaced.trim().to_owned()),
+                        }
                     });
                 })
             }
@@ -388,7 +395,12 @@ impl BatchOp {
                 target.check()?;
                 each(&mut |tags| {
                     map_values(tags, target, |v| {
-                        Some(v.split_whitespace().collect::<Vec<_>>().join(" "))
+                        // Line by line: lyrics and comments keep their lines.
+                        let lines: Vec<String> = v
+                            .lines()
+                            .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+                            .collect();
+                        Some(lines.join("\n").trim().to_owned())
                     });
                 })
             }
@@ -584,6 +596,13 @@ mod tests {
         );
         assert_eq!(out.get("title"), Some("a b c"));
         assert_eq!(out.get("artist"), Some("x"));
+        let out = one(
+            &BatchOp::CleanSpaces {
+                target: Target::AllText,
+            },
+            tags(&[("lyrics", "one  line \r\n\r\n two\n")]),
+        );
+        assert_eq!(out.get("lyrics"), Some("one line\n\ntwo"));
     }
 
     #[test]
@@ -627,6 +646,9 @@ mod tests {
             one(&copy(CopyMode::Prepend, false), t.clone()).get("albumartist"),
             Some("A & B")
         );
+        // A move that may not write its destination keeps the source.
+        let kept = one(&copy(CopyMode::OnlyIfEmpty, true), t.clone());
+        assert_eq!(kept.get("artist"), Some("A"));
         let moved = one(&copy(CopyMode::Overwrite, true), t);
         assert_eq!(moved.get("artist"), None);
         assert_eq!(moved.get("albumartist"), Some("A"));

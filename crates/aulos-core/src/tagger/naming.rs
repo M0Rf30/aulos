@@ -229,7 +229,9 @@ pub struct MoveOutcome {
 
 /// Moves one file, copying across file systems. Never replaces `to`.
 fn move_file(from: &Path, to: &Path) -> io::Result<()> {
-    if to.exists() && key_of(from) != key_of(to) {
+    // A case-only rename has stepped aside first, so a name that exists is
+    // always another file, also one that differs only in case.
+    if to.exists() {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             format!("{} already exists", to.display()),
@@ -237,12 +239,28 @@ fn move_file(from: &Path, to: &Path) -> io::Result<()> {
     }
     match std::fs::rename(from, to) {
         Ok(()) => Ok(()),
-        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
-            std::fs::copy(from, to)?;
-            std::fs::remove_file(from)
-        }
+        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => copy_over(from, to),
         Err(e) => Err(e),
     }
+}
+
+/// A move to another file system: all or nothing, keeping the modification
+/// time (the editor tells by it whether a file changed since it was read).
+fn copy_over(from: &Path, to: &Path) -> io::Result<()> {
+    let modified = std::fs::metadata(from).and_then(|m| m.modified());
+    std::fs::copy(from, to)
+        .and_then(|_| std::fs::remove_file(from))
+        .inspect_err(|_| {
+            // Half a copy, or a second one next to the source.
+            let _ = std::fs::remove_file(to);
+        })?;
+    if let Ok(modified) = modified {
+        let _ = std::fs::File::options()
+            .write(true)
+            .open(to)
+            .and_then(|file| file.set_modified(modified));
+    }
+    Ok(())
 }
 
 fn temp_name(path: &Path, n: usize) -> PathBuf {
@@ -314,7 +332,7 @@ pub fn execute(moves: &[Move], options: &RenameOptions) -> Vec<MoveOutcome> {
     for i in aside {
         if results[i].is_ok() {
             let temp = temp_name(&moves[i].from, i);
-            match std::fs::rename(&moves[i].from, &temp) {
+            match move_file(&moves[i].from, &temp) {
                 Ok(()) => current[i] = temp,
                 Err(e) => results[i] = Err(e.to_string()),
             }
@@ -330,9 +348,12 @@ pub fn execute(moves: &[Move], options: &RenameOptions) -> Vec<MoveOutcome> {
                 .map_or(Ok(()), std::fs::create_dir_all)
                 .and_then(|()| move_file(&current[i], &m.to));
         results[i] = placed.map_err(|e| {
-            // Put a file that stepped aside back, unless its name is taken by now.
-            if current[i] != m.from && !m.from.exists() {
-                let _ = std::fs::rename(&current[i], &m.from);
+            // Put a file that stepped aside back, unless its name is taken by
+            // now; then say where it is.
+            if current[i] != m.from
+                && (m.from.exists() || std::fs::rename(&current[i], &m.from).is_err())
+            {
+                return format!("{e} ({})", current[i].display());
             }
             e.to_string()
         });
@@ -363,8 +384,10 @@ pub fn execute(moves: &[Move], options: &RenameOptions) -> Vec<MoveOutcome> {
         }
     }
     if options.cover_art {
-        for (from, to) in &folders {
-            let extras = move_cover_art(from, to);
+        for (n, (from, to)) in folders.iter().enumerate() {
+            // A folder split over several others: each gets the art.
+            let shared = folders[n + 1..].iter().any(|(f, _)| f == from);
+            let extras = move_cover_art(from, to, shared);
             if extras > 0
                 && let Some(o) = outcomes
                     .iter_mut()
@@ -457,7 +480,7 @@ fn move_companions(outcomes: &mut [MoveOutcome]) {
     let mut current: Vec<PathBuf> = moves.iter().map(|(_, from, _)| from.clone()).collect();
     for n in aside {
         let temp = temp_name(&moves[n].1, n);
-        if std::fs::rename(&moves[n].1, &temp).is_ok() {
+        if move_file(&moves[n].1, &temp).is_ok() {
             current[n] = temp;
         }
     }
@@ -471,12 +494,13 @@ fn move_companions(outcomes: &mut [MoveOutcome]) {
     }
 }
 
-/// Moves (no audio left behind) or copies the folder art of `from` to `to`;
-/// returns how many files it handled.
-fn move_cover_art(from: &Path, to: &Path) -> usize {
+/// Moves (no audio left behind) or copies (audio left, or `shared` with
+/// another destination) the folder art of `from` to `to`; returns how many
+/// files it handled.
+fn move_cover_art(from: &Path, to: &Path, shared: bool) -> usize {
     let files = listing(from);
     let target_files = listing(to);
-    let audio_left = files.values().any(|p| super::jobs::is_audio_path(p));
+    let keep = shared || files.values().any(|p| super::jobs::is_audio_path(p));
     let mut handled = 0;
     for stem in ART_STEMS {
         for ext in ART_EXTENSIONS {
@@ -485,7 +509,7 @@ fn move_cover_art(from: &Path, to: &Path) -> usize {
                 continue;
             };
             let target = to.join(source.file_name().unwrap_or_default());
-            let done = if audio_left {
+            let done = if keep {
                 std::fs::copy(source, &target).is_ok()
             } else {
                 move_file(source, &target).is_ok()

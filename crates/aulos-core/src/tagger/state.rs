@@ -496,6 +496,8 @@ impl AddFieldDraft {
 struct EditBuffer {
     key: String,
     text: String,
+    /// Whether the field held several values when the typing began.
+    as_list: bool,
 }
 
 #[derive(Debug, Default)]
@@ -1157,14 +1159,19 @@ impl TaggerState {
 
     /// [`Self::edit_selection`], recorded for undo. Typing into a field
     /// passes its name as `merge`, so a whole typing session is one undo step.
-    fn edit_selection_merged(
+    fn edit_selection_merged(&mut self, merge: Option<&str>, f: impl FnMut(&mut TagFile)) -> bool {
+        self.edit_files(&self.selection_ids(), merge, f)
+    }
+
+    fn edit_files(
         &mut self,
+        ids: &[FileId],
         merge: Option<&str>,
         mut f: impl FnMut(&mut TagFile),
     ) -> bool {
         let mut touched = false;
         let mut changes = Vec::new();
-        for id in &self.selection {
+        for id in ids {
             let Some(&i) = self.index.get(id) else {
                 continue;
             };
@@ -1174,7 +1181,9 @@ impl TaggerState {
                 f(file);
                 file.refresh_status();
                 touched = true;
-                if file.edited != before {
+                // A typing session lists every file typed into, also those
+                // this keystroke happens to leave as they were.
+                if merge.is_some() || file.edited != before {
                     changes.push(FileChange {
                         file: file.id,
                         before,
@@ -1192,7 +1201,12 @@ impl TaggerState {
         let row = edit::row_position(&self.rows, key)
             .ok()
             .map(|i| &self.rows[i]);
-        let as_list = row.is_some_and(|r| r.as_list);
+        // Emptying one value of "A; B" on the way to typing another must not
+        // turn the rest into a single text.
+        let as_list = match &self.edit_buffer {
+            Some(buffer) if buffer.key == key => buffer.as_list,
+            _ => row.is_some_and(|r| r.as_list),
+        };
         if row.is_some_and(|r| r.new.is_mixed()) && text.trim().is_empty() {
             // Clearing the box of a field the files disagree on is not a
             // request to wipe it (the box shows nothing for "mixed"): only
@@ -1200,6 +1214,7 @@ impl TaggerState {
             self.edit_buffer = Some(EditBuffer {
                 key: key.to_owned(),
                 text,
+                as_list,
             });
             return;
         }
@@ -1210,6 +1225,7 @@ impl TaggerState {
             self.edit_buffer = Some(EditBuffer {
                 key: key.to_owned(),
                 text,
+                as_list,
             });
         }
     }
@@ -1259,11 +1275,26 @@ impl TaggerState {
 
     fn after_bulk_edit(&mut self) {
         self.edit_buffer = None;
-        // A release applied to the files is gone with their edits.
-        if let Some(lookup) = &mut self.lookup {
-            lookup.baseline.clear();
-        }
+        self.lookup_reverted();
         self.refresh_table();
+    }
+
+    /// The applied release is gone with the edits it made (undone, or
+    /// reverted): there is nothing to switch back from.
+    fn lookup_reverted(&mut self) {
+        let Some(lookup) = &mut self.lookup else {
+            return;
+        };
+        // Files back at their earlier tags no longer carry the release:
+        // keeping it here would take its absence for a manual edit, and
+        // applying it again would change nothing.
+        lookup.applied_tags.retain(|id, _| {
+            self.index.get(id).is_none_or(|&i| {
+                let file = &self.files[i];
+                file.edited != file.original && lookup.baseline.get(id) != Some(&file.edited)
+            })
+        });
+        lookup.baseline.clear();
     }
 
     pub fn set_add_known(&mut self, index: Option<usize>) {
@@ -1317,9 +1348,12 @@ impl TaggerState {
         }
     }
 
-    /// Adds `picture` to the selected files (see [`edit::add_picture`]).
-    pub fn add_picture(&mut self, picture: &CoverImage) {
-        if self.edit_selection(|file| edit::add_picture(&mut file.edited, picture.clone())) {
+    /// Adds `picture` to `files` (see [`edit::add_picture`]): those selected
+    /// when it was asked for, not when it finished loading.
+    pub fn add_picture(&mut self, files: &[FileId], picture: &CoverImage) {
+        if self.edit_files(files, None, |file| {
+            edit::add_picture(&mut file.edited, picture.clone());
+        }) {
             self.refresh_pictures();
         }
     }
@@ -1524,7 +1558,7 @@ impl TaggerState {
     /// [`Self::begin_save`], choosing what happens to files that changed on
     /// disk meanwhile.
     pub fn begin_save_with(&mut self, mode: SaveMode) -> Vec<SaveJob> {
-        if self.save.is_some() {
+        if self.save.is_some() || self.renaming {
             return Vec::new();
         }
         self.undo.seal();
@@ -1683,7 +1717,7 @@ impl TaggerState {
     /// returns the jobs writing them: the save of the files is undone. Files
     /// edited since their save are left alone.
     pub fn begin_undo_save(&mut self) -> Vec<SaveJob> {
-        if self.save.is_some() {
+        if self.save.is_some() || self.renaming {
             return Vec::new();
         }
         let before = self.edited_snapshot(|f| f.status == FileStatus::Saved);
@@ -3437,6 +3471,28 @@ mod tests {
     }
 
     #[test]
+    fn an_undone_release_can_be_applied_again() {
+        let mut state = moderat_state();
+        state.begin_lookup().unwrap();
+        let req = state.choose_release("a").unwrap();
+        state.finish_release(req.request, Ok(fixture_release()), false);
+        assert!(state.undo());
+        assert!(
+            state
+                .files()
+                .iter()
+                .all(|f| f.edited.get(keys::ALBUM) == Some("ii"))
+        );
+        state.reapply_release();
+        assert!(
+            state
+                .files()
+                .iter()
+                .all(|f| f.edited.get(keys::ALBUM) == Some("II"))
+        );
+    }
+
+    #[test]
     fn switching_releases_restarts_from_the_edits_before_the_first_one() {
         let mut state = moderat_state();
         state.begin_lookup().unwrap();
@@ -4279,6 +4335,18 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_goes_to_the_files_it_was_asked_for() {
+        let (mut state, ids) = disagreeing_state();
+        let asked = [ids[0]];
+        state.select_all();
+        let png = vec![0x89, b'P', b'N', b'G', 1];
+        let picture = CoverImage::new(png, "image/png", ImageType::Front, "");
+        state.add_picture(&asked, &picture);
+        assert!(!state.file(ids[0]).unwrap().edited.pictures.is_empty());
+        assert!(state.file(ids[1]).unwrap().edited.pictures.is_empty());
+    }
+
+    #[test]
     fn retyping_a_picture_to_front_leaves_one_front_cover() {
         let (mut state, ids) = disagreeing_state();
         let png = |b: u8| {
@@ -4289,11 +4357,11 @@ mod tests {
                 "",
             )
         };
-        state.add_picture(&png(1));
+        state.add_picture(&state.selection_ids(), &png(1));
         state.set_new_picture_kind(ImageType::Back);
         let mut back = png(2);
         back.kind = ImageType::Back;
-        state.add_picture(&back);
+        state.add_picture(&state.selection_ids(), &back);
         let hash = state
             .pictures()
             .iter()
