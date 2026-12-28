@@ -1809,6 +1809,7 @@ nowbar-volume = Volym
 nowbar-mute = Ljud av
 nowbar-unmute = Ljud på
 nowbar-expand = Expandera
+picture-enlarge = Förstora bilden
 nowbar-visualizer = Visualisering
 nowbar-properties = Egenskaper
 nowbar-lyrics = Låttext

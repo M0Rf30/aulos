@@ -103,7 +103,7 @@ pub(super) fn left_column(
     let prog = seek.as_ref().map(|s| progress(app, cx, s));
     let (elapsed, remaining) = prog.map(|p| (p.elapsed, p.remaining)).unwrap_or_default();
     let reduce = app.session.config.config.reduce_motion;
-    let sub = subtitle(track);
+    let sub = subtitle(app, track, cx);
     let style = TransportStyle {
         side: 40.0,
         side_icon: 20.0,
@@ -141,7 +141,7 @@ pub(super) fn left_column(
                 .left_0()
                 .w(dp(w - reserved))
                 .child(
-                    Marquee::new(("expanded-sub", 0usize), sub)
+                    Marquee::of(("expanded-sub", 0usize), sub)
                         .size(14.0, 20.0)
                         .color(hex(SUB))
                         .bg(rgba(6, 14, 18, 0.9))

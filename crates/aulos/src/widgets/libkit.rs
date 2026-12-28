@@ -22,6 +22,7 @@ use super::track_row::{Columns, Phone, TrackRow};
 use super::{Pill, PillKind, gesture};
 use crate::app::AulosApp;
 use crate::overlay::{Menu, MenuAnchor};
+use crate::route::Route;
 use crate::theme::{FiguresExt, Palette, Quality, ThemeExt, dp, font_mono, radius};
 use crate::views::menus;
 use crate::views::selection::{Click, Mode, activation};
@@ -446,6 +447,76 @@ fn wire(
     .decorate(move |row| drag_tracks(row, drag))
 }
 
+/// What the second line of a [`cover_track_row`] says.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Subtitle {
+    Artist,
+    Album,
+}
+
+/// Makes the artist and album names of `row` open their pages. Not on touch layouts, where a
+/// tap anywhere on a row plays it; the row's menu has both there.
+fn with_links(
+    row: TrackRow,
+    app: &AulosApp,
+    cx: &mut Context<AulosApp>,
+    track: &Arc<Track>,
+    subtitle: Subtitle,
+) -> TrackRow {
+    if !inner_links(app) {
+        return row;
+    }
+    let artist = || {
+        let track = track.clone();
+        cx.listener(move |app, _: &ClickEvent, _, cx| app.open_artist_of(&track, cx))
+    };
+    let album = || {
+        let track = track.clone();
+        cx.listener(move |app, _: &ClickEvent, _, cx| app.open_album_of(&track, cx))
+    };
+    let row = row.on_artist(artist()).on_album(album());
+    match subtitle {
+        Subtitle::Artist => row.on_subtitle(artist()),
+        Subtitle::Album => row.on_subtitle(album()),
+    }
+}
+
+/// Whether names inside a clickable row or card are links of their own: they need a pointer.
+pub fn inner_links(app: &AulosApp) -> bool {
+    !app.compact() && !gesture::touch_ui()
+}
+
+/// The artist line of an album card or row: `artist`, a link to its page when the layout has
+/// room for one (see [`inner_links`]), then `suffix`.
+pub fn artist_line(
+    app: &AulosApp,
+    cx: &mut Context<AulosApp>,
+    artist: &str,
+    suffix: String,
+) -> Div {
+    let line = div().flex().flex_row().min_w_0();
+    let line = if inner_links(app) && !artist.trim().is_empty() {
+        let route = Route::Artist(artist.to_owned());
+        line.child(
+            div()
+                .id("card-artist")
+                .link(artist.to_owned(), app.pal.text)
+                // Tab stops at the card; its menu has the artist too.
+                .tab_stop(false)
+                .min_w_0()
+                .truncate()
+                .child(artist.to_owned())
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    cx.stop_propagation();
+                    app.navigate(route.clone(), cx);
+                })),
+        )
+    } else {
+        line.child(div().min_w_0().truncate().child(artist.to_owned()))
+    };
+    line.children((!suffix.is_empty()).then(|| div().flex_none().whitespace_nowrap().child(suffix)))
+}
+
 /// Whether `track` is one of the picked rows (no allocation while nothing is picked).
 pub fn picked(app: &AulosApp, track: &Track) -> bool {
     let selection = &app.views.selection;
@@ -680,6 +751,7 @@ pub fn track_row(
         Some((thumb, subtitle)) => row.phone(thumb, subtitle),
         None => row,
     };
+    let row = with_links(row, app, cx, track, Subtitle::Artist);
     let drag = drag_of(app, track);
     wire(
         row.height(height).current(current).selected(selected),
@@ -701,7 +773,7 @@ fn by_and_from(track: &Track) -> String {
 }
 
 /// A 44 dp row with the cover (genre and artist detail, see [`TrackRow::media`]): number, cover,
-/// title and `subtitle`, then what `cols` asks for (album, stars, quality), "…" and duration.
+/// title and the artist or album (`subtitle`), then what `cols` asks for (album, stars, quality), "…" and duration.
 #[allow(clippy::too_many_arguments)]
 pub fn cover_track_row(
     app: &mut AulosApp,
@@ -709,7 +781,7 @@ pub fn cover_track_row(
     id: impl Into<ElementId>,
     track: &Arc<Track>,
     number: String,
-    subtitle: String,
+    subtitle: Subtitle,
     cols: Columns,
     current: bool,
     selected: bool,
@@ -719,10 +791,15 @@ pub fn cover_track_row(
     let key = track.cover_key();
     let image = app.covers.thumb(&key, &app.session.library.covers, cx);
     let thumb = super::cover::cover(image, 36.0, radius::XS, &key, app.pal);
+    let text = match subtitle {
+        Subtitle::Artist => track.artist.clone(),
+        Subtitle::Album => track.album.clone(),
+    };
     let row = TrackRow::new(id, track, number, cols, app.pal, app.accent)
-        .media(thumb.into_any_element(), subtitle)
+        .media(thumb.into_any_element(), text)
         .current(current)
         .selected(selected);
+    let row = with_links(row, app, cx, track, subtitle);
     let drag = drag_of(app, track);
     wire(row, cx, track, drag, select, on_click)
 }

@@ -1809,6 +1809,7 @@ nowbar-volume = Volume
 nowbar-mute = Dempen
 nowbar-unmute = Dempen opheffen
 nowbar-expand = Uitvouwen
+picture-enlarge = Afbeelding vergroten
 nowbar-visualizer = Visualisatie
 nowbar-properties = Eigenschappen
 nowbar-lyrics = Songteksten

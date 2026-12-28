@@ -28,8 +28,8 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div,
 };
 
-use super::a11y::DescribeExt as _;
 use super::a11y::track_name;
+use super::a11y::{ControlExt as _, DescribeExt as _};
 use super::badge::quality_badge;
 use super::gesture;
 use super::icon::{Icon, icon};
@@ -312,6 +312,9 @@ pub struct TrackRow {
     on_rate: Option<RateHandler>,
     on_more: Option<ClickHandler>,
     on_context_menu: Option<PressHandler>,
+    on_artist: Option<ClickHandler>,
+    on_album: Option<ClickHandler>,
+    on_subtitle: Option<ClickHandler>,
 }
 
 enum Layout {
@@ -375,6 +378,9 @@ impl TrackRow {
             on_rate: None,
             on_more: None,
             on_context_menu: None,
+            on_artist: None,
+            on_album: None,
+            on_subtitle: None,
         }
     }
 
@@ -487,6 +493,55 @@ impl TrackRow {
     ) -> Self {
         self.on_context_menu = Some(Box::new(h));
         self
+    }
+
+    /// Makes the artist column a link.
+    pub fn on_artist(mut self, h: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_artist = Some(Box::new(h));
+        self
+    }
+
+    /// Makes the album column a link.
+    pub fn on_album(mut self, h: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_album = Some(Box::new(h));
+        self
+    }
+
+    /// Makes the second line of a media row a link.
+    pub fn on_subtitle(mut self, h: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_subtitle = Some(Box::new(h));
+        self
+    }
+}
+
+/// `text` cut to `cell`, a link when there is an `on_click`. A click with Ctrl or Shift is left
+/// to the row, which selects with them.
+fn linked(
+    cell: gpui::Div,
+    id: (ElementId, &'static str),
+    text: SharedString,
+    pal: Palette,
+    on_click: Option<ClickHandler>,
+) -> gpui::Div {
+    match on_click {
+        Some(h) if !text.trim().is_empty() => cell.flex().child(
+            div()
+                .id(id)
+                .link(text.clone(), pal.text)
+                // One Tab stop per name would bury the rest of the page under a long list.
+                .tab_stop(false)
+                .min_w_0()
+                .truncate()
+                .child(text)
+                .on_click(move |event, window, cx| {
+                    let keys = event.modifiers();
+                    if !keys.shift && !keys.secondary() {
+                        cx.stop_propagation();
+                        h(event, window, cx);
+                    }
+                }),
+        ),
+        _ => cell.truncate().child(text),
     }
 }
 
@@ -763,7 +818,7 @@ impl TrackRow {
             )
         });
         let row = div()
-            .id(rid)
+            .id(rid.clone())
             .group("trk")
             .relative()
             .flex()
@@ -791,20 +846,22 @@ impl TrackRow {
                             .text_color(title_color)
                             .child(self.title.clone()),
                     )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(dp(12.0))
-                            .text_color(pal.text_2)
-                            .child(media.subtitle),
-                    ),
+                    .child(linked(
+                        div().text_size(dp(12.0)).text_color(pal.text_2),
+                        (rid.clone(), "subtitle"),
+                        media.subtitle,
+                        pal,
+                        self.on_subtitle.take(),
+                    )),
             )
             .children(self.cols.album.then(|| {
-                flex_cell(1.0)
-                    .truncate()
-                    .text_size(dp(13.0))
-                    .text_color(pal.text_2)
-                    .child(self.album.clone())
+                linked(
+                    flex_cell(1.0).text_size(dp(13.0)).text_color(pal.text_2),
+                    (rid.clone(), "album"),
+                    self.album.clone(),
+                    pal,
+                    self.on_album.take(),
+                )
             }))
             .children(rating)
             .children(self.cols.quality.then(|| {
@@ -932,16 +989,22 @@ impl TrackRow {
                     .child(self.title.clone()),
             )
             .children(self.cols.artist.then(|| {
-                flex_cell(g_artist)
-                    .truncate()
-                    .text_color(pal.text_15)
-                    .child(self.artist.clone())
+                linked(
+                    flex_cell(g_artist).text_color(pal.text_15),
+                    (rid.clone(), "artist"),
+                    self.artist.clone(),
+                    pal,
+                    self.on_artist.take(),
+                )
             }))
             .children(self.cols.album.then(|| {
-                flex_cell(g_album)
-                    .truncate()
-                    .text_color(pal.text_2)
-                    .child(self.album.clone())
+                linked(
+                    flex_cell(g_album).text_color(pal.text_2),
+                    (rid.clone(), "album"),
+                    self.album.clone(),
+                    pal,
+                    self.on_album.take(),
+                )
             }))
             .children(self.cols.quality.then(|| {
                 fixed_cell(QUALITY_W)

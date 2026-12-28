@@ -59,6 +59,7 @@ pub mod tagger;
 pub mod toasts;
 pub mod toolbar;
 pub mod visualizer;
+pub mod zoom;
 
 use gpui::{AnyElement, Context, IntoElement, Window};
 

@@ -62,10 +62,11 @@ pub(super) fn phone_header(
                 .child(heading.to_uppercase()),
         );
     if !track.album.is_empty() {
+        let album = album_link(app, track, cx);
         center = center.child(
             div().mt(dp(4.0)).w_full().flex().justify_center().child(
                 div().max_w_full().child(
-                    Marquee::new(("expanded-album", 0usize), track.album.clone())
+                    Marquee::of(("expanded-album", 0usize), vec![album])
                         .size(14.0, 20.0)
                         .weight(FontWeight::SEMIBOLD)
                         .color(gpui::rgb(0xffffff))
@@ -135,6 +136,7 @@ pub(super) fn phone_view(
     let two_rows = text_width(window, &track.title, 24.0, FontWeight::SEMIBOLD, false) > text_w;
     let title_h = if two_rows { 58.0 } else { 30.0 };
     let info_h = title_h + 26.0;
+    let sub = subtitle(app, track, cx);
     let heart_track = track.clone();
     let heart = IconButton::new(
         "expanded-heart",
@@ -175,7 +177,7 @@ pub(super) fn phone_view(
                 )
                 .child(
                     div().mt(dp(2.0)).child(
-                        Marquee::new(("expanded-sub", 0usize), subtitle(track))
+                        Marquee::of(("expanded-sub", 0usize), sub)
                             .size(15.0, 22.0)
                             .color(hex(SUB))
                             .bg(rgba(6, 14, 18, 0.9))

@@ -17,6 +17,7 @@ use gpui::{
 
 use super::chrome::Tween;
 use super::menus;
+use super::now_bar::page_link;
 use crate::app::AulosApp;
 use crate::overlay::MenuAnchor;
 use crate::theme::{dp, radius};
@@ -395,6 +396,11 @@ fn now_row(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
     };
     let key = track.cover_key();
     let image = app.covers.thumb(&key, &app.session.library.covers, cx);
+    let artist = page_link(
+        track.grouping_artist().to_owned(),
+        app.artist_route(&track),
+        cx,
+    );
     let bar = |h: f32| div().w(dp(3.0)).h(dp(h)).rounded(dp(1.0)).bg(accent.fill);
     div()
         .px(dp(8.0))
@@ -425,11 +431,14 @@ fn now_row(app: &mut AulosApp, cx: &mut Context<AulosApp>) -> AnyElement {
                                 .child(track.title.clone()),
                         )
                         .child(
-                            div()
-                                .truncate()
-                                .text_size(dp(11.5))
-                                .text_color(pal.text_2)
-                                .child(track.grouping_artist().to_owned()),
+                            div().flex().child(
+                                artist
+                                    .element("queue-now-artist", pal.text)
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(dp(11.5))
+                                    .text_color(pal.text_2),
+                            ),
                         ),
                 )
                 .child(
@@ -563,29 +572,37 @@ fn up_row(app: &mut AulosApp, abs: usize, cx: &mut Context<AulosApp>) -> AnyElem
         .on_click(cx.listener(move |app, _, _, cx| {
             let update = app.session.queue_jump(abs);
             app.run(update, cx);
+        }));
+    let row = if touch {
+        row
+    } else {
+        let track = track.clone();
+        row.on_subtitle(cx.listener(move |app, _: &gpui::ClickEvent, _, cx| {
+            app.open_artist_of(&track, cx);
         }))
-        .decorate({
-            let reorder = reorder.clone();
-            move |row| {
-                reorderable(
-                    row.relative()
-                        .left(dp(swipe_dx))
-                        .child(reorder.row_probe(abs))
-                        .children(swipe_zone),
-                    DRAG_LIST,
-                    abs,
-                    label,
-                    &reorder,
-                    accent,
-                    move |from, to, cx| {
-                        drop_this.update(cx, |app, cx| {
-                            let update = app.session.queue_move(from, to);
-                            app.run(update, cx);
-                        });
-                    },
-                )
-            }
-        });
+    };
+    let row = row.decorate({
+        let reorder = reorder.clone();
+        move |row| {
+            reorderable(
+                row.relative()
+                    .left(dp(swipe_dx))
+                    .child(reorder.row_probe(abs))
+                    .children(swipe_zone),
+                DRAG_LIST,
+                abs,
+                label,
+                &reorder,
+                accent,
+                move |from, to, cx| {
+                    drop_this.update(cx, |app, cx| {
+                        let update = app.session.queue_move(from, to);
+                        app.run(update, cx);
+                    });
+                },
+            )
+        }
+    });
 
     // Under a row pulled sideways: what letting go does.
     let backdrop = div()

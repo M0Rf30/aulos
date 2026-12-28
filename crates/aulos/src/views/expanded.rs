@@ -12,19 +12,20 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, BoxShadow, ColorExt, Context, Entity, FontWeight, InteractiveElement,
     IntoElement, ListAlignment, ListState, ObjectFit, ParentElement, RenderImage, Rgba,
-    ScrollHandle, StatefulInteractiveElement, Styled, StyledImage as _, Subscription, Window,
+    ScrollHandle, StatefulInteractiveElement, Styled, StyledImage as _, Subscription, Task, Window,
     context::AppContextEntity as _, div, img, linear_color_stop, linear_gradient, list, point, px,
 };
 
 use super::chrome::{Tween, window_height};
 use super::menus;
+use super::now_bar::page_link;
 use crate::app::AulosApp;
 use crate::overlay::{Menu, MenuAnchor, MenuItem, Sheet};
 use crate::theme::{Quality, dp, font_mono, motion};
 use crate::widgets::gesture::{self, Axis, PanPhase, PanUpdate, Swipe};
 use crate::widgets::{
-    AnchorProbe, ControlExt as _, Icon, IconButton, Marquee, Pill, PillKind, RatingStars, Slider,
-    SliderEvent, cover, quality_badge, tag_badge, text_width,
+    AnchorProbe, ControlExt as _, Icon, IconButton, Marquee, Part, Pill, PillKind, RatingStars,
+    Slider, SliderEvent, cover, dotted, quality_badge, tag_badge, text_width,
 };
 
 mod columns;
@@ -87,6 +88,8 @@ pub struct State {
     volume: Option<Entity<Slider>>,
     colors: Option<Rgba>,
     volume_open: bool,
+    /// A click on the cover waiting to see whether it is the first of a double click.
+    cover_click: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
 
@@ -112,6 +115,7 @@ impl Default for State {
             volume: None,
             colors: None,
             volume_open: false,
+            cover_click: None,
             _subs: Vec::new(),
         }
     }
@@ -572,19 +576,25 @@ fn sync_sliders(app: &mut AulosApp, cx: &mut Context<AulosApp>) {
     vol.update(cx, |s, cx| s.set_value(volume, cx));
 }
 
-/// The track's `artist · album · year` line.
-fn subtitle(track: &Track) -> String {
-    let year = (track.year > 0).then(|| track.year.to_string());
-    [
-        Some(track.artist.as_str()),
-        Some(track.album.as_str()),
-        year.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|part| !part.is_empty())
-    .collect::<Vec<_>>()
-    .join(" \u{00B7} ")
+/// The track's `artist · album · year` line: the names open their pages.
+fn subtitle(app: &AulosApp, track: &Track, cx: &mut Context<AulosApp>) -> Vec<Part> {
+    let mut parts = Vec::with_capacity(3);
+    if !track.artist.is_empty() {
+        let route = app.artist_route(track);
+        parts.push(page_link(track.artist.clone(), route, cx));
+    }
+    if !track.album.is_empty() {
+        parts.push(album_link(app, track, cx));
+    }
+    if track.year > 0 {
+        parts.push(Part::text(track.year.to_string()));
+    }
+    dotted(parts)
+}
+
+/// The track's album, a link when it has a page.
+fn album_link(app: &AulosApp, track: &Track, cx: &mut Context<AulosApp>) -> Part {
+    page_link(track.album.clone(), app.album_route(track), cx)
 }
 
 // -- the view ------------------------------------------------------------------------------------

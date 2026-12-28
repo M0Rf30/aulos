@@ -10,8 +10,8 @@
 //! button gets them as its own.
 
 use gpui::{
-    BoxShadow, MouseButton, Rgba, Role, StatefulInteractiveElement, StyleRefinement, Styled,
-    Window, point, px,
+    BoxShadow, MouseButton, Rgba, Role, SharedString, StatefulInteractiveElement, StyleRefinement,
+    Styled, Window, point, px,
 };
 
 use crate::theme::Palette;
@@ -46,6 +46,24 @@ pub trait ControlExt: StatefulInteractiveElement + Sized {
             .role(role)
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .focus_visible_style(focus_ring(pal))
+    }
+
+    /// Makes `self` a text link named `name`: the pointer cursor, and an underline in `color`
+    /// while it is hovered or has keyboard focus. The look of every artist and album name that
+    /// opens its page. No focus ring: most links sit in a clipped row, which would cut it off.
+    fn link(self, name: impl Into<SharedString>, color: Rgba) -> Self
+    where
+        Self: Styled,
+    {
+        self.focusable()
+            .tab_stop(true)
+            .key_context("Control")
+            .role(Role::Link)
+            .aria_label(name)
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .hover_style(move |s| s.text_color(color).underline())
+            .focus_visible_style(move |s| s.text_color(color).underline())
     }
 }
 

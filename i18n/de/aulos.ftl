@@ -1809,6 +1809,7 @@ nowbar-volume = Lautstärke
 nowbar-mute = Stummschalten
 nowbar-unmute = Stummschaltung aufheben
 nowbar-expand = Erweitern
+picture-enlarge = Bild vergrößern
 nowbar-visualizer = Visualizer
 nowbar-properties = Eigenschaften
 nowbar-lyrics = Songtext

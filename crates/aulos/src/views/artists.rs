@@ -15,6 +15,7 @@ use gpui::{
     Window, div, px, relative, uniform_list,
 };
 
+use super::zoom::zoomable;
 use super::{PageKey, menus};
 use crate::app::AulosApp;
 use crate::overlay::MenuAnchor;
@@ -22,8 +23,8 @@ use crate::route::Route;
 use crate::theme::{dp, font_mono, lerp_color, radius};
 use crate::widgets::{
     Chip, Columns, ContextMenuExt, ControlExt, EmptyState, Icon, IconButton, Pill, PillKind,
-    TrackAt, avatar, cover, cover_scrim, cover_track_row, current_key, hero_gradient, icon,
-    more_trigger, phone_more, picked, play_disc, row_click, scanning_banner, section_title,
+    Subtitle, TrackAt, avatar, cover, cover_scrim, cover_track_row, current_key, hero_gradient,
+    icon, more_trigger, phone_more, picked, play_disc, row_click, scanning_banner, section_title,
     seed_colors, selection_bar, skeleton, title_count,
 };
 
@@ -909,17 +910,25 @@ fn hero(app: &mut AulosApp, idx: usize, cx: &mut Context<AulosApp>) -> AnyElemen
                 .child(summary),
         )
         .children((!compact).then(|| div().mt(dp(6.0)).child(buttons)));
+    let mut portrait = div()
+        .id("artist-hero-photo")
+        .flex_none()
+        .rounded(dp(photo / 2.0))
+        .shadow_lg()
+        .child(avatar(app, &artist.name, photo));
+    if app.covers.photo(&artist.name).is_some() {
+        let name = artist.name.clone();
+        portrait = zoomable(portrait, &pal).on_click(cx.listener(move |app, _, window, cx| {
+            if let Some(picture) = app.covers.photo(&name) {
+                app.zoom_image(name.clone(), picture, window, cx);
+            }
+        }));
+    }
     let top = div()
         .flex()
         .flex_row()
         .gap(dp(24.0))
-        .child(
-            div()
-                .flex_none()
-                .rounded(dp(photo / 2.0))
-                .shadow_lg()
-                .child(avatar(app, &artist.name, photo)),
-        )
+        .child(portrait)
         .child(block);
     if compact {
         div()
@@ -1015,7 +1024,7 @@ fn top_tracks(app: &mut AulosApp, idx: usize, cx: &mut Context<AulosApp>) -> Any
             ("top", i),
             track,
             (i + 1).to_string(),
-            track.album.clone(),
+            Subtitle::Album,
             Columns::media(false, false),
             current.as_deref().is_some_and(|k| track.has_key(k)),
             picked(app, track),

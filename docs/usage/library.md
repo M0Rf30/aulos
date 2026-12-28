@@ -3,7 +3,8 @@
 - **Pages**: Home, Albums, Artists, Songs, Genres, Folders, Playlists (which includes Smart Playlists), Podcasts and Radio. Albums, Artists and Genres can be shown as a grid or a list.
 - **Smart playlists** built from rules on fields such as title, artist, album artist, album, genre, year, rating, favorite, duration, bitrate, sample rate, play count, days since last played and quality. Rules can require all or any to match, and results can be sorted (by title, artist, album, year, rating, duration, play count or last played), randomised or ordered by date added.
 - **Quality badges**: Lossy, CD, Hi-Res or DSD.
-- **Cover art** from embedded pictures or image files in the album folder (`cover`, `folder`, `front` and similar). The colour of the current cover tints the interface.
+- **Cover art** from embedded pictures or image files in the album folder (`cover`, `folder`, `front` and similar). The colour of the current cover tints the interface. Click the cover on an album page, in the expanded now-playing view or in the properties to enlarge it, and again to see it at its full size when it is larger than the window; artist photos and the pictures in the tag editor enlarge the same way. A double click on the cover of the expanded view marks the track as a favourite.
+- **Artist and album names** open their pages wherever they are underlined under the pointer: in track lists, on album cards, in the now bar (the title opens the album), the expanded view, the queue and the properties. On a touch screen a tap on a row or a card acts on the whole of it, and its menu has "Go to artist" and, for tracks, "Go to album".
 - **Artist images and biographies** from Deezer and Wikipedia. This is **opt-in** and turned off by default.
 - **Lyrics** from tags or `.lrc` files next to the track. Synced lyrics scroll with playback. Online lookup from [LRCLIB](https://lrclib.net) or your Subsonic server is on demand.
 

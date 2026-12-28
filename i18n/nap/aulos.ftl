@@ -1809,6 +1809,7 @@ nowbar-volume = Vulume
 nowbar-mute = Zitto
 nowbar-unmute = Rimetti 'o sono
 nowbar-expand = Allarga
+picture-enlarge = Ngrannisce 'a fiura
 nowbar-visualizer = Visualizzatore
 nowbar-properties = Pruprietà
 nowbar-lyrics = Testo

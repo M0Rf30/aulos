@@ -22,9 +22,9 @@ use crate::app::{AppEvent, AulosApp, Incoming};
 use crate::route::Route;
 use crate::theme::{dp, font_mono, lerp_color, radius};
 use crate::widgets::{
-    Columns, ContextMenuExt, ControlExt, EmptyState, Icon, Pill, PillKind, TrackAt, avatar,
-    cover_track_row, current_key, diagonal, hero_gradient, icon, more_trigger, picked, row_click,
-    scanning_banner, selection_bar, skeleton, title_count,
+    Columns, ContextMenuExt, ControlExt, EmptyState, Icon, Pill, PillKind, Subtitle, TrackAt,
+    avatar, cover_track_row, current_key, diagonal, hero_gradient, icon, more_trigger, picked,
+    row_click, scanning_banner, selection_bar, skeleton, title_count,
 };
 
 /// How long an in-flight load shows the loading state before the page concludes there is
@@ -736,7 +736,7 @@ fn detail(app: &mut AulosApp, name: &str, cx: &mut Context<AulosApp>) -> AnyElem
                     ("genre-track", i),
                     &track,
                     (i + 1).to_string(),
-                    track.artist.clone(),
+                    Subtitle::Artist,
                     Columns::media(true, false),
                     current.as_deref().is_some_and(|k| track.has_key(k)),
                     picked(app, &track),

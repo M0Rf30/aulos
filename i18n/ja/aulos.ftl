@@ -1633,6 +1633,7 @@ nowbar-volume = 音量
 nowbar-mute = ミュート
 nowbar-unmute = ミュート解除
 nowbar-expand = 展開
+picture-enlarge = 画像を拡大
 nowbar-visualizer = ビジュアライザー
 nowbar-properties = プロパティ
 nowbar-lyrics = 歌詞

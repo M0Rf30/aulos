@@ -1956,6 +1956,7 @@ nowbar-volume = Hlasitost
 nowbar-mute = Ztlumit
 nowbar-unmute = Zrušit ztlumení
 nowbar-expand = Rozbalit
+picture-enlarge = Zvětšit obrázek
 nowbar-visualizer = Vizualizér
 nowbar-properties = Vlastnosti
 nowbar-lyrics = Texty

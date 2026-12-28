@@ -1,5 +1,7 @@
 //! The cards of the right column: cover art, MusicBrainz lookup, AcoustID.
 
+use std::sync::Arc;
+
 use aulos_core::tagger::edit::PICTURE_KINDS;
 use aulos_core::tagger::labels::{self, Tone};
 use aulos_core::tagger::{
@@ -13,6 +15,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, div,
 };
 
+use super::super::zoom::zoomable;
 use super::ui::{FieldDropdown, TagInput, busy_line, caps, card, hint, mono_text, tone_hint};
 use super::{act, input, send};
 use crate::app::AulosApp;
@@ -219,6 +222,7 @@ fn picture_cell(
             gpui::rgba(0)
         });
     let decoding = thumb.is_none();
+    let preview = thumb.clone();
     image = image.child(cover(
         thumb,
         size - 6.0,
@@ -247,6 +251,15 @@ fn picture_cell(
                 .rounded(dp(radius::SM))
                 .bg(pal.surface_1.opacity(0.4)),
         );
+    }
+    let mut image = image.id(("tag-pic", ix));
+    if let Some(preview) = preview {
+        let title = labels::picture_kind_label(kind);
+        image = zoomable(image, &pal).on_click(cx.listener(move |app, _, window, cx| {
+            if let Some(bytes) = app.session.tagger.picture_data(hash) {
+                app.zoom_bytes(title.clone(), Arc::clone(&preview), bytes, window, cx);
+            }
+        }));
     }
     let kind_row = if editable {
         let (names, selected) = labels::picture_kind_choices(kind);

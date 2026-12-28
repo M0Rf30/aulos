@@ -1735,6 +1735,7 @@ nowbar-volume = 볼륨
 nowbar-mute = 음소거
 nowbar-unmute = 음소거 해제
 nowbar-expand = 확장
+picture-enlarge = 이미지 확대
 nowbar-visualizer = 비주얼라이저
 nowbar-properties = 속성
 nowbar-lyrics = 가사

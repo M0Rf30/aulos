@@ -478,6 +478,9 @@ impl AulosApp {
         if changes.track_changed || changes.cover_bytes_loaded || changes.library_loaded {
             self.art_dirty = true;
         }
+        if changes.cover_bytes_loaded {
+            self.zoomed_bytes_loaded(cx);
+        }
         if changes.track_changed {
             self.session.set_seeking(false);
         }

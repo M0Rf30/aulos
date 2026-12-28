@@ -29,8 +29,8 @@ use crate::overlay::Menu;
 use crate::route::Route;
 use crate::theme::{FiguresExt, dp, radius};
 use crate::widgets::{
-    ContextMenuExt, ControlExt, EmptyState, Icon, IconButton, Pill, PillKind, avatar, brand_mark,
-    cover, cover_scrim, diagonal, more_trigger, play_disc, seed_colors, skeleton, tip,
+    ContextMenuExt, ControlExt, EmptyState, Icon, IconButton, Pill, PillKind, artist_line, avatar,
+    brand_mark, cover, cover_scrim, diagonal, more_trigger, play_disc, seed_colors, skeleton, tip,
 };
 
 const CARD: f32 = 148.0;
@@ -820,12 +820,10 @@ fn album_card(
                 .font_weight(FontWeight::SEMIBOLD),
         )
         .child(
-            div()
+            artist_line(app, cx, &artist, String::new())
                 .h(dp(16.0))
-                .truncate()
                 .text_size(dp(12.5))
-                .text_color(pal.text_2)
-                .child(artist),
+                .text_color(pal.text_2),
         )
         .into_any_element()
 }

@@ -1,5 +1,6 @@
 //! The right column: the playlist's header and its track list.
 
+use super::super::zoom::zoomable;
 use super::*;
 
 pub(super) fn right_column(
@@ -406,6 +407,18 @@ pub(super) fn mosaic(
         let image = keys
             .first()
             .and_then(|k| app.covers.thumb(k, &app.session.library.covers, cx));
+        let mut frame = frame.id("playlist-cover");
+        if image.is_some() {
+            let (key, title) = (key.to_owned(), seed.to_owned());
+            frame = zoomable(frame, &pal).on_click(cx.listener(move |app, _, window, cx| {
+                let track = shown_tracks(app)
+                    .and_then(|tracks| tracks.iter().find(|t| t.cover_key() == key))
+                    .cloned();
+                if let Some(track) = track {
+                    app.zoom_cover(&key, &track, title.clone(), window, cx);
+                }
+            }));
+        }
         return frame
             .child(cover(image, 120.0, 10.0, key, pal))
             .into_any_element();
@@ -528,7 +541,7 @@ pub(super) fn track_row(app: &mut AulosApp, i: usize, cx: &mut Context<AulosApp>
         ("playlist-row", i),
         &track,
         (i + 1).to_string(),
-        track.artist.clone(),
+        Subtitle::Artist,
         cols,
         current,
         selected,

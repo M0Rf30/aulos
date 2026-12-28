@@ -14,10 +14,13 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div,
 };
 
+use super::now_bar::page_link;
+use super::zoom::zoomable;
 use crate::app::AulosApp;
+use crate::route::Route;
 use crate::theme::{Quality, dp, size};
 use crate::widgets::{
-    EmptyState, Icon, IconButton, Seg, Segmented, cover, quality_badge, quality_of,
+    EmptyState, Icon, IconButton, Seg, Segmented, cover, dotted, quality_badge, quality_of,
 };
 
 const HEADER_H: f32 = 52.0;
@@ -136,21 +139,47 @@ fn open_album_of(app: &mut AulosApp, track: Track, cx: &mut Context<AulosApp>) {
 
 fn body(app: &mut AulosApp, subject: &Subject, cx: &mut Context<AulosApp>) -> AnyElement {
     let pal = app.pal;
-    let (title, subtitle, key, quality) = match subject {
+    let (title, names, key, quality) = match subject {
         Subject::Track(track) => (
             track.title.clone(),
-            format!("{} · {}", track.grouping_artist(), track.album),
+            dotted(vec![
+                page_link(
+                    track.grouping_artist().to_owned(),
+                    app.artist_route(track),
+                    cx,
+                ),
+                page_link(track.album.clone(), app.album_route(track), cx),
+            ]),
             track.cover_key(),
             Quality::of(track),
         ),
         Subject::Album(album) => (
             album.name.clone(),
-            album.artist.clone(),
+            vec![page_link(
+                album.artist.clone(),
+                Some(Route::Artist(album.artist.clone())),
+                cx,
+            )],
             CoverArt::album_key(&album.artist, &album.name),
             quality_of(album.quality),
         ),
     };
     let image = app.covers.thumb(&key, &app.session.library.covers, cx);
+    let cover_track = match subject {
+        Subject::Track(track) => Some(track.clone()),
+        Subject::Album(album) => album.tracks.first().map(|track| Track::clone(track)),
+    }
+    .filter(|_| image.is_some());
+    let mut art = div()
+        .id("props-cover")
+        .flex_none()
+        .rounded(dp(6.0))
+        .child(cover(image, 56.0, 6.0, &key, pal));
+    if let Some(track) = cover_track {
+        art = zoomable(art, &pal).on_click(cx.listener(move |app, _, window, cx| {
+            app.zoom_cover(&key, &track, track.album.clone(), window, cx);
+        }));
+    }
     let rows = match subject {
         Subject::Track(track) => track_rows(app, track),
         Subject::Album(album) => album_rows(app, album),
@@ -164,7 +193,7 @@ fn body(app: &mut AulosApp, subject: &Subject, cx: &mut Context<AulosApp>) -> An
             .px(dp(16.0))
             .pt(dp(14.0))
             .pb(dp(16.0))
-            .child(cover(image, 56.0, 6.0, &key, pal))
+            .child(art)
             .child(
                 div()
                     .flex()
@@ -183,7 +212,12 @@ fn body(app: &mut AulosApp, subject: &Subject, cx: &mut Context<AulosApp>) -> An
                         div()
                             .text_size(dp(12.0))
                             .text_color(pal.text_2)
-                            .child(subtitle),
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .children(names.into_iter().enumerate().map(|(ix, name)| {
+                                name.element(("props-name", ix), pal.text).max_w_full()
+                            })),
                     )
                     .children(quality.map(|q| div().mt(dp(4.0)).child(quality_badge(q, pal)))),
             ),

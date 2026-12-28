@@ -1891,6 +1891,7 @@ nowbar-volume = Volum
 nowbar-mute = Dezactivează sunetul
 nowbar-unmute = Activează sunetul
 nowbar-expand = Extinde
+picture-enlarge = Mărește imaginea
 nowbar-visualizer = Vizualizator
 nowbar-properties = Proprietăți
 nowbar-lyrics = Versuri

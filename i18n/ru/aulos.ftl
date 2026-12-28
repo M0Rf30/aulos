@@ -1956,6 +1956,7 @@ nowbar-volume = Громкость
 nowbar-mute = Выключить звук
 nowbar-unmute = Включить звук
 nowbar-expand = Развернуть
+picture-enlarge = Увеличить изображение
 nowbar-visualizer = Визуализация
 nowbar-properties = Свойства
 nowbar-lyrics = Текст песни

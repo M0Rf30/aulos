@@ -7,11 +7,12 @@ use web_time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Bounds, ElementId, FontWeight, IntoElement, ParentElement, Pixels, RenderOnce, Rgba,
-    SharedString, Styled, TextRun, Window, canvas, div, linear_color_stop, linear_gradient,
-    transparent_black,
+    App, Bounds, ClickEvent, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, Pixels, RenderOnce, Rgba, SharedString, Stateful, StatefulInteractiveElement,
+    Styled, TextRun, Window, canvas, div, linear_color_stop, linear_gradient, transparent_black,
 };
 
+use super::a11y::ControlExt as _;
 use crate::theme::{dp, font_mono};
 
 /// Gap between the two copies of the text while it scrolls, in dp.
@@ -67,12 +68,65 @@ struct Seen {
     text: std::cell::RefCell<SharedString>,
 }
 
+type Open = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// A stretch of a [`Marquee`]'s text; one with an `open` is a link.
+#[derive(Clone)]
+pub struct Part {
+    text: SharedString,
+    open: Option<Open>,
+}
+
+impl Part {
+    pub fn text(text: impl Into<SharedString>) -> Self {
+        Self {
+            text: text.into(),
+            open: None,
+        }
+    }
+
+    pub fn link(
+        text: impl Into<SharedString>,
+        open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            text: text.into(),
+            open: Some(Rc::new(open)),
+        }
+    }
+
+    /// The part on its own, outside a marquee; `color` is what it is underlined in.
+    pub fn element(self, id: impl Into<ElementId>, color: Rgba) -> Stateful<Div> {
+        let cell = div().id(id).child(self.text.clone());
+        match self.open {
+            Some(open) => cell
+                .link(self.text, color)
+                .on_click(move |event, window, cx| open(event, window, cx)),
+            None => cell,
+        }
+    }
+}
+
+/// `parts` with a middle dot between each two.
+pub fn dotted(parts: Vec<Part>) -> Vec<Part> {
+    let mut out = Vec::with_capacity(parts.len() * 2);
+    for part in parts {
+        if !out.is_empty() {
+            out.push(Part::text(" \u{00B7} "));
+        }
+        out.push(part);
+    }
+    out
+}
+
 /// A one-row label that scrolls when it does not fit. `bg` is the colour behind it, which the
 /// clipped edges fade into.
 #[derive(IntoElement)]
 pub struct Marquee {
     id: ElementId,
+    /// The whole text, for measuring; `parts` is what is drawn.
     text: SharedString,
+    parts: Vec<Part>,
     size: f32,
     weight: FontWeight,
     color: Rgba,
@@ -84,9 +138,23 @@ pub struct Marquee {
 
 impl Marquee {
     pub fn new(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
+        Self::of(id, vec![Part::text(text)])
+    }
+
+    /// A label made of `parts`, some of them links.
+    pub fn of(id: impl Into<ElementId>, parts: Vec<Part>) -> Self {
+        let text = match parts.as_slice() {
+            [only] => only.text.clone(),
+            parts => parts
+                .iter()
+                .map(|part| &*part.text)
+                .collect::<String>()
+                .into(),
+        };
         Self {
             id: id.into(),
-            text: text.into(),
+            text,
+            parts,
             size: 13.0,
             weight: FontWeight::NORMAL,
             color: gpui::rgb(0xffffff),
@@ -130,6 +198,33 @@ impl Marquee {
         self.reduce_motion = on;
         self
     }
+
+    /// Adds the parts to `row`. `copy` tells the two copies of a scrolling text apart: only the
+    /// first is reached with Tab. `shrink` cuts parts that do not fit with an ellipsis.
+    fn fill(&self, row: Div, copy: usize, shrink: bool) -> Div {
+        let row = row
+            .flex()
+            .items_center()
+            .whitespace_nowrap()
+            .text_size(dp(self.size))
+            .font_weight(self.weight)
+            .text_color(self.color);
+        self.parts.iter().enumerate().fold(row, |row, (ix, part)| {
+            let id = (self.id.clone(), format!("part-{ix}-{copy}"));
+            let cell = part.clone().element(id, self.color);
+            let cell = if part.open.is_some() {
+                cell.tab_stop(copy == 0)
+            } else {
+                cell
+            };
+            // The dots between names stay whole.
+            row.child(if shrink && part.text.trim() != "\u{00B7}" {
+                cell.min_w_0().truncate()
+            } else {
+                cell.flex_none()
+            })
+        })
+    }
 }
 
 impl RenderOnce for Marquee {
@@ -163,33 +258,21 @@ impl RenderOnce for Marquee {
                     .absolute()
                     .size_full(),
             );
-        let label = |left: f32| {
-            div()
-                .absolute()
-                .top_0()
-                .left(dp(left))
-                .h(dp(self.height))
-                .flex()
-                .items_center()
-                .whitespace_nowrap()
-                .text_size(dp(self.size))
-                .font_weight(self.weight)
-                .text_color(self.color)
-                .child(self.text.clone())
+        let label = |left: f32, copy: usize| {
+            let row = div().absolute().top_0().left(dp(left)).h(dp(self.height));
+            self.fill(row, copy, false)
         };
         if box_w <= 0.0 || overflow <= 0.5 || self.reduce_motion {
             return root
                 .child(
-                    div()
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .when(self.centered, |d| d.justify_center())
-                        .truncate()
-                        .text_size(dp(self.size))
-                        .font_weight(self.weight)
-                        .text_color(self.color)
-                        .child(self.text),
+                    self.fill(
+                        div()
+                            .size_full()
+                            .when(self.centered, |d| d.justify_center()),
+                        0,
+                        // A text that fits must not lose its end to a rounding error.
+                        box_w > 0.0 && overflow > 0.5,
+                    ),
                 )
                 .into_any_element();
         }
@@ -229,8 +312,8 @@ impl RenderOnce for Marquee {
         let clear = transparent_black();
         let bg = gpui::rgb_to_hsla(self.bg);
         root =
-            root.child(label(-offset))
-                .child(label(-offset + full + GAP))
+            root.child(label(-offset, 0))
+                .child(label(-offset + full + GAP, 1))
                 .child(
                     div()
                         .absolute()
@@ -252,5 +335,24 @@ impl RenderOnce for Marquee {
                     ),
                 ));
         root.into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Marquee, Part, dotted};
+
+    #[test]
+    fn dots_go_between_parts_only() {
+        let line = |parts: &[&str]| {
+            let parts = parts.iter().map(|p| Part::text((*p).to_owned())).collect();
+            Marquee::of("line", dotted(parts)).text.to_string()
+        };
+        assert_eq!(
+            line(&["Band", "Record", "1999"]),
+            "Band \u{00B7} Record \u{00B7} 1999"
+        );
+        assert_eq!(line(&["Band"]), "Band");
+        assert_eq!(line(&[]), "");
     }
 }
