@@ -30,6 +30,8 @@ finish-args:
   # System tray icon (StatusNotifierItem). The item registers under its unique bus name inside
   # the sandbox (tray.rs), so it owns no org.kde.* name.
   - --talk-name=org.kde.StatusNotifierWatcher
+  # Track-change notifications.
+  - --talk-name=org.freedesktop.Notifications
   # Saved server passwords (Secret Service).
   - --talk-name=org.freedesktop.secrets
   # MPD visualizer: capture of MPD's own PipeWire stream.
