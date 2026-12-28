@@ -282,8 +282,8 @@ impl RenderOnce for TrackHeader {
 type Decorate = Box<dyn FnOnce(gpui::Stateful<gpui::Div>) -> AnyElement + 'static>;
 
 /// One track row. Clicks: `on_click` gets every click (check `click_count()` for double-click
-/// play); the heart, stars and "..." have their own handlers; a right click calls
-/// `on_context_menu`.
+/// play), except on the play glyph when it has its own `on_play`; the heart, stars and "..." have
+/// their own handlers; a right click calls `on_context_menu`.
 #[derive(IntoElement)]
 pub struct TrackRow {
     id: ElementId,
@@ -307,6 +307,7 @@ pub struct TrackRow {
     trailing: Option<AnyElement>,
     decorate: Option<Decorate>,
     on_click: Option<ClickHandler>,
+    on_play: Option<ClickHandler>,
     on_favorite: Option<ClickHandler>,
     on_rate: Option<RateHandler>,
     on_more: Option<ClickHandler>,
@@ -369,6 +370,7 @@ impl TrackRow {
             trailing: None,
             decorate: None,
             on_click: None,
+            on_play: None,
             on_favorite: None,
             on_rate: None,
             on_more: None,
@@ -455,6 +457,13 @@ impl TrackRow {
         self
     }
 
+    /// A click on the play glyph the number turns into under the pointer. Without it that click
+    /// goes to the row.
+    pub fn on_play(mut self, h: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_play = Some(Box::new(h));
+        self
+    }
+
     pub fn on_favorite(mut self, h: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_favorite = Some(Box::new(h));
         self
@@ -495,9 +504,18 @@ fn hit(id: impl Into<ElementId>, width: f32) -> gpui::Stateful<gpui::Div> {
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
-/// The number that turns into a play glyph under the pointer, or the playing note.
-fn number_cell(number: SharedString, current: bool, (pal, accent): (Palette, Accent)) -> gpui::Div {
-    div()
+/// The number that turns into a play button under the pointer, or the playing note.
+fn number_cell(
+    rid: &ElementId,
+    window: &Window,
+    width: f32,
+    number: SharedString,
+    current: bool,
+    (pal, accent): (Palette, Accent),
+    on_play: Option<ClickHandler>,
+) -> gpui::Div {
+    fixed_cell(width)
+        .h_full()
         .relative()
         .flex()
         .items_center()
@@ -514,12 +532,28 @@ fn number_cell(number: SharedString, current: bool, (pal, accent): (Palette, Acc
                 .into_any_element()
         })
         .children((!current).then(|| {
-            div()
-                .absolute()
-                .right(dp(0.0))
-                .invisible()
-                .group_hover_style("trk", |s| s.visible())
-                .child(icon(Icon::Play, 12.0, true, pal.text))
+            let glyph = icon(Icon::Play, 12.0, true, pal.text);
+            match on_play {
+                // The whole cell is the target: the glyph alone is too small to hit.
+                Some(h) => hit((rid.clone(), "play"), width)
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .justify_end()
+                    .invisible()
+                    .group_hover_style("trk", |s| s.visible())
+                    .describe(window, Role::Button, || aulos_core::fl!("play"))
+                    .on_click(h)
+                    .child(glyph)
+                    .into_any_element(),
+                None => div()
+                    .absolute()
+                    .right_0()
+                    .invisible()
+                    .group_hover_style("trk", |s| s.visible())
+                    .child(glyph)
+                    .into_any_element(),
+            }
         }))
 }
 
@@ -717,6 +751,17 @@ impl TrackRow {
             .cols
             .rating
             .then(|| stars(&rid, window, self.rating, pal, self.on_rate.take()));
+        let number = media.numbered.then(|| {
+            number_cell(
+                &rid,
+                window,
+                24.0,
+                self.number.clone(),
+                current,
+                (pal, accent),
+                self.on_play.take(),
+            )
+        });
         let row = div()
             .id(rid)
             .group("trk")
@@ -732,9 +777,7 @@ impl TrackRow {
             .rounded(dp(radius::SM))
             .cursor_pointer()
             .children(self.leading.take())
-            .children(media.numbered.then(|| {
-                fixed_cell(24.0).child(number_cell(self.number.clone(), current, (pal, accent)))
-            }))
+            .children(number)
             .child(div().flex_none().size(dp(MEDIA_THUMB)).child(media.thumb))
             .child(
                 flex_cell(1.6)
@@ -837,7 +880,15 @@ impl TrackRow {
         let current = self.current;
         let rid = self.id.clone();
 
-        let number = number_cell(self.number.clone(), current, (pal, accent));
+        let number = number_cell(
+            &rid,
+            window,
+            NUM_W,
+            self.number.clone(),
+            current,
+            (pal, accent),
+            self.on_play.take(),
+        );
         let favorite = heart(
             &rid,
             window,
@@ -868,7 +919,7 @@ impl TrackRow {
             .cursor_pointer()
             .text_size(dp(13.0))
             .children(self.leading.take())
-            .child(fixed_cell(NUM_W).child(number))
+            .child(number)
             .child(
                 flex_cell(g_title)
                     .truncate()
