@@ -181,6 +181,25 @@ fn a_failed_look_ahead_open_is_left_for_the_track_end_to_report() {
 }
 
 #[test]
+fn a_stopped_thread_leaves_the_look_ahead_alone() {
+    let engine = idle_engine();
+    let ctx = engine.context();
+    ctx.stop_flag.store(true, Ordering::Release);
+
+    requeue_failure(&PlayerError("late".into()), &ctx);
+    assert!(ctx.next_track.lock().is_none());
+
+    *ctx.next_track.lock() = Some(PendingTrack {
+        source: PendingSource::Failed("the successor's".into()),
+        replay_gain_db: None,
+        token: 7,
+        retry: None,
+    });
+    assert!(claim_next(&ctx).is_none());
+    assert_eq!(ctx.next_track.lock().as_ref().map(|p| p.token), Some(7));
+}
+
+#[test]
 fn opening_a_missing_look_ahead_file_fails() {
     let engine = idle_engine();
     let ctx = engine.context();

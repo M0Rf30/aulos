@@ -489,10 +489,10 @@ impl PlayQueue {
     /// Remove the entry at PLAY-order index `play_idx`. Returns `None` if
     /// out of bounds.
     pub fn remove(&mut self, play_idx: usize) -> Option<RemoveOutcome> {
-        self.revision += 1;
         if play_idx >= self.order.len() {
             return None;
         }
+        self.revision += 1;
         let was_current = play_idx == self.index;
         let track = self.order.remove(play_idx);
         let canonical_idx = self.origin.remove(play_idx);
@@ -543,11 +543,11 @@ impl PlayQueue {
     /// the current index so it keeps pointing at the same *track* (not
     /// the same numeric slot) when the move crosses it.
     pub fn move_item(&mut self, from: usize, to: usize) {
-        self.revision += 1;
         let len = self.order.len();
         if from == to || from >= len || to >= len {
             return;
         }
+        self.revision += 1;
         let track = self.order.remove(from);
         self.order.insert(to, track);
         if self.shuffle {
@@ -752,10 +752,10 @@ impl PlayQueue {
     /// PLAY-order position 0. Turning it off restores the canonical order
     /// and relocates the current track back to its original position.
     pub fn set_shuffle(&mut self, enabled: bool) {
-        self.revision += 1;
         if self.shuffle == enabled {
             return;
         }
+        self.revision += 1;
         self.shuffle = enabled;
         if self.order.is_empty() {
             return;

@@ -26,6 +26,14 @@ const LIVE_START_SEGMENTS: usize = 2;
 /// Playlist fetches without anything new before the stream counts as ended.
 const MAX_IDLE_POLLS: u32 = 20;
 
+/// Master playlists followed to reach a media playlist. One is the norm; the
+/// bound stops a playlist naming itself from being fetched forever.
+const MAX_MASTERS: usize = 3;
+
+/// Largest media segment read into memory: seconds of audio (or video, for a
+/// station that only offers that) is far below this.
+const MAX_SEGMENT_BYTES: u64 = 64 * 1024 * 1024;
+
 /// One rendition of a master playlist.
 #[derive(Debug, PartialEq)]
 pub(super) struct Variant {
@@ -79,7 +87,13 @@ pub(super) fn parse(body: &str, base: &Url) -> Result<Playlist, String> {
         } else if let Some(v) = line.strip_prefix("#EXT-X-MEDIA-SEQUENCE:") {
             media_sequence = v.trim().parse().unwrap_or(0);
         } else if let Some(v) = line.strip_prefix("#EXT-X-TARGETDURATION:") {
-            target_secs = v.trim().parse().unwrap_or(6.0);
+            // `nan` parses too, and no `Duration` can be made of it.
+            target_secs = v
+                .trim()
+                .parse()
+                .ok()
+                .filter(|secs: &f64| secs.is_finite())
+                .unwrap_or(6.0);
         } else if line.starts_with("#EXT-X-ENDLIST") {
             ended = true;
         } else if let Some(attrs) = line.strip_prefix("#EXT-X-KEY:")
@@ -123,7 +137,7 @@ pub(super) struct HlsReader {
     /// Sequence number of the next segment to fetch.
     next_seq: Option<u64>,
     queue: VecDeque<Url>,
-    current: io::Cursor<bytes::Bytes>,
+    current: io::Cursor<Vec<u8>>,
     ended: bool,
     poll_every: Duration,
     last_poll: Option<Instant>,
@@ -141,10 +155,15 @@ impl HlsReader {
         stop: Arc<AtomicBool>,
     ) -> Result<(Self, Option<String>), String> {
         let mut playlist = Url::parse(url).map_err(|e| format!("Bad stream URL: {e}"))?;
+        let mut masters = 0;
         let mut reader = loop {
             let (body, base) = fetch_text(&client, &playlist)?;
             match parse(&body, &base)? {
                 Playlist::Master(variants) => {
+                    masters += 1;
+                    if masters > MAX_MASTERS {
+                        return Err("The HLS playlist only leads to further playlists".into());
+                    }
                     playlist = best_variant(variants)
                         .ok_or("The HLS master playlist lists no stream")?
                         .url;
@@ -156,7 +175,7 @@ impl HlsReader {
                         base,
                         next_seq: None,
                         queue: VecDeque::new(),
-                        current: io::Cursor::new(bytes::Bytes::new()),
+                        current: io::Cursor::new(Vec::new()),
                         ended: false,
                         poll_every: Duration::from_secs(3),
                         last_poll: None,
@@ -196,9 +215,9 @@ impl HlsReader {
             Some(next) => usize::try_from(next.saturating_sub(media_sequence)).unwrap_or(0),
         };
         let before = self.queue.len();
-        let base_seq = media_sequence + first_new as u64;
+        let base_seq = media_sequence.saturating_add(first_new as u64);
         self.queue.extend(segments.into_iter().skip(first_new));
-        self.next_seq = Some(base_seq + (self.queue.len() - before) as u64);
+        self.next_seq = Some(base_seq.saturating_add((self.queue.len() - before) as u64));
         self.idle_polls = if self.queue.len() > before {
             0
         } else {
@@ -223,9 +242,8 @@ fn fetch_text(client: &crate::http::blocking::Client, url: &Url) -> Result<(Stri
         .and_then(reqwest::blocking::Response::error_for_status)
         .map_err(|e| format!("Failed to fetch HLS playlist: {}", e.without_url()))?;
     let served_from = response.url().clone();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to fetch HLS playlist: {}", e.without_url()))?;
+    let body = crate::online::read_capped_text(response, crate::online::API_MAX_BYTES)
+        .map_err(|e| format!("Failed to fetch HLS playlist: {e}"))?;
     Ok((body, served_from))
 }
 
@@ -241,16 +259,17 @@ impl Read for HlsReader {
                 return Ok(n);
             }
             if let Some(url) = self.queue.pop_front() {
-                let bytes = self
+                let segment = self
                     .client
                     .get(url.as_str())
                     .send()
                     .and_then(reqwest::blocking::Response::error_for_status)
-                    .and_then(reqwest::blocking::Response::bytes)
-                    .map_err(|e| {
-                        io_err(format!("Failed to fetch HLS segment: {}", e.without_url()))
-                    })?;
-                self.current = io::Cursor::new(bytes);
+                    .map_err(|e| e.without_url().to_string())
+                    .and_then(|response| {
+                        crate::online::read_capped_body(response, MAX_SEGMENT_BYTES)
+                    })
+                    .map_err(|e| io_err(format!("Failed to fetch HLS segment: {e}")))?;
+                self.current = io::Cursor::new(segment);
                 continue;
             }
             if self.ended || self.idle_polls >= MAX_IDLE_POLLS {
@@ -344,6 +363,15 @@ mod tests {
         assert_eq!((media_sequence, target_secs, ended), (7, 4.0, false));
         assert_eq!(segments[0].as_str(), "https://x.example/live/a.aac");
         assert_eq!(segments[1].as_str(), "https://y.example/b.aac");
+    }
+
+    #[test]
+    fn a_target_duration_that_is_no_number_falls_back() {
+        let body = "#EXTM3U\n#EXT-X-TARGETDURATION:nan\n#EXTINF:4,\na.aac\n";
+        let Playlist::Media { target_secs, .. } = parse(body, &base()).unwrap() else {
+            panic!("media expected")
+        };
+        assert_eq!(target_secs, 6.0);
     }
 
     #[test]

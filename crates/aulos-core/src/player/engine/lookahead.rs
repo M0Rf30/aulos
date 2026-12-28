@@ -186,6 +186,9 @@ pub(super) fn start_pending_open(ctx: &ThreadContext, remaining_secs: Option<f64
         return;
     }
     let mut slot = ctx.next_track.lock();
+    if ctx.stop_flag.load(Ordering::Acquire) {
+        return;
+    }
     // Under the slot's lock, like the flag's other writer (`queue_next`).
     ctx.status.preopen_waiting.store(false, Ordering::Release);
     if let Some(pending) = slot.take() {
@@ -203,8 +206,17 @@ pub(super) fn start_pending_open(ctx: &ThreadContext, remaining_secs: Option<f64
 /// [`requeue_next`], which locks the slot again, cannot self-deadlock: a
 /// guard held in a `let` chain or an `if let` scrutinee lives for the whole
 /// block.
+///
+/// A stopped thread takes nothing: it may wake long after its successor's
+/// track was queued. This (like every other use of the slot by a playback
+/// thread) is checked under the slot's lock, and the flag is raised before
+/// the slot is cleared for the successor.
 pub(super) fn claim_next(ctx: &ThreadContext) -> Option<PendingTrack> {
-    ctx.next_track.lock().take()
+    let mut slot = ctx.next_track.lock();
+    if ctx.stop_flag.load(Ordering::Acquire) {
+        return None;
+    }
+    slot.take()
 }
 
 /// Open a claimed look-ahead track's decoder, computing its linear gain.
@@ -239,7 +251,7 @@ pub(super) fn next_track_failure(e: &PlayerError) -> String {
 /// unless the controlling side already queued something else.
 pub(super) fn requeue_failure(error: &PlayerError, ctx: &ThreadContext) {
     let mut slot = ctx.next_track.lock();
-    if slot.is_none() {
+    if slot.is_none() && !ctx.stop_flag.load(Ordering::Acquire) {
         *slot = Some(PendingTrack {
             source: PendingSource::Failed(error.0.clone()),
             replay_gain_db: None,
@@ -261,7 +273,7 @@ pub(super) fn requeue_next(mut claimed: Claimed, rewind: bool, ctx: &ThreadConte
         return;
     }
     let mut slot = ctx.next_track.lock();
-    if slot.is_none() {
+    if slot.is_none() && !ctx.stop_flag.load(Ordering::Acquire) {
         *slot = Some(PendingTrack {
             source: PendingSource::Opened(Box::new(claimed.decoder)),
             replay_gain_db: Some(20.0 * claimed.gain.max(f32::MIN_POSITIVE).log10()),

@@ -506,11 +506,13 @@ impl Feeder {
         self.fresh = false;
         let channels = usize::from(self.decoder.channels()).max(1);
         self.buf.resize(frames.max(1) * channels, 0.0);
-        let read = self
+        let mut read = self
             .decoder
             .read(&mut self.buf)
             .map_err(|e| format!("Decoding failed: {e}"))?;
-        if read < self.buf.len() {
+        // Only an empty read is the end: a call also returns early at a
+        // mid-stream format change.
+        if read == 0 {
             self.eof = true;
         }
         // A read never mixes formats: when the stream changed format (a
@@ -527,6 +529,14 @@ impl Feeder {
         // The channel count is certain once something was decoded.
         let channels = usize::from(self.decoder.channels()).max(1);
         self.channels = channels;
+        // The buffer may have been sized for another channel count, leaving
+        // the chunk mid-frame: read the rest of that frame.
+        let partial = read % channels;
+        if partial != 0 {
+            let end = read - partial + channels;
+            self.buf.resize(end.max(self.buf.len()), 0.0);
+            read += self.decoder.read(&mut self.buf[read..end]).unwrap_or(0);
+        }
         let samples = &self.buf[..read - read % channels];
         if !self.resampler_ready && !samples.is_empty() {
             self.resampler_ready = true;
