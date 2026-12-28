@@ -103,8 +103,11 @@ impl LibraryDb {
     /// calls commits once instead of once per row. Pair with
     /// [`Self::commit_batch`].
     pub fn begin_batch(&self) -> Result<(), String> {
+        // The write lock at once: an upsert reads before it writes, and a
+        // deferred transaction whose snapshot another writer has outdated
+        // fails instead of waiting.
         self.conn
-            .execute_batch("BEGIN")
+            .execute_batch("BEGIN IMMEDIATE")
             .map_err(|e| format!("begin batch: {e}"))
     }
 

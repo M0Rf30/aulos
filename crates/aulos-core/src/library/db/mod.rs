@@ -172,10 +172,16 @@ impl LibraryDb {
             .remove(db_path);
         let kept_as = tagcore::fsutil::set_aside(db_path)
             .map_err(|e| format!("{reason}; and the file could not be moved aside: {e}"))?;
+        // The write-ahead log may hold committed changes: it goes with the
+        // file it belongs to. It must not stay, or the new one would take it.
         for suffix in ["-wal", "-shm"] {
             let mut leftover = db_path.as_os_str().to_owned();
             leftover.push(suffix);
-            let _ = std::fs::remove_file(leftover);
+            let mut kept = kept_as.as_os_str().to_owned();
+            kept.push(suffix);
+            if std::fs::rename(&leftover, kept).is_err() {
+                let _ = std::fs::remove_file(leftover);
+            }
         }
         tracing::error!(
             "Library database unusable ({reason}); kept as {}, starting a new one",

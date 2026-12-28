@@ -10,19 +10,30 @@
 
 use super::LibraryDb;
 use rusqlite::Connection;
-use std::path::Path;
-#[cfg(not(target_arch = "wasm32"))]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Daily backups kept.
 #[cfg(not(target_arch = "wasm32"))]
 pub const DAILY_BACKUPS_KEPT: usize = 7;
 
-/// Writes a snapshot of `conn`'s database to `dest`, which must not exist.
+/// Writes a snapshot of `conn`'s database to `dest`. It is written beside it
+/// and renamed into place, so an interrupted or failed one neither passes for
+/// a backup nor replaces an earlier one.
 pub(super) fn vacuum_into(conn: &Connection, dest: &Path) -> Result<(), String> {
-    conn.execute("VACUUM INTO ?1", [dest.to_string_lossy().as_ref()])
-        .map(drop)
-        .map_err(|e| format!("Backup error: {e}"))
+    let mut partial = dest.as_os_str().to_owned();
+    partial.push(".tmp");
+    let partial = PathBuf::from(partial);
+    // Left by an interrupted run: `VACUUM INTO` refuses an existing file.
+    let _ = std::fs::remove_file(&partial);
+    let written = conn
+        .execute("VACUUM INTO ?1", [partial.to_string_lossy().as_ref()])
+        .map_err(|e| e.to_string())
+        .and_then(|_| std::fs::rename(&partial, dest).map_err(|e| e.to_string()))
+        .map_err(|e| format!("Backup error: {e}"));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    written
 }
 
 /// Best-effort snapshot next to the database file as `<file>.<label>.bak`
@@ -56,9 +67,6 @@ impl LibraryDb {
     pub fn backup_to(&self, dest: &Path) -> Result<(), String> {
         if let Some(dir) = dest.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("Backup error: {e}"))?;
-        }
-        if dest.exists() {
-            std::fs::remove_file(dest).map_err(|e| format!("Backup error: {e}"))?;
         }
         vacuum_into(&self.conn, dest)
     }
