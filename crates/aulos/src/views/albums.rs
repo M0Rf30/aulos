@@ -10,6 +10,7 @@ use aulos_core::library::Album;
 use aulos_core::library::album_filter::{AlbumFilter, AlbumFilterCache};
 use aulos_core::library::queue_source::QueueSource;
 use aulos_core::library::release_kind::ReleaseKind;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, ElementId, FontWeight, InteractiveElement, IntoElement,
     ListAlignment, ListState, MouseButton, ParentElement, Role, Stateful,
@@ -17,6 +18,7 @@ use gpui::{
     uniform_list,
 };
 
+use super::zoom::zoomable;
 use super::{PageKey, menus};
 use crate::app::AulosApp;
 use crate::overlay::{CustomDialog, Menu, MenuAnchor};
@@ -24,9 +26,9 @@ use crate::route::Route;
 use crate::theme::{Palette, dp, font_mono, radius};
 use crate::widgets::{
     AnchorProbe, Chip, Columns, ContextMenuExt, ControlExt, EmptyState, Icon, Pill, PillKind,
-    TrackHeader, brand_mark, cover, cover_scrim, current_key, icon, keycap, more_trigger, picked,
-    play_disc, quality_badge, quality_of, row_click, scanning_banner, selection_bar, skeleton,
-    title_count, track_row,
+    TrackHeader, artist_line, brand_mark, cover, cover_scrim, current_key, icon, keycap,
+    more_trigger, picked, play_disc, quality_badge, quality_of, row_click, scanning_banner,
+    selection_bar, skeleton, title_count, track_row,
 };
 
 pub const MIN_CARD: f32 = 148.0;
@@ -234,13 +236,10 @@ pub fn album_card(
                 .items_center()
                 .gap(dp(6.0))
                 .child(
-                    div()
+                    artist_line(app, cx, &album.artist, year_suffix(album.year))
                         .flex_1()
-                        .min_w_0()
-                        .truncate()
                         .text_size(dp(12.5))
-                        .text_color(pal.text_2)
-                        .child(format!("{}{}", album.artist, year_suffix(album.year))),
+                        .text_color(pal.text_2),
                 )
                 .children(quality.map(|q| quality_badge(q, pal))),
         )
@@ -1014,11 +1013,9 @@ fn album_row(
                         .child(album_title(&album.title())),
                 )
                 .child(
-                    div()
-                        .truncate()
+                    artist_line(app, cx, &album.artist, String::new())
                         .text_size(dp(12.0))
-                        .text_color(pal.text_2)
-                        .child(album.artist.clone()),
+                        .text_color(pal.text_2),
                 ),
         )
         .child(mono_cell(ListCols::YEAR, year, false));
@@ -1256,6 +1253,11 @@ fn hero(
         .covers
         .thumb(&album.cover_key, &app.session.library.covers, cx);
     let menu_album = album.clone();
+    let cover_track = image
+        .is_some()
+        .then(|| album.tracks.first().cloned())
+        .flatten();
+    let zoom = (album.cover_key.clone(), album_title(&album.title()));
     let art = div()
         .id("album-hero-cover")
         .flex_none()
@@ -1263,6 +1265,11 @@ fn hero(
         .when_shadow(!compact)
         .on_context_menu(cx.entity(), move |app, _| {
             menus::album_menu(app, &menu_album)
+        })
+        .when_some(cover_track, |d, track| {
+            zoomable(d, &pal).on_click(cx.listener(move |app, _, window, cx| {
+                app.zoom_cover(&zoom.0, &track, zoom.1.clone(), window, cx);
+            }))
         })
         .child(cover(image, size, radius::MD, &album.cover_key, pal));
 
@@ -1275,15 +1282,12 @@ fn hero(
     let artist_go = album.artist.clone();
     let artist = div()
         .id("album-hero-artist")
-        .control(&pal, Role::Link)
-        .aria_label(artist_text.clone())
+        .link(artist_text.clone(), accent.text)
         .max_w_full()
         .truncate()
         .text_size(dp(if compact { 14.0 } else { 15.0 }))
         .font_weight(FontWeight::MEDIUM)
         .text_color(pal.text_15)
-        .hover_style(move |s| s.text_color(accent.text))
-        .cursor_pointer()
         .child(artist_text)
         .on_click(cx.listener(move |app, _, _, cx| {
             if !artist_go.is_empty() {

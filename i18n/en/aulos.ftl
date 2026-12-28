@@ -1809,6 +1809,7 @@ nowbar-volume = Volume
 nowbar-mute = Mute
 nowbar-unmute = Unmute
 nowbar-expand = Expand
+picture-enlarge = Enlarge picture
 nowbar-visualizer = Visualizer
 nowbar-properties = Properties
 nowbar-lyrics = Lyrics

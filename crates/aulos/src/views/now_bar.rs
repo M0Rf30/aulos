@@ -16,17 +16,29 @@ use gpui::{
 
 use crate::app::AulosApp;
 use crate::overlay::{Menu, Sheet};
+use crate::route::Route;
 use crate::theme::{Quality, dp, font_mono, radius, size};
 use crate::widgets::gesture::{self, PanPhase, Swipe};
 use crate::widgets::{
-    AnchorProbe, ContextMenuExt, Icon, IconButton, Marquee, RatingStars, TrackDrag, cover, icon,
-    quality_badge,
+    AnchorProbe, ContextMenuExt, Icon, IconButton, Marquee, Part, RatingStars, TrackDrag, cover,
+    icon, quality_badge,
 };
 
 use super::menus;
 
 fn clock(d: Duration) -> String {
     format_duration(d.as_secs())
+}
+
+/// `text`, a link to `route` when there is one.
+pub(super) fn page_link(text: String, route: Option<Route>, cx: &mut Context<AulosApp>) -> Part {
+    match route {
+        Some(route) => Part::link(
+            text,
+            cx.listener(move |app, _: &gpui::ClickEvent, _, cx| app.navigate(route.clone(), cx)),
+        ),
+        None => Part::text(text),
+    }
 }
 
 /// Width of the elapsed / remaining labels: fits `−1:00:00`.
@@ -146,6 +158,8 @@ fn track_info(
             });
         });
 
+    let title = page_link(track.title.clone(), app.album_route(&track), cx);
+    let artist = page_link(track.artist.clone(), app.artist_route(&track), cx);
     let mut text = div()
         .flex_1()
         .min_w_0()
@@ -153,7 +167,7 @@ fn track_info(
         .flex_col()
         .gap(dp(2.0))
         .child(
-            Marquee::new("nowbar-title", track.title.clone())
+            Marquee::of("nowbar-title", vec![title])
                 .size(13.5, 17.0)
                 .weight(FontWeight::SEMIBOLD)
                 .color(pal.text)
@@ -167,12 +181,12 @@ fn track_info(
         .gap(dp(8.0))
         .h(dp(17.0))
         .child(
-            div()
+            artist
+                .element("nowbar-artist", pal.text)
                 .min_w_0()
                 .truncate()
                 .text_size(dp(12.5))
-                .text_color(pal.text_2)
-                .child(track.artist.clone()),
+                .text_color(pal.text_2),
         );
     if let Some(quality) = Quality::of(&track) {
         sub = sub.child(quality_badge(quality, pal));

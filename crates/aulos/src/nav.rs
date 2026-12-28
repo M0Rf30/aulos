@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use aulos_core::library::Track;
 use gpui::{Context, Window};
 
 use crate::app::AulosApp;
@@ -9,10 +10,62 @@ use crate::route::{Route, Tab};
 use crate::views;
 
 impl AulosApp {
-    /// Goes to `route`, pushing it on the history (a repeat of the current page is ignored).
+    /// Goes to `route`, pushing it on the history. A repeat of the current page only uncovers it.
     pub fn navigate(&mut self, route: Route, cx: &mut Context<Self>) {
+        // On phones the queue and the properties cover the page.
+        if self.compact() {
+            self.close_sheet(cx);
+        }
         if self.history.push(route.clone()) {
             self.enter(route, cx);
+        } else {
+            self.reveal_page(cx);
+        }
+    }
+
+    /// The page of the artist of `track`; `None` when the library has no such artist (radio,
+    /// podcasts, a file played from outside it).
+    pub fn artist_route(&self, track: &Track) -> Option<Route> {
+        let library = &self.session.library;
+        let find = |name: &str| {
+            (!name.trim().is_empty())
+                .then(|| library.find_artist(name))
+                .flatten()
+        };
+        let index = find(&track.artist).or_else(|| find(track.grouping_artist()))?;
+        Some(Route::Artist(library.artists[index].name.clone()))
+    }
+
+    /// The page of the album of `track`; `None` when it is not in the library.
+    pub fn album_route(&self, track: &Track) -> Option<Route> {
+        if track.album.trim().is_empty() {
+            return None;
+        }
+        let library = &self.session.library;
+        let index = library.find_album(track.grouping_artist(), &track.album)?;
+        Some(Route::Album(library.albums[index].cover_key.clone()))
+    }
+
+    /// A click on the artist of `track` in a list. Rows do not look the artist up on every
+    /// frame, so one that has no page says so here.
+    pub fn open_artist_of(&mut self, track: &Track, cx: &mut Context<Self>) {
+        match self.artist_route(track) {
+            Some(route) => self.navigate(route, cx),
+            None => self.toast_error(
+                aulos_core::fl!("menus-no-tracks-for", name = track.artist.as_str()),
+                cx,
+            ),
+        }
+    }
+
+    /// A click on the album of `track` in a list.
+    pub fn open_album_of(&mut self, track: &Track, cx: &mut Context<Self>) {
+        match self.album_route(track) {
+            Some(route) => self.navigate(route, cx),
+            None => self.toast_error(
+                aulos_core::fl!("menus-album-not-in-library", album = track.album.as_str()),
+                cx,
+            ),
         }
     }
 

@@ -1949,6 +1949,7 @@ nowbar-volume = Głośność
 nowbar-mute = Wycisz
 nowbar-unmute = Włącz dźwięk
 nowbar-expand = Rozwiń
+picture-enlarge = Powiększ obraz
 nowbar-visualizer = Wizualizacja
 nowbar-properties = Właściwości
 nowbar-lyrics = Tekst

@@ -155,6 +155,9 @@ pub fn render(
         },
         Custom(CustomDialog),
     }
+    if let Some(viewer) = super::zoom::render(app, &focus, window, cx) {
+        return Some(viewer);
+    }
     let kind = match app.overlays.dialog.as_ref()? {
         Dialog::Confirm(d) => Kind::Confirm {
             title: d.title.clone(),
@@ -170,6 +173,7 @@ pub fn render(
             input: d.input.clone(),
         },
         Dialog::Custom(d) => Kind::Custom(d.clone()),
+        Dialog::Image(_) => return None,
     };
     let mut name = String::new();
     let body = match kind {

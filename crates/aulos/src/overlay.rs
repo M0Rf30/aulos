@@ -13,6 +13,7 @@ use gpui::{
 
 use crate::app::AulosApp;
 use crate::toast::{ACTION_LIFE, Toast, ToastAction, ToastKind};
+use crate::views::zoom::ImageDialog;
 use crate::widgets::{EditMenuRequest, Icon, InputField};
 
 /// What a menu entry or dialog button does. Runs once, on the UI thread.
@@ -372,6 +373,8 @@ pub enum Dialog {
     Confirm(ConfirmDialog),
     Prompt(PromptDialog),
     Custom(CustomDialog),
+    /// A picture enlarged over the window (see `views/zoom.rs`).
+    Image(ImageDialog),
 }
 
 // -- state -------------------------------------------------------------------------------
@@ -502,8 +505,16 @@ impl AulosApp {
     }
 
     pub fn close_dialog(&mut self, cx: &mut Context<Self>) {
-        if self.overlays.dialog.take().is_some() {
+        if self.overlays.dialog.is_some() {
+            self.set_dialog(None);
             cx.notify();
+        }
+    }
+
+    /// Replaces the open dialog, freeing the texture of a picture that was open.
+    fn set_dialog(&mut self, dialog: Option<Dialog>) {
+        if let Some(Dialog::Image(old)) = std::mem::replace(&mut self.overlays.dialog, dialog) {
+            self.art_stale.extend(old.full);
         }
     }
 
@@ -520,13 +531,13 @@ impl AulosApp {
         cx: &mut Context<Self>,
     ) {
         self.overlays.menu = None;
-        self.overlays.dialog = Some(Dialog::Confirm(ConfirmDialog {
+        self.set_dialog(Some(Dialog::Confirm(ConfirmDialog {
             title: title.into(),
             body: body.into(),
             confirm: confirm.into(),
             danger,
             on_confirm: Some(Box::new(on_confirm)),
-        }));
+        })));
         self.focus_dialog(window, cx);
         cx.notify();
     }
@@ -552,7 +563,7 @@ impl AulosApp {
             window,
             |_, _, _: &gpui_ce_elements::editable_text::TextChanged, _, cx| cx.notify(),
         );
-        self.overlays.dialog = Some(Dialog::Prompt(PromptDialog {
+        self.set_dialog(Some(Dialog::Prompt(PromptDialog {
             title: title.into(),
             label: label.into(),
             hint: hint.into(),
@@ -560,7 +571,7 @@ impl AulosApp {
             input,
             on_submit: Some(Box::new(on_submit)),
             _subscription: subscription,
-        }));
+        })));
         cx.notify();
     }
 
@@ -572,7 +583,20 @@ impl AulosApp {
         cx: &mut Context<Self>,
     ) {
         self.overlays.menu = None;
-        self.overlays.dialog = Some(Dialog::Custom(dialog));
+        self.set_dialog(Some(Dialog::Custom(dialog)));
+        self.focus_dialog(window, cx);
+        cx.notify();
+    }
+
+    /// Opens the picture viewer (see `views/zoom.rs`).
+    pub(crate) fn open_image_dialog(
+        &mut self,
+        dialog: ImageDialog,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.overlays.menu = None;
+        self.set_dialog(Some(Dialog::Image(dialog)));
         self.focus_dialog(window, cx);
         cx.notify();
     }
@@ -593,7 +617,7 @@ impl AulosApp {
     }
 
     /// The open dialog's primary action (Enter, or its button): accepts a confirm, submits
-    /// a prompt when it has text.
+    /// a prompt when it has text, closes a picture.
     pub fn accept_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.overlays.dialog.take() {
             Some(Dialog::Confirm(mut dialog)) => {
@@ -609,6 +633,7 @@ impl AulosApp {
                     action(self, text, window, cx);
                 }
             }
+            Some(Dialog::Image(open)) => self.art_stale.extend(open.full),
             other => self.overlays.dialog = other,
         }
         // The action may have opened the next dialog, which took the focus itself.

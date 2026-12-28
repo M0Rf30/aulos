@@ -32,7 +32,7 @@ use crate::theme::{dp, radius};
 use crate::widgets::gesture;
 use crate::widgets::{
     BackRow, Columns, ContextMenuExt, ControlExt, Dropdown, EmptyState, Icon, IconButton,
-    InputField, Pill, PillKind, Seg, Segmented, TextField, Toggle, TouchReorder, TrackAt,
+    InputField, Pill, PillKind, Seg, Segmented, Subtitle, TextField, Toggle, TouchReorder, TrackAt,
     auto_scroll, caps_label, cover, cover_track_row, drop_target, icon, picked, placeholder,
     reorderable, row_click, selection_bar, skeleton, tip,
 };

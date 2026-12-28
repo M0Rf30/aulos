@@ -293,20 +293,30 @@ pub fn track_menu(app: &AulosApp, track: &Track, stop_after: Option<bool>) -> Me
         Some(armed) => menu.item(stop_after_row(armed)),
         None => menu,
     };
-    let menu = menu
-        .item(row(
+    let menu = match app.artist_route(track) {
+        Some(route) => menu.item(row(
             Icon::Microphone,
             aulos_core::fl!("menu-go-to-artist"),
-            MenuAction::Open(Route::Artist(track.grouping_artist().to_owned())),
-        ))
-        .item(
-            row(
-                Icon::Info,
-                aulos_core::fl!("properties"),
-                MenuAction::TrackProperties(track.clone()),
-            )
-            .key("Alt ↵"),
-        );
+            MenuAction::Open(route),
+        )),
+        None => menu,
+    };
+    let menu = match app.album_route(track) {
+        Some(route) => menu.item(row(
+            Icon::VinylRecord,
+            aulos_core::fl!("menu-go-to-album"),
+            MenuAction::Open(route),
+        )),
+        None => menu,
+    };
+    let menu = menu.item(
+        row(
+            Icon::Info,
+            aulos_core::fl!("properties"),
+            MenuAction::TrackProperties(track.clone()),
+        )
+        .key("Alt ↵"),
+    );
     track_tag_rows(app, menu, &one())
 }
 

@@ -1759,6 +1759,7 @@ nowbar-volume = 音量
 nowbar-mute = 静音
 nowbar-unmute = 取消静音
 nowbar-expand = 展开
+picture-enlarge = 放大图片
 nowbar-visualizer = 可视化
 nowbar-properties = 属性
 nowbar-lyrics = 歌词

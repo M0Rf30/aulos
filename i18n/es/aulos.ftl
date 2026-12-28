@@ -1809,6 +1809,7 @@ nowbar-volume = Volumen
 nowbar-mute = Silenciar
 nowbar-unmute = Activar sonido
 nowbar-expand = Expandir
+picture-enlarge = Ampliar imagen
 nowbar-visualizer = Visualizador
 nowbar-properties = Propiedades
 nowbar-lyrics = Letras

@@ -1809,6 +1809,7 @@ nowbar-volume = Ses
 nowbar-mute = Sessiz
 nowbar-unmute = Sesi aç
 nowbar-expand = Genişlet
+picture-enlarge = Resmi büyüt
 nowbar-visualizer = Görselleştirici
 nowbar-properties = Özellikler
 nowbar-lyrics = Şarkı sözleri

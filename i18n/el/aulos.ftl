@@ -1809,6 +1809,7 @@ nowbar-volume = Ένταση
 nowbar-mute = Σίγαση
 nowbar-unmute = Κατάργηση σίγασης
 nowbar-expand = Ανάπτυξη
+picture-enlarge = Μεγέθυνση εικόνας
 nowbar-visualizer = Οπτικοποίηση
 nowbar-properties = Ιδιότητες
 nowbar-lyrics = Στίχοι

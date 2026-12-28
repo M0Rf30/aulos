@@ -1,5 +1,6 @@
 //! The header bar and the cover view.
 
+use super::super::zoom::zoomable;
 use super::*;
 
 pub(super) fn header_button(id: &'static str, glyph: Icon, color: Rgba) -> IconButton {
@@ -136,10 +137,11 @@ pub(super) fn header(
         );
     if let Some(track) = track.filter(|t| !t.album.is_empty()) {
         let reduce = app.session.config.config.reduce_motion;
+        let album = album_link(app, track, cx);
         center = center.child(
             div().mt(dp(4.0)).w_full().flex().justify_center().child(
                 div().max_w_full().child(
-                    Marquee::new(("expanded-album", 0usize), track.album.clone())
+                    Marquee::of(("expanded-album", 0usize), vec![album])
                         .size(13.0, 18.0)
                         .weight(FontWeight::SEMIBOLD)
                         .color(gpui::rgb(0xffffff))
@@ -211,8 +213,11 @@ pub(super) fn header(
     root.into_any_element()
 }
 
-/// The big cover: crossfading from the previous one, following a sideways swipe (a skip), and
-/// a double tap favourites the track.
+/// How long a click on the cover waits for the second one of a double click.
+const DOUBLE_CLICK: Duration = Duration::from_millis(300);
+
+/// The big cover: crossfading from the previous one and following a sideways swipe (a skip). A
+/// click enlarges it, a double click favourites the track.
 pub(super) fn cover_view(
     app: &mut AulosApp,
     window: &mut Window,
@@ -230,6 +235,7 @@ pub(super) fn cover_view(
         (None, Some(thumb)) => Some(gpui::ImageSource::from(thumb)),
         (None, None) => None,
     };
+    let has_image = image.is_some();
     let t = app.views.expanded.fade(motion::CROSSFADE);
     if t < 1.0 {
         window.request_animation_frame();
@@ -275,13 +281,33 @@ pub(super) fn cover_view(
                 inset: false,
             }
         }])
-        .on_click(cx.listener(|app, event: &gpui::ClickEvent, _, cx| {
-            if event.click_count() == 2
-                && let Some(track) = app.session.playback.current_track.clone()
-            {
-                app.toggle_favorite(&track, cx);
-            }
-        }))
+        .when(has_image, |d| zoomable(d, &pal))
+        .on_click(
+            cx.listener(move |app, event: &gpui::ClickEvent, window, cx| {
+                app.views.expanded.cover_click = None;
+                if event.click_count() == 2 {
+                    if let Some(track) = app.session.playback.current_track.clone() {
+                        app.toggle_favorite(&track, cx);
+                    }
+                } else if has_image && event.click_count() == 1 {
+                    let task = cx.spawn_in(window, async move |this, cx| {
+                        cx.background_executor().timer(DOUBLE_CLICK).await;
+                        this.update_in(cx, zoom_current).ok();
+                    });
+                    app.views.expanded.cover_click = Some(task);
+                }
+            }),
+        )
         .child(art)
         .child(swipe)
+}
+
+/// Enlarges the cover of the playing track.
+fn zoom_current(app: &mut AulosApp, window: &mut Window, cx: &mut Context<AulosApp>) {
+    if !app.views.expanded.open {
+        return;
+    }
+    if let Some(track) = app.session.playback.current_track.clone() {
+        app.zoom_cover(&track.cover_key(), &track, track.album.clone(), window, cx);
+    }
 }
