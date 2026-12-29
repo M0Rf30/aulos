@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Insets;
+import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
@@ -85,6 +86,8 @@ public class GpuiInputActivity extends NativeActivity {
         }
         edgeToEdge();
         super.onCreate(savedInstanceState);
+        // The volume keys change the music volume while nothing plays too, not the ringer's.
+        setVolumeControlStream(AudioManager.STREAM_MUSIC);
         proxy = new ImeProxy(this);
         addContentView(proxy, new ViewGroup.LayoutParams(1, 1));
         getWindow().getDecorView().setOnApplyWindowInsetsListener((view, insets) -> {
