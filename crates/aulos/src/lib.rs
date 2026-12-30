@@ -219,7 +219,7 @@ pub fn run_web() {
         // So do the presets the user imported for the visualizer.
         aulos_core::visualizer::source::restore().await;
 
-        gpui_platform::application().run(move |cx: &mut App| {
+        let app = gpui_platform::application().run(move |cx: &mut App| {
             app::setup(cx);
             cx.open_window(WindowOptions::default(), |window, cx| {
                 shell::new_root(Spawner::browser(), window, cx)
@@ -230,6 +230,9 @@ pub fn run_web() {
                 loading.remove();
             }
         });
+        // `run` returns at once here, and the app ends when its handle is dropped: keep it for
+        // as long as the page lives.
+        std::mem::forget(app);
     });
 }
 
